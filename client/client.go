@@ -90,7 +90,7 @@ func (err *Error) Unwrap() error {
 	return err.cause
 }
 
-func (c *Client) request(ctx context.Context, operation, method, path string, body, output any) error {
+func (c *Client) request(ctx context.Context, operation, method, path string, body any, output any) error {
 	var input *bytes.Reader
 	if body != nil {
 		data, err := json.Marshal(body)

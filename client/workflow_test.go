@@ -42,9 +42,27 @@ func TestStartAndReadSelectedRun(t *testing.T) {
 		}
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/runtime/api/workflows":
-			if !validStartRequest(t, r) {
+			var body struct {
+				Type  string `json:"workflow_type"`
+				ID    string `json:"workflow_id"`
+				Queue string `json:"task_queue"`
+				Input struct {
+					Codec string `json:"codec"`
+					Blob  string `json:"blob"`
+				} `json:"input"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("start payload: %v", err)
 				w.WriteHeader(http.StatusBadRequest)
 				return
+			}
+			if body.Type != "billing.invoice" || body.ID != "invoice:42" || body.Queue != "billing-worker" || body.Input.Codec != "avro" {
+				t.Errorf("unexpected start payload: %+v", body)
+			}
+			value, err := avro.DecodeBlob(body.Input.Blob)
+			want := avro.Array(avro.Map(map[string]avro.Value{"order_id": avro.String("42")}))
+			if err != nil || !value.Equal(want) {
+				t.Errorf("workflow input = %#v, %v", value, err)
 			}
 			w.WriteHeader(http.StatusCreated)
 			_, _ = io.WriteString(w, `{"workflow_id":"invoice:42","run_id":"run/42"}`)
@@ -82,32 +100,6 @@ func TestStartAndReadSelectedRun(t *testing.T) {
 	if handle.RunID != "run/42" || err != nil || result.Tax != 21 || reads.Load() != 2 {
 		t.Fatalf("handle run %q returned %+v, %v after %d reads", handle.RunID, result, err, reads.Load())
 	}
-}
-
-func validStartRequest(t *testing.T, r *http.Request) bool {
-	t.Helper()
-	var body struct {
-		Type  string `json:"workflow_type"`
-		ID    string `json:"workflow_id"`
-		Queue string `json:"task_queue"`
-		Input struct {
-			Codec string `json:"codec"`
-			Blob  string `json:"blob"`
-		} `json:"input"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		t.Errorf("start payload: %v", err)
-		return false
-	}
-	if body.Type != "billing.invoice" || body.ID != "invoice:42" || body.Queue != "billing-worker" || body.Input.Codec != "avro" {
-		t.Errorf("unexpected start payload: %+v", body)
-	}
-	value, err := avro.DecodeBlob(body.Input.Blob)
-	want := avro.Array(avro.Map(map[string]avro.Value{"order_id": avro.String("42")}))
-	if err != nil || !value.Equal(want) {
-		t.Errorf("workflow input = %#v, %v", value, err)
-	}
-	return true
 }
 
 func TestStartNamedReportsServerRefusalAndContextErrors(t *testing.T) {
