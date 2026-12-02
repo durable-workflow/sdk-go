@@ -44,7 +44,7 @@ type workflowClaim struct {
 }
 
 // RunOneWorkflow polls for one workflow task and cold-replays its history.
-// This prototype supports workflows with sequential durable timers.
+// This prototype supports sequential durable timers and remote activities.
 func (r *Registration) RunOneWorkflow(ctx context.Context) (bool, error) {
 	if err := r.enter(ctx); err != nil {
 		return false, err
@@ -112,7 +112,7 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 		return replayResult{err: errors.New("workflow task requires a canonical replay clock")}, false
 	}
 	if len(claim.Cancellation) != 0 && string(claim.Cancellation) != "null" {
-		return replayResult{err: errors.New("cooperative cancellation is unsupported by sequential timer replay")}, false
+		return replayResult{err: errors.New("cooperative cancellation is unsupported by sequential replay")}, false
 	}
 	input, err := decodeSingleArgument(claim.PayloadCodec, claim.Arguments)
 	if err != nil {
