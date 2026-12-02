@@ -1,0 +1,349 @@
+package worker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/durable-workflow/sdk-go"
+	"github.com/durable-workflow/sdk-go/internal/transport"
+	"github.com/durable-workflow/sdk-go/workflow"
+)
+
+const workflowFixturePath = "/api/worker/workflow-tasks/task-1"
+
+func TestRunOneWorkflowPagesHistoryAndChecksCompletion(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		record bool
+	}{
+		{name: "valid receipt", record: true},
+		{name: "mismatched attempt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			claim := newWorkflowClaimFixture(t)
+			start := claim.Clock.Start
+			fired := start.Add(time.Second)
+			scheduled := timerEvent(3, "TimerScheduled", 1, "timer-1", 1, start)
+			resolved := timerEvent(4, "TimerFired", 1, "timer-1", 1, fired)
+			claim.Events = claim.Events[:1]
+			claim.Next, claim.LastSequence = "page-2", 4
+			var pages, completions atomic.Int32
+			worker := newWorkflowTaskHTTPWorker(t, func(ctx workflow.Context, _ durableworkflow.Unit) (string, error) {
+				if !ctx.Now().Equal(start) {
+					return "", errors.New("workflow used a different start clock")
+				}
+				if err := workflow.Sleep(ctx, time.Second); err != nil {
+					return "", err
+				}
+				return ctx.Now().Format(time.RFC3339Nano), nil
+			}, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case workflowTaskPath + "/poll":
+					var poll struct {
+						Worker  string `json:"worker_id"`
+						Queue   string `json:"task_queue"`
+						Timeout int    `json:"timeout_seconds"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&poll); err != nil || poll.Worker != "owner" || poll.Queue != "queue" || poll.Timeout != 1 {
+						t.Errorf("unexpected workflow poll %+v, %v", poll, err)
+					}
+					writeWorkflowClaimFixture(w, claim)
+				case workflowFixturePath + "/history":
+					var body struct {
+						workflowFence
+						Token string `json:"next_history_page_token"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.workflowFence != claim.workflowFence {
+						t.Errorf("history request lost its workflow fence: %+v, %v", body, err)
+					}
+					count := pages.Add(1)
+					switch {
+					case count == 1 && body.Token == "page-2":
+						_ = json.NewEncoder(w).Encode(workflowHistoryPage{
+							Events: []historyEvent{{Sequence: 2, Kind: "WorkflowStarted"}, scheduled}, Next: "page-3",
+						})
+					case count == 2 && body.Token == "page-3":
+						_ = json.NewEncoder(w).Encode(workflowHistoryPage{Events: []historyEvent{resolved}})
+					default:
+						t.Errorf("unexpected history token %q on request %d", body.Token, count)
+						w.WriteHeader(http.StatusBadRequest)
+					}
+				case workflowFixturePath + "/complete":
+					completions.Add(1)
+					checkWorkflowCompletionFixture(t, r.Body, claim.workflowFence, fired)
+					attempt := claim.Attempt
+					if !tc.record {
+						attempt++
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"task_id": claim.TaskID, "run_id": claim.RunID, "workflow_task_attempt": attempt,
+						"recorded": true, "outcome": "completed",
+					})
+				default:
+					t.Errorf("unexpected workflow request %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			})
+			worked, err := worker.RunOneWorkflow(t.Context())
+			if !worked || pages.Load() != 2 || completions.Load() != 1 {
+				t.Fatalf("worked=%v pages=%d completions=%d err=%v", worked, pages.Load(), completions.Load(), err)
+			}
+			if tc.record {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				expectTransportCode(t, err, "invalid_workflow_receipt", 0)
+			}
+		})
+	}
+}
+
+func checkWorkflowCompletionFixture(t *testing.T, body io.Reader, fence workflowFence, fired time.Time) {
+	t.Helper()
+	var received struct {
+		workflowFence
+		Commands []workflowCommand `json:"commands"`
+	}
+	if err := json.NewDecoder(body).Decode(&received); err != nil || received.workflowFence != fence || len(received.Commands) != 1 {
+		t.Errorf("unexpected workflow completion request %+v, %v", received, err)
+		return
+	}
+	command := received.Commands[0]
+	var result string
+	if command.Type != "complete_workflow" || command.Result == nil || command.Result.Codec != "avro" ||
+		decodeTestResult(command.Result.Blob, &result) != nil || result != fired.Format(time.RFC3339Nano) {
+		t.Errorf("workflow completion failed to use the timer clock: command=%+v result=%q", command, result)
+	}
+}
+
+func TestRunOneWorkflowRefusesInvalidClaimClockAndHistory(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason string
+		change       func(*workflowClaim)
+		reports      int32
+	}{
+		{"wrong owner", "invalid_workflow_claim", func(claim *workflowClaim) { claim.LeaseOwner = "other" }, 0},
+		{"invalid replay clock", "canonical replay clock", func(claim *workflowClaim) { claim.Clock.Source = "wall_clock" }, 1},
+		{"short history", "does not reach the end", func(claim *workflowClaim) { claim.LastSequence++ }, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			claim := newWorkflowClaimFixture(t)
+			tc.change(&claim)
+			var failures atomic.Int32
+			worker := newWorkflowTaskHTTPWorker(t, func(workflow.Context, durableworkflow.Unit) (string, error) {
+				t.Error("invalid claim entered the workflow callback")
+				return "", nil
+			}, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case workflowTaskPath + "/poll":
+					writeWorkflowClaimFixture(w, claim)
+				case workflowFixturePath + "/fail":
+					failures.Add(1)
+					checkWorkflowFailureFixture(t, r.Body, claim.workflowFence, tc.reason, false)
+					_, _ = io.WriteString(w, `{"recorded":true}`)
+				default:
+					t.Errorf("unexpected workflow request %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			})
+			worked, err := worker.RunOneWorkflow(t.Context())
+			if !worked || err == nil || !strings.Contains(err.Error(), tc.reason) || failures.Load() != tc.reports {
+				t.Fatalf("worked=%v fault=%v reports=%d", worked, err, failures.Load())
+			}
+		})
+	}
+}
+
+func TestRunOneWorkflowRetiresBlockedClaims(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		cancel bool
+		want   error
+		fails  int32
+	}{
+		{"lease expiry", false, context.DeadlineExceeded, 0},
+		{"caller cancellation", true, context.Canceled, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			claim := newWorkflowClaimFixture(t)
+			var polls, activityPolls, failures, deregistrations atomic.Int32
+			entered, release, exited := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			defer close(release)
+			worker := newWorkflowTaskHTTPWorker(t, func(workflow.Context, durableworkflow.Unit) (string, error) {
+				close(entered)
+				defer close(exited)
+				<-release
+				return "stopped", nil
+			}, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case workflowTaskPath + "/poll":
+					polls.Add(1)
+					if !tc.cancel {
+						claim.LeaseExpires = time.Now().Add(700 * time.Millisecond)
+					}
+					writeWorkflowClaimFixture(w, claim)
+				case "/api/worker/activity-tasks/poll":
+					activityPolls.Add(1)
+					_, _ = io.WriteString(w, `{"task":null}`)
+				case workflowFixturePath + "/fail":
+					failures.Add(1)
+					checkWorkflowFailureFixture(t, r.Body, claim.workflowFence, tc.want.Error(), false)
+					_, _ = io.WriteString(w, `{"recorded":true}`)
+				case "/api/worker/registrations/owner/deregister":
+					deregistrations.Add(1)
+					_, _ = io.WriteString(w, `{"outcome":"deregistered","worker_id":"owner","registration_token":"`+fixtureFence+`","recovered_workflow_task_count":0}`)
+				default:
+					t.Errorf("unexpected workflow request %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			})
+			worker.activities = map[string]registeredHandler[context.Context]{
+				"fixture.activity": bindHandler(RegistrationSite{}, func(context.Context, durableworkflow.Unit) (string, error) {
+					t.Error("the activity poll returned no task")
+					return "", nil
+				}),
+			}
+			ceiling, stop := context.WithTimeout(t.Context(), 5*time.Second)
+			defer stop()
+			ctx, cancel := context.WithCancel(ceiling)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				worked, err := worker.RunOneWorkflow(ctx)
+				if !worked {
+					t.Error("blocked workflow acquired no claim")
+				}
+				done <- err
+			}()
+			select {
+			case <-entered:
+			case <-ceiling.Done():
+				t.Fatal("workflow did not start")
+			}
+			if tc.cancel {
+				cancel()
+			}
+			select {
+			case err := <-done:
+				if !errors.Is(err, tc.want) || failures.Load() != tc.fails {
+					t.Fatalf("retirement fault=%v failures=%d", err, failures.Load())
+				}
+			case <-ceiling.Done():
+				t.Fatal("workflow slot did not retire")
+			}
+			if worked, err := worker.RunOneWorkflow(ceiling); worked || !errors.Is(err, errWorkflowSlotRetired) {
+				t.Fatalf("retired workflow slot accepted another task, worked=%v err=%v", worked, err)
+			}
+			if worked, err := worker.RunOneActivity(ceiling); worked || err != nil || activityPolls.Load() != 1 {
+				t.Fatalf("activity slot did not poll independently, worked=%v err=%v polls=%d", worked, err, activityPolls.Load())
+			}
+			if err := worker.Deregister(ceiling); err != nil || deregistrations.Load() != 1 || polls.Load() != 1 {
+				t.Fatalf("deregistration err=%v requests=%d polls=%d", err, deregistrations.Load(), polls.Load())
+			}
+			t.Cleanup(func() {
+				select {
+				case <-exited:
+				case <-time.After(time.Second):
+					t.Error("fixture coroutine did not exit after release")
+				}
+			})
+		})
+	}
+}
+
+func TestRunOneWorkflowReportsPanicValueAndStack(t *testing.T) {
+	claim := newWorkflowClaimFixture(t)
+	worker := newWorkflowTaskHTTPWorker(t, func(workflow.Context, durableworkflow.Unit) (string, error) {
+		panic("fixture panic")
+	}, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case workflowTaskPath + "/poll":
+			writeWorkflowClaimFixture(w, claim)
+		case workflowFixturePath + "/fail":
+			checkWorkflowFailureFixture(t, r.Body, claim.workflowFence, "fixture panic", true)
+			_, _ = io.WriteString(w, `{"recorded":true}`)
+		default:
+			t.Errorf("unexpected workflow request %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	worked, err := worker.RunOneWorkflow(t.Context())
+	var panicFailure *workflowPanicError
+	if !worked || !errors.As(err, &panicFailure) || panicFailure.value != "fixture panic" {
+		t.Fatalf("unexpected worker result, worked=%v fault=%v", worked, err)
+	}
+}
+
+func checkWorkflowFailureFixture(t *testing.T, body io.Reader, fence workflowFence, message string, withStack bool) {
+	t.Helper()
+	var received struct {
+		workflowFence
+		Failure struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+			Stack   string `json:"stack_trace"`
+		} `json:"failure"`
+	}
+	err := json.NewDecoder(body).Decode(&received)
+	stackMatches := received.Failure.Stack == ""
+	if withStack {
+		stackMatches = strings.Contains(received.Failure.Stack, "TestRunOneWorkflowReportsPanicValueAndStack")
+	}
+	if err != nil || received.workflowFence != fence || received.Failure.Type != "GoWorkflowTaskFailure" ||
+		!strings.Contains(received.Failure.Message, message) || !stackMatches {
+		t.Errorf("unexpected workflow failure report %+v, %v", received, err)
+	}
+}
+
+func newWorkflowClaimFixture(t *testing.T) workflowClaim {
+	t.Helper()
+	claim := workflowClaim{
+		workflowFence: workflowFence{LeaseOwner: "owner", Attempt: 2},
+		TaskID:        "task-1", Kind: "workflow", RunID: "run-1", Type: "fixture.workflow",
+		LeaseExpires: time.Now().Add(time.Minute), PayloadCodec: "avro", LastSequence: 2,
+		Arguments: json.RawMessage(`"` + encodeHistoryValue(t, []any{durableworkflow.Unit{}}) + `"`),
+	}
+	claim.Events = []historyEvent{{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"}}
+	claim.Clock.Schema = "durable-workflow.worker-replay-clock/v1"
+	claim.Clock.Source = "run_started_at"
+	claim.Clock.RunID = claim.RunID
+	claim.Clock.Start = time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	return claim
+}
+
+func writeWorkflowClaimFixture(w http.ResponseWriter, claim workflowClaim) {
+	_ = json.NewEncoder(w).Encode(struct {
+		Task workflowClaim `json:"task"`
+	}{Task: claim})
+}
+
+func newWorkflowTaskHTTPWorker(t *testing.T, callback func(workflow.Context, durableworkflow.Unit) (string, error), serve http.HandlerFunc) *Registration {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.Header.Get(protocolHeader) != protocolVersion {
+			t.Errorf("unexpected method or worker protocol for %s", r.URL.Path)
+		}
+		serve(w, r)
+	}))
+	t.Cleanup(server.Close)
+	client, err := transport.New(transport.Config{Endpoint: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Registration{
+		http: client, workerID: "owner", taskQueue: "queue", token: fixtureFence,
+		activitySlot: make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1),
+		logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+		workflows: map[string]registeredHandler[workflow.Context]{"fixture.workflow": bindHandler(RegistrationSite{}, callback)},
+	}
+}
