@@ -106,3 +106,42 @@ func TestNilRegistryRefusesWorkflowRegistration(t *testing.T) {
 		t.Error("nil registry supplied a worker declaration")
 	}
 }
+
+func TestWorkflowRegistryRefusesNamesChangedByServerTrimming(t *testing.T) {
+	handler := func(workflow.Context, input) (string, error) { return "", nil }
+	for _, names := range [][2]string{
+		{" billing.invoice", ""},
+		{"billing.invoice", "billing.alias "},
+	} {
+		var registry Registry
+		ref := durableworkflow.Workflow[input, string](names[0])
+		var aliases []string
+		if names[1] != "" {
+			aliases = append(aliases, names[1])
+		}
+		var refused *RegistrationError
+		err := RegisterWorkflow(&registry, ref, handler, aliases...)
+		if !errors.As(err, &refused) || refused.Kind != "workflow" || refused.reason != "workflow name has surrounding whitespace" {
+			t.Fatalf("unexpected workflow-name refusal: %v", err)
+		}
+	}
+	var registry Registry
+	ref := registerInvoiceWorkflow(t, &registry)
+	bad := durableworkflow.Update[input, string](" address")
+	var refused *RegistrationError
+	err := RegisterUpdate(&registry, ref, bad, handler)
+	if !errors.As(err, &refused) || refused.Kind != "update" || refused.reason != "command name has surrounding whitespace" {
+		t.Fatalf("unexpected command-name refusal: %v", err)
+	}
+}
+
+func TestRegisterCommandRequiresItsTargetWorkflow(t *testing.T) {
+	var registry Registry
+	ref := durableworkflow.Workflow[input, string]("billing.invoice")
+	update := durableworkflow.Update[input, string]("address")
+	err := RegisterUpdate(&registry, ref, update, func(workflow.Context, input) (string, error) { return "", nil })
+	var refused *RegistrationError
+	if !errors.As(err, &refused) || refused.Kind != "update" || refused.reason != "target workflow is not registered" {
+		t.Fatalf("unregistered command target: %v", err)
+	}
+}

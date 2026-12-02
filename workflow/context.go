@@ -11,6 +11,7 @@ type Context = workflowcontext.Context
 type ReadOnlyContext = workflowcontext.ReadOnlyContext
 
 // WithValue returns a child context with an additional workflow-scoped value.
+// It panics if key is nil or cannot be compared.
 func WithValue(ctx Context, key, value any) Context {
 	return workflowcontext.WithValue(ctx, key, value)
 }

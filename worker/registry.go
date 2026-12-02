@@ -29,7 +29,8 @@ func (site RegistrationSite) String() string {
 // RegistrationError describes a refused registration. On a collision,
 // Original identifies the registration that already owns the name.
 type RegistrationError struct {
-	Name     string
+	Name string
+	// Kind identifies the workflow, activity, or command that was refused.
 	Kind     string
 	Site     RegistrationSite
 	Original *RegistrationSite

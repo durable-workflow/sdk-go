@@ -5,9 +5,11 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"slices"
+	"regexp"
+	"strconv"
 	"strings"
 
+	"github.com/durable-workflow/sdk-go/internal/names"
 	"github.com/durable-workflow/sdk-go/internal/transport"
 )
 
@@ -16,14 +18,22 @@ const (
 	protocolHeader  = "X-Durable-Workflow-Protocol-Version"
 )
 
+var registrationTokenPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
 // RegistrationConfig configures a worker incarnation on one task queue.
-// Endpoint is the Server base URL, before /api. Token is a worker credential.
 type RegistrationConfig struct {
-	Endpoint   string
-	Namespace  string
-	Token      string
-	WorkerID   string
-	TaskQueue  string
+	// Endpoint is the Server base URL before /api.
+	Endpoint string
+	// Namespace defaults to "default".
+	Namespace string
+	// Token authenticates requests to the Server.
+	Token string
+	// WorkerID is a UTF-8 name of 1 to 255 bytes. Reusing it supersedes the
+	// previous incarnation's fence in the same namespace.
+	WorkerID string
+	// TaskQueue is a UTF-8 name of 1 to 255 bytes.
+	TaskQueue string
+	// HTTPClient overrides HTTP transport and redirect handling.
 	HTTPClient *http.Client
 }
 
@@ -46,8 +56,8 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	if err != nil {
 		return nil, err
 	}
-	if config.WorkerID == "" || config.TaskQueue == "" {
-		return nil, errors.New("worker ID and task queue must be supplied")
+	if !names.Valid(config.WorkerID) || !names.Valid(config.TaskQueue) {
+		return nil, errors.New("worker ID and task queue must be UTF-8 names of 1 to 255 bytes")
 	}
 
 	httpClient, err := transport.New(transport.Config{
@@ -67,16 +77,13 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 					Supported bool `json:"supported"`
 				} `json:"worker_deregistration_fencing"`
 			} `json:"server_capabilities"`
-			Negotiation struct {
-				AcceptedVersions []string `json:"accepted_request_versions_by_default"`
-			} `json:"negotiation"`
 		} `json:"worker_protocol"`
 	}
 	if err := httpClient.Request(ctx, "discover worker protocol", http.MethodGet, "/api/cluster/info", "", "", nil, &discovery); err != nil {
 		return nil, err
 	}
 	ad := discovery.WorkerProtocol
-	if ad.Version != protocolVersion && !slices.Contains(ad.Negotiation.AcceptedVersions, protocolVersion) {
+	if !supportsWorkerProtocol(ad.Version) {
 		return nil, &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "unsupported_protocol_version"}
 	}
 	if !ad.ServerCapabilities.FencedDeregistration.Supported {
@@ -116,33 +123,51 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		return nil, err
 	}
 	if !response.Registered || response.WorkerID != config.WorkerID || response.TaskQueue != config.TaskQueue ||
-		!strings.EqualFold(response.Namespace, httpClient.Namespace()) || response.Runtime != "go" || response.Token == "" {
+		!strings.EqualFold(response.Namespace, httpClient.Namespace()) || response.Runtime != "go" || !registrationTokenPattern.MatchString(response.Token) {
 		return nil, &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "invalid_registration_receipt"}
 	}
 	return &Registration{http: httpClient, workerID: response.WorkerID, token: response.Token}, nil
 }
 
+func supportsWorkerProtocol(version string) bool {
+	majorText, minorText, found := strings.Cut(version, ".")
+	if !found {
+		return false
+	}
+	major, majorErr := strconv.ParseUint(majorText, 10, 32)
+	minor, minorErr := strconv.ParseUint(minorText, 10, 32)
+	return majorErr == nil && minorErr == nil && major == 1 && minor >= 20
+}
+
 // WorkerID returns the registered worker identity.
 func (r *Registration) WorkerID() string {
+	if r == nil {
+		return ""
+	}
 	return r.workerID
 }
 
 // Deregister releases this incarnation's leases. Retrying uses the same fence.
 func (r *Registration) Deregister(ctx context.Context) error {
 	const operation = "deregister worker"
+	if r == nil || r.http == nil {
+		return errors.New("worker is not registered")
+	}
 	path := "/api/worker/registrations/" + url.PathEscape(r.workerID) + "/deregister"
 	body := struct {
 		Token string `json:"registration_token"`
 	}{Token: r.token}
 	var response struct {
-		WorkerID string `json:"worker_id"`
-		Outcome  string `json:"outcome"`
-		Token    string `json:"registration_token"`
+		WorkerID  string `json:"worker_id"`
+		Outcome   string `json:"outcome"`
+		Token     string `json:"registration_token"`
+		Recovered *int   `json:"recovered_workflow_task_count"`
 	}
 	if err := r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, protocolVersion, body, &response); err != nil {
 		return err
 	}
-	if response.WorkerID != r.workerID || response.Outcome != "deregistered" || response.Token != r.token {
+	if response.WorkerID != r.workerID || response.Outcome != "deregistered" || response.Token != r.token ||
+		response.Recovered == nil || *response.Recovered < 0 {
 		return &transport.Error{Operation: operation, Endpoint: r.http.Endpoint(), Code: "invalid_deregistration_receipt"}
 	}
 	return nil
