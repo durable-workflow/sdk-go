@@ -193,7 +193,19 @@ version
 declaration](https://github.com/durable-workflow/workflow/blob/29a4ff543c695fa1881ed68fefbd44034598e78a/src/V2/Support/WorkerProtocolVersion.php#L33)
 · [Public protocol catalog](https://durable-workflow.github.io/platform-protocol-specs.json)
 
-The audited Server revision's OpenAPI specification advertises 1.20 by default and documents
-accepted request versions through 1.20. Confirm which released Server advertises 1.23, or record
-the agreed earlier target and its supported capabilities before qualification. A Workflow source
-version alone cannot establish Server support. [Server worker protocol specification](https://github.com/durable-workflow/server/blob/7c0ea3ff451117fb930437425bfaa1d259360f21/resources/platform-protocol-specs/worker-protocol-api.openapi.yaml#L15-L21)
+The published CLI 2.14.0 Linux x86-64 binary bundles Native Server commit
+`da655a8500691d6ce8e018d1552801491a696135`. After verifying the binary and dependency manifest
+against the release's `SHA256SUMS`, start it with `dw server:start-dev --port=0`. On the assigned
+loopback address, `GET /api/ready` returns HTTP 200 with `development: true`, and authenticated
+`GET /api/cluster/info` advertises `worker_protocol.version` 1.20. Its worker capabilities include
+query tasks, workflow updates, cooperative cancellation, and deregistration fencing. Its workflow
+task commands include scheduled activities, timers, version markers, side effects, and
+continue-as-new. The released Server 3.33.2 specification also sets 1.20 as its default and lists
+accepted requests through 1.20.
+[CLI release assets](https://github.com/durable-workflow/cli/releases/tag/2.14.0) ·
+[Server 3.33.2 worker protocol specification](https://github.com/durable-workflow/server/blob/3.33.2/resources/platform-protocol-specs/worker-protocol-api.openapi.yaml#L15-L21)
+
+Use this evidence to scope the proposed initial transport proof to the published 1.20 subset. The
+preview qualification target stays open until the Server maintainers identify a released tuple
+for the full planned surface or agree to an earlier target with explicit capability limits.
+[Replay qualification](https://github.com/durable-workflow/server/issues/1476)
