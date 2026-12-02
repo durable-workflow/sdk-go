@@ -269,7 +269,7 @@ func TestDeregisterRejectsMismatchedReceiptsAndPreservesRefusals(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			registration := &Registration{http: httpClient, workerID: "fixture-worker", token: fixtureFence}
+			registration := &Registration{http: httpClient, workerID: "fixture-worker", token: fixtureFence, operation: make(chan struct{}, 1)}
 			expectTransportCode(t, registration.Deregister(t.Context()), tc.code, tc.status)
 		})
 	}
