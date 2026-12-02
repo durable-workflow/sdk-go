@@ -113,7 +113,9 @@ func startupEndpoint(line string) string {
 	if err != nil || !host.Addr().IsLoopback() || host.Port() == 0 {
 		return ""
 	}
-	return "http://" + host.String()
+	// The CLI dev server uses plain HTTP on a validated loopback address.
+	endpoint := url.URL{Scheme: "http", Host: host.String()}
+	return endpoint.String()
 }
 
 func stopServer(cmd *exec.Cmd, done <-chan struct{}) {
