@@ -96,12 +96,18 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		return nil, &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "worker_deregistration_fencing_unavailable"}
 	}
 
+	activitySlots := 0
+	if len(declaration.Activities) != 0 {
+		activitySlots = 1
+	}
 	request := struct {
 		WorkerID            string                           `json:"worker_id"`
 		TaskQueue           string                           `json:"task_queue"`
 		Runtime             string                           `json:"runtime"`
 		SupportedWorkflows  []string                         `json:"supported_workflow_types"`
 		SupportedActivities []string                         `json:"supported_activity_types"`
+		WorkflowSlots       int                              `json:"max_concurrent_workflow_tasks"`
+		ActivitySlots       int                              `json:"max_concurrent_activity_tasks"`
 		WorkflowCommands    map[string]commandContract       `json:"workflow_command_contracts,omitempty"`
 		CapabilityManifest  map[string]capabilityDeclaration `json:"capability_manifest"`
 	}{
@@ -110,6 +116,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		Runtime:             "go",
 		SupportedWorkflows:  declaration.Workflows,
 		SupportedActivities: declaration.Activities,
+		ActivitySlots:       activitySlots,
 		WorkflowCommands:    declaration.Commands,
 		CapabilityManifest: map[string]capabilityDeclaration{
 			"local_activities": {MinimumProtocolVersion: "1.18"},
