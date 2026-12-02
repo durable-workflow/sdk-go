@@ -47,10 +47,13 @@ func buildStructInfo(t reflect.Type) *structInfo {
 	var candidates []structField
 	var current []queued
 	next := []queued{{typ: t}}
+	nextCount := map[reflect.Type]int{t: 1}
 	visited := map[reflect.Type]bool{}
 
 	for len(next) > 0 {
 		current, next = next, nil
+		count := nextCount
+		nextCount = make(map[reflect.Type]int)
 		for _, q := range current {
 			if visited[q.typ] {
 				continue
@@ -79,7 +82,10 @@ func buildStructInfo(t reflect.Type) *structInfo {
 				}
 				index := append(slices.Clone(q.index), i)
 				if name == "" && sf.Anonymous && ft.Kind() == reflect.Struct {
-					next = append(next, queued{typ: ft, index: index})
+					nextCount[ft]++
+					if nextCount[ft] == 1 {
+						next = append(next, queued{typ: ft, index: index})
+					}
 					continue
 				}
 				options := strings.Split(opts, ",")
@@ -100,6 +106,11 @@ func buildStructInfo(t reflect.Type) *structInfo {
 					field.name = sf.Name
 				}
 				candidates = append(candidates, field)
+				// Two paths to the same type at this depth make its fields
+				// ambiguous unless a shallower field wins.
+				if count[q.typ] > 1 {
+					candidates = append(candidates, field)
+				}
 			}
 		}
 	}

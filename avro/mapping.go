@@ -17,7 +17,10 @@ var (
 	textMarshalerType   = reflect.TypeFor[encoding.TextMarshaler]()
 	jsonUnmarshalerType = reflect.TypeFor[json.Unmarshaler]()
 	textUnmarshalerType = reflect.TypeFor[encoding.TextUnmarshaler]()
+	zeroTesterType      = reflect.TypeFor[zeroTester]()
 )
+
+type zeroTester interface{ IsZero() bool }
 
 // Marshal maps a Go value to a Value and returns its single-object frame.
 func Marshal(v any) ([]byte, error) {
@@ -115,6 +118,10 @@ func valueOf(rv reflect.Value, path string, depth int) (Value, error) {
 }
 
 func timeValue(t time.Time, path string) (Value, error) {
+	if _, offset := t.Zone(); offset%60 != 0 {
+		return Value{}, newError(CodeUnsupportedValueType, path,
+			"RFC 3339 cannot preserve time.Time offsets with a seconds component; convert to UTC explicitly")
+	}
 	text, err := t.MarshalText()
 	if err != nil {
 		return Value{}, newError(CodeUnsupportedValueType, path, "time.Time is not representable in RFC 3339: %v", err)
@@ -196,7 +203,7 @@ func structOf(rv reflect.Value, path string, depth int) (Value, error) {
 		if !ok {
 			continue // promoted through a nil embedded pointer
 		}
-		if f.omitEmpty && isEmpty(fv) || f.omitZero && fv.IsZero() {
+		if f.omitEmpty && isEmpty(fv) || f.omitZero && isZero(fv) {
 			continue
 		}
 		item, err := valueOf(fv, keyPath(path, f.name), depth+1)
@@ -221,6 +228,37 @@ func fieldByIndex(rv reflect.Value, index []int) (reflect.Value, bool) {
 		rv = rv.Field(x)
 	}
 	return rv, true
+}
+
+// isZero honors the field type's IsZero method for json:",omitzero".
+func isZero(v reflect.Value) bool {
+	if !v.CanInterface() {
+		return v.IsZero()
+	}
+	t := v.Type()
+	if t.Implements(zeroTesterType) {
+		switch v.Kind() {
+		case reflect.Interface:
+			if v.IsNil() || (v.Elem().Kind() == reflect.Pointer && v.Elem().IsNil()) {
+				return true
+			}
+		case reflect.Pointer:
+			if v.IsNil() {
+				return true
+			}
+		}
+		return v.Interface().(zeroTester).IsZero()
+	}
+	if reflect.PointerTo(t).Implements(zeroTesterType) {
+		if !v.CanAddr() {
+			// A non-addressable struct value still uses pointer-receiver IsZero.
+			copy := reflect.New(t).Elem()
+			copy.Set(v)
+			v = copy
+		}
+		return v.Addr().Interface().(zeroTester).IsZero()
+	}
+	return v.IsZero()
 }
 
 // isEmpty matches encoding/json's omitempty test.

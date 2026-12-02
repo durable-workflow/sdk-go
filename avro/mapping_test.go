@@ -1,8 +1,12 @@
 package avro
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"math"
 	"math/big"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -16,6 +20,37 @@ func mustValueOf(t *testing.T, v any) Value {
 		t.Fatalf("ValueOf(%#v): %v", v, err)
 	}
 	return value
+}
+
+func checkMappingRegression(t *testing.T, name string, input any) {
+	t.Helper()
+	var fixture struct {
+		Framing struct {
+			WireBase64 string `json:"wire_base64"`
+		} `json:"framing"`
+		FailurePolicy struct {
+			Error Code `json:"error"`
+		} `json:"failure_policy"`
+	}
+	path := filepath.Join("..", "testdata", "codec-regressions", name+".json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	frame, err := Marshal(input)
+	if fixture.FailurePolicy.Error != "" {
+		requireCode(t, err, fixture.FailurePolicy.Error)
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := base64.StdEncoding.EncodeToString(frame); got != fixture.Framing.WireBase64 {
+		t.Errorf("wire frame = %q, want %q", got, fixture.Framing.WireBase64)
+	}
 }
 
 func TestMappingStringsRefuseInvalidUTF8(t *testing.T) {
@@ -287,6 +322,57 @@ func TestMappingStructFieldConflicts(t *testing.T) {
 	}
 }
 
+func TestMappingRepeatedEmbeddedTypeConflict(t *testing.T) {
+	type Leaf struct{ Amount int }
+	type Left struct{ Leaf }
+	type Right struct{ Leaf }
+	type Invoice struct {
+		Left
+		Right
+		Currency string `json:"currency"`
+	}
+	invoice := Invoice{Left{Leaf{10}}, Right{Leaf{20}}, "USD"}
+	checkMappingRegression(t, "go-ambiguous-embedded-field", invoice)
+	input := Map(map[string]Value{"Amount": Long(42)})
+	if err := input.Decode(&invoice); err != nil {
+		t.Fatal(err)
+	}
+	if invoice.Left.Amount != 10 || invoice.Right.Amount != 20 {
+		t.Errorf("ambiguous field was decoded: %+v", invoice)
+	}
+	requireCode(t, input.DecodeStrict(&invoice), CodeUnknownField)
+}
+
+type amountWithZero int
+
+func (a amountWithZero) IsZero() bool { return a == -1 }
+
+type pointerAmountWithZero int
+
+func (a *pointerAmountWithZero) IsZero() bool { return *a == -1 }
+
+func TestMappingStructOmitZeroMethod(t *testing.T) {
+	type zeroTester interface{ IsZero() bool }
+	type Invoice struct {
+		Amount  amountWithZero         `json:"amount,omitzero"`
+		Total   pointerAmountWithZero  `json:"total,omitzero"`
+		Balance *pointerAmountWithZero `json:"balance,omitzero"`
+		Deposit zeroTester             `json:"deposit,omitzero"`
+		Code    string                 `json:"code"`
+	}
+	var nilAmount *pointerAmountWithZero
+	invoice := Invoice{Amount: -1, Total: -1, Deposit: nilAmount, Code: "USD"}
+	checkMappingRegression(t, "go-omitzero-method", invoice)
+	amount := pointerAmountWithZero(0)
+	invoice = Invoice{Balance: &amount, Deposit: amountWithZero(0), Code: "USD"}
+	want := Map(map[string]Value{
+		"amount": Long(0), "total": Long(0), "balance": Long(0), "deposit": Long(0), "code": String("USD"),
+	})
+	if got := mustValueOf(t, &invoice); !got.Equal(want) {
+		t.Errorf("IsZero method must decide even for a Go zero value: %#v", got.Interface())
+	}
+}
+
 func TestMappingStructStringOptionIsRefused(t *testing.T) {
 	type quoted struct {
 		N int `json:"n,string"`
@@ -328,6 +414,13 @@ func TestMappingTime(t *testing.T) {
 	requireCode(t, Long(0).Decode(&back), CodeUnsupportedValueType)
 	_, err := ValueOf(time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC))
 	requireCode(t, err, CodeUnsupportedValueType)
+}
+
+func TestMappingTimeRefusesSubMinuteOffset(t *testing.T) {
+	for _, offset := range []int{9*60 + 21, -9*60 - 21} {
+		when := time.Date(1900, 1, 1, 12, 0, 0, 0, time.FixedZone("historic", offset))
+		checkMappingRegression(t, "go-time-subminute-offset", when)
+	}
 }
 
 func TestMappingAnyDecodesIntegersAsInt64(t *testing.T) {

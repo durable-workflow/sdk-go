@@ -1,0 +1,27 @@
+{
+  "$schema": "https://raw.githubusercontent.com/durable-workflow/.github/main/regression-corpus/evidence-schema.json",
+  "fixture_schema": "durable-workflow.codec-regression/v1",
+  "id": "go-omitzero-method",
+  "protocol": {
+    "codec": "avro",
+    "schema": "durable_workflow.protocol.Value",
+    "version": "1",
+    "fingerprint": "e2a33dff55802237"
+  },
+  "bindings": ["go"],
+  "value": {
+    "type": "record",
+    "tags": ["amount,omitzero", "total,omitzero", "balance,omitzero", "deposit,omitzero"],
+    "field_values": [-1, -1, null, null],
+    "integer_zero": -1,
+    "code": "USD"
+  },
+  "framing": {
+    "encoding": "avro-single-object",
+    "wire_base64": "wwHioz3/VYAiNw4CCGNvZGUKBlVTRAA="
+  },
+  "failure_policy": {
+    "operation": "round_trip",
+    "error": null
+  }
+}

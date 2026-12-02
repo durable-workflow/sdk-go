@@ -61,12 +61,13 @@ and check that `SchemaJSON` equals the published schema file.
 | slices and arrays | array | A nil slice is null and an empty slice is `[]` |
 | `map[K]T` with a string-kind `K` | map | Keys are written in sorted order. Other key types are refused (`invalid_map_key`); keys are never stringified |
 | structs | map | Keys come from `json` tags with encoding/json's field rules |
-| `time.Time` | string | RFC 3339 with the value's offset and nanoseconds (`time.RFC3339Nano`) |
+| `time.Time` | string | RFC 3339 with the value's offset and nanoseconds (`time.RFC3339Nano`). Offsets with a seconds component are refused because the representation would change the instant. |
 | `time.Duration` | none | Refused; see TODO 2 |
 | `any` on decode | null, bool, int64, float64, string, bytes, list, map | Integers decode as `int64`, never `float64` |
 
 Struct fields follow encoding/json: the `json` tag name or the Go field name,
-`-` skips a field, `omitempty` and `omitzero` are honoured, unexported fields
+`-` skips a field, `omitempty` and `omitzero` are honoured, including a field's
+`IsZero() bool` method for `omitzero`. Unexported fields
 are skipped, and fields of untagged embedded structs are promoted with the same
 conflict rules. The `,string` tag option is refused because it would change the
 value's Avro type. Decoding tolerates map keys with no matching field;
