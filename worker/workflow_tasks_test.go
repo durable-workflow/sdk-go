@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -19,6 +20,38 @@ import (
 )
 
 const workflowFixturePath = "/api/worker/workflow-tasks/task-1"
+
+func TestRunOneWorkflowReadsLiteralNativeClaim(t *testing.T) {
+	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	leaseExpiry := time.Now().Add(time.Minute).Format(time.RFC3339Nano)
+	var completions atomic.Int32
+	worker := newWorkflowTaskHTTPWorker(t, func(ctx workflow.Context, _ durableworkflow.Unit) (string, error) {
+		return ctx.Now().Format(time.RFC3339Nano), nil
+	}, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case workflowTaskPath + "/poll":
+			_, _ = fmt.Fprintf(w, `{"poll_status":"leased","task":{
+				"task_id":"task-1","task_kind":"workflow","run_id":"run-1","workflow_type":"fixture.workflow",
+				"lease_owner":"owner","workflow_task_attempt":2,"lease_expires_at":%q,
+				"payload_codec":"avro","arguments":{"codec":"avro","blob":"wwHioz3/VYAiNwwCDgAA"},
+				"last_history_sequence":2,"history_events":[
+					{"sequence":1,"event_type":"StartAccepted"},{"sequence":2,"event_type":"WorkflowStarted"}
+				],"next_history_page_token":null,
+				"replay_clock":{"schema":"durable-workflow.worker-replay-clock/v1","source":"run_started_at",
+				"workflow_run_id":"run-1","started_at":"2026-12-02T12:00:00Z"}}}`, leaseExpiry)
+		case workflowFixturePath + "/complete":
+			completions.Add(1)
+			checkWorkflowCompletionFixture(t, r.Body, workflowFence{LeaseOwner: "owner", Attempt: 2}, start)
+			_, _ = io.WriteString(w, `{"task_id":"task-1","run_id":"run-1","workflow_task_attempt":2,"recorded":true,"outcome":"completed"}`)
+		default:
+			t.Errorf("unexpected workflow route %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	if worked, err := worker.RunOneWorkflow(t.Context()); !worked || err != nil || completions.Load() != 1 {
+		t.Fatalf("literal claim did not complete, worked=%t completions=%d err=%v", worked, completions.Load(), err)
+	}
+}
 
 func TestRunOneWorkflowPagesHistoryAndChecksCompletion(t *testing.T) {
 	for _, tc := range []struct {
