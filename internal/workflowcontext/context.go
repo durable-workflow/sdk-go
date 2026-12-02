@@ -1,0 +1,70 @@
+// Package workflowcontext holds the context state supplied by the workflow engine.
+package workflowcontext
+
+import (
+	"reflect"
+	"time"
+)
+
+type value struct {
+	key, data any
+	parent    *value
+}
+
+// ReadOnlyContext contains replayed observations and workflow-scoped values.
+type ReadOnlyContext struct {
+	now    time.Time
+	values *value
+}
+
+// Context is the writable context assigned to an executing workflow or handler.
+type Context struct {
+	view ReadOnlyContext
+}
+
+// New constructs a context at the workflow's replayed time.
+func New(now time.Time) Context {
+	return Context{view: ReadOnlyContext{now: now}}
+}
+
+// WithValue returns a child context with one additional workflow-scoped value.
+func WithValue(ctx Context, key, data any) Context {
+	if key == nil || !reflect.ValueOf(key).Comparable() {
+		panic("workflow context key must be non-nil and comparable")
+	}
+	ctx.view.values = &value{key: key, data: data, parent: ctx.view.values}
+	return ctx
+}
+
+// ReadOnly returns the observation view used by query handlers.
+func (ctx Context) ReadOnly() ReadOnlyContext {
+	return ctx.view
+}
+
+// Now returns the replayed workflow time.
+func (ctx Context) Now() time.Time {
+	return ctx.view.Now()
+}
+
+// Value looks up a workflow-scoped value.
+func (ctx Context) Value(key any) any {
+	return ctx.view.Value(key)
+}
+
+// Now returns the replayed workflow time.
+func (ctx ReadOnlyContext) Now() time.Time {
+	return ctx.now
+}
+
+// Value looks up a workflow-scoped value.
+func (ctx ReadOnlyContext) Value(key any) any {
+	if key == nil || !reflect.ValueOf(key).Comparable() {
+		return nil
+	}
+	for current := ctx.values; current != nil; current = current.parent {
+		if current.key == key {
+			return current.data
+		}
+	}
+	return nil
+}
