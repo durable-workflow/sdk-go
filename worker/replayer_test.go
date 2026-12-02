@@ -99,3 +99,55 @@ func timerBundle(t *testing.T, start time.Time, scheduled, fired historyEvent) [
 	}
 	return bundle
 }
+
+func TestReplayExportPreservesClassifiedFailure(t *testing.T) {
+	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	doc := map[string]any{
+		"schema": "durable-workflow.v2.history-export", "schema_version": 2,
+		"history_complete": true, "redaction": map[string]bool{"applied": false},
+		"workflow": map[string]any{
+			"workflow_type": "fixture.failure", "status": "failed", "started_at": start, "last_history_sequence": 3,
+		},
+		"payloads": map[string]any{
+			"codec":     "avro",
+			"arguments": map[string]any{"available": true, "data": encodeHistoryValue(t, []any{durableworkflow.Unit{}})},
+			"output":    map[string]any{"available": false, "data": nil},
+		},
+		"history_events": []map[string]any{
+			{"type": "StartAccepted", "sequence": 1, "recorded_at": start},
+			{"type": "WorkflowStarted", "sequence": 2, "recorded_at": start},
+			{"type": "WorkflowFailed", "sequence": 3, "recorded_at": start, "payload": map[string]any{
+				"exception_type": "FixtureDeclined", "message": "inner", "non_retryable": true,
+				"exception": map[string]any{"details": avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, "detail")}},
+			}},
+		},
+	}
+	export, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := durableworkflow.Workflow[durableworkflow.Unit, string]("fixture.failure")
+	registry := func(nonRetryable bool) *Registry {
+		t.Helper()
+		var registry Registry
+		err := RegisterWorkflow(&registry, ref, func(workflow.Context, durableworkflow.Unit) (string, error) {
+			return "", &durableworkflow.ApplicationError{
+				Type: "FixtureDeclined", Message: " inner ", NonRetryable: nonRetryable, Details: "detail",
+			}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &registry
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := ReplayExport(ctx, registry(true), export); err != nil {
+		t.Fatalf("replaying recorded failure: %v", err)
+	}
+	var mismatch *ShapeMismatch
+	if err := ReplayExport(ctx, registry(false), export); !errors.As(err, &mismatch) ||
+		mismatch.reason != "recorded_command_detail_mismatch" {
+		t.Fatalf("changed retry decision returned %v", err)
+	}
+}

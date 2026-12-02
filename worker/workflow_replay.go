@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/durable-workflow/sdk-go"
@@ -164,6 +165,11 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 		}
 		if !classified {
 			return replayResult{err: err}
+		}
+		report.Type = strings.Trim(report.Type, " \t\n\r\x00\v")
+		report.Message = strings.Trim(report.Message, " \t\n\r\x00\v")
+		if report.Type == "" || report.Message == "" {
+			return replayResult{err: errors.New("workflow failure requires a type and message")}
 		}
 		return replayResult{command: &workflowCommand{
 			Type: "fail_workflow", Message: report.Message, Exception: &report, NonRetryable: &report.NonRetryable,
