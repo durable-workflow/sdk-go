@@ -19,7 +19,7 @@ type Config struct {
 	Endpoint string
 	// Namespace defaults to "default".
 	Namespace string
-	// Token is sent as the Authorization Bearer credential.
+	// Token authenticates requests in the HTTP Authorization header using Bearer.
 	Token string
 	// HTTPClient controls transport and redirects. When omitted, redirects
 	// are refused. A supplied client's redirect policy applies.
@@ -90,7 +90,7 @@ func (err *Error) Unwrap() error {
 	return err.cause
 }
 
-func (c *Client) request(ctx context.Context, operation, method, path string, body any, output any) error {
+func (c *Client) request(ctx context.Context, operation, method, path string, body, output any) error {
 	var input *bytes.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
