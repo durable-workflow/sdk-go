@@ -4,12 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/durable-workflow/sdk-go"
 	"github.com/durable-workflow/sdk-go/avro"
+	"github.com/durable-workflow/sdk-go/internal/transport"
 	"github.com/durable-workflow/sdk-go/workflow"
 )
 
@@ -131,6 +135,7 @@ func TestWorkflowActivityResultDecodeFaultRemainsRecoverable(t *testing.T) {
 		!errors.Is(refused.err, &avro.Error{Code: avro.CodeUnsupportedValueType}) {
 		t.Fatalf("incompatible result type produced command=%+v fault=%v abandoned=%t", refused.command, refused.err, abandoned)
 	}
+	assertRecoverablePayloadFault(t, refused.err)
 	correctRef := durableworkflow.Activity[durableworkflow.Unit, string]("echo")
 	correct := bindHandler(RegistrationSite{}, func(ctx workflow.Context, unit durableworkflow.Unit) (string, error) {
 		return workflow.CallActivity(ctx, correctRef, unit)
@@ -139,6 +144,36 @@ func TestWorkflowActivityResultDecodeFaultRemainsRecoverable(t *testing.T) {
 	if abandoned || repaired.err != nil || repaired.command == nil || repaired.command.Type != "complete_workflow" ||
 		repaired.command.Result == nil || repaired.command.Result.Blob != completed {
 		t.Fatalf("compatible result type failed to complete the same history: %+v, abandoned=%t", repaired, abandoned)
+	}
+}
+
+func assertRecoverablePayloadFault(t *testing.T, fault error) {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			workflowFence
+			Failure struct {
+				Type     string `json:"type"`
+				Reason   string `json:"reason"`
+				Sequence int    `json:"sequence"`
+			} `json:"failure"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || r.Method != http.MethodPost ||
+			r.URL.Path != "/api/worker/workflow-tasks/task-1/fail" || body.LeaseOwner != "owner" || body.Attempt != 2 ||
+			body.Failure.Type != "GoWorkflowPayloadDecodeFailure" || body.Failure.Reason != "payload_type_mismatch" || body.Failure.Sequence != 5 {
+			t.Errorf("unexpected payload task failure %s %s %+v, decode error %v", r.Method, r.URL.Path, body, err)
+		}
+		_, _ = io.WriteString(w, `{"recorded":true}`)
+	}))
+	defer server.Close()
+	client, err := transport.New(transport.Config{Endpoint: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registration := &Registration{http: client}
+	claim := &workflowClaim{workflowFence: workflowFence{LeaseOwner: "owner", Attempt: 2}}
+	if err := registration.failWorkflowTask(t.Context(), workflowTaskPath+"/task-1", claim, fault); err != nil {
+		t.Fatal(err)
 	}
 }
 
