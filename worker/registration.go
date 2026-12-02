@@ -100,6 +100,10 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	if len(declaration.Activities) != 0 {
 		activitySlots = 1
 	}
+	workflowSlots := 0
+	if len(declaration.Workflows) != 0 {
+		workflowSlots = 1
+	}
 	request := struct {
 		WorkerID            string                           `json:"worker_id"`
 		TaskQueue           string                           `json:"task_queue"`
@@ -116,6 +120,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		Runtime:             "go",
 		SupportedWorkflows:  declaration.Workflows,
 		SupportedActivities: declaration.Activities,
+		WorkflowSlots:       workflowSlots,
 		ActivitySlots:       activitySlots,
 		WorkflowCommands:    declaration.Commands,
 		CapabilityManifest: map[string]capabilityDeclaration{
