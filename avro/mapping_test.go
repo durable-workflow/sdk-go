@@ -137,20 +137,29 @@ func TestMappingBytesStayDistinctFromStrings(t *testing.T) {
 	}
 }
 
-// Nil versus empty []byte is an open cross-SDK decision, so both directions
-// refuse rather than choose.
-func TestMappingNilBytesIsRefusedPendingDecision(t *testing.T) {
-	_, err := ValueOf([]byte(nil))
-	requireCode(t, err, CodeUnsupportedValueType)
-	_, err = ValueOf(struct{ B []byte }{})
-	requireCode(t, err, CodeUnsupportedValueType)
-	var b []byte
-	requireCode(t, Null().Decode(&b), CodeUnsupportedValueType)
+func TestMappingDistinguishesNilAndEmptyBytes(t *testing.T) {
+	type blob []byte
+	for _, input := range []any{[]byte(nil), blob(nil)} {
+		if got := mustValueOf(t, input); !got.IsNull() {
+			t.Errorf("nil %T encoded as %s", input, got.Kind())
+		}
+	}
+	type payload struct {
+		Data blob `json:"data"`
+	}
+	got := mustValueOf(t, payload{})
+	if value, ok := got.Lookup("data"); !ok || !value.IsNull() {
+		t.Errorf("nil bytes in struct encoded as %#v", got.Interface())
+	}
+
+	output := payload{Data: blob{1}}
+	if err := got.Decode(&output); err != nil || output.Data != nil {
+		t.Fatalf("null left bytes as %#v (%v)", output.Data, err)
+	}
+	checkMappingRegression(t, "avro-value-v1-empty-bytes", blob{})
 }
 
-// time.Duration has no cross-SDK rule yet, so it is refused rather than
-// silently encoded as an integer.
-func TestMappingDurationIsRefusedPendingDecision(t *testing.T) {
+func TestMappingDurationRequiresExplicitConversion(t *testing.T) {
 	_, err := ValueOf(time.Second)
 	requireCode(t, err, CodeUnsupportedValueType)
 	_, err = ValueOf(struct{ Timeout time.Duration }{time.Second})

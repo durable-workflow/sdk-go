@@ -91,14 +91,11 @@ func valueOf(rv reflect.Value, path string, depth int) (Value, error) {
 		}
 		return Double(f), nil
 	case reflect.Slice:
-		if t.Elem().Kind() == reflect.Uint8 {
-			if rv.IsNil() {
-				return Value{}, nilBytesUnsupported(path)
-			}
-			return Bytes(rv.Bytes()), nil
-		}
 		if rv.IsNil() {
 			return Null(), nil
+		}
+		if t.Elem().Kind() == reflect.Uint8 {
+			return Bytes(rv.Bytes()), nil
 		}
 		return arrayOf(rv, path, depth)
 	case reflect.Array:
@@ -131,12 +128,7 @@ func timeValue(t time.Time, path string) (Value, error) {
 
 func durationUnsupported(path string) *Error {
 	return newError(CodeUnsupportedValueType, path,
-		"time.Duration has no cross-SDK Avro Value mapping yet; convert it explicitly")
-}
-
-func nilBytesUnsupported(path string) *Error {
-	return newError(CodeUnsupportedValueType, path,
-		"a nil []byte has no agreed Avro Value mapping yet; use an empty non-nil slice for empty bytes")
+		"time.Duration requires explicit conversion to a portable payload type")
 }
 
 // refuseCustomEncoding refuses types whose JSON or text marshaling would make
