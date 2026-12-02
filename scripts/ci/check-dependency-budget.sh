@@ -38,27 +38,31 @@ is_core() {
 
 for dir in "${core_dirs[@]}"; do
   pkg="$(go list "$dir")"
+  clean=1
   while IFS= read -r dep; do
     [[ -n "$dep" ]] || continue
     if ! is_core "$dep"; then
       echo "dependency-budget: core package $pkg depends on non-standard package $dep" >&2
       status=1
+      clean=0
     fi
   done < <(go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' "$dir")
-  echo "dependency-budget: $pkg: standard library and core packages only"
+  if [[ "$clean" == 1 ]]; then echo "dependency-budget: $pkg: standard library and core packages only"; fi
 done
 
 if [[ -d client ]]; then
+  clean=1
   while IFS= read -r dep; do
     [[ -n "$dep" ]] || continue
     case "$dep" in
       "$module/worker" | "$module/worker/"* | "$module/internal/worker" | "$module/internal/worker/"*)
         echo "dependency-budget: $module/client imports worker package $dep" >&2
         status=1
+        clean=0
         ;;
     esac
   done < <(go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./client/...)
-  echo "dependency-budget: $module/client: no worker packages"
+  if [[ "$clean" == 1 ]]; then echo "dependency-budget: $module/client: no worker packages"; fi
 fi
 
 exit "$status"

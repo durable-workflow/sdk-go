@@ -1,0 +1,25 @@
+{
+  "$schema": "https://raw.githubusercontent.com/durable-workflow/.github/main/regression-corpus/evidence-schema.json",
+  "fixture_schema": "durable-workflow.codec-regression/v1",
+  "id": "go-time-subminute-offset",
+  "protocol": {
+    "codec": "avro",
+    "schema": "durable_workflow.protocol.Value",
+    "version": "1",
+    "fingerprint": "e2a33dff55802237"
+  },
+  "bindings": ["go"],
+  "value": {
+    "type": "time",
+    "local_time": "1900-01-01T12:00:00",
+    "offset_seconds": [561, -561]
+  },
+  "framing": {
+    "encoding": "avro-single-object",
+    "wire_base64": null
+  },
+  "failure_policy": {
+    "operation": "encode_reject",
+    "error": "unsupported_value_type"
+  }
+}
