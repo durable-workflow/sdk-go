@@ -3,19 +3,12 @@ package worker
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"log/slog"
-	"runtime/pprof"
-	"strconv"
+	"runtime"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
-
-const workflowCoroutineLabel = "durable_workflow_go_coroutine"
-
-var workflowCoroutineCount atomic.Uint64
 
 type workflowWatch struct {
 	ctx      context.Context
@@ -23,12 +16,12 @@ type workflowWatch struct {
 	after    time.Duration
 	workflow string
 	runID    string
-	label    string
 
-	mu     sync.Mutex
-	timer  *time.Timer
-	serial uint64
-	closed bool
+	mu              sync.Mutex
+	timer           *time.Timer
+	serial          uint64
+	closed          bool
+	goroutineHeader []byte
 }
 
 func newWorkflowWatch(ctx context.Context, logger *slog.Logger, after time.Duration, workflow, runID string) *workflowWatch {
@@ -37,7 +30,6 @@ func newWorkflowWatch(ctx context.Context, logger *slog.Logger, after time.Durat
 	}
 	return &workflowWatch{
 		ctx: ctx, logger: logger, after: after, workflow: workflow, runID: runID,
-		label: strconv.FormatUint(workflowCoroutineCount.Add(1), 10),
 	}
 }
 
@@ -46,11 +38,13 @@ func (w *workflowWatch) run(callback func()) {
 		callback()
 		return
 	}
-	pprof.Do(w.ctx, pprof.Labels(workflowCoroutineLabel, w.label), func(context.Context) {
-		w.arm()
-		defer w.disarm()
-		callback()
-	})
+	header := currentGoroutineHeader()
+	w.mu.Lock()
+	w.goroutineHeader = header
+	w.mu.Unlock()
+	w.arm()
+	defer w.disarm()
+	callback()
 }
 
 func (w *workflowWatch) pause() func() {
@@ -71,7 +65,8 @@ func (w *workflowWatch) arm() {
 	}
 	w.stopTimer()
 	serial := w.serial
-	w.timer = time.AfterFunc(w.after, func() { w.warn(serial) })
+	header := w.goroutineHeader
+	w.timer = time.AfterFunc(w.after, func() { w.warn(serial, header) })
 }
 
 func (w *workflowWatch) disarm() {
@@ -98,11 +93,11 @@ func (w *workflowWatch) stopTimer() {
 	}
 }
 
-func (w *workflowWatch) warn(serial uint64) {
+func (w *workflowWatch) warn(serial uint64, header []byte) {
 	if !w.running(serial) {
 		return
 	}
-	stack := workflowStack(w.label)
+	stack := workflowStack(header)
 	if !w.running(serial) {
 		return
 	}
@@ -117,25 +112,55 @@ func (w *workflowWatch) running(serial uint64) bool {
 	return !w.closed && w.timer != nil && serial == w.serial
 }
 
-func workflowStack(label string) string {
-	var profile bytes.Buffer
-	if err := pprof.Lookup("goroutine").WriteTo(&profile, 1); err != nil {
+func currentGoroutineHeader() []byte {
+	var buffer [128]byte
+	n := runtime.Stack(buffer[:], false)
+	line, _, _ := bytes.Cut(buffer[:n], []byte("\n"))
+	identity, _, found := bytes.Cut(line, []byte(" ["))
+	if !found || !bytes.HasPrefix(identity, []byte("goroutine ")) {
+		return nil
+	}
+	return append(identity, ' ')
+}
+
+func workflowStack(header []byte) string {
+	if len(header) == 0 {
 		return ""
 	}
-	// The readable goroutine profile labels each stack group. Filter by the
-	// callback label to keep other task stacks out of the log.
-	for group := range strings.SplitSeq(profile.String(), "\n\n") {
-		for line := range strings.SplitSeq(group, "\n") {
-			encoded, ok := strings.CutPrefix(line, "# labels: ")
-			if !ok {
-				continue
+	// Match the caller's stack header and discard the other goroutines.
+	// Bound the sample even when the process has many goroutines.
+	for size := 64 << 10; size <= 4<<20; size *= 2 {
+		buffer := make([]byte, size)
+		n := runtime.Stack(buffer, true)
+		sample := buffer[:n]
+		if n == len(buffer) {
+			separator := bytes.LastIndex(sample, []byte("\n\n"))
+			sample = sample[:max(0, separator)]
+		}
+		for stack := range bytes.SplitSeq(sample, []byte("\n\n")) {
+			if bytes.HasPrefix(stack, header) {
+				return watchStackFrames(stack)
 			}
-			var values map[string]string
-			if json.Unmarshal([]byte(encoded), &values) == nil && values[workflowCoroutineLabel] == label {
-				return strings.TrimSpace(group)
-			}
+		}
+		if n < len(buffer) {
 			break
 		}
 	}
 	return ""
+}
+
+func watchStackFrames(stack []byte) string {
+	var result strings.Builder
+	for line := range bytes.SplitSeq(stack, []byte("\n")) {
+		// Frame arguments may contain application data. Keep frame names and
+		// locations while dropping the parenthesized arguments.
+		if !bytes.HasPrefix(line, []byte("\t")) && bytes.HasSuffix(line, []byte(")")) {
+			if args := bytes.LastIndexByte(line, '('); args > 0 {
+				line = line[:args]
+			}
+		}
+		result.Write(line)
+		result.WriteByte('\n')
+	}
+	return strings.TrimSpace(result.String())
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"runtime/debug"
 	"time"
 
 	"github.com/durable-workflow/sdk-go/avro"
@@ -16,15 +17,19 @@ import (
 
 var errWorkflowSuspended = errors.New("workflow suspended at a durable timer")
 
-// ShapeMismatch reports a recorded command that the workflow did not replay.
+// ShapeMismatch reports a workflow's divergence from recorded history.
 type ShapeMismatch struct {
 	Sequence int
+	// Expected describes the command or result authored by the workflow.
 	Expected string
 	Recorded string
 	File     string
 	Line     int
-	reason   string
-	detail   string
+	// Reason is a stable code: recorded_command_mismatch,
+	// recorded_command_detail_mismatch, recorded_commands_unconsumed,
+	// timer_delay_mismatch, or activity_identity_mismatch.
+	Reason string
+	detail string
 }
 
 // Error identifies the command and Go call site without exposing payloads.
@@ -36,8 +41,17 @@ func (err *ShapeMismatch) Error() string {
 func shapeMismatch(sequence int, expected, recorded, reason, detail string, source workflowcontext.Source) *ShapeMismatch {
 	return &ShapeMismatch{
 		Sequence: sequence, Expected: expected, Recorded: recorded,
-		File: source.File, Line: source.Line, reason: reason, detail: detail,
+		File: source.File, Line: source.Line, Reason: reason, detail: detail,
 	}
+}
+
+type workflowPanicError struct {
+	value any
+	stack string
+}
+
+func (err *workflowPanicError) Error() string {
+	return fmt.Sprintf("workflow handler panicked: %v", err.value)
 }
 
 type historyEvent struct {
@@ -103,8 +117,16 @@ func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time
 	go func() {
 		result := replayResult{err: errors.New("workflow coroutine ended without returning")}
 		defer func() {
-			if recover() != nil {
-				result = replayResult{err: errors.New("workflow handler panicked")}
+			value := recover()
+			switch {
+			case r.fault != nil:
+				result = replayResult{err: r.fault}
+			case r.suspended:
+				// A durable command has already been selected. The callback's
+				// subsequent unwinding cannot replace it.
+				result = replayResult{}
+			case value != nil:
+				result = replayResult{err: &workflowPanicError{value: value, stack: string(debug.Stack())}}
 			}
 			done <- result
 		}()
@@ -135,10 +157,7 @@ func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time
 func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow.Context]) replayResult {
 	ctx := workflowcontext.WithRuntime(func() time.Time { return r.now }, r.sleep, r.callActivity, r.continueAsNew, r.watch.pause)
 	result, err := handler.execute(ctx, input, r.watch.run)
-	if r.fault != nil {
-		return replayResult{err: r.fault}
-	}
-	if errors.Is(err, errWorkflowSuspended) {
+	if r.fault != nil || r.suspended {
 		return replayResult{}
 	}
 	if err != nil {

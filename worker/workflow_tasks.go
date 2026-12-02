@@ -194,21 +194,26 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 
 func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim *workflowClaim, fault error) error {
 	type taskFailure struct {
-		Type     string `json:"type"`
-		Message  string `json:"message"`
-		Reason   string `json:"reason,omitempty"`
-		Sequence int    `json:"sequence,omitempty"`
+		Type       string `json:"type"`
+		Message    string `json:"message"`
+		Reason     string `json:"reason,omitempty"`
+		Sequence   int    `json:"sequence,omitempty"`
+		StackTrace string `json:"stack_trace,omitempty"`
 	}
 	failure := taskFailure{Type: "GoWorkflowTaskFailure", Message: fault.Error()}
 	var mismatch *ShapeMismatch
 	if errors.As(fault, &mismatch) {
-		failure.Reason = mismatch.reason
+		failure.Reason = mismatch.Reason
 	}
 	var decodeFailure *workflowHistoryDecodeError
 	if errors.As(fault, &decodeFailure) {
 		failure.Type = "GoWorkflowPayloadDecodeFailure"
 		failure.Reason = decodeFailure.reason
 		failure.Sequence = decodeFailure.sequence
+	}
+	var panicFailure *workflowPanicError
+	if errors.As(fault, &panicFailure) {
+		failure.StackTrace = panicFailure.stack
 	}
 	request := struct {
 		workflowFence

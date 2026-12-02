@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -61,6 +62,7 @@ func TestReplayExportMatchesLiveCommandsAndReportsAuthoredLine(t *testing.T) {
 			}
 			if tc.name == "changed delay" &&
 				(mismatch.Sequence != 1 || mismatch.Line != sourceLine+1 ||
+					mismatch.Reason != "timer_delay_mismatch" ||
 					mismatch.Expected != "timer with 2s delay" || mismatch.Recorded != "timer with 1s delay") {
 				t.Fatalf("mismatch = %+v, authored line = %d", mismatch, sourceLine+1)
 			}
@@ -96,6 +98,115 @@ func TestReplayDirectoryNamesTheFirstDivergingExport(t *testing.T) {
 	var mismatch *ShapeMismatch
 	if !errors.As(err, &mismatch) || !strings.Contains(err.Error(), "second.json") || mismatch.Sequence != 1 {
 		t.Fatalf("unexpected directory replay error %v", err)
+	}
+}
+
+type nativeReplayActivityInput struct {
+	Payload map[string]string
+}
+
+type nativeReplayOutput struct {
+	Payload map[string]string
+	Initial string
+	After   string
+}
+
+func TestReplayPublishedNativeExport(t *testing.T) {
+	const filename = "native-3.33.2-activity-timer-export.json"
+	bundle, err := os.ReadFile(filepath.Join("testdata", filename))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := durableworkflow.Workflow[durableworkflow.Unit, nativeReplayOutput]("fixture.timer")
+	echo := durableworkflow.Activity[nativeReplayActivityInput, map[string]string]("fixture.echo")
+	var registry Registry
+	if err := RegisterWorkflow(&registry, ref, func(ctx workflow.Context, _ durableworkflow.Unit) (nativeReplayOutput, error) {
+		initial := ctx.Now()
+		result, err := workflow.CallActivity(ctx, echo, nativeReplayActivityInput{
+			Payload: map[string]string{"0": "zero", "1": "one"},
+		})
+		if err != nil {
+			return nativeReplayOutput{}, err
+		}
+		if err := workflow.Sleep(ctx, time.Second); err != nil {
+			return nativeReplayOutput{}, err
+		}
+		return nativeReplayOutput{
+			Payload: result,
+			Initial: initial.Format(time.RFC3339Nano),
+			After:   ctx.Now().Format(time.RFC3339Nano),
+		}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	directory := fstest.MapFS{filename: &fstest.MapFile{Data: bundle}}
+	limit := ReplayOptions{MaxBundleBytes: int64(len(bundle))}
+	if err := ReplayExport(t.Context(), &registry, bundle, limit); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReplayDirectory(t.Context(), &registry, directory, limit); err != nil {
+		t.Fatal(err)
+	}
+
+	var reordered Registry
+	var sourceFile string
+	var sourceLine int
+	if err := RegisterWorkflow(&reordered, ref, func(ctx workflow.Context, _ durableworkflow.Unit) (nativeReplayOutput, error) {
+		_, sourceFile, sourceLine, _ = runtime.Caller(0)
+		if err := workflow.Sleep(ctx, time.Second); err != nil {
+			return nativeReplayOutput{}, err
+		}
+		result, err := workflow.CallActivity(ctx, echo, nativeReplayActivityInput{
+			Payload: map[string]string{"0": "zero", "1": "one"},
+		})
+		return nativeReplayOutput{Payload: result}, err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err = ReplayDirectory(t.Context(), &reordered, directory)
+	var mismatch *ShapeMismatch
+	if !errors.As(err, &mismatch) || !strings.Contains(err.Error(), filename) ||
+		mismatch.Reason != "recorded_command_mismatch" || mismatch.Sequence != 1 ||
+		mismatch.Expected != "timer" || mismatch.Recorded != "activity" ||
+		mismatch.File != sourceFile || mismatch.Line != sourceLine+1 {
+		t.Fatalf("expected timer before activity at %s:%d, got %v", sourceFile, sourceLine+1, err)
+	}
+}
+
+func TestReplayRejectsBundlesOverTheLimit(t *testing.T) {
+	const filename = "bundle.json"
+	bundle := []byte("{}\n")
+	limit := ReplayOptions{MaxBundleBytes: 2}
+	directory := fstest.MapFS{filename: &fstest.MapFile{Data: bundle}}
+
+	var tooLarge *ExportTooLarge
+	err := ReplayExport(t.Context(), nil, bundle, limit)
+	if !errors.As(err, &tooLarge) || tooLarge.File != "" || tooLarge.Limit != 2 {
+		t.Fatalf("direct oversized export = %v", err)
+	}
+	err = ReplayDirectory(t.Context(), nil, directory, limit)
+	if !errors.As(err, &tooLarge) || tooLarge.File != filename || tooLarge.Limit != 2 {
+		t.Fatalf("directory oversized export = %v", err)
+	}
+}
+
+func TestReplayExecutionDeadline(t *testing.T) {
+	earliest := time.Now().Add(defaultReplayTimeout)
+	defaultContext, cancel := replayExecutionContext(context.Background())
+	defer cancel()
+	deadline, ok := defaultContext.Deadline()
+	if !ok || deadline.Before(earliest) || deadline.After(time.Now().Add(defaultReplayTimeout)) {
+		t.Fatalf("default replay deadline = %v, present = %t", deadline, ok)
+	}
+
+	parentDeadline := time.Now().Add(time.Minute)
+	parent, cancel := context.WithDeadline(t.Context(), parentDeadline)
+	defer cancel()
+	bounded, stop := replayExecutionContext(parent)
+	defer stop()
+	if got, ok := bounded.Deadline(); !ok || !got.Equal(parentDeadline) {
+		t.Fatalf("replay deadline = %v, want caller deadline %v", got, parentDeadline)
 	}
 }
 
