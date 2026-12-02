@@ -153,3 +153,34 @@ func decodeTestResult(blob string, destination any) error {
 	}
 	return avro.Unmarshal(frame, destination)
 }
+
+func TestClassifiedWorkflowErrorProducesATerminalCommand(t *testing.T) {
+	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	history := []historyEvent{{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"}}
+	input, err := avro.Marshal(durableworkflow.Unit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := bindHandler(RegistrationSite{}, func(workflow.Context, durableworkflow.Unit) (string, error) {
+		return "", &durableworkflow.ApplicationError{
+			Type: "Outer", Message: "outer", NonRetryable: true,
+			Cause: &durableworkflow.ApplicationError{
+				Type: "FixtureDeclined", Message: "inner", Details: map[string]string{"0": "value"},
+			},
+		}
+	})
+	result, abandoned := replayWorkflow(context.Background(), history, start, input, handler, nil)
+	command := result.command
+	if abandoned || result.err != nil || command == nil || command.Type != "fail_workflow" ||
+		command.NonRetryable == nil || !*command.NonRetryable || command.Message != "inner" ||
+		command.Exception == nil || command.Exception.Type != "FixtureDeclined" || command.Exception.Details == nil ||
+		command.Exception.Details.Blob != encodeHistoryValue(t, map[string]string{"0": "value"}) {
+		t.Fatalf("classified workflow result = %+v, command = %+v", result, command)
+	}
+	history = append(history, timerEvent(3, "TimerScheduled", 1, "pending", 1, start))
+	result, abandoned = replayWorkflow(context.Background(), history, start, input, handler, nil)
+	var mismatch *ShapeMismatch
+	if abandoned || result.command != nil || !errors.As(result.err, &mismatch) || mismatch.reason != "recorded_commands_unconsumed" {
+		t.Fatalf("terminal error consumed pending history: %+v", result)
+	}
+}

@@ -9,8 +9,10 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/durable-workflow/sdk-go"
 	"github.com/durable-workflow/sdk-go/avro"
 	"github.com/durable-workflow/sdk-go/internal/workflowcontext"
+	"github.com/durable-workflow/sdk-go/worker/internal/failure"
 	"github.com/durable-workflow/sdk-go/workflow"
 )
 
@@ -48,12 +50,15 @@ type historyEvent struct {
 }
 
 type workflowCommand struct {
-	Type         string        `json:"type"`
-	Sequence     int           `json:"sequence,omitempty"`
-	DelaySeconds int64         `json:"delay_seconds,omitempty"`
-	ActivityType string        `json:"activity_type,omitempty"`
-	Arguments    *avroEnvelope `json:"arguments,omitempty"`
-	Result       *avroEnvelope `json:"result,omitempty"`
+	Type         string               `json:"type"`
+	Sequence     int                  `json:"sequence,omitempty"`
+	DelaySeconds int64                `json:"delay_seconds,omitempty"`
+	ActivityType string               `json:"activity_type,omitempty"`
+	Arguments    *avroEnvelope        `json:"arguments,omitempty"`
+	Result       *avroEnvelope        `json:"result,omitempty"`
+	Message      string               `json:"message,omitempty"`
+	Exception    *failure.Application `json:"exception,omitempty"`
+	NonRetryable *bool                `json:"non_retryable,omitempty"`
 	source       workflowcontext.Source
 }
 
@@ -141,13 +146,26 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 	if errors.Is(err, errWorkflowSuspended) {
 		return replayResult{}
 	}
-	if err != nil {
+	var application *durableworkflow.ApplicationError
+	if err != nil && !errors.As(err, &application) {
 		return replayResult{err: err}
 	}
 	if r.cursor != len(r.steps) {
 		site := workflowcontext.Source{File: handler.site.File, Line: handler.site.Line}
 		return replayResult{err: shapeMismatch(r.cursor+1, "completion", r.steps[r.cursor].kind(),
 			"recorded_commands_unconsumed", "workflow returned with unmatched command history", site)}
+	}
+	if err != nil {
+		report, classified, mappingErr := failure.ReportApplication(err)
+		if mappingErr != nil {
+			return replayResult{err: mappingErr}
+		}
+		if !classified {
+			return replayResult{err: err}
+		}
+		return replayResult{command: &workflowCommand{
+			Type: "fail_workflow", Message: report.Message, Exception: &report, NonRetryable: &report.NonRetryable,
+		}}
 	}
 	return replayResult{command: &workflowCommand{
 		Type: "complete_workflow", Result: &avroEnvelope{Codec: "avro", Blob: base64.StdEncoding.EncodeToString(result)},
