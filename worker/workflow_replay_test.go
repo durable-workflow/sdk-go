@@ -57,7 +57,7 @@ func TestWorkflowReplaysTwoTimersAndJoinsAtEachYield(t *testing.T) {
 		{events: 6, wantType: "complete_workflow"},
 	}
 	for i, tc := range cases {
-		result, abandoned := replayWorkflow(ctx, history[:tc.events], start, input, handler, nil)
+		result, abandoned := replayWorkflow(ctx, history[:tc.events], start, input, handler, nil, nil)
 		if result.err != nil || abandoned || entries != i+1 || cleanups != entries {
 			t.Fatalf("replay %d = %+v, abandoned=%t, entries=%d, cleanups=%d", i, result, abandoned, entries, cleanups)
 		}
@@ -108,7 +108,7 @@ func TestWorkflowReplayRefusesChangedTimerOrderAndRecoversPanic(t *testing.T) {
 			handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (string, error) {
 				return "must not complete", tc.handle(ctx)
 			})
-			result, abandoned := replayWorkflow(context.Background(), tc.history, start, input, handler, nil)
+			result, abandoned := replayWorkflow(context.Background(), tc.history, start, input, handler, nil, nil)
 			if abandoned || result.command != nil || result.err == nil || !strings.Contains(result.err.Error(), tc.want) {
 				t.Fatalf("replay result = %+v, abandoned=%t, want %q", result, abandoned, tc.want)
 			}
@@ -133,7 +133,7 @@ func TestWorkflowReplayRetiresAnUnresponsiveSlot(t *testing.T) {
 		cancel()
 	}()
 	history := []historyEvent{{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"}}
-	result, abandoned := replayWorkflow(ctx, history, time.Now(), nil, handler, nil)
+	result, abandoned := replayWorkflow(ctx, history, time.Now(), nil, handler, nil, nil)
 	close(release)
 	<-stopped
 	if !abandoned || !errors.Is(result.err, context.Canceled) || result.command != nil {
@@ -169,7 +169,7 @@ func TestClassifiedWorkflowErrorProducesATerminalCommand(t *testing.T) {
 			},
 		}
 	})
-	result, abandoned := replayWorkflow(context.Background(), history, start, input, handler, nil)
+	result, abandoned := replayWorkflow(context.Background(), history, start, input, handler, nil, nil)
 	command := result.command
 	if abandoned || result.err != nil || command == nil || command.Type != "fail_workflow" ||
 		command.NonRetryable == nil || !*command.NonRetryable || command.Message != "inner" ||
@@ -178,7 +178,7 @@ func TestClassifiedWorkflowErrorProducesATerminalCommand(t *testing.T) {
 		t.Fatalf("classified workflow result = %+v, command = %+v", result, command)
 	}
 	history = append(history, timerEvent(3, "TimerScheduled", 1, "pending", 1, start))
-	result, abandoned = replayWorkflow(context.Background(), history, start, input, handler, nil)
+	result, abandoned = replayWorkflow(context.Background(), history, start, input, handler, nil, nil)
 	var mismatch *ShapeMismatch
 	if abandoned || result.command != nil || !errors.As(result.err, &mismatch) || mismatch.reason != "recorded_commands_unconsumed" {
 		t.Fatalf("terminal error consumed pending history: %+v", result)

@@ -11,6 +11,7 @@ import (
 )
 
 type stepEvent struct {
+	signalPayload
 	Index        int          `json:"sequence"`
 	TimerID      string       `json:"timer_id"`
 	Delay        int64        `json:"delay_seconds"`
@@ -30,7 +31,7 @@ type stepEvent struct {
 }
 
 // collectWorkflowSteps projects sequential commands from canonical history.
-func collectWorkflowSteps(history []historyEvent) ([]replayStep, error) {
+func collectWorkflowSteps(history []historyEvent, receipt *claimedSignal) ([]replayStep, error) {
 	if len(history) < 2 || history[0].Kind != "StartAccepted" || history[1].Kind != "WorkflowStarted" {
 		return nil, errors.New("workflow history requires a canonical start")
 	}
@@ -47,7 +48,7 @@ func collectWorkflowSteps(history []historyEvent) ([]replayStep, error) {
 			return nil, errors.New("invalid workflow history payload")
 		}
 		switch event.Kind {
-		case "TimerScheduled", "ActivityScheduled":
+		case "TimerScheduled", "ActivityScheduled", "SignalWaitOpened":
 			if payload.Index != len(steps)+1 || (len(steps) > 0 && steps[len(steps)-1].resolved.IsZero()) {
 				return nil, errors.New("commands are outside sequential replay order")
 			}
@@ -63,14 +64,36 @@ func collectWorkflowSteps(history []historyEvent) ([]replayStep, error) {
 			if err := steps[len(steps)-1].record(event.Kind, event.Recorded, payload); err != nil {
 				return nil, err
 			}
+		case "SignalReceived", "MessageCursorAdvanced", "SignalApplied":
+			if len(steps) == 0 {
+				return nil, errors.New("signal event does not have an open wait")
+			}
+			if err := steps[len(steps)-1].recordSignal(event.Kind, event.Recorded, payload); err != nil {
+				return nil, err
+			}
 		default:
 			return nil, fmt.Errorf("workflow history event %q is unsupported by sequential replay", event.Kind)
+		}
+	}
+	if receipt != nil {
+		if len(steps) == 0 {
+			return nil, errors.New("signal claim does not have an open wait")
+		}
+		step := &steps[len(steps)-1]
+		if err := step.acceptClaimedSignal(receipt); err != nil {
+			return nil, err
 		}
 	}
 	return steps, nil
 }
 
 func scheduledStep(kind string, payload stepEvent) (replayStep, error) {
+	if kind == "SignalWaitOpened" {
+		if payload.WaitID == "" || payload.SignalName == "" {
+			return replayStep{}, errors.New("invalid recorded signal wait")
+		}
+		return replayStep{id: payload.WaitID, signal: &signalStep{index: payload.Index, name: payload.SignalName}}, nil
+	}
 	if kind == "TimerScheduled" {
 		if payload.TimerID == "" || payload.Delay <= 0 {
 			return replayStep{}, errors.New("invalid timer schedule")
@@ -91,7 +114,7 @@ func (step *replayStep) record(kind string, recorded time.Time, payload stepEven
 		return errors.New("invalid workflow event time or duplicate resolution")
 	}
 	if kind == "TimerFired" {
-		if step.activity != nil || payload.TimerID != step.id || payload.Delay != step.delay {
+		if step.kind() != "timer" || payload.TimerID != step.id || payload.Delay != step.delay {
 			return errors.New("timer firing differs from its schedule")
 		}
 		step.resolved = recorded

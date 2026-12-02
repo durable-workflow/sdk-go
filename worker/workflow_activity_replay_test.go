@@ -59,7 +59,7 @@ func TestWorkflowReplaysActivityBeforeTimer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	replay := func(events int, value map[string]string, timerFirst bool) replayResult {
-		got, abandoned := replayWorkflow(ctx, history[:events], start, workflowInput, handler(value, timerFirst), nil)
+		got, abandoned := replayWorkflow(ctx, history[:events], start, workflowInput, handler(value, timerFirst), nil, nil)
 		if abandoned {
 			t.Fatal("fixture abandoned its coroutine")
 		}
@@ -153,7 +153,7 @@ func TestWorkflowReceivesRecordedActivityFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, abandoned := replayWorkflow(ctx, history, start, frame, handler, nil)
+	result, abandoned := replayWorkflow(ctx, history, start, frame, handler, nil, nil)
 	if abandoned || result.err != nil || result.command == nil || result.command.Type != "complete_workflow" {
 		t.Fatalf("workflow did not handle activity failure: %+v", result)
 	}

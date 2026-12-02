@@ -27,6 +27,7 @@ type Context struct {
 	view     ReadOnlyContext
 	sleep    func(time.Duration, Source) error
 	activity func(string, string, Source) (avro.Value, error)
+	signal   func(string, Source) (avro.Value, error)
 	pause    func() func()
 }
 
@@ -48,8 +49,8 @@ func New(now time.Time) Context {
 }
 
 // WithRuntime provides the observations and yield point owned by a replay.
-func WithRuntime(clock func() time.Time, sleep func(time.Duration, Source) error, activity func(string, string, Source) (avro.Value, error), pause func() func()) Context {
-	return Context{view: ReadOnlyContext{clock: clock}, sleep: sleep, activity: activity, pause: pause}
+func WithRuntime(clock func() time.Time, sleep func(time.Duration, Source) error, activity func(string, string, Source) (avro.Value, error), signal func(string, Source) (avro.Value, error), pause func() func()) Context {
+	return Context{view: ReadOnlyContext{clock: clock}, sleep: sleep, activity: activity, signal: signal, pause: pause}
 }
 
 // Pause pauses workflow diagnostics while an SDK operation runs.
@@ -66,6 +67,14 @@ func CallActivity(ctx Context, name, arguments string, source Source) (avro.Valu
 		return avro.Value{}, errors.New("workflow activities require an executing workflow")
 	}
 	return ctx.activity(name, arguments, source)
+}
+
+// AwaitSignal reads one received signal through the replay.
+func AwaitSignal(ctx Context, name string, source Source) (avro.Value, error) {
+	if ctx.signal == nil {
+		return avro.Value{}, errors.New("await signal requires an executing workflow")
+	}
+	return ctx.signal(name, source)
 }
 
 // Sleep calls the replay-owned yield point.

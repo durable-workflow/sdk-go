@@ -51,11 +51,7 @@ func start[Out any](ctx context.Context, c *Client, name string, options StartOp
 	if name == "" || options.WorkflowID == "" || options.TaskQueue == "" {
 		return nil, errors.New("workflow type, workflow ID and task queue must be supplied")
 	}
-	value, err := avro.ValueOf(arguments)
-	if err != nil {
-		return nil, err
-	}
-	blob, err := avro.EncodeBlob(value)
+	input, err := encodeArguments(arguments)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +64,7 @@ func start[Out any](ctx context.Context, c *Client, name string, options StartOp
 		WorkflowID:   options.WorkflowID,
 		WorkflowType: name,
 		TaskQueue:    options.TaskQueue,
-		Input:        payloadEnvelope{Codec: "avro", Blob: blob},
+		Input:        input,
 	}
 
 	var result struct {
@@ -82,6 +78,18 @@ func start[Out any](ctx context.Context, c *Client, name string, options StartOp
 		return nil, &Error{Operation: "start workflow", Endpoint: c.http.Endpoint(), Code: "invalid_execution_identity"}
 	}
 	return &Handle[Out]{WorkflowID: result.WorkflowID, RunID: result.RunID, client: c}, nil
+}
+
+func encodeArguments(arguments []any) (payloadEnvelope, error) {
+	value, err := avro.ValueOf(arguments)
+	if err != nil {
+		return payloadEnvelope{}, err
+	}
+	blob, err := avro.EncodeBlob(value)
+	if err != nil {
+		return payloadEnvelope{}, err
+	}
+	return payloadEnvelope{Codec: "avro", Blob: blob}, nil
 }
 
 // Result waits for the selected run's result until ctx ends. A closed run

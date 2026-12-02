@@ -53,7 +53,7 @@ func TestWatchdogWarnsWithoutFailingHealthyTask(t *testing.T) {
 	})
 	done := make(chan replayResult, 1)
 	go func() {
-		result, _ := replayWorkflow(ctx, history, time.Now(), input, handler, watch)
+		result, _ := replayWorkflow(ctx, history, time.Now(), input, handler, watch, nil)
 		done <- result
 	}()
 	select {
@@ -113,7 +113,7 @@ func TestDisabledWatchDoesNotSuppressLeaseDeadline(t *testing.T) {
 		cancel()
 	}()
 	history := []historyEvent{{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"}}
-	_, abandoned := replayWorkflow(ctx, history, time.Now(), nil, handler, watch)
+	_, abandoned := replayWorkflow(ctx, history, time.Now(), nil, handler, watch, nil)
 	if !abandoned || len(messages) != 0 {
 		t.Fatalf("debugger slot abandoned = %t, warnings = %d", abandoned, len(messages))
 	}

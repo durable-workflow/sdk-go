@@ -54,6 +54,7 @@ type workflowCommand struct {
 	Sequence     int                  `json:"sequence,omitempty"`
 	DelaySeconds int64                `json:"delay_seconds,omitempty"`
 	ActivityType string               `json:"activity_type,omitempty"`
+	SignalName   string               `json:"signal_name,omitempty"`
 	Arguments    *avroEnvelope        `json:"arguments,omitempty"`
 	Result       *avroEnvelope        `json:"result,omitempty"`
 	Message      string               `json:"message,omitempty"`
@@ -67,6 +68,7 @@ type replayStep struct {
 	delay    int64
 	resolved time.Time
 	activity *activityStep
+	signal   *signalStep
 }
 
 type activityStep struct {
@@ -93,8 +95,8 @@ type workflowReplay struct {
 	watch     *workflowWatch
 }
 
-func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch) (replayResult, bool) {
-	steps, err := collectWorkflowSteps(history)
+func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch, receipt *claimedSignal) (replayResult, bool) {
+	steps, err := collectWorkflowSteps(history, receipt)
 	if err != nil {
 		return replayResult{err: err}, false
 	}
@@ -138,7 +140,7 @@ func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time
 }
 
 func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow.Context]) replayResult {
-	ctx := workflowcontext.WithRuntime(func() time.Time { return r.now }, r.sleep, r.callActivity, r.watch.pause)
+	ctx := workflowcontext.WithRuntime(func() time.Time { return r.now }, r.sleep, r.callActivity, r.awaitSignal, r.watch.pause)
 	result, err := handler.execute(ctx, input, r.watch.run)
 	if r.fault != nil {
 		return replayResult{err: r.fault}
@@ -186,8 +188,8 @@ func (r *workflowReplay) sleep(duration time.Duration, source workflowcontext.So
 	}
 
 	step := r.steps[r.cursor]
-	if step.activity != nil {
-		return r.wrongCommand("timer", "activity", source)
+	if step.kind() != "timer" {
+		return r.wrongCommand("timer", step.kind(), source)
 	}
 	if step.delay != delay {
 		r.fault = shapeMismatch(r.cursor+1, fmt.Sprintf("timer with %ds delay", delay), fmt.Sprintf("timer with %ds delay", step.delay),
@@ -212,7 +214,7 @@ func (r *workflowReplay) callActivity(name, arguments string, source workflowcon
 	}
 	step := r.steps[r.cursor]
 	if step.activity == nil {
-		return avro.Value{}, r.wrongCommand("activity", "timer", source)
+		return avro.Value{}, r.wrongCommand("activity", step.kind(), source)
 	}
 	activity := step.activity
 	if activity.name != name || activity.args != arguments {
@@ -227,6 +229,30 @@ func (r *workflowReplay) callActivity(name, arguments string, source workflowcon
 		return avro.Value{}, err
 	}
 	return activity.result, activity.failure
+}
+
+func (r *workflowReplay) awaitSignal(name string, source workflowcontext.Source) (avro.Value, error) {
+	if err := r.canRun(); err != nil {
+		return avro.Value{}, err
+	}
+	if r.cursor == len(r.steps) {
+		return avro.Value{}, r.yield(&workflowCommand{
+			Type: "open_signal_wait", Sequence: r.cursor + 1, SignalName: name, source: source,
+		})
+	}
+	step := r.steps[r.cursor]
+	if step.signal == nil {
+		return avro.Value{}, r.wrongCommand("signal", step.kind(), source)
+	}
+	if step.signal.name != name {
+		r.fault = shapeMismatch(r.cursor+1, "signal "+name, "signal "+step.signal.name,
+			"signal_wait_name_mismatch", "workflow changed the signal name", source)
+		return avro.Value{}, r.fault
+	}
+	if step.resolved.IsZero() {
+		return avro.Value{}, r.yield(nil)
+	}
+	return step.signal.input, r.advance(step.resolved)
 }
 
 func (r *workflowReplay) canRun() error {
@@ -245,6 +271,9 @@ func (r *workflowReplay) wrongCommand(authored, recorded string, source workflow
 func (step replayStep) kind() string {
 	if step.activity != nil {
 		return "activity"
+	}
+	if step.signal != nil {
+		return "signal"
 	}
 	return "timer"
 }
