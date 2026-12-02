@@ -29,9 +29,13 @@ type RegistrationConfig struct {
 
 // Registration holds the Server's fence for one worker incarnation.
 type Registration struct {
-	http     *transport.HTTP
-	workerID string
-	token    string
+	http       *transport.HTTP
+	workerID   string
+	taskQueue  string
+	token      string
+	activities map[string]registeredHandler[context.Context]
+	operation  chan struct{}
+	closing    bool
 }
 
 type capabilityDeclaration struct {
@@ -119,7 +123,10 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		!strings.EqualFold(response.Namespace, httpClient.Namespace()) || response.Runtime != "go" || response.Token == "" {
 		return nil, &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "invalid_registration_receipt"}
 	}
-	return &Registration{http: httpClient, workerID: response.WorkerID, token: response.Token}, nil
+	return &Registration{
+		http: httpClient, workerID: response.WorkerID, taskQueue: response.TaskQueue, token: response.Token,
+		activities: declaration.ActivityHandlers, operation: make(chan struct{}, 1),
+	}, nil
 }
 
 // WorkerID returns the registered worker identity.
@@ -130,6 +137,11 @@ func (r *Registration) WorkerID() string {
 // Deregister releases this incarnation's leases. Retrying uses the same fence.
 func (r *Registration) Deregister(ctx context.Context) error {
 	const operation = "deregister worker"
+	if err := r.enter(ctx); err != nil {
+		return err
+	}
+	defer r.leave()
+	r.closing = true
 	path := "/api/worker/registrations/" + url.PathEscape(r.workerID) + "/deregister"
 	body := struct {
 		Token string `json:"registration_token"`
@@ -146,4 +158,23 @@ func (r *Registration) Deregister(ctx context.Context) error {
 		return &transport.Error{Operation: operation, Endpoint: r.http.Endpoint(), Code: "invalid_deregistration_receipt"}
 	}
 	return nil
+}
+
+func (r *Registration) enter(ctx context.Context) error {
+	if r == nil || r.operation == nil {
+		return errors.New("worker is not registered")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case r.operation <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (r *Registration) leave() {
+	<-r.operation
 }

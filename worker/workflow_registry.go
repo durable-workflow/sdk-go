@@ -1,6 +1,8 @@
 package worker
 
 import (
+	"context"
+	"maps"
 	"runtime"
 	"strings"
 
@@ -131,9 +133,10 @@ type commandContract struct {
 }
 
 type registryDeclaration struct {
-	Activities []string
-	Workflows  []string
-	Commands   map[string]commandContract
+	Activities       []string
+	Workflows        []string
+	Commands         map[string]commandContract
+	ActivityHandlers map[string]registeredHandler[context.Context]
 }
 
 func (registry *Registry) declaration() (registryDeclaration, error) {
@@ -144,9 +147,10 @@ func (registry *Registry) declaration() (registryDeclaration, error) {
 		return registryDeclaration{}, registry.firstError
 	}
 	declaration := registryDeclaration{
-		Activities: sortedNames(registry.activities),
-		Workflows:  sortedNames(registry.workflows),
-		Commands:   make(map[string]commandContract, len(registry.workflows)),
+		Activities:       sortedNames(registry.activities),
+		Workflows:        sortedNames(registry.workflows),
+		Commands:         make(map[string]commandContract, len(registry.workflows)),
+		ActivityHandlers: maps.Clone(registry.activities),
 	}
 	for name, entry := range registry.workflows {
 		declaration.Commands[name] = commandContract{
