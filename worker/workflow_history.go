@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/durable-workflow/sdk-go/avro"
 )
@@ -20,6 +19,20 @@ type stepEvent struct {
 	Execution  struct {
 		Arguments avroEnvelope `json:"arguments"`
 	} `json:"activity"`
+}
+
+type workflowHistoryDecodeError struct {
+	event    string
+	sequence int
+	cause    error
+}
+
+func (err *workflowHistoryDecodeError) Error() string {
+	return fmt.Sprintf("decode %s payload at history sequence %d: %v", err.event, err.sequence, err.cause)
+}
+
+func (err *workflowHistoryDecodeError) Unwrap() error {
+	return err.cause
 }
 
 // collectWorkflowSteps projects sequential commands from canonical history.
@@ -53,7 +66,7 @@ func collectWorkflowSteps(history []historyEvent) ([]replayStep, error) {
 			if len(steps) == 0 || payload.Index != len(steps) {
 				return nil, errors.New("workflow event has no matching schedule")
 			}
-			if err := steps[len(steps)-1].record(event.Kind, event.Recorded, payload); err != nil {
+			if err := steps[len(steps)-1].record(event, payload); err != nil {
 				return nil, err
 			}
 		default:
@@ -79,7 +92,8 @@ func scheduledStep(kind string, payload stepEvent) (replayStep, error) {
 	}, nil
 }
 
-func (step *replayStep) record(kind string, recorded time.Time, payload stepEvent) error {
+func (step *replayStep) record(event historyEvent, payload stepEvent) error {
+	kind, recorded := event.Kind, event.Recorded
 	if !step.resolved.IsZero() || recorded.IsZero() {
 		return errors.New("invalid workflow event time or duplicate resolution")
 	}
@@ -101,14 +115,18 @@ func (step *replayStep) record(kind string, recorded time.Time, payload stepEven
 		activity.attempt = payload.AttemptID
 		return nil
 	}
-	if payload.AttemptID != activity.attempt || payload.Result.Codec != "avro" || payload.Result.Blob == "" {
+	if payload.AttemptID != activity.attempt {
 		return errors.New("invalid activity completion")
+	}
+	if payload.Result.Codec != "avro" {
+		return &workflowHistoryDecodeError{event: kind, sequence: event.Sequence, cause: errors.New("activity completion requires the Avro codec")}
 	}
 	result, err := avro.DecodeBlob(payload.Result.Blob)
 	if err != nil {
-		return fmt.Errorf("decode activity result from history: %w", err)
+		return &workflowHistoryDecodeError{event: kind, sequence: event.Sequence, cause: err}
 	}
 	activity.result = result
+	activity.resultSequence = event.Sequence
 	step.resolved = recorded
 	return nil
 }

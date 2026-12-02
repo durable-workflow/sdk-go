@@ -25,10 +25,6 @@ func CallActivity[In, Out any](ctx Context, ref durableworkflow.ActivityRef[In, 
 	if err != nil {
 		return out, err
 	}
-	result, err := workflowcontext.CallActivity(ctx, ref.Name(), blob)
-	if err != nil {
-		return out, err
-	}
-	err = result.Decode(&out)
+	err = workflowcontext.CallActivity(ctx, ref.Name(), blob, &out)
 	return out, err
 }

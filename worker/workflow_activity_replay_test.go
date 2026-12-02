@@ -105,6 +105,43 @@ func TestWorkflowReplaysActivityBeforeTimer(t *testing.T) {
 	}
 }
 
+func TestWorkflowActivityResultDecodeFaultRemainsRecoverable(t *testing.T) {
+	args := encodeHistoryValue(t, []any{durableworkflow.Unit{}})
+	completed := encodeHistoryValue(t, "recorded text")
+	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	history := []historyEvent{
+		{Sequence: 1, Kind: "StartAccepted"},
+		{Sequence: 2, Kind: "WorkflowStarted"},
+		historyActivity(3, "ActivityScheduled", start, `{"activity":{"arguments":{"codec":"avro","blob":"`+args+`"}}}`),
+		historyActivity(4, "ActivityStarted", start, `{"activity_attempt_id":"attempt-1"}`),
+		historyActivity(5, "ActivityCompleted", start.Add(time.Second), `{"activity_attempt_id":"attempt-1","result":{"codec":"avro","blob":"`+completed+`"}}`),
+	}
+	input, err := avro.Marshal(durableworkflow.Unit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongRef := durableworkflow.Activity[durableworkflow.Unit, int64]("echo")
+	wrong := bindHandler(RegistrationSite{}, func(ctx workflow.Context, unit durableworkflow.Unit) (string, error) {
+		_, _ = workflow.CallActivity(ctx, wrongRef, unit)
+		return "the workflow attempted to ignore the codec error", nil
+	})
+	refused, abandoned := replayWorkflow(context.Background(), history, start, input, wrong)
+	var fault *workflowHistoryDecodeError
+	if abandoned || refused.command != nil || !errors.As(refused.err, &fault) || fault.event != "ActivityCompleted" || fault.sequence != 5 ||
+		!errors.Is(refused.err, &avro.Error{Code: avro.CodeUnsupportedValueType}) {
+		t.Fatalf("incompatible result type produced command=%+v fault=%v abandoned=%t", refused.command, refused.err, abandoned)
+	}
+	correctRef := durableworkflow.Activity[durableworkflow.Unit, string]("echo")
+	correct := bindHandler(RegistrationSite{}, func(ctx workflow.Context, unit durableworkflow.Unit) (string, error) {
+		return workflow.CallActivity(ctx, correctRef, unit)
+	})
+	repaired, abandoned := replayWorkflow(context.Background(), history, start, input, correct)
+	if abandoned || repaired.err != nil || repaired.command == nil || repaired.command.Type != "complete_workflow" ||
+		repaired.command.Result == nil || repaired.command.Result.Blob != completed {
+		t.Fatalf("compatible result type failed to complete the same history: %+v, abandoned=%t", repaired, abandoned)
+	}
+}
+
 func encodeHistoryValue(t *testing.T, value any) string {
 	t.Helper()
 	frame, err := avro.ValueOf(value)

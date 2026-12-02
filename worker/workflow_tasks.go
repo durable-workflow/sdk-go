@@ -182,6 +182,10 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 	if errors.As(fault, &mismatch) {
 		failure["reason"] = mismatch.reason
 	}
+	var decodeFailure *workflowHistoryDecodeError
+	if errors.As(fault, &decodeFailure) {
+		failure["type"] = "GoWorkflowPayloadDecodeFailure"
+	}
 	request := struct {
 		workflowFence
 		Failure map[string]string `json:"failure"`

@@ -48,10 +48,11 @@ type replayStep struct {
 }
 
 type activityStep struct {
-	name    string
-	args    string
-	attempt string
-	result  avro.Value
+	name           string
+	args           string
+	attempt        string
+	result         avro.Value
+	resultSequence int
 }
 
 type replayResult struct {
@@ -162,31 +163,35 @@ func (r *workflowReplay) sleep(duration time.Duration) error {
 	return r.advance(step.resolved)
 }
 
-func (r *workflowReplay) callActivity(name, arguments string) (avro.Value, error) {
+func (r *workflowReplay) callActivity(name, arguments string, destination any) error {
 	if err := r.canRun(); err != nil {
-		return avro.Value{}, err
+		return err
 	}
 	if r.cursor == len(r.steps) {
-		return avro.Value{}, r.yield(&workflowCommand{
+		return r.yield(&workflowCommand{
 			Type: "schedule_activity", Sequence: r.cursor + 1, ActivityType: name,
 			Arguments: &avroEnvelope{Codec: "avro", Blob: arguments},
 		})
 	}
 	step := r.steps[r.cursor]
 	if step.activity == nil {
-		return avro.Value{}, r.wrongCommand("activity", "timer")
+		return r.wrongCommand("activity", "timer")
 	}
 	activity := step.activity
 	if activity.name != name || activity.args != arguments {
 		r.fault = &workflowReplayError{
 			reason: "activity_identity_mismatch", message: fmt.Sprintf("workflow activity %d changed its type or arguments", r.cursor+1),
 		}
-		return avro.Value{}, r.fault
+		return r.fault
 	}
 	if step.resolved.IsZero() {
-		return avro.Value{}, r.yield(nil)
+		return r.yield(nil)
 	}
-	return activity.result, r.advance(step.resolved)
+	if err := activity.result.Decode(destination); err != nil {
+		r.fault = &workflowHistoryDecodeError{event: "ActivityCompleted", sequence: activity.resultSequence, cause: err}
+		return r.fault
+	}
+	return r.advance(step.resolved)
 }
 
 func (r *workflowReplay) canRun() error {
