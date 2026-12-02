@@ -19,5 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Package `worker` registers typed activities and refuses conflicting names or aliases.
 - Package `worker` registers typed workflows and their signal, query, and update handlers.
 - Go workers can register and release a fenced incarnation using Native worker protocol 1.20.
+- Registered Go workers can execute a remote activity and record its fenced outcome.
 - Package `workflow` supplies replay-safe contexts with read-only query observations.
 - Package `client` starts typed or named workflows and reads a selected run's result.
+- `ApplicationError` maps wrapped activity errors to portable failure reports.
