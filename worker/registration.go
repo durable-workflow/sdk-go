@@ -11,6 +11,7 @@ import (
 
 	"github.com/durable-workflow/sdk-go/internal/names"
 	"github.com/durable-workflow/sdk-go/internal/transport"
+	"github.com/durable-workflow/sdk-go/workflow"
 )
 
 const (
@@ -44,6 +45,7 @@ type Registration struct {
 	taskQueue  string
 	token      string
 	activities map[string]registeredHandler[context.Context]
+	workflows  map[string]registeredHandler[workflow.Context]
 	operation  chan struct{}
 	closing    bool
 }
@@ -132,7 +134,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	}
 	return &Registration{
 		http: httpClient, workerID: response.WorkerID, taskQueue: response.TaskQueue, token: response.Token,
-		activities: declaration.ActivityHandlers, operation: make(chan struct{}, 1),
+		activities: declaration.ActivityHandlers, workflows: declaration.WorkflowHandlers, operation: make(chan struct{}, 1),
 	}, nil
 }
 

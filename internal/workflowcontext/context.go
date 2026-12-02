@@ -2,6 +2,7 @@
 package workflowcontext
 
 import (
+	"errors"
 	"reflect"
 	"time"
 )
@@ -14,17 +15,32 @@ type value struct {
 // ReadOnlyContext contains replayed observations and workflow-scoped values.
 type ReadOnlyContext struct {
 	now    time.Time
+	clock  func() time.Time
 	values *value
 }
 
 // Context is the writable context assigned to an executing workflow or handler.
 type Context struct {
-	view ReadOnlyContext
+	view  ReadOnlyContext
+	sleep func(time.Duration) error
 }
 
 // New constructs a context at the workflow's replayed time.
 func New(now time.Time) Context {
 	return Context{view: ReadOnlyContext{now: now}}
+}
+
+// WithRuntime provides the observations and yield point owned by a replay.
+func WithRuntime(clock func() time.Time, sleep func(time.Duration) error) Context {
+	return Context{view: ReadOnlyContext{clock: clock}, sleep: sleep}
+}
+
+// Sleep calls the replay-owned yield point.
+func Sleep(ctx Context, duration time.Duration) error {
+	if ctx.sleep == nil {
+		return errors.New("workflow sleep requires an executing workflow")
+	}
+	return ctx.sleep(duration)
 }
 
 // WithValue returns a child context with one additional workflow-scoped value.
@@ -53,6 +69,9 @@ func (ctx Context) Value(key any) any {
 
 // Now returns the replayed workflow time.
 func (ctx ReadOnlyContext) Now() time.Time {
+	if ctx.clock != nil {
+		return ctx.clock()
+	}
 	return ctx.now
 }
 
