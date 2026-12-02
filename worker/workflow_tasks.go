@@ -185,9 +185,9 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 		StackTrace string `json:"stack_trace,omitempty"`
 	}
 	failure := taskFailure{Type: "GoWorkflowTaskFailure", Message: fault.Error()}
-	var mismatch *workflowReplayError
+	var mismatch *ShapeMismatch
 	if errors.As(fault, &mismatch) {
-		failure.Reason = mismatch.reason
+		failure.Reason = mismatch.Reason
 	}
 	var decodeFailure *workflowHistoryDecodeError
 	if errors.As(fault, &decodeFailure) {
