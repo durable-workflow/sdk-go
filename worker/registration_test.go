@@ -58,8 +58,8 @@ func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 			if !slices.Equal(declaration.Workflows, []string{"billing.invoice", "billing.invoice.legacy"}) {
 				t.Errorf("unexpected workflow types: %v", declaration.Workflows)
 			}
-			if declaration.WorkSlots == nil || *declaration.WorkSlots != 0 || declaration.ActSlots == nil || *declaration.ActSlots != 1 {
-				t.Error("registration did not declare one activity slot and zero workflow slots")
+			if declaration.WorkSlots == nil || *declaration.WorkSlots != 1 || declaration.ActSlots == nil || *declaration.ActSlots != 1 {
+				t.Error("registration did not declare one slot for each supported task family")
 			}
 			for _, name := range declaration.Workflows {
 				commands := declaration.Commands[name]
