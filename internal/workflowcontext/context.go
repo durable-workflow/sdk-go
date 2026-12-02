@@ -29,6 +29,7 @@ type Context struct {
 	activity     func(string, string, any, Source) error
 	continuation func(string, Source) error
 	sideEffect   func(func() (avro.Value, error), any, Source) error
+	awaitSignal  func(string, any, Source) error
 	pause        func() func()
 }
 
@@ -50,10 +51,10 @@ func New(now time.Time) Context {
 }
 
 // WithRuntime provides the observations and yield point owned by a replay.
-func WithRuntime(clock func() time.Time, sleep func(time.Duration, Source) error, activity func(string, string, any, Source) error, continuation func(string, Source) error, sideEffect func(func() (avro.Value, error), any, Source) error, pause func() func()) Context {
+func WithRuntime(clock func() time.Time, sleep func(time.Duration, Source) error, activity func(string, string, any, Source) error, continuation func(string, Source) error, sideEffect func(func() (avro.Value, error), any, Source) error, awaitSignal func(string, any, Source) error, pause func() func()) Context {
 	return Context{
 		view: ReadOnlyContext{clock: clock}, sleep: sleep, activity: activity,
-		continuation: continuation, sideEffect: sideEffect, pause: pause,
+		continuation: continuation, sideEffect: sideEffect, awaitSignal: awaitSignal, pause: pause,
 	}
 }
 
@@ -87,6 +88,14 @@ func SideEffect(ctx Context, callback func() (avro.Value, error), destination an
 		return errors.New("side effects require an executing workflow")
 	}
 	return ctx.sideEffect(callback, destination, source)
+}
+
+// AwaitSignal binds the delivered input for an open workflow signal wait.
+func AwaitSignal(ctx Context, name string, destination any, source Source) error {
+	if ctx.awaitSignal == nil {
+		return errors.New("signal waits require an executing workflow")
+	}
+	return ctx.awaitSignal(name, destination, source)
 }
 
 // Sleep calls the replay-owned yield point.

@@ -52,12 +52,12 @@ func TestSideEffectRecordsOnceAndDoesNotRunDuringReplay(t *testing.T) {
 	if marker.Type != "record_side_effect" || marker.Sequence != 0 || marker.Result == nil || marker.Result.Blob != frame {
 		t.Fatalf("unexpected side-effect marker %+v", marker)
 	}
-	completed, abandoned := runWorkflowReplay(t.Context(), withMarker, start, input, handler, nil, true)
+	completed, abandoned := runWorkflowReplay(t.Context(), withMarker, start, input, handler, replayOptions{offline: true})
 	if abandoned || completed.err != nil || computations != 1 || len(completed.prefix) != 0 || completed.command == nil ||
 		completed.command.Type != "complete_workflow" || completed.command.Result == nil || completed.command.Result.Blob != frame {
 		t.Fatalf("replayed side effect result=%+v abandoned=%t computations=%d", completed, abandoned, computations)
 	}
-	missing, abandoned := runWorkflowReplay(t.Context(), firstHistory, start, input, handler, nil, true)
+	missing, abandoned := runWorkflowReplay(t.Context(), firstHistory, start, input, handler, replayOptions{offline: true})
 	var mismatch *ShapeMismatch
 	if abandoned || missing.command != nil || !errors.As(missing.err, &mismatch) || mismatch.reason != "side_effect_result_missing" || computations != 1 {
 		t.Fatalf("missing recorded marker result=%+v abandoned=%t computations=%d", missing, abandoned, computations)

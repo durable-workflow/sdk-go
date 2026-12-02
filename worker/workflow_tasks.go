@@ -28,6 +28,7 @@ type workflowHistoryPage struct {
 type workflowClaim struct {
 	workflowFence
 	workflowHistoryPage
+	claimedSignal
 	TaskID       string          `json:"task_id"`
 	Kind         string          `json:"task_kind"`
 	RunID        string          `json:"run_id"`
@@ -47,7 +48,7 @@ type workflowClaim struct {
 
 // RunOneWorkflow polls for one workflow task and cold-replays its history.
 // This prototype supports sequential durable timers, remote activities, side
-// effects and continuation.
+// effects, signal waits, and continuation.
 func (r *Registration) RunOneWorkflow(ctx context.Context) (bool, error) {
 	return r.runOneWorkflow(ctx, ctx)
 }
@@ -114,6 +115,11 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context) (
 	if replay.err != nil {
 		return true, errors.Join(replay.err, r.failWorkflowTask(reportContext, path, claim, replay.err))
 	}
+	if replay.command == nil && len(replay.prefix) == 0 {
+		return true, r.reportWorkflowTaskFailure(reportContext, path, claim, workflowTaskFailure{
+			Type: "WorkflowTaskWaitingForHistory", Message: "Workflow task waiting for scheduled history.",
+		})
+	}
 	return true, r.completeWorkflowTask(reportContext, path, claim, replay)
 }
 
@@ -142,7 +148,13 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 		return replayResult{err: err}, false
 	}
 	watch := newWorkflowWatch(ctx, r.logger, r.warningAfter, claim.Type, claim.RunID)
-	return replayWorkflow(ctx, history, clock.Start, input, handler, watch)
+	options := replayOptions{watch: watch}
+	if claim.ResumeKind == "workflow_signal" {
+		signal := claim.claimedSignal
+		signal.Run = claim.RunID
+		options.signal = &signal
+	}
+	return runWorkflowReplay(ctx, history, clock.Start, input, handler, options)
 }
 
 func (r *Registration) loadWorkflowHistory(ctx context.Context, path string, claim *workflowClaim) ([]historyEvent, error) {
@@ -193,15 +205,16 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 	return nil
 }
 
+type workflowTaskFailure struct {
+	Type       string `json:"type"`
+	Message    string `json:"message"`
+	Reason     string `json:"reason,omitempty"`
+	Sequence   int    `json:"sequence,omitempty"`
+	StackTrace string `json:"stack_trace,omitempty"`
+}
+
 func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim *workflowClaim, fault error) error {
-	type taskFailure struct {
-		Type       string `json:"type"`
-		Message    string `json:"message"`
-		Reason     string `json:"reason,omitempty"`
-		Sequence   int    `json:"sequence,omitempty"`
-		StackTrace string `json:"stack_trace,omitempty"`
-	}
-	failure := taskFailure{Type: "GoWorkflowTaskFailure", Message: fault.Error()}
+	failure := workflowTaskFailure{Type: "GoWorkflowTaskFailure", Message: fault.Error()}
 	var mismatch *ShapeMismatch
 	if errors.As(fault, &mismatch) {
 		failure.Reason = mismatch.reason
@@ -216,9 +229,13 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 	if errors.As(fault, &panicFailure) {
 		failure.StackTrace = panicFailure.stack
 	}
+	return r.reportWorkflowTaskFailure(ctx, path, claim, failure)
+}
+
+func (r *Registration) reportWorkflowTaskFailure(ctx context.Context, path string, claim *workflowClaim, failure workflowTaskFailure) error {
 	request := struct {
 		workflowFence
-		Failure taskFailure `json:"failure"`
+		Failure workflowTaskFailure `json:"failure"`
 	}{
 		workflowFence: claim.workflowFence,
 		Failure:       failure,
