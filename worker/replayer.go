@@ -148,7 +148,7 @@ func ReplayExport(ctx context.Context, registry *Registry, export []byte) error 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	replayed, _ := replayWorkflow(ctx, history, bundle.Workflow.StartedAt, input, handler, nil)
+	replayed, _ := runWorkflowReplay(ctx, history, bundle.Workflow.StartedAt, input, handler, nil, true)
 	if replayed.err != nil {
 		return replayed.err
 	}

@@ -46,7 +46,8 @@ type workflowClaim struct {
 }
 
 // RunOneWorkflow polls for one workflow task and cold-replays its history.
-// This prototype supports sequential durable timers, remote activities and continuation.
+// This prototype supports sequential durable timers, remote activities, side
+// effects and continuation.
 func (r *Registration) RunOneWorkflow(ctx context.Context) (bool, error) {
 	return r.runOneWorkflow(ctx, ctx)
 }
@@ -113,7 +114,7 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context) (
 	if replay.err != nil {
 		return true, errors.Join(replay.err, r.failWorkflowTask(reportContext, path, claim, replay.err))
 	}
-	return true, r.completeWorkflowTask(reportContext, path, claim, replay.command)
+	return true, r.completeWorkflowTask(reportContext, path, claim, replay)
 }
 
 func (r *Registration) replayClaim(ctx context.Context, path string, claim *workflowClaim) (replayResult, bool) {
@@ -167,13 +168,13 @@ func (r *Registration) loadWorkflowHistory(ctx context.Context, path string, cla
 	return history, nil
 }
 
-func (r *Registration) completeWorkflowTask(ctx context.Context, path string, claim *workflowClaim, command *workflowCommand) error {
+func (r *Registration) completeWorkflowTask(ctx context.Context, path string, claim *workflowClaim, replay replayResult) error {
 	request := struct {
 		workflowFence
 		Commands []workflowCommand `json:"commands"`
-	}{workflowFence: claim.workflowFence, Commands: []workflowCommand{}}
-	if command != nil {
-		request.Commands = append(request.Commands, *command)
+	}{workflowFence: claim.workflowFence, Commands: append([]workflowCommand{}, replay.prefix...)}
+	if replay.command != nil {
+		request.Commands = append(request.Commands, *replay.command)
 	}
 	var receipt struct {
 		TaskID   string `json:"task_id"`
