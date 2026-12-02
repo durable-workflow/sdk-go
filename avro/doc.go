@@ -22,13 +22,13 @@
 // Go values map as follows:
 //
 //   - bool and string encode as boolean and string. Strings must be valid
-//     UTF-8; binary data uses []byte, which encodes as bytes.
+//     UTF-8. Non-nil byte slices encode as bytes, including empty byte slices.
 //   - Signed integers encode as long. Unsigned integers encode as long when
 //     they fit; values above math.MaxInt64 are refused, never wrapped.
 //   - float32 and float64 encode as double. NaN and infinities are refused;
 //     negative zero is preserved.
-//   - A nil slice encodes as null and an empty slice as an empty array.
-//     Arrays encode as arrays.
+//   - Nil slices encode as null. Other non-nil slices and Go arrays encode as
+//     Avro arrays.
 //   - Maps with string keys encode as maps with keys in sorted order. Other
 //     key types are refused; keys are never stringified.
 //   - Structs encode as maps whose keys come from `json` struct tags, with the
@@ -37,6 +37,5 @@
 //   - Decoding into an empty interface yields nil, bool, int64, float64,
 //     string, []byte, []any or map[string]any. Integers are always int64.
 //
-// Nil []byte values and time.Duration are refused until a cross-SDK rule is
-// agreed; see docs/design/avro-value-mapping.md in the repository.
+// time.Duration requires an explicit conversion to a portable payload type.
 package avro
