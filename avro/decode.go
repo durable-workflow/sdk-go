@@ -204,21 +204,18 @@ func decodeFloat(v Value, rv reflect.Value, t reflect.Type, path string) error {
 }
 
 func (d valueDecoder) decodeSlice(v Value, rv reflect.Value, t reflect.Type, path string) error {
-	if t.Elem().Kind() == reflect.Uint8 {
-		switch v.kind {
-		case KindBytes:
-			rv.SetBytes([]byte(v.text))
-			return nil
-		case KindNull:
-			return nilBytesUnsupported(path)
-		default:
-			return mismatch(v, t, path)
-		}
-	}
-	switch v.kind {
-	case KindNull:
+	if v.kind == KindNull {
 		rv.SetZero()
 		return nil
+	}
+	if t.Elem().Kind() == reflect.Uint8 {
+		if v.kind != KindBytes {
+			return mismatch(v, t, path)
+		}
+		rv.SetBytes([]byte(v.text))
+		return nil
+	}
+	switch v.kind {
 	case KindArray:
 		slice := reflect.MakeSlice(t, len(v.items), len(v.items))
 		for i, item := range v.items {
