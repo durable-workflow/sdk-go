@@ -31,13 +31,64 @@ func TestDecodeAcceptsNegativeBlockCounts(t *testing.T) {
 	if want := Array(Long(1), Long(2)); !got.Equal(want) {
 		t.Fatalf("decoded %#v", got)
 	}
-	// A map split across two blocks.
-	got, err = DecodeValue(frame(0x0e, 0x02, 0x02, 'b', 0x00, 0x01, 0x04, 0x02, 'a', 0x02, 0x01, 0x00))
+	// A map split across two blocks; the second declares its 4-byte size.
+	got, err = DecodeValue(frame(0x0e, 0x02, 0x02, 'b', 0x00, 0x01, 0x08, 0x02, 'a', 0x02, 0x01, 0x00))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := Map(map[string]Value{"a": Bool(true), "b": Null()}); !got.Equal(want) {
 		t.Fatalf("decoded %#v", got)
+	}
+}
+
+// A negative block count carries the block's byte size, which must equal the
+// bytes the block's items use.
+func TestDecodeEnforcesDeclaredBlockSize(t *testing.T) {
+	accepted := map[string]struct {
+		data []byte
+		want Value
+	}{
+		"exact array block": {frame(0x0c, 0x01, 0x02, 0x00, 0x00), Array(Null())},
+		"exact map block":   {frame(0x0e, 0x01, 0x06, 0x02, 'k', 0x00, 0x00), Map(map[string]Value{"k": Null()})},
+		"exact nested blocks": {
+			frame(0x0c, 0x01, 0x0a, 0x0c, 0x01, 0x02, 0x00, 0x00, 0x00),
+			Array(Array(Null())),
+		},
+		"exact map in array block": {
+			frame(0x0c, 0x01, 0x0e, 0x0e, 0x01, 0x06, 0x02, 'k', 0x00, 0x00, 0x00),
+			Array(Map(map[string]Value{"k": Null()})),
+		},
+	}
+	for name, c := range accepted {
+		t.Run(name, func(t *testing.T) {
+			got, err := DecodeValue(c.data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !got.Equal(c.want) {
+				t.Fatalf("decoded %#v", got)
+			}
+		})
+	}
+
+	refused := map[string][]byte{
+		"array declares 0 bytes, uses 1":       frame(0x0c, 0x01, 0x00, 0x00, 0x00),
+		"array declares 10 bytes past the end": frame(0x0c, 0x01, 0x14, 0x00, 0x00),
+		"array declares 2 bytes, uses 1":       frame(0x0c, 0x01, 0x04, 0x00, 0x00, 0x00, 0x00),
+		"array declares size far past the end": frame(0x0c, 0x01, 0xfe, 0xff, 0xff, 0xff, 0x0f, 0x00, 0x00),
+		"map declares 0 bytes, uses 3":         frame(0x0e, 0x01, 0x00, 0x02, 'k', 0x00, 0x00),
+		"map declares 2 bytes, uses 3":         frame(0x0e, 0x01, 0x04, 0x02, 'k', 0x00, 0x00),
+		"map declares 10 bytes past the end":   frame(0x0e, 0x01, 0x14, 0x02, 'k', 0x00, 0x00),
+		"nested inner block size wrong":        frame(0x0c, 0x01, 0x0a, 0x0c, 0x01, 0x00, 0x00, 0x00, 0x00),
+		"nested outer block size wrong":        frame(0x0c, 0x01, 0x08, 0x0c, 0x01, 0x02, 0x00, 0x00, 0x00),
+		"nested map block size wrong":          frame(0x0c, 0x01, 0x0e, 0x0e, 0x01, 0x04, 0x02, 'k', 0x00, 0x00, 0x00),
+		"second block size wrong":              frame(0x0c, 0x01, 0x02, 0x00, 0x01, 0x00, 0x00, 0x00),
+	}
+	for name, data := range refused {
+		t.Run(name, func(t *testing.T) {
+			_, err := DecodeValue(data)
+			requireCode(t, err, CodeInvalidPayloadFraming)
+		})
 	}
 }
 
