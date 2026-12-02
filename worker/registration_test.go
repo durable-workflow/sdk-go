@@ -1,0 +1,325 @@
+package worker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/durable-workflow/sdk-go"
+	"github.com/durable-workflow/sdk-go/internal/transport"
+	"github.com/durable-workflow/sdk-go/worker/internal/registrationtest/alpha"
+)
+
+const fixtureFence = "00112233445566778899aabbccddeeff"
+
+func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
+	t.Parallel()
+
+	var shutdownRequests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Namespace") != "billing" {
+			t.Error("worker sent the wrong namespace")
+		}
+		if r.URL.Path != "/api/cluster/info" && r.Header.Get(protocolHeader) != protocolVersion {
+			t.Error("worker sent the wrong protocol version")
+		}
+
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/cluster/info":
+			_, _ = io.WriteString(w, `{"worker_protocol":{
+				"version":"1.23",
+				"server_capabilities":{"worker_deregistration_fencing":{"supported":true},"unrelated":{"version":1}}
+			}}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/worker/register":
+			var declaration struct {
+				Runtime    string                           `json:"runtime"`
+				Queue      string                           `json:"task_queue"`
+				Names      []string                         `json:"supported_activity_types"`
+				Affinities map[string]capabilityDeclaration `json:"capability_manifest"`
+				Workflows  []string                         `json:"supported_workflow_types"`
+				Commands   map[string]commandContract       `json:"workflow_command_contracts"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&declaration); err != nil {
+				t.Error("worker sent an invalid registration body")
+			}
+			if declaration.Runtime != "go" || declaration.Queue != "billing-worker" || !slices.Equal(declaration.Names, []string{"billing.charge", "billing.legacy"}) {
+				t.Errorf("worker declared unexpected activity settings: %+v", declaration)
+			}
+			if !slices.Equal(declaration.Workflows, []string{"billing.invoice", "billing.invoice.legacy"}) {
+				t.Errorf("unexpected workflow types: %v", declaration.Workflows)
+			}
+			for _, name := range declaration.Workflows {
+				commands := declaration.Commands[name]
+				if !slices.Equal(commands.Signals, []string{"approve"}) ||
+					!slices.Equal(commands.Queries, []string{"status"}) ||
+					!slices.Equal(commands.Updates, []string{"address"}) {
+					t.Errorf("unexpected %s commands: %+v", name, commands)
+				}
+			}
+			for _, name := range []string{"local_activities", "sticky_execution", "worker_sessions"} {
+				if got := declaration.Affinities[name]; got.Supported || got.MinimumProtocolVersion != "1.18" {
+					t.Errorf("worker declared unexpected %s capability: %+v", name, got)
+				}
+			}
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{"registered":true,"worker_id":"go-probe","task_queue":"billing-worker","namespace":"billing","runtime":"go","registration_token":"`+fixtureFence+`"}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/worker/registrations/go-probe/deregister":
+			shutdownRequests.Add(1)
+			var body struct {
+				Token string `json:"registration_token"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Token != fixtureFence {
+				t.Error("worker did not retain its incarnation fence")
+			}
+			_, _ = io.WriteString(w, `{"outcome":"deregistered","worker_id":"go-probe","registration_token":"`+fixtureFence+`","recovered_workflow_task_count":0}`)
+		default:
+			t.Errorf("unexpected worker request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	var registry Registry
+	if err := RegisterActivity(&registry, durableworkflow.Activity[input, string]("billing.charge"), alpha.Run, "billing.legacy"); err != nil {
+		t.Fatal(err)
+	}
+	registerInvoiceWorkflow(t, &registry)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	registration, err := Register(ctx, &registry, RegistrationConfig{
+		Endpoint: server.URL, Namespace: "billing", WorkerID: "go-probe", TaskQueue: "billing-worker",
+	})
+	if err != nil || registration.WorkerID() != "go-probe" {
+		t.Fatalf("register worker: %v", err)
+	}
+	for range 2 {
+		if err := registration.Deregister(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if shutdownRequests.Load() != 2 {
+		t.Fatalf("deregistration requests = %d, want 2", shutdownRequests.Load())
+	}
+}
+
+func TestRegistryFailurePreventsWorkerDiscovery(t *testing.T) {
+	t.Parallel()
+
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer server.Close()
+
+	var registry Registry
+	want := RegisterActivity(&registry, durableworkflow.Activity[input, string](""), alpha.Run)
+	_, err := Register(context.Background(), &registry, RegistrationConfig{
+		Endpoint: server.URL, WorkerID: "go-probe", TaskQueue: "billing-worker",
+	})
+	if !errors.Is(err, want) || requests.Load() != 0 {
+		t.Fatalf("invalid worker registry made %d requests and returned %v", requests.Load(), err)
+	}
+}
+
+func serveProtocolDiscovery(w http.ResponseWriter, version string, fencing bool) {
+	protocol := map[string]any{
+		"server_capabilities": map[string]any{"worker_deregistration_fencing": map[string]bool{"supported": fencing}},
+	}
+	if version != "" {
+		protocol["version"] = version
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"worker_protocol": protocol})
+}
+
+func workerReceipt() map[string]any {
+	return map[string]any{
+		"registered": true, "worker_id": "fixture-worker", "task_queue": "queue",
+		"namespace": "default", "runtime": "go", "registration_token": fixtureFence,
+	}
+}
+
+func expectTransportCode(t *testing.T, err error, code string, status int) {
+	t.Helper()
+	var got *transport.Error
+	if !errors.As(err, &got) || got.Code != code || got.StatusCode != status {
+		t.Fatalf("error = %v, want %q and status %d", err, code, status)
+	}
+}
+
+func TestWorkerNegotiatesAgainstTheAdvertisedVersion(t *testing.T) {
+	for _, tc := range []struct {
+		version string
+		fenced  bool
+		code    string
+	}{
+		{"1.20", true, ""},
+		{"1.21", true, ""},
+		{"1.23", true, ""},
+		{"1.19", true, "unsupported_protocol_version"},
+		{"2.0", true, "unsupported_protocol_version"},
+		{"1.x", true, "unsupported_protocol_version"},
+		{"", true, "unsupported_protocol_version"},
+		{"1.20", false, "worker_deregistration_fencing_unavailable"},
+	} {
+		t.Run(tc.version+"/"+tc.code, func(t *testing.T) {
+			var registrations atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/cluster/info" {
+					serveProtocolDiscovery(w, tc.version, tc.fenced)
+					return
+				}
+				registrations.Add(1)
+				if r.URL.Path != "/api/worker/register" || r.Header.Get(protocolHeader) != "1.20" {
+					t.Error("worker changed the requested protocol or register path")
+				}
+				w.WriteHeader(http.StatusCreated)
+				_ = json.NewEncoder(w).Encode(workerReceipt())
+			}))
+			defer server.Close()
+			got, err := Register(t.Context(), &Registry{}, RegistrationConfig{
+				Endpoint: server.URL, WorkerID: "fixture-worker", TaskQueue: "queue",
+			})
+			if tc.code == "" {
+				if err != nil || got.WorkerID() != "fixture-worker" || registrations.Load() != 1 {
+					t.Fatalf("registration = %v, count %d", err, registrations.Load())
+				}
+				return
+			}
+			expectTransportCode(t, err, tc.code, 0)
+			if got != nil || registrations.Load() != 0 {
+				t.Fatal("an unsupported discovery response reached the registration route")
+			}
+		})
+	}
+}
+
+func TestWorkerRejectsMismatchedRegistrationReceipts(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		field string
+		value any
+	}{
+		{"registered flag", "registered", false},
+		{"worker ID", "worker_id", "different"},
+		{"task queue", "task_queue", "different"},
+		{"namespace", "namespace", "different"},
+		{"runtime", "runtime", "php"},
+		{"missing token", "registration_token", ""},
+		{"invalid token format", "registration_token", "fixture-invalid"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			receipt := workerReceipt()
+			receipt[tc.field] = tc.value
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/cluster/info" {
+					serveProtocolDiscovery(w, "1.20", true)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(receipt)
+			}))
+			defer server.Close()
+			_, err := Register(t.Context(), &Registry{}, RegistrationConfig{
+				Endpoint: server.URL, WorkerID: "fixture-worker", TaskQueue: "queue",
+			})
+			expectTransportCode(t, err, "invalid_registration_receipt", 0)
+		})
+	}
+}
+
+func TestDeregisterRejectsMismatchedReceiptsAndPreservesRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		field  string
+		value  any
+		status int
+		code   string
+	}{
+		{"worker ID", "worker_id", "different", 0, "invalid_deregistration_receipt"},
+		{"outcome", "outcome", "unknown", 0, "invalid_deregistration_receipt"},
+		{"token", "registration_token", "different", 0, "invalid_deregistration_receipt"},
+		{"missing count", "recovered_workflow_task_count", nil, 0, "invalid_deregistration_receipt"},
+		{"negative count", "recovered_workflow_task_count", -1, 0, "invalid_deregistration_receipt"},
+		{"server refused deregistration", "", nil, http.StatusServiceUnavailable, "backend_lock_pressure"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.status != 0 {
+					w.WriteHeader(tc.status)
+					_ = json.NewEncoder(w).Encode(map[string]string{"reason": tc.code})
+					return
+				}
+				receipt := map[string]any{
+					"worker_id": "fixture-worker", "registration_token": fixtureFence,
+					"outcome": "deregistered", "recovered_workflow_task_count": 0,
+				}
+				receipt[tc.field] = tc.value
+				_ = json.NewEncoder(w).Encode(receipt)
+			}))
+			defer server.Close()
+			httpClient, err := transport.New(transport.Config{Endpoint: server.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			registration := &Registration{http: httpClient, workerID: "fixture-worker", token: fixtureFence}
+			expectTransportCode(t, registration.Deregister(t.Context()), tc.code, tc.status)
+		})
+	}
+}
+
+func TestRegisterPreservesTheServerRefusal(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/cluster/info" {
+			serveProtocolDiscovery(w, "1.20", true)
+			return
+		}
+		w.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(w, `{"reason":"worker_capability_manifest_mismatch"}`)
+	}))
+	defer server.Close()
+	_, err := Register(t.Context(), &Registry{}, RegistrationConfig{
+		Endpoint: server.URL, WorkerID: "fixture-worker", TaskQueue: "queue",
+	})
+	expectTransportCode(t, err, "worker_capability_manifest_mismatch", http.StatusConflict)
+}
+
+func TestInvalidWorkerConfigDoesNotContactServer(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("invalid worker config reached the server")
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer server.Close()
+
+	for _, values := range [][2]string{
+		{strings.Repeat("w", 256), "queue"},
+		{"worker", strings.Repeat("q", 256)},
+		{string([]byte{255}), "queue"},
+		{"worker", ""},
+	} {
+		_, err := Register(t.Context(), &Registry{}, RegistrationConfig{
+			Endpoint: server.URL, WorkerID: values[0], TaskQueue: values[1],
+		})
+		if err == nil {
+			t.Error("invalid worker configuration was accepted")
+		}
+	}
+}
+
+func TestDeregisterOnNilAndZeroRegistrationReturnsError(t *testing.T) {
+	for _, registration := range []*Registration{nil, {}} {
+		if registration.WorkerID() != "" {
+			t.Fatal("empty registration returned a worker ID")
+		}
+		if registration.Deregister(t.Context()) == nil {
+			t.Fatal("empty registration returned a success")
+		}
+	}
+}

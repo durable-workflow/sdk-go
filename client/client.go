@@ -1,0 +1,44 @@
+// Package client provides the control-plane client for Durable Workflow.
+package client
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/durable-workflow/sdk-go/internal/transport"
+)
+
+// Config configures a client for a Server endpoint and namespace.
+type Config struct {
+	// Endpoint is the Server base URL before the /api path.
+	Endpoint string
+	// Namespace defaults to "default".
+	Namespace string
+	// Token authenticates requests in the HTTP Authorization header using Bearer.
+	Token string
+	// HTTPClient controls transport and redirects. When omitted, redirects
+	// are refused. A supplied client's redirect policy applies.
+	HTTPClient *http.Client
+}
+
+// Client sends control-plane requests for one namespace.
+type Client struct {
+	http *transport.HTTP
+}
+
+// New constructs a client without sending a request. Endpoint is the Server
+// base URL, before the SDK-owned /api suffix.
+func New(config Config) (*Client, error) {
+	http, err := transport.New(transport.Config(config))
+	if err != nil {
+		return nil, err
+	}
+	return &Client{http: http}, nil
+}
+
+// Error reports a failed control-plane request.
+type Error = transport.Error
+
+func (c *Client) request(ctx context.Context, operation, method, path string, body, output any) error {
+	return c.http.Request(ctx, operation, method, path, "X-Durable-Workflow-Control-Plane-Version", "2", body, output)
+}
