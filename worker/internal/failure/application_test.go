@@ -103,6 +103,51 @@ func TestApplicationFailureCauseStaysLocal(t *testing.T) {
 	}
 }
 
+func TestReportApplicationRefusesInvalidFailureMetadata(t *testing.T) {
+	tests := []struct {
+		name string
+		app  *durableworkflow.ApplicationError
+	}{
+		{name: "missing type", app: &durableworkflow.ApplicationError{Message: "failed"}},
+		{name: "missing message", app: &durableworkflow.ApplicationError{Type: "ledger.failed"}},
+		{
+			name: "unsupported details",
+			app: &durableworkflow.ApplicationError{
+				Type: "ledger.failed", Message: "failed", Details: make(chan int),
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			report, classified, err := ReportApplication(test.app)
+			if !classified || err == nil || report != (Application{}) {
+				t.Fatalf("invalid application failure yielded report=%#v classified=%v err=%v", report, classified, err)
+			}
+		})
+	}
+}
+
+func TestReportApplicationLeavesUnclassifiedErrorsToCaller(t *testing.T) {
+	var typedNil *durableworkflow.ApplicationError
+	for _, failure := range []error{nil, typedNil, errors.New("plain error")} {
+		report, classified, err := ReportApplication(failure)
+		if classified || err != nil || report != (Application{}) {
+			t.Fatalf("unclassified error yielded report=%#v classified=%v err=%v", report, classified, err)
+		}
+	}
+}
+
+func TestReportApplicationPreservesStopFlagAcrossJoinedErrors(t *testing.T) {
+	stop := &durableworkflow.ApplicationError{Type: "billing.stop", Message: "stop", NonRetryable: true}
+	inner := &durableworkflow.ApplicationError{Type: "ledger.inner", Message: "inner"}
+	failure := errors.Join(stop, fmt.Errorf("outer: %w", inner))
+
+	report, classified, err := ReportApplication(failure)
+	if !classified || err != nil || report.Type != inner.Type || !report.NonRetryable {
+		t.Fatalf("joined application failures yielded report=%#v classified=%v err=%v", report, classified, err)
+	}
+}
+
 func loadGoldenValue(t *testing.T, name string) any {
 	t.Helper()
 	var golden struct {
