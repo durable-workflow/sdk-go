@@ -25,6 +25,18 @@ type workflowHistoryPage struct {
 	Next   string         `json:"next_history_page_token"`
 }
 
+type replayClock struct {
+	Schema string    `json:"schema"`
+	Source string    `json:"source"`
+	RunID  string    `json:"workflow_run_id"`
+	Start  time.Time `json:"started_at"`
+}
+
+func (clock replayClock) validFor(runID string) bool {
+	return clock.Schema == "durable-workflow.worker-replay-clock/v1" && clock.Source == "run_started_at" &&
+		clock.RunID == runID && !clock.Start.IsZero()
+}
+
 type workflowClaim struct {
 	workflowFence
 	workflowHistoryPage
@@ -38,12 +50,7 @@ type workflowClaim struct {
 	Arguments    json.RawMessage `json:"arguments"`
 	Cancellation json.RawMessage `json:"cancellation_request"`
 	LastSequence int             `json:"last_history_sequence"`
-	Clock        struct {
-		Schema string    `json:"schema"`
-		Source string    `json:"source"`
-		RunID  string    `json:"workflow_run_id"`
-		Start  time.Time `json:"started_at"`
-	} `json:"replay_clock"`
+	Clock        replayClock     `json:"replay_clock"`
 }
 
 // RunOneWorkflow polls for one workflow task and cold-replays its history.
@@ -129,8 +136,7 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 		return replayResult{err: errors.New("workflow type is not registered")}, false
 	}
 	clock := claim.Clock
-	if clock.Schema != "durable-workflow.worker-replay-clock/v1" || clock.Source != "run_started_at" ||
-		clock.RunID != claim.RunID || clock.Start.IsZero() {
+	if !clock.validFor(claim.RunID) {
 		return replayResult{err: errors.New("workflow task requires a canonical replay clock")}, false
 	}
 	if len(claim.Cancellation) != 0 && string(claim.Cancellation) != "null" {

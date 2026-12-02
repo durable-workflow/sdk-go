@@ -89,6 +89,7 @@ type replayResult struct {
 	command *workflowCommand
 	prefix  []workflowCommand
 	err     error
+	clock   time.Time
 }
 
 type workflowReplay struct {
@@ -150,6 +151,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 	case result := <-done:
 		close(r.unwind)
 		result.prefix = r.prefix
+		result.clock = r.now
 		return result, false
 	case command := <-r.yielded:
 		close(r.unwind)
@@ -158,7 +160,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 			if result.err != nil {
 				return result, false
 			}
-			return replayResult{command: command, prefix: r.prefix}, false
+			return replayResult{command: command, prefix: r.prefix, clock: r.now}, false
 		case <-ctx.Done():
 			return replayResult{err: ctx.Err()}, true
 		}
