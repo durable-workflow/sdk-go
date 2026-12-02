@@ -106,7 +106,7 @@ func invokeActivity(ctx context.Context, handler registeredHandler[context.Conte
 			}
 		}
 	}()
-	argument, err := decodeActivityArgument(claim)
+	argument, err := decodeSingleArgument(claim.PayloadCodec, claim.Arguments)
 	if err != nil {
 		return nil, &durableworkflow.ApplicationError{
 			Type: "ActivityCodecError", Message: err.Error(), NonRetryable: true, Cause: err,
@@ -115,15 +115,15 @@ func invokeActivity(ctx context.Context, handler registeredHandler[context.Conte
 	return handler.call(ctx, argument)
 }
 
-func decodeActivityArgument(claim *activityClaim) ([]byte, error) {
-	if claim.PayloadCodec != "avro" {
-		return nil, errors.New("activity arguments require the Avro codec")
+func decodeSingleArgument(codec string, arguments json.RawMessage) ([]byte, error) {
+	if codec != "avro" {
+		return nil, errors.New("Go handlers require Avro arguments")
 	}
 	var blob string
-	if err := json.Unmarshal(claim.Arguments, &blob); err != nil {
+	if err := json.Unmarshal(arguments, &blob); err != nil {
 		var envelope avroEnvelope
-		if err := json.Unmarshal(claim.Arguments, &envelope); err != nil || envelope.Codec != "avro" {
-			return nil, errors.New("invalid activity argument envelope")
+		if err := json.Unmarshal(arguments, &envelope); err != nil || envelope.Codec != "avro" {
+			return nil, errors.New("invalid Avro argument envelope")
 		}
 		blob = envelope.Blob
 	}
@@ -133,7 +133,7 @@ func decodeActivityArgument(claim *activityClaim) ([]byte, error) {
 	}
 	items, ok := value.Items()
 	if !ok || len(items) != 1 {
-		return nil, errors.New("Go activities require exactly one input argument")
+		return nil, errors.New("Go handlers require exactly one input argument")
 	}
 	return avro.EncodeValue(items[0])
 }

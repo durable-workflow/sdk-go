@@ -1,7 +1,11 @@
 // Package workflow provides replay-safe types for workflow and handler code.
 package workflow
 
-import "github.com/durable-workflow/sdk-go/internal/workflowcontext"
+import (
+	"time"
+
+	"github.com/durable-workflow/sdk-go/internal/workflowcontext"
+)
 
 // Context is assigned by the workflow worker to workflow, signal and update
 // handlers. Its clock and values come from the workflow execution.
@@ -13,4 +17,10 @@ type ReadOnlyContext = workflowcontext.ReadOnlyContext
 // WithValue returns a child context with an additional workflow-scoped value.
 func WithValue(ctx Context, key, value any) Context {
 	return workflowcontext.WithValue(ctx, key, value)
+}
+
+// Sleep waits for a durable timer. Durations must be positive whole seconds.
+// Return any error promptly so the worker can join the coroutine at a yield.
+func Sleep(ctx Context, duration time.Duration) error {
+	return workflowcontext.Sleep(ctx, duration)
 }
