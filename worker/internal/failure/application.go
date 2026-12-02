@@ -23,11 +23,11 @@ type Application struct {
 	Details      *Details `json:"details,omitempty"`
 }
 
-// ReportApplication maps a classified error through ordinary Go wraps.
-// It returns false when there is no application classification.
+// ReportApplication uses the innermost classification and preserves every
+// classified non-retryable decision. It returns false for unclassified errors.
 func ReportApplication(err error) (Application, bool, error) {
-	var classified *durableworkflow.ApplicationError
-	if !errors.As(err, &classified) || classified == nil {
+	classified, nonRetryable := classify(err)
+	if classified == nil {
 		return Application{}, false, nil
 	}
 	if classified.Type == "" || classified.Message == "" {
@@ -36,7 +36,7 @@ func ReportApplication(err error) (Application, bool, error) {
 	report := Application{
 		Type:         classified.Type,
 		Message:      classified.Message,
-		NonRetryable: classified.NonRetryable,
+		NonRetryable: nonRetryable,
 	}
 	if classified.Details != nil {
 		value, err := avro.ValueOf(classified.Details)
@@ -50,4 +50,33 @@ func ReportApplication(err error) (Application, bool, error) {
 		report.Details = &Details{Codec: "avro", Blob: blob}
 	}
 	return report, true, nil
+}
+
+func classify(err error) (*durableworkflow.ApplicationError, bool) {
+	var innermost *durableworkflow.ApplicationError
+	deepest := -1
+	nonRetryable := false
+	var visit func(error, int)
+	visit = func(current error, depth int) {
+		if classified, ok := current.(*durableworkflow.ApplicationError); ok {
+			if classified == nil {
+				return
+			}
+			nonRetryable = nonRetryable || classified.NonRetryable
+			if depth > deepest {
+				innermost, deepest = classified, depth
+			}
+		}
+
+		switch wrapped := current.(type) {
+		case interface{ Unwrap() error }:
+			visit(wrapped.Unwrap(), depth+1)
+		case interface{ Unwrap() []error }:
+			for _, cause := range wrapped.Unwrap() {
+				visit(cause, depth+1)
+			}
+		}
+	}
+	visit(err, 0)
+	return innermost, nonRetryable
 }

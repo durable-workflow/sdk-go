@@ -15,16 +15,35 @@ import (
 const fixturePath = "../../../testdata/failures/failure-envelope-v1.json"
 const goldenPath = "../../../schema/avro-value-v1-golden.json"
 
+type fixtureClassification struct {
+	Type         string `json:"exception_type"`
+	Message      string `json:"message"`
+	NonRetryable bool   `json:"non_retryable"`
+	DetailsCase  string `json:"details_golden_case"`
+}
+
+func (c fixtureClassification) applicationError(t *testing.T, cause error) *durableworkflow.ApplicationError {
+	t.Helper()
+	classified := &durableworkflow.ApplicationError{
+		Type:         c.Type,
+		Message:      c.Message,
+		NonRetryable: c.NonRetryable,
+		Cause:        cause,
+	}
+	if c.DetailsCase != "" {
+		classified.Details = loadGoldenValue(t, c.DetailsCase)
+	}
+	return classified
+}
+
 func TestApplicationFailureFixture(t *testing.T) {
 	var fixture struct {
 		ApplicationCases []struct {
 			ID    string `json:"id"`
 			Input struct {
-				Type         string   `json:"exception_type"`
-				Message      string   `json:"message"`
-				NonRetryable bool     `json:"non_retryable"`
-				Wrappers     []string `json:"wrappers"`
-				DetailsCase  string   `json:"details_golden_case"`
+				fixtureClassification
+				Wrappers           []string                `json:"wrappers"`
+				ClassifiedWrappers []fixtureClassification `json:"classified_wrappers"`
 			} `json:"input"`
 			Expected struct {
 				Type         string   `json:"exception_type"`
@@ -40,17 +59,12 @@ func TestApplicationFailureFixture(t *testing.T) {
 	}
 	for _, c := range fixture.ApplicationCases {
 		t.Run(c.ID, func(t *testing.T) {
-			classified := &durableworkflow.ApplicationError{
-				Type:         c.Input.Type,
-				Message:      c.Input.Message,
-				NonRetryable: c.Input.NonRetryable,
-			}
-			if c.Input.DetailsCase != "" {
-				classified.Details = loadGoldenValue(t, c.Input.DetailsCase)
-			}
-			var failure error = classified
+			var failure error = c.Input.applicationError(t, nil)
 			for _, wrapper := range c.Input.Wrappers {
 				failure = fmt.Errorf("%s: %w", wrapper, failure)
+			}
+			for _, wrapper := range c.Input.ClassifiedWrappers {
+				failure = wrapper.applicationError(t, failure)
 			}
 
 			report, ok, err := ReportApplication(failure)
