@@ -178,9 +178,9 @@ recovery semantics.
 
 ## Protocol neutrality audit scope
 
-Target worker protocol 1.23 for the initial design, as declared on the pinned Workflow revision.
-Choose capabilities from the discovery response and confirm the exact released Server and CLI tuple
-before preview. A Go author should be able to start, signal, query, update, and cancel a run using
+Use the common published worker protocol 1.20 subset for the prototype. Choose capabilities from
+the discovery response. Workflow declares 1.23 for its own worker API on the pinned revision.
+A Go author should be able to start, signal, query, update, and cancel a run using
 the control plane's HTTP/JSON documents, with the same Avro envelopes as a PHP, Python, or Rust
 caller. The worker should be able to register, poll, renew a lease, replay task history, complete or
 fail the attempt, and deregister using the public worker contract. The worker's commands cover an
@@ -200,12 +200,15 @@ loopback address, `GET /api/ready` returns HTTP 200 with `development: true`, an
 `GET /api/cluster/info` advertises `worker_protocol.version` 1.20. Its worker capabilities include
 query tasks, workflow updates, cooperative cancellation, and deregistration fencing. Its workflow
 task commands include scheduled activities, timers, version markers, side effects, and
-continue-as-new. The released Server 3.33.2 specification also sets 1.20 as its default and lists
-accepted requests through 1.20.
+continue-as-new. Server maintainers verified the published Native Server 3.33.2 OCI index
+`sha256:80d675ac565658b2c1ea823151186cdf8a78479517fa2d54ab6f981fda1a1c95`.
+Go worker registration returned 201 at 1.20 and 400 `unsupported_protocol_version` at 1.23.
+The worker sends the negotiated version header and declares the supported capability manifest
+entries explicitly.
 [CLI release assets](https://github.com/durable-workflow/cli/releases/tag/2.14.0) ·
-[Server 3.33.2 worker protocol specification](https://github.com/durable-workflow/server/blob/3.33.2/resources/platform-protocol-specs/worker-protocol-api.openapi.yaml#L15-L21)
+[Server 3.33.2 worker protocol specification](https://github.com/durable-workflow/server/blob/3.33.2/resources/platform-protocol-specs/worker-protocol-api.openapi.yaml#L15-L21) ·
+[Published Native Server evidence](https://github.com/durable-workflow/server/issues/1476#issuecomment-7354862783)
 
-Use this evidence to scope the proposed initial transport proof to the published 1.20 subset. The
-preview qualification target stays open until the Server maintainers identify a released tuple
-for the full planned surface or agree to an earlier target with explicit capability limits.
+Preview qualification still requires Go golden histories and agreement between a live worker and
+the offline replayer on the published tuple selected for that qualification.
 [Replay qualification](https://github.com/durable-workflow/server/issues/1476)
