@@ -206,7 +206,9 @@ func (r *workflowReplay) callActivity(name, arguments string, destination any, s
 		return r.yield(nil)
 	}
 	if err := activity.result.Decode(destination); err != nil {
-		r.fault = &workflowHistoryDecodeError{event: "ActivityCompleted", sequence: activity.resultSequence, cause: err}
+		r.fault = &workflowHistoryDecodeError{
+			event: "ActivityCompleted", sequence: activity.resultSequence, reason: "payload_type_mismatch", cause: err,
+		}
 		return r.fault
 	}
 	return r.advance(step.resolved)

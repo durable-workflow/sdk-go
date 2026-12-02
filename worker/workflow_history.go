@@ -24,6 +24,7 @@ type stepEvent struct {
 type workflowHistoryDecodeError struct {
 	event    string
 	sequence int
+	reason   string
 	cause    error
 }
 
