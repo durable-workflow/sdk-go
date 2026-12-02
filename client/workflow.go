@@ -1,0 +1,128 @@
+package client
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/url"
+	"reflect"
+	"time"
+
+	"github.com/durable-workflow/sdk-go"
+	"github.com/durable-workflow/sdk-go/avro"
+)
+
+// StartOptions identifies the new execution and the task queue that serves it.
+type StartOptions struct {
+	WorkflowID string
+	TaskQueue  string
+}
+
+// Handle identifies a selected run whose successful result has type Out.
+type Handle[Out any] struct {
+	WorkflowID string
+	RunID      string
+	client     *Client
+}
+
+type payloadEnvelope struct {
+	Codec string `json:"codec"`
+	Blob  string `json:"blob"`
+}
+
+// Start starts a typed workflow with one input struct.
+func Start[In, Out any](ctx context.Context, c *Client, ref durableworkflow.WorkflowRef[In, Out], options StartOptions, input In) (*Handle[Out], error) {
+	if reflect.TypeFor[In]().Kind() != reflect.Struct {
+		return nil, errors.New("workflow input type must be a struct")
+	}
+	return start[Out](ctx, c, ref.Name(), options, []any{input})
+}
+
+// StartNamed starts a workflow by its wire name with positional arguments.
+// It is intended for workflows whose definition lives outside the Go SDK.
+func (c *Client) StartNamed(ctx context.Context, name string, options StartOptions, arguments ...any) (*Handle[any], error) {
+	if arguments == nil {
+		arguments = []any{}
+	}
+	return start[any](ctx, c, name, options, arguments)
+}
+
+func start[Out any](ctx context.Context, c *Client, name string, options StartOptions, arguments []any) (*Handle[Out], error) {
+	if name == "" || options.WorkflowID == "" || options.TaskQueue == "" {
+		return nil, errors.New("workflow type, workflow ID and task queue must be supplied")
+	}
+	value, err := avro.ValueOf(arguments)
+	if err != nil {
+		return nil, err
+	}
+	blob, err := avro.EncodeBlob(value)
+	if err != nil {
+		return nil, err
+	}
+	body := struct {
+		WorkflowID   string          `json:"workflow_id"`
+		WorkflowType string          `json:"workflow_type"`
+		TaskQueue    string          `json:"task_queue"`
+		Input        payloadEnvelope `json:"input"`
+	}{
+		WorkflowID:   options.WorkflowID,
+		WorkflowType: name,
+		TaskQueue:    options.TaskQueue,
+		Input:        payloadEnvelope{Codec: "avro", Blob: blob},
+	}
+
+	var result struct {
+		WorkflowID string `json:"workflow_id"`
+		RunID      string `json:"run_id"`
+	}
+	if err := c.request(ctx, "start workflow", http.MethodPost, "/api/workflows", body, &result); err != nil {
+		return nil, err
+	}
+	if result.WorkflowID != options.WorkflowID || result.RunID == "" {
+		return nil, &Error{Operation: "start workflow", Endpoint: c.endpoint, Code: "invalid_execution_identity"}
+	}
+	return &Handle[Out]{WorkflowID: result.WorkflowID, RunID: result.RunID, client: c}, nil
+}
+
+// Result waits for the selected run's result until ctx ends. A closed run
+// with a different outcome is reported as an error.
+func (h *Handle[Out]) Result(ctx context.Context) (Out, error) {
+	const operation = "read workflow result"
+	var result Out
+	path := "/api/workflows/" + url.PathEscape(h.WorkflowID) + "/runs/" + url.PathEscape(h.RunID)
+	poll := time.NewTicker(250 * time.Millisecond)
+	defer poll.Stop()
+
+	for {
+		var response struct {
+			Status string          `json:"status"`
+			Output payloadEnvelope `json:"output_envelope"`
+		}
+		if err := h.client.request(ctx, operation, http.MethodGet, path, nil, &response); err != nil {
+			return result, err
+		}
+		switch response.Status {
+		case "completed":
+			if response.Output.Codec != "avro" {
+				return result, &Error{Operation: operation, Endpoint: h.client.endpoint, Code: "unsupported_payload_codec"}
+			}
+			value, err := avro.DecodeBlob(response.Output.Blob)
+			if err != nil {
+				return result, err
+			}
+			err = value.Decode(&result)
+			return result, err
+		case "failed", "cancelled", "terminated":
+			return result, &Error{Operation: operation, Endpoint: h.client.endpoint, Code: response.Status}
+		case "pending", "running", "waiting":
+			// The run can still produce a result.
+		default:
+			return result, &Error{Operation: operation, Endpoint: h.client.endpoint, Code: "invalid_execution_status"}
+		}
+		select {
+		case <-ctx.Done():
+			return result, &Error{Operation: operation, Endpoint: h.client.endpoint, Code: "request_ended", cause: ctx.Err()}
+		case <-poll.C:
+		}
+	}
+}
