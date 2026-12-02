@@ -86,3 +86,27 @@ func TestRequestPreservesTransportAndJSONErrors(t *testing.T) {
 		t.Fatalf("request creation cause was lost: %v", err)
 	}
 }
+
+func TestRequestKeepsTheRefusalReasonWhenRetryHintIsInvalid(t *testing.T) {
+	for _, tc := range []struct {
+		hint string
+		want int
+	}{
+		{hint: "3", want: 3},
+		{hint: "3.5"},
+		{hint: `"later"`},
+		{hint: "null"},
+	} {
+		t.Run(tc.hint, func(t *testing.T) {
+			body := `{"reason":"backend_unavailable","retry_after_seconds":` + tc.hint + `}`
+			sdk := &HTTP{endpoint: "https://fixture.invalid", http: &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})}}
+			var failure *Error
+			err := sdk.Request(t.Context(), "fixture request", http.MethodGet, "/fixture", "", "", nil, nil)
+			if !errors.As(err, &failure) || failure.Code != "backend_unavailable" || failure.RetryAfterSeconds != tc.want {
+				t.Fatalf("unexpected HTTP refusal %+v", failure)
+			}
+		})
+	}
+}

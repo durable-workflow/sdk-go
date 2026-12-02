@@ -163,13 +163,16 @@ func (c *HTTP) decodeResponse(operation string, response *http.Response, output 
 	}
 	if refused {
 		var refusal struct {
-			Reason            string `json:"reason"`
-			Code              string `json:"code"`
-			RetryAfterSeconds int    `json:"retry_after_seconds"`
+			Reason            string          `json:"reason"`
+			Code              string          `json:"code"`
+			RetryAfterSeconds json.RawMessage `json:"retry_after_seconds"`
 		}
 		failure.Code = "request_refused"
 		if err := json.Unmarshal(body, &refusal); err == nil {
-			failure.RetryAfterSeconds = refusal.RetryAfterSeconds
+			var delay int
+			if json.Unmarshal(refusal.RetryAfterSeconds, &delay) == nil && delay > 0 {
+				failure.RetryAfterSeconds = delay
+			}
 			switch {
 			case refusal.Reason != "":
 				failure.Code = refusal.Reason
