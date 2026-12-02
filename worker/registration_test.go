@@ -42,12 +42,25 @@ func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 				Queue      string                           `json:"task_queue"`
 				Names      []string                         `json:"supported_activity_types"`
 				Affinities map[string]capabilityDeclaration `json:"capability_manifest"`
+				Workflows  []string                         `json:"supported_workflow_types"`
+				Commands   map[string]commandContract       `json:"workflow_command_contracts"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&declaration); err != nil {
 				t.Error("worker sent an invalid registration body")
 			}
 			if declaration.Runtime != "go" || declaration.Queue != "billing-worker" || !slices.Equal(declaration.Names, []string{"billing.charge", "billing.legacy"}) {
 				t.Errorf("worker declared unexpected activity settings: %+v", declaration)
+			}
+			if !slices.Equal(declaration.Workflows, []string{"billing.invoice", "billing.invoice.legacy"}) {
+				t.Errorf("unexpected workflow types: %v", declaration.Workflows)
+			}
+			for _, name := range declaration.Workflows {
+				commands := declaration.Commands[name]
+				if !slices.Equal(commands.Signals, []string{"approve"}) ||
+					!slices.Equal(commands.Queries, []string{"status"}) ||
+					!slices.Equal(commands.Updates, []string{"address"}) {
+					t.Errorf("unexpected %s commands: %+v", name, commands)
+				}
 			}
 			for _, name := range []string{"local_activities", "sticky_execution", "worker_sessions"} {
 				if got := declaration.Affinities[name]; got.Supported || got.MinimumProtocolVersion != "1.18" {
@@ -76,6 +89,7 @@ func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 	if err := RegisterActivity(&registry, durableworkflow.Activity[input, string]("billing.charge"), alpha.Run, "billing.legacy"); err != nil {
 		t.Fatal(err)
 	}
+	registerInvoiceWorkflow(t, &registry)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	registration, err := Register(ctx, &registry, RegistrationConfig{
