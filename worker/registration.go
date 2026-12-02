@@ -39,10 +39,10 @@ type capabilityDeclaration struct {
 	MinimumProtocolVersion string `json:"minimum_protocol_version"`
 }
 
-// Register sends the activity registry to the Server under protocol 1.20.
+// Register sends the workflow and activity registry to the Server under protocol 1.20.
 func Register(ctx context.Context, registry *Registry, config RegistrationConfig) (*Registration, error) {
 	const operation = "register worker"
-	activities, err := registry.ActivityTypes()
+	declaration, err := registry.declaration()
 	if err != nil {
 		return nil, err
 	}
@@ -89,13 +89,15 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		Runtime             string                           `json:"runtime"`
 		SupportedWorkflows  []string                         `json:"supported_workflow_types"`
 		SupportedActivities []string                         `json:"supported_activity_types"`
+		WorkflowCommands    map[string]commandContract       `json:"workflow_command_contracts,omitempty"`
 		CapabilityManifest  map[string]capabilityDeclaration `json:"capability_manifest"`
 	}{
 		WorkerID:            config.WorkerID,
 		TaskQueue:           config.TaskQueue,
 		Runtime:             "go",
-		SupportedWorkflows:  []string{},
-		SupportedActivities: activities,
+		SupportedWorkflows:  declaration.Workflows,
+		SupportedActivities: declaration.Activities,
+		WorkflowCommands:    declaration.Commands,
 		CapabilityManifest: map[string]capabilityDeclaration{
 			"local_activities": {MinimumProtocolVersion: "1.18"},
 			"worker_sessions":  {MinimumProtocolVersion: "1.18"},
