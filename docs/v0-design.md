@@ -47,6 +47,12 @@ task. The worker continues serving other tasks and can retire the stuck slot. A 
 bounded, counted, and logged until process restart. Debugger mode may suppress watchdog diagnostics
 while lease fencing remains in force.
 
+The development worker warns after five seconds in workflow code by default.
+Set `RegistrationConfig.WorkflowWarningAfter` to adjust the threshold, or
+`RegistrationConfig.WorkflowDebugger` to suppress warnings when using a debugger.
+An expired claim still retires its workflow slot in debugger mode. The warning
+includes the workflow, run, branch and available Go stack.
+
 Preview qualification needs separate fixtures for cooperative teardown and permanent non-yielding
 code. The non-yielding fixture proves that another task can continue and that the original run
 completes after deploying fixed workflow code. [Dispatcher and watchdog](https://github.com/durable-workflow/sdk-go/issues/4)

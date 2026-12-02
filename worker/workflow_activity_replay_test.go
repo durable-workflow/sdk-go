@@ -59,7 +59,7 @@ func TestWorkflowReplaysActivityBeforeTimer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	replay := func(events int, value map[string]string, timerFirst bool) replayResult {
-		got, abandoned := replayWorkflow(ctx, history[:events], start, workflowInput, handler(value, timerFirst))
+		got, abandoned := replayWorkflow(ctx, history[:events], start, workflowInput, handler(value, timerFirst), nil)
 		if abandoned {
 			t.Fatal("fixture abandoned its coroutine")
 		}

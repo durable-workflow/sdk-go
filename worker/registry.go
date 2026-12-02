@@ -42,17 +42,28 @@ func (err *RegistrationError) Error() string {
 }
 
 type registeredHandler[C any] struct {
-	site RegistrationSite
-	call func(C, []byte) ([]byte, error)
+	site    RegistrationSite
+	execute func(C, []byte, func(func())) ([]byte, error)
+}
+
+func (handler registeredHandler[C]) call(ctx C, frame []byte) ([]byte, error) {
+	return handler.execute(ctx, frame, nil)
 }
 
 func bindHandler[C, In, Out any](site RegistrationSite, handler func(C, In) (Out, error)) registeredHandler[C] {
-	return registeredHandler[C]{site: site, call: func(ctx C, frame []byte) ([]byte, error) {
+	return registeredHandler[C]{site: site, execute: func(ctx C, frame []byte, run func(func())) ([]byte, error) {
 		var in In
 		if err := avro.Unmarshal(frame, &in); err != nil {
 			return nil, err
 		}
-		out, err := handler(ctx, in)
+		var out Out
+		var err error
+		invoke := func() { out, err = handler(ctx, in) }
+		if run == nil {
+			invoke()
+		} else {
+			run(invoke)
+		}
 		if err != nil {
 			return nil, err
 		}
