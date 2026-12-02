@@ -95,7 +95,7 @@ func start[Out any](ctx context.Context, c *Client, name string, options StartOp
 		return nil, err
 	}
 	if result.WorkflowID != options.WorkflowID || result.RunID == "" {
-		return nil, &Error{Operation: "start workflow", Endpoint: c.endpoint, Code: "invalid_execution_identity"}
+		return nil, &Error{Operation: "start workflow", Endpoint: c.http.Endpoint(), Code: "invalid_execution_identity"}
 	}
 	return &Handle[Out]{WorkflowID: result.WorkflowID, RunID: result.RunID, client: c}, nil
 }
@@ -109,7 +109,7 @@ func (h *Handle[Out]) Result(ctx context.Context) (Out, error) {
 		return result, errors.New("read workflow result requires a configured handle")
 	}
 	if !workflowIDPattern.MatchString(h.WorkflowID) || h.RunID == "" {
-		return result, &Error{Operation: operation, Endpoint: h.client.endpoint, Code: "invalid_execution_identity"}
+		return result, &Error{Operation: operation, Endpoint: h.client.http.Endpoint(), Code: "invalid_execution_identity"}
 	}
 	path := "/api/workflows/" + url.PathEscape(h.WorkflowID) + "/runs/" + url.PathEscape(h.RunID)
 	poll := time.NewTicker(250 * time.Millisecond)
@@ -129,22 +129,22 @@ func (h *Handle[Out]) Result(ctx context.Context) (Out, error) {
 			err := h.decodeOutput(operation, response.ClosedReason, response.Output, &result)
 			return result, err
 		case "failed", "cancelled", "terminated":
-			return result, &Error{Operation: operation, Endpoint: h.client.endpoint, Code: response.Status}
+			return result, &Error{Operation: operation, Endpoint: h.client.http.Endpoint(), Code: response.Status}
 		case "pending", "running", "waiting":
 			// The run can still produce a result.
 		default:
-			return result, &Error{Operation: operation, Endpoint: h.client.endpoint, Code: "invalid_execution_status"}
+			return result, &Error{Operation: operation, Endpoint: h.client.http.Endpoint(), Code: "invalid_execution_status"}
 		}
 		select {
 		case <-ctx.Done():
-			return result, &Error{Operation: operation, Endpoint: h.client.endpoint, Code: "request_ended", cause: ctx.Err()}
+			return result, h.client.http.WrapError(operation, "request_ended", ctx.Err())
 		case <-poll.C:
 		}
 	}
 }
 
 func (h *Handle[Out]) decodeOutput(operation, closedReason string, output *payloadEnvelope, result *Out) error {
-	failure := &Error{Operation: operation, Endpoint: h.client.endpoint}
+	failure := &Error{Operation: operation, Endpoint: h.client.http.Endpoint()}
 	switch {
 	case closedReason == "continued":
 		failure.Code = "continued_as_new"
@@ -162,8 +162,7 @@ func (h *Handle[Out]) decodeOutput(operation, closedReason string, output *paylo
 		if err == nil {
 			return nil
 		}
-		failure.Code = "invalid_workflow_output"
-		failure.cause = err
+		return h.client.http.WrapError(operation, "invalid_workflow_output", err)
 	}
 	return failure
 }
