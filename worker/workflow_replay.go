@@ -17,15 +17,19 @@ import (
 
 var errWorkflowSuspended = errors.New("workflow suspended at a durable timer")
 
-// ShapeMismatch reports a recorded command that the workflow did not replay.
+// ShapeMismatch reports a workflow's divergence from recorded history.
 type ShapeMismatch struct {
 	Sequence int
+	// Expected describes the command or result authored by the workflow.
 	Expected string
 	Recorded string
 	File     string
 	Line     int
-	reason   string
-	detail   string
+	// Reason is a stable code: recorded_command_mismatch,
+	// recorded_command_detail_mismatch, recorded_commands_unconsumed,
+	// timer_delay_mismatch, or activity_identity_mismatch.
+	Reason string
+	detail string
 }
 
 // Error identifies the command and Go call site without exposing payloads.
@@ -37,7 +41,7 @@ func (err *ShapeMismatch) Error() string {
 func shapeMismatch(sequence int, expected, recorded, reason, detail string, source workflowcontext.Source) *ShapeMismatch {
 	return &ShapeMismatch{
 		Sequence: sequence, Expected: expected, Recorded: recorded,
-		File: source.File, Line: source.Line, reason: reason, detail: detail,
+		File: source.File, Line: source.Line, Reason: reason, detail: detail,
 	}
 }
 
