@@ -57,12 +57,12 @@ and check that `SchemaJSON` equals the published schema file.
 | `int` to `int64`, `uint8` to `uint32` | long | Exact |
 | `uint`, `uint64` | long | Values above `math.MaxInt64` are refused (`integer_overflow`), never wrapped |
 | `float32`, `float64` | double | NaN and infinities are refused (`non_finite_float`); negative zero is preserved |
-| `[]byte` | bytes | Bytes never become strings. A nil `[]byte` is refused; see TODO 1 |
+| `[]byte` | null or bytes | Nil encodes as null. A non-nil empty slice uses the bytes branch with zero length. Typed decoding preserves the distinction. |
 | slices and arrays | array | A nil slice is null and an empty slice is `[]` |
 | `map[K]T` with a string-kind `K` | map | Keys are written in sorted order. Other key types are refused (`invalid_map_key`); keys are never stringified |
 | structs | map | Keys come from `json` tags with encoding/json's field rules |
 | `time.Time` | string | RFC 3339 with the value's offset and nanoseconds (`time.RFC3339Nano`). Offsets with a seconds component are refused because the representation would change the instant. |
-| `time.Duration` | none | Refused; see TODO 2 |
+| `time.Duration` | none | Requires explicit conversion to the application's portable duration representation |
 | `any` on decode | null, bool, int64, float64, string, bytes, list, map | Integers decode as `int64`, never `float64` |
 
 Struct fields follow encoding/json: the `json` tag name or the Go field name,
@@ -95,33 +95,16 @@ cross-SDK rules and can change before a release without affecting wire bytes.
 - `time.Time` decodes from any RFC 3339 string with an offset. Strings without
   an offset are refused.
 
-## TODO decisions
+## Portable durations
 
-These need a cross-SDK rule in the polyglot codec contract, with fixtures,
-before the Go mapping can choose
-([durable-workflow/workflow#1380](https://github.com/durable-workflow/workflow/issues/1380)). Until then the codec refuses the value in
-both directions rather than record bytes that a later rule might contradict.
-
-1. **Nil versus empty `[]byte`.** An empty non-nil `[]byte` encodes as empty
-   bytes. A nil `[]byte` is refused when encoding, and null is refused when
-   decoding into a `[]byte`, with `unsupported_value_type`. The choice is
-   whether a nil `[]byte` becomes null (as nil slices do) or empty bytes (so
-   bytes are never null), and what PHP and Python send for an absent binary
-   value.
-2. **`time.Duration`.** Refused in both directions with
-   `unsupported_value_type`. Without this check a `time.Duration` would encode
-   as a long holding nanoseconds, which no other SDK reads as a duration. The
-   choice is a wire form that Python `timedelta`, PHP intervals and Rust
-   durations share (for example a long in a fixed unit, or an ISO 8601
-   duration string).
+Implicit `time.Duration` conversion returns `unsupported_value_type`. An
+application can choose an explicit signed int64 nanosecond field such as
+`timeout_ns` and encode it as an Avro long. The receiving application can
+check precision and range before converting it to a native duration.
+[Shared mapping contract](https://github.com/durable-workflow/workflow/issues/1380)
 
 ## Remaining contract-proof work
 
 - Add the Go mappings and refusals above to the polyglot codec contract
   (durable-workflow/workflow#1380), with fixtures for uint64, non-finite floats, nil and empty values, sorted keys,
   integer-like keys and time strings.
-- Add a `go` binding to the regression-corpus policy schema, then add this
-  repository's `regression-corpus-policy.json` with the golden vectors and
-  `testdata/codec-regressions/`.
-- Record the neutrality thought experiment for the worker-protocol subset v0
-  uses.
