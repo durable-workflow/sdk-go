@@ -98,7 +98,7 @@ func TestWorkflowReplaysActivityBeforeTimer(t *testing.T) {
 		{value: original, timerFirst: true, reason: "recorded_command_mismatch"},
 	} {
 		got := replay(7, candidate.value, candidate.timerFirst)
-		var refusal *workflowReplayError
+		var refusal *ShapeMismatch
 		if got.command != nil || !errors.As(got.err, &refusal) || refusal.reason != candidate.reason {
 			t.Fatalf("expected %s with no command, got %+v", candidate.reason, got)
 		}

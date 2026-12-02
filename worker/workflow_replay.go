@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"github.com/durable-workflow/sdk-go/avro"
@@ -15,13 +16,28 @@ import (
 
 var errWorkflowSuspended = errors.New("workflow suspended at a durable timer")
 
-type workflowReplayError struct {
-	reason  string
-	message string
+// ShapeMismatch reports a recorded command that the workflow did not replay.
+type ShapeMismatch struct {
+	Sequence int
+	Expected string
+	Recorded string
+	File     string
+	Line     int
+	reason   string
+	detail   string
 }
 
-func (err *workflowReplayError) Error() string {
-	return err.message
+// Error identifies the command and Go call site without exposing payloads.
+func (err *ShapeMismatch) Error() string {
+	return fmt.Sprintf("shape_mismatch at command %d (%s:%d), expected %s, recorded %s. %s",
+		err.Sequence, filepath.Base(err.File), err.Line, err.Expected, err.Recorded, err.detail)
+}
+
+func shapeMismatch(sequence int, expected, recorded, reason, detail string, source workflowcontext.Source) *ShapeMismatch {
+	return &ShapeMismatch{
+		Sequence: sequence, Expected: expected, Recorded: recorded,
+		File: source.File, Line: source.Line, reason: reason, detail: detail,
+	}
 }
 
 type historyEvent struct {
@@ -38,6 +54,7 @@ type workflowCommand struct {
 	ActivityType string        `json:"activity_type,omitempty"`
 	Arguments    *avroEnvelope `json:"arguments,omitempty"`
 	Result       *avroEnvelope `json:"result,omitempty"`
+	source       workflowcontext.Source
 }
 
 type replayStep struct {
@@ -124,16 +141,16 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 		return replayResult{err: err}
 	}
 	if r.cursor != len(r.steps) {
-		return replayResult{err: &workflowReplayError{
-			reason: "recorded_commands_unconsumed", message: "workflow returned with unmatched command history",
-		}}
+		site := workflowcontext.Source{File: handler.site.File, Line: handler.site.Line}
+		return replayResult{err: shapeMismatch(r.cursor+1, "completion", r.steps[r.cursor].kind(),
+			"recorded_commands_unconsumed", "workflow returned with unmatched command history", site)}
 	}
 	return replayResult{command: &workflowCommand{
 		Type: "complete_workflow", Result: &avroEnvelope{Codec: "avro", Blob: base64.StdEncoding.EncodeToString(result)},
 	}}
 }
 
-func (r *workflowReplay) sleep(duration time.Duration) error {
+func (r *workflowReplay) sleep(duration time.Duration, source workflowcontext.Source) error {
 	if err := r.canRun(); err != nil {
 		return err
 	}
@@ -143,17 +160,16 @@ func (r *workflowReplay) sleep(duration time.Duration) error {
 	}
 	delay := int64(duration / time.Second)
 	if r.cursor == len(r.steps) {
-		return r.yield(&workflowCommand{Type: "start_timer", Sequence: r.cursor + 1, DelaySeconds: delay})
+		return r.yield(&workflowCommand{Type: "start_timer", Sequence: r.cursor + 1, DelaySeconds: delay, source: source})
 	}
 
 	step := r.steps[r.cursor]
 	if step.activity != nil {
-		return r.wrongCommand("timer", "activity")
+		return r.wrongCommand("timer", "activity", source)
 	}
 	if step.delay != delay {
-		r.fault = &workflowReplayError{
-			reason: "timer_delay_mismatch", message: fmt.Sprintf("workflow timer %d changed delay from %d to %d seconds", r.cursor+1, step.delay, delay),
-		}
+		r.fault = shapeMismatch(r.cursor+1, fmt.Sprintf("timer with %ds delay", delay), fmt.Sprintf("timer with %ds delay", step.delay),
+			"timer_delay_mismatch", "workflow changed delay", source)
 		return r.fault
 	}
 	if step.resolved.IsZero() {
@@ -162,25 +178,24 @@ func (r *workflowReplay) sleep(duration time.Duration) error {
 	return r.advance(step.resolved)
 }
 
-func (r *workflowReplay) callActivity(name, arguments string) (avro.Value, error) {
+func (r *workflowReplay) callActivity(name, arguments string, source workflowcontext.Source) (avro.Value, error) {
 	if err := r.canRun(); err != nil {
 		return avro.Value{}, err
 	}
 	if r.cursor == len(r.steps) {
 		return avro.Value{}, r.yield(&workflowCommand{
 			Type: "schedule_activity", Sequence: r.cursor + 1, ActivityType: name,
-			Arguments: &avroEnvelope{Codec: "avro", Blob: arguments},
+			Arguments: &avroEnvelope{Codec: "avro", Blob: arguments}, source: source,
 		})
 	}
 	step := r.steps[r.cursor]
 	if step.activity == nil {
-		return avro.Value{}, r.wrongCommand("activity", "timer")
+		return avro.Value{}, r.wrongCommand("activity", "timer", source)
 	}
 	activity := step.activity
 	if activity.name != name || activity.args != arguments {
-		r.fault = &workflowReplayError{
-			reason: "activity_identity_mismatch", message: fmt.Sprintf("workflow activity %d changed its type or arguments", r.cursor+1),
-		}
+		r.fault = shapeMismatch(r.cursor+1, "activity", "activity", "activity_identity_mismatch",
+			"workflow changed the activity type or arguments", source)
 		return avro.Value{}, r.fault
 	}
 	if step.resolved.IsZero() {
@@ -196,11 +211,17 @@ func (r *workflowReplay) canRun() error {
 	return r.fault
 }
 
-func (r *workflowReplay) wrongCommand(authored, recorded string) error {
-	r.fault = &workflowReplayError{
-		reason: "recorded_command_mismatch", message: fmt.Sprintf("workflow command %d authored %s but history has %s", r.cursor+1, authored, recorded),
-	}
+func (r *workflowReplay) wrongCommand(authored, recorded string, source workflowcontext.Source) error {
+	r.fault = shapeMismatch(r.cursor+1, authored, recorded, "recorded_command_mismatch",
+		fmt.Sprintf("workflow authored %s but history has %s", authored, recorded), source)
 	return r.fault
+}
+
+func (step replayStep) kind() string {
+	if step.activity != nil {
+		return "activity"
+	}
+	return "timer"
 }
 
 func (r *workflowReplay) advance(resolved time.Time) error {
