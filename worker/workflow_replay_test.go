@@ -101,7 +101,7 @@ func TestWorkflowReplayRefusesChangedTimerOrderAndRecoversPanic(t *testing.T) {
 		want    string
 	}{
 		{"reordered", history, func(ctx workflow.Context) error { return workflow.Sleep(ctx, 2*time.Second) }, "changed delay"},
-		{"removed", history, func(workflow.Context) error { return nil }, "unmatched timer history"},
+		{"removed", history, func(workflow.Context) error { return nil }, "unmatched command history"},
 		{"uncaught panic", history[:2], func(workflow.Context) error { panic("fixture") }, "handler panicked"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

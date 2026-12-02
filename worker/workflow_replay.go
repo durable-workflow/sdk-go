@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/durable-workflow/sdk-go/avro"
 	"github.com/durable-workflow/sdk-go/internal/workflowcontext"
 	"github.com/durable-workflow/sdk-go/workflow"
 )
@@ -34,13 +35,23 @@ type workflowCommand struct {
 	Type         string        `json:"type"`
 	Sequence     int           `json:"sequence,omitempty"`
 	DelaySeconds int64         `json:"delay_seconds,omitempty"`
+	ActivityType string        `json:"activity_type,omitempty"`
+	Arguments    *avroEnvelope `json:"arguments,omitempty"`
 	Result       *avroEnvelope `json:"result,omitempty"`
 }
 
-type timerStep struct {
-	id    string
-	delay int64
-	fired time.Time
+type replayStep struct {
+	id       string
+	delay    int64
+	resolved time.Time
+	activity *activityStep
+}
+
+type activityStep struct {
+	name    string
+	args    string
+	attempt string
+	result  avro.Value
 }
 
 type replayResult struct {
@@ -48,8 +59,8 @@ type replayResult struct {
 	err     error
 }
 
-type timerReplay struct {
-	steps     []timerStep
+type workflowReplay struct {
+	steps     []replayStep
 	cursor    int
 	now       time.Time
 	fault     error
@@ -59,11 +70,11 @@ type timerReplay struct {
 }
 
 func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context]) (replayResult, bool) {
-	steps, err := collectTimers(history)
+	steps, err := collectWorkflowSteps(history)
 	if err != nil {
 		return replayResult{err: err}, false
 	}
-	r := timerReplay{
+	r := workflowReplay{
 		steps: steps, now: start,
 		yielded: make(chan *workflowCommand), unwind: make(chan struct{}),
 	}
@@ -100,8 +111,8 @@ func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time
 	}
 }
 
-func (r *timerReplay) invoke(input []byte, handler registeredHandler[workflow.Context]) replayResult {
-	ctx := workflowcontext.WithRuntime(func() time.Time { return r.now }, r.sleep)
+func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow.Context]) replayResult {
+	ctx := workflowcontext.WithRuntime(func() time.Time { return r.now }, r.sleep, r.callActivity)
 	result, err := handler.call(ctx, input)
 	if r.fault != nil {
 		return replayResult{err: r.fault}
@@ -114,7 +125,7 @@ func (r *timerReplay) invoke(input []byte, handler registeredHandler[workflow.Co
 	}
 	if r.cursor != len(r.steps) {
 		return replayResult{err: &workflowReplayError{
-			reason: "recorded_commands_unconsumed", message: "workflow returned with unmatched timer history",
+			reason: "recorded_commands_unconsumed", message: "workflow returned with unmatched command history",
 		}}
 	}
 	return replayResult{command: &workflowCommand{
@@ -122,12 +133,9 @@ func (r *timerReplay) invoke(input []byte, handler registeredHandler[workflow.Co
 	}}
 }
 
-func (r *timerReplay) sleep(duration time.Duration) error {
-	if r.suspended {
-		return errWorkflowSuspended
-	}
-	if r.fault != nil {
-		return r.fault
+func (r *workflowReplay) sleep(duration time.Duration) error {
+	if err := r.canRun(); err != nil {
+		return err
 	}
 	if duration <= 0 || duration%time.Second != 0 {
 		r.fault = errors.New("workflow timer requires a positive whole-second duration")
@@ -139,25 +147,73 @@ func (r *timerReplay) sleep(duration time.Duration) error {
 	}
 
 	step := r.steps[r.cursor]
+	if step.activity != nil {
+		return r.wrongCommand("timer", "activity")
+	}
 	if step.delay != delay {
 		r.fault = &workflowReplayError{
 			reason: "timer_delay_mismatch", message: fmt.Sprintf("workflow timer %d changed delay from %d to %d seconds", r.cursor+1, step.delay, delay),
 		}
 		return r.fault
 	}
-	if step.fired.IsZero() {
+	if step.resolved.IsZero() {
 		return r.yield(nil)
 	}
-	if step.fired.Before(r.now) {
-		r.fault = errors.New("timer history moved the replay clock backwards")
+	return r.advance(step.resolved)
+}
+
+func (r *workflowReplay) callActivity(name, arguments string) (avro.Value, error) {
+	if err := r.canRun(); err != nil {
+		return avro.Value{}, err
+	}
+	if r.cursor == len(r.steps) {
+		return avro.Value{}, r.yield(&workflowCommand{
+			Type: "schedule_activity", Sequence: r.cursor + 1, ActivityType: name,
+			Arguments: &avroEnvelope{Codec: "avro", Blob: arguments},
+		})
+	}
+	step := r.steps[r.cursor]
+	if step.activity == nil {
+		return avro.Value{}, r.wrongCommand("activity", "timer")
+	}
+	activity := step.activity
+	if activity.name != name || activity.args != arguments {
+		r.fault = &workflowReplayError{
+			reason: "activity_identity_mismatch", message: fmt.Sprintf("workflow activity %d changed its type or arguments", r.cursor+1),
+		}
+		return avro.Value{}, r.fault
+	}
+	if step.resolved.IsZero() {
+		return avro.Value{}, r.yield(nil)
+	}
+	return activity.result, r.advance(step.resolved)
+}
+
+func (r *workflowReplay) canRun() error {
+	if r.suspended {
+		return errWorkflowSuspended
+	}
+	return r.fault
+}
+
+func (r *workflowReplay) wrongCommand(authored, recorded string) error {
+	r.fault = &workflowReplayError{
+		reason: "recorded_command_mismatch", message: fmt.Sprintf("workflow command %d authored %s but history has %s", r.cursor+1, authored, recorded),
+	}
+	return r.fault
+}
+
+func (r *workflowReplay) advance(resolved time.Time) error {
+	if resolved.Before(r.now) {
+		r.fault = errors.New("command history moved the replay clock backwards")
 		return r.fault
 	}
 	r.cursor++
-	r.now = step.fired
+	r.now = resolved
 	return nil
 }
 
-func (r *timerReplay) yield(command *workflowCommand) error {
+func (r *workflowReplay) yield(command *workflowCommand) error {
 	r.suspended = true
 	select {
 	case r.yielded <- command:
@@ -165,49 +221,4 @@ func (r *timerReplay) yield(command *workflowCommand) error {
 	case <-r.unwind:
 	}
 	return errWorkflowSuspended
-}
-
-// collectTimers projects the sequential timer path from canonical history.
-// Each schedule and resolution must pair before another timer can be authored.
-func collectTimers(history []historyEvent) ([]timerStep, error) {
-	if len(history) < 2 || history[0].Kind != "StartAccepted" || history[1].Kind != "WorkflowStarted" {
-		return nil, errors.New("workflow history requires a canonical start")
-	}
-	var steps []timerStep
-	for i, event := range history {
-		if event.Sequence != i+1 {
-			return nil, errors.New("workflow history sequence is incomplete or reordered")
-		}
-		if i < 2 {
-			continue
-		}
-		if event.Kind != "TimerScheduled" && event.Kind != "TimerFired" {
-			return nil, fmt.Errorf("workflow history event %q is unsupported by sequential timer replay", event.Kind)
-		}
-		var payload struct {
-			ID    string `json:"timer_id"`
-			Index int    `json:"sequence"`
-			Delay int64  `json:"delay_seconds"`
-		}
-		if err := json.Unmarshal(event.Payload, &payload); err != nil || payload.ID == "" || payload.Delay <= 0 {
-			return nil, errors.New("invalid canonical timer event")
-		}
-		switch event.Kind {
-		case "TimerScheduled":
-			if payload.Index != len(steps)+1 || (len(steps) > 0 && steps[len(steps)-1].fired.IsZero()) {
-				return nil, errors.New("timer schedules are outside sequential replay order")
-			}
-			steps = append(steps, timerStep{id: payload.ID, delay: payload.Delay})
-		case "TimerFired":
-			if len(steps) == 0 || payload.Index != len(steps) || event.Recorded.IsZero() {
-				return nil, errors.New("timer fired without a matching schedule")
-			}
-			step := &steps[len(steps)-1]
-			if payload.ID != step.id || payload.Delay != step.delay || !step.fired.IsZero() {
-				return nil, errors.New("timer firing differs from its schedule")
-			}
-			step.fired = event.Recorded
-		}
-	}
-	return steps, nil
 }

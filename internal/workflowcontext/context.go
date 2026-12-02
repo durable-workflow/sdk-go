@@ -5,6 +5,8 @@ import (
 	"errors"
 	"reflect"
 	"time"
+
+	"github.com/durable-workflow/sdk-go/avro"
 )
 
 type value struct {
@@ -21,8 +23,9 @@ type ReadOnlyContext struct {
 
 // Context is the writable context assigned to an executing workflow or handler.
 type Context struct {
-	view  ReadOnlyContext
-	sleep func(time.Duration) error
+	view     ReadOnlyContext
+	sleep    func(time.Duration) error
+	activity func(string, string) (avro.Value, error)
 }
 
 // New constructs a context at the workflow's replayed time.
@@ -31,8 +34,16 @@ func New(now time.Time) Context {
 }
 
 // WithRuntime provides the observations and yield point owned by a replay.
-func WithRuntime(clock func() time.Time, sleep func(time.Duration) error) Context {
-	return Context{view: ReadOnlyContext{clock: clock}, sleep: sleep}
+func WithRuntime(clock func() time.Time, sleep func(time.Duration) error, activity func(string, string) (avro.Value, error)) Context {
+	return Context{view: ReadOnlyContext{clock: clock}, sleep: sleep, activity: activity}
+}
+
+// CallActivity dispatches a prepared Avro argument list and returns the result.
+func CallActivity(ctx Context, name, arguments string) (avro.Value, error) {
+	if ctx.activity == nil {
+		return avro.Value{}, errors.New("workflow activities require an executing workflow")
+	}
+	return ctx.activity(name, arguments)
 }
 
 // Sleep calls the replay-owned yield point.
