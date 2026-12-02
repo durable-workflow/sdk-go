@@ -122,3 +122,39 @@ func historyActivity(sequence int, kind string, recorded time.Time, detail strin
 	payload := `{"sequence":1,"activity_execution_id":"activity-1","activity_type":"echo",` + detail[1:]
 	return historyEvent{Sequence: sequence, Kind: kind, Recorded: recorded, Payload: json.RawMessage(payload)}
 }
+
+func TestWorkflowReceivesRecordedActivityFailure(t *testing.T) {
+	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	args := encodeHistoryValue(t, []any{durableworkflow.Unit{}})
+	details := encodeHistoryValue(t, map[string]string{"0": "preserved"})
+	history := []historyEvent{
+		{Sequence: 1, Kind: "StartAccepted"},
+		{Sequence: 2, Kind: "WorkflowStarted"},
+		historyActivity(3, "ActivityScheduled", start, `{"activity":{"arguments":{"codec":"avro","blob":"`+args+`"}}}`),
+		historyActivity(4, "ActivityStarted", start, `{"activity_attempt_id":"attempt-1"}`),
+		historyActivity(5, "ActivityFailed", start.Add(time.Second), `{"activity_attempt_id":"attempt-1","exception_type":"FixtureDeclined","message":"declined","non_retryable":true,"exception":{"details":{"codec":"avro","blob":"`+details+`"}}}`),
+	}
+	ref := durableworkflow.Activity[durableworkflow.Unit, string]("echo")
+	handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, input durableworkflow.Unit) (string, error) {
+		_, err := workflow.CallActivity(ctx, ref, input)
+		var activity *durableworkflow.ActivityError
+		var application *durableworkflow.ApplicationError
+		if !errors.As(err, &activity) || activity.ActivityType != "echo" || activity.AttemptID != "attempt-1" ||
+			!errors.As(err, &application) || application.Type != "FixtureDeclined" || application.Message != "declined" ||
+			!application.NonRetryable || !reflect.DeepEqual(application.Details, map[string]any{"0": "preserved"}) {
+			t.Errorf("activity failure was not preserved: %#v, %#v", activity, application)
+			return "", errors.New("fixture lost activity failure")
+		}
+		return "handled", nil
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	frame, err := avro.Marshal(durableworkflow.Unit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, abandoned := replayWorkflow(ctx, history, start, frame, handler, nil)
+	if abandoned || result.err != nil || result.command == nil || result.command.Type != "complete_workflow" {
+		t.Fatalf("workflow did not handle activity failure: %+v", result)
+	}
+}

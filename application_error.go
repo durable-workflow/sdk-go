@@ -19,3 +19,23 @@ func (err *ApplicationError) Error() string {
 func (err *ApplicationError) Unwrap() error {
 	return err.Cause
 }
+
+// ActivityError reports a remote activity's recorded failure. Use errors.As
+// to read a portable ApplicationError from its cause.
+type ActivityError struct {
+	ActivityType string
+	AttemptID    string
+	Cause        error
+}
+
+func (err *ActivityError) Error() string {
+	if err.Cause == nil {
+		return "activity " + err.ActivityType + " failed"
+	}
+	return "activity " + err.ActivityType + " failed with " + err.Cause.Error()
+}
+
+// Unwrap returns the activity's recorded error.
+func (err *ActivityError) Unwrap() error {
+	return err.Cause
+}

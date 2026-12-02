@@ -6,18 +6,25 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/durable-workflow/sdk-go"
 	"github.com/durable-workflow/sdk-go/avro"
 )
 
 type stepEvent struct {
-	Index      int          `json:"sequence"`
-	TimerID    string       `json:"timer_id"`
-	Delay      int64        `json:"delay_seconds"`
-	ActivityID string       `json:"activity_execution_id"`
-	Activity   string       `json:"activity_type"`
-	AttemptID  string       `json:"activity_attempt_id"`
-	Result     avroEnvelope `json:"result"`
-	Execution  struct {
+	Index        int          `json:"sequence"`
+	TimerID      string       `json:"timer_id"`
+	Delay        int64        `json:"delay_seconds"`
+	ActivityID   string       `json:"activity_execution_id"`
+	Activity     string       `json:"activity_type"`
+	AttemptID    string       `json:"activity_attempt_id"`
+	Result       avroEnvelope `json:"result"`
+	ErrorType    string       `json:"exception_type"`
+	Message      string       `json:"message"`
+	NonRetryable *bool        `json:"non_retryable"`
+	Exception    struct {
+		Details *avroEnvelope `json:"details"`
+	} `json:"exception"`
+	Execution struct {
 		Arguments avroEnvelope `json:"arguments"`
 	} `json:"activity"`
 }
@@ -49,7 +56,7 @@ func collectWorkflowSteps(history []historyEvent) ([]replayStep, error) {
 				return nil, err
 			}
 			steps = append(steps, step)
-		case "TimerFired", "ActivityStarted", "ActivityCompleted":
+		case "TimerFired", "ActivityStarted", "ActivityCompleted", "ActivityFailed":
 			if len(steps) == 0 || payload.Index != len(steps) {
 				return nil, errors.New("workflow event has no matching schedule")
 			}
@@ -101,7 +108,19 @@ func (step *replayStep) record(kind string, recorded time.Time, payload stepEven
 		activity.attempt = payload.AttemptID
 		return nil
 	}
-	if payload.AttemptID != activity.attempt || payload.Result.Codec != "avro" || payload.Result.Blob == "" {
+	if payload.AttemptID != activity.attempt {
+		return errors.New("activity outcome refers to a different attempt")
+	}
+	if kind == "ActivityFailed" {
+		failed, err := payload.activityError()
+		if err != nil {
+			return err
+		}
+		activity.failure = failed
+		step.resolved = recorded
+		return nil
+	}
+	if payload.Result.Codec != "avro" || payload.Result.Blob == "" {
 		return errors.New("invalid activity completion")
 	}
 	result, err := avro.DecodeBlob(payload.Result.Blob)
@@ -111,4 +130,24 @@ func (step *replayStep) record(kind string, recorded time.Time, payload stepEven
 	activity.result = result
 	step.resolved = recorded
 	return nil
+}
+
+func (event stepEvent) activityError() (*durableworkflow.ActivityError, error) {
+	if event.ErrorType == "" || event.Message == "" || event.NonRetryable == nil {
+		return nil, errors.New("activity failure is missing its type, message or retry decision")
+	}
+	err := &durableworkflow.ApplicationError{Type: event.ErrorType, Message: event.Message, NonRetryable: *event.NonRetryable}
+	if details := event.Exception.Details; details != nil {
+		if details.Codec != "avro" {
+			return nil, errors.New("activity failure details require the Avro codec")
+		}
+		value, decodeErr := avro.DecodeBlob(details.Blob)
+		if decodeErr != nil {
+			return nil, fmt.Errorf("decode activity failure details: %w", decodeErr)
+		}
+		if decodeErr := value.Decode(&err.Details); decodeErr != nil {
+			return nil, fmt.Errorf("map activity failure details: %w", decodeErr)
+		}
+	}
+	return &durableworkflow.ActivityError{ActivityType: event.Activity, AttemptID: event.AttemptID, Cause: err}, nil
 }

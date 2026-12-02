@@ -69,6 +69,7 @@ type activityStep struct {
 	args    string
 	attempt string
 	result  avro.Value
+	failure error
 }
 
 type replayResult struct {
@@ -204,7 +205,10 @@ func (r *workflowReplay) callActivity(name, arguments string, source workflowcon
 	if step.resolved.IsZero() {
 		return avro.Value{}, r.yield(nil)
 	}
-	return activity.result, r.advance(step.resolved)
+	if err := r.advance(step.resolved); err != nil {
+		return avro.Value{}, err
+	}
+	return activity.result, activity.failure
 }
 
 func (r *workflowReplay) canRun() error {
