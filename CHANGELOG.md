@@ -21,3 +21,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Go workers can register and release a fenced incarnation using Native worker protocol 1.20.
 - Package `workflow` supplies replay-safe contexts with read-only query observations.
 - Package `client` starts typed or named workflows and reads a selected run's result.
+- `ApplicationError` maps wrapped activity errors to portable failure reports.

@@ -54,8 +54,9 @@ CI check before the prototype can become a preview release.
 - A `client` package never imports worker code.
 - APIs use `context`, `errors.As` targets, `log/slog`, and `Run(ctx)` and
   `Stop(ctx)`, which return once the worker has drained.
-- Errors cross process boundaries as data: type, message, non-retryable flag,
-  details and cause. Non-retryable is honoured anywhere in a wrap chain.
+- Errors cross process boundaries as data: type, message, non-retryable flag
+  and details. Go errors retain a local cause. Non-retryable is honoured
+  anywhere in a wrap chain.
 - Concrete client and handle types. Interfaces exist only for extension points.
 - Testing helpers, the static analyzer and OpenTelemetry live in separate
   modules.
