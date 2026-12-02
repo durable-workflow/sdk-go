@@ -177,18 +177,26 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 }
 
 func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim *workflowClaim, fault error) error {
-	failure := map[string]string{"type": "GoWorkflowTaskFailure", "message": fault.Error()}
+	type taskFailure struct {
+		Type     string `json:"type"`
+		Message  string `json:"message"`
+		Reason   string `json:"reason,omitempty"`
+		Sequence int    `json:"sequence,omitempty"`
+	}
+	failure := taskFailure{Type: "GoWorkflowTaskFailure", Message: fault.Error()}
 	var mismatch *workflowReplayError
 	if errors.As(fault, &mismatch) {
-		failure["reason"] = mismatch.reason
+		failure.Reason = mismatch.reason
 	}
 	var decodeFailure *workflowHistoryDecodeError
 	if errors.As(fault, &decodeFailure) {
-		failure["type"] = "GoWorkflowPayloadDecodeFailure"
+		failure.Type = "GoWorkflowPayloadDecodeFailure"
+		failure.Reason = decodeFailure.reason
+		failure.Sequence = decodeFailure.sequence
 	}
 	request := struct {
 		workflowFence
-		Failure map[string]string `json:"failure"`
+		Failure taskFailure `json:"failure"`
 	}{
 		workflowFence: claim.workflowFence,
 		Failure:       failure,
