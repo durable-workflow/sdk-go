@@ -16,22 +16,34 @@ integration should meet, and it measures the PHP and Rust integrations against t
   [`laravel/go@1810b09`](https://github.com/laravel/go/tree/1810b091ebfab8a12931ba76a30d1e18017296e9).
 - **Unverified claims** are marked **(unverified)**. They could not be checked against source or
   documentation, and [§8](#8-unverified-claims) collects them.
-- **The core Go SDK** is a pre-release prototype (see the [README](../README.md)). Go code for
-  core types, such as `dw.Workflow`, `dw.Activity`, `dw.RemoteActivity` and `Ref`, is
-  illustrative. It follows the README's goals: typed references with explicit names, a `client`
-  package that never imports worker code, and `Run(ctx)`/`Stop(ctx)`. The final names come from
-  the core SDK. [§5.15](#515-what-the-integration-needs-from-the-core-sdk) lists what this design
-  needs from the core SDK.
-- **The core v0 design.** The core's proposed v0 API is in
-  [sdk-go#11](https://github.com/durable-workflow/sdk-go/pull/11) (`docs/v0-design.md`). It
-  specifies kind-specific typed references built around `Ref[In, Out]`, explicit wire names, a
-  unit type for operations without a result, and dynamic string calls for types that live in
-  another SDK. It gives workflow code a distinct `workflow.Context`, while activities use
-  `context.Context`. Shutdown uses `Stop(ctx)`, which drains. Tests use the worker's own engine
-  and a pinned `dw server:start-dev`. This design builds on those decisions.
-- **Package aliases.** Examples import the core package `durableworkflow` as `dw`, and write the
-  workflow context as `dw.Context`. They import this integration under its package name,
-  `dwlaravel`.
+- **The core Go SDK** is a pre-release prototype (see the [README](../README.md)). Examples use
+  the core API on `main`:
+  - name-only typed references from the root package: `Workflow[In, Out](name)`,
+    `Activity[In, Out](name)`, `Signal[In](name)`, `Query[In, Out](name)`,
+    `Update[In, Out](name)` and the result type `Unit`;
+  - handlers bound separately, in a `*worker.Registry`, with `worker.RegisterWorkflow`,
+    `RegisterActivity`, `RegisterSignal`, `RegisterQuery` and `RegisterUpdate`;
+  - `workflow.Context` for workflow, signal and update handlers, and `workflow.ReadOnlyContext`
+    for queries;
+  - `client.Start` with `client.StartOptions`, for the facade in §5.6.
+
+  Every input type is one struct. The workflow-side commands are not on `main` yet: running an
+  activity, durable timers, and the `Get`, `Select`, `All` and `Parallel` futures of the v0
+  design. Examples write them as `workflow.ExecuteActivity`, `workflow.ActivityOptions` and
+  `worker.ActivityInfo`, each marked `// pending core API`, and their final names come from the
+  core. [§5.15](#515-what-the-integration-needs-from-the-core-sdk) lists what this design needs
+  from the core SDK.
+- **The core v0 design.** [`docs/v0-design.md`](v0-design.md) specifies kind-specific typed
+  references built around `Ref[In, Out]`, explicit wire names, one input struct, a unit type for
+  operations without a result, and dynamic string calls for types that live in another SDK. It
+  gives workflow code a distinct `workflow.Context`, while activities use `context.Context`.
+  Shutdown uses `Stop(ctx)`, which drains. Tests use the worker's own engine and a pinned
+  `dw server:start-dev`. This design builds on those decisions.
+- **Package aliases.** Examples import the core root package `durableworkflow` as `dw`, and the
+  core's `github.com/durable-workflow/sdk-go/workflow` and `worker` packages under their own
+  names. A file that also needs Laravel Go's `go.laravel.com/workflow` imports it as
+  `lgworkflow`. Files in `workflows/` that import only Laravel Go's package keep the name
+  `workflow`. Examples import this integration under its package name, `dwlaravel`.
 
 ## Summary
 
@@ -42,9 +54,10 @@ integration should meet, and it measures the PHP and Rust integrations against t
   timeouts, the `durable-workflow:work` worker command and the same startup line. They have the
   same verbs (start, start once, signal, query, update, cancel), signed signal links, and a test
   fake that speaks the framework's own assertion vocabulary.
-- **Typed, explicitly named definitions.** Workflows and activities are defined with explicit wire
-  names. They are listed in `durable.All`, as jobs are listed in `jobs.All`, and a generator adds
-  each new one to the list. Workflows and activities in PHP or Rust are typed remote references.
+- **Typed, explicitly named definitions.** Workflows and activities are typed references with
+  explicit wire names. Their handlers are registered in `durable.Register`, as jobs are listed in
+  `jobs.All`, and a generator adds each new one. A workflow or activity in PHP or Rust is the same
+  kind of reference, with no Go handler registered.
 - **Zero-config local development.** With `dw server:start-dev` running, a new application
   needs no `.env` edits, and `laravel dev` runs the Durable Workflow worker beside the server and
   the queue worker.
@@ -53,7 +66,7 @@ integration should meet, and it measures the PHP and Rust integrations against t
   application. Durable Workflow is for processes that cross applications or languages, or that
   need child workflows, signals, queries and updates, versioning, or a run history and UI.
 - **Gaps in PHP and Rust.** Measured against the same bar, they have ten gaps that matter, filed
-  as [sdk-php #571–#576 and sdk-rust #405–#408](#issues-filed-from-this-review).
+  as [sdk-php #571–#576 and sdk-rust #405–#408](#tracked-gaps).
 
 ## 1. What "a joy to use" means
 
@@ -67,8 +80,8 @@ today.
 | 1 | **One-step install.** One package-manager command, plus the framework's own registration step. Nothing is copied by hand. | `composer require durable-workflow/sdk`; the provider is auto-discovered | `cargo add durable-workflow-laravel`, plus the provider line | `go get …`, plus one `Packages` entry, which Laravel Go always requires ([packages.md](https://laravel.com/go/docs/packages#installing-a-package)) |
 | 2 | **Zero-config local development.** With `dw server:start-dev` running, a new application starts workflows and runs a worker without `.env` edits. | Defaults match the dev server, including its local token | Same | Same |
 | 3 | **The development loop includes the worker** and restarts it when the code changes. | `composer run dev` | Its development runner | `laravel dev` |
-| 4 | **Definitions are registered the framework's way**, and a forgotten registration is reported, not silent. | Directory discovery, as for listeners and commands | Provider callback | An `All` list and a `make` generator that appends to it, as `make:job` does |
-| 5 | **Explicit, typed names.** Wire names are written down and never derived from class or function names. Mistakes fail at compile time or at startup. | `#[Workflow('orders.checkout')]` | `register_typed_workflow("orders.checkout", …)` | `dw.Workflow("orders.checkout", fn)` returning a typed `Ref` |
+| 4 | **Definitions are registered the framework's way**, and a forgotten registration is reported, not silent. | Directory discovery, as for listeners and commands | Provider callback | A `durable.Register` function and a `make` generator that appends to it, as `make:job` appends to `All` |
+| 5 | **Explicit, typed names.** Wire names are written down and never derived from class or function names. Mistakes fail at compile time or at startup. | `#[Workflow('orders.checkout')]` | `register_typed_workflow("orders.checkout", …)` | `dw.Workflow[CheckoutInput, Receipt]("orders.checkout")`, a typed reference, with the handler bound by `worker.RegisterWorkflow` |
 | 6 | **One call from a controller** to start, start once, signal, query, update or cancel a workflow, including one implemented in another language. | facade | `Inject<DurableWorkflow>` | `dwlaravel.Start(r, …)` |
 
 The other six items describe one experience that each language delivers in its own syntax:
@@ -245,9 +258,9 @@ nothing else: no extra process, no extra service, and transactional starts.
 | Defaults for `dw server:start-dev` | URL, namespace and queue match. No token, so `401` | Same. Its queue is `rust-workers` until #396 ships | All match. The `dev-token` rule below supplies the token | PHP **sdk-php#575**, Rust **sdk-rust#406**: in `local` against loopback, use `dev-token`, and name the variable on `401` |
 | Worker in the dev loop | Not in `composer run dev`. The worker serves old code until restarted | Not documented | `laravel dev` runs and restarts it (§5.8) | Docs, folded into #575 and #406 |
 | Env and config names | `DURABLE_WORKFLOW_*`. No env for the poll timeout or worker ID | `DURABLE_WORKFLOW_*`, with `SERVER_URL` and `RUNTIME_NAMESPACE` fallbacks | Same keys as Rust (§5.3) | PHP: poll-timeout and worker-ID variables, **sdk-php#573** |
-| Registration | Hand-listed `handlers`. An empty list refuses to start, and a missing class is silent | `.worker(\|worker, app\| …)` callback. Duplicates are refused | `durable.All` with `make` generators. A call to an unregistered local activity is warned about | PHP: opt-in directory discovery, **sdk-php#574**. Warning: sdk-php#556 (filed) |
-| Explicit, typed names | Attribute names. Untyped arrays in, `array` out | Explicit names. Typed registration, positional inputs (sdk-rust#386) | Typed `Ref[In, Out]` with explicit names, one input value | Covered by sdk-rust#386 |
-| Start from a controller | `start(Class::class, [...])`, but only for a listed PHP class | `start("type", input)` with any type | `dwlaravel.Start(r, ref, in)`, with remote refs for other languages | PHP: start by type and address by ID, **sdk-php#572** |
+| Registration | Hand-listed `handlers`. An empty list refuses to start, and a missing class is silent | `.worker(\|worker, app\| …)` callback. Duplicates are refused | `durable.Register` with `make` generators. Duplicates and non-struct inputs are refused | PHP: opt-in directory discovery, **sdk-php#574**. Warning: sdk-php#556 (filed) |
+| Explicit, typed names | Attribute names. Untyped arrays in, `array` out | Explicit names. Typed registration, positional inputs (sdk-rust#386) | Typed `Ref[In, Out]` with explicit names, one input struct | Covered by sdk-rust#386 |
+| Start from a controller | `start(Class::class, [...])`, but only for a listed PHP class | `start("type", input)` with any type | `dwlaravel.Start(r, ref, in)`, with the same refs for workflows in other languages | PHP: start by type and address by ID, **sdk-php#572** |
 | Start once (double submit) | `WorkflowStartOptions(duplicatePolicy: 'use-existing')` | None: the second start fails with a duplicate-ID error | `dwlaravel.StartOnce` | Rust: **sdk-rust#407** |
 | Signal, query, update, cancel | Only through `handle(Class::class, $id)->signal(...)`. No ID-only path | `signal`, `query`, `update` and `cancel` on the facade | Package functions (§5.6) | PHP: **sdk-php#572** |
 | Signed signal URLs | None | `signal_url` and `signal_url::routes`: `GET` confirms, `POST` sends once, `501` without request-key deduplication | Parity with Rust, with routes registered automatically (§5.9) | PHP: **sdk-php#571** |
@@ -257,7 +270,7 @@ nothing else: no extra process, no extra service, and transactional starts.
 | Graceful shutdown | `ext-pcntl` signals ([sdk-php#253](https://github.com/durable-workflow/sdk-php/issues/253)) | Ctrl+C or `SIGTERM` finishes current tasks | Drains within `SERVER_SHUTDOWN_TIMEOUT`. A second signal stops at once | None |
 | Activities using framework services | The container builds handler classes, with constructor injection | Hand-written `app.scope(...)` and error mapping in each activity | The activity `ctx` carries the application, as a job's does (§5.7) | Rust: **sdk-rust#408** |
 | Test fake | `DurableWorkflow::fake()` with `assertWorkflowStarted`, `assertSignalSent` and more | `DurableWorkflow::fake(&app)` with `assert_workflow_started` and more | `dwlaraveltest.New(t, client)` with Laravel Go's `AssertStarted` vocabulary | None |
-| Workflow code in tests | `WorkerTestHarness` (core) | `WorkflowEnvironment` (core) | `dwlaraveltest.Run`, with stubs for remote activities | None, but the guides should point to it |
+| Workflow code in tests | `WorkerTestHarness` (core) | `WorkflowEnvironment` (core) | `dwlaraveltest.Run`, with stubs for activities this worker doesn't register | None, but the guides should point to it |
 | Accidental runtime calls in tests | Possible, if `.env` points at a runtime | Possible | Refused under `APP_ENV=testing` unless a test opts in | Follow-up after the Go integration proves the rule |
 | Default workflow timeouts | 3,600 s execution and 600 s run | 3,600 s and 600 s, until sdk-rust#404 | Unset, which means unbounded | PHP: **sdk-php#576**. Rust: sdk-rust#404 (filed) |
 | Default task queue | `default` (3.41.0) | `rust-workers`, then `default` in 0.4.0 (sdk-rust#396, PR #402) | `default` | Tracked in .github#527 |
@@ -265,8 +278,8 @@ nothing else: no extra process, no extra service, and transactional starts.
 | Option names | `workflowId:`, `taskQueue:`, `executionTimeoutSeconds:` | `.id()`, `.queue()`, `.execution_timeout_seconds()` | `dwlaravel.ID`, `Queue`, `ExecutionTimeout` | The concepts and defaults match, and the spelling follows each language. Mapping table in §5.6 |
 | Coexistence docs | [Laravel adoption](https://durable-workflow.com/docs/laravel-adoption/) covers embedded v2 and service mode | [Coming from Laravel workflows](https://github.com/durable-workflow/sdk-rust/blob/main/docs/coming-from-laravel-workflows.md) | §5.13, to become a "Coming from Laravel Go workflows" guide | Go docs page, with this integration |
 
-<a id="issues-filed-from-this-review"></a>
-**Issues filed from this review** (label `agent:general`):
+<a id="tracked-gaps"></a>
+**Tracked gaps**
 
 | Issue | Gap |
 | --- | --- |
@@ -281,7 +294,7 @@ nothing else: no extra process, no extra service, and transactional starts.
 | [sdk-rust#407](https://github.com/durable-workflow/sdk-rust/issues/407) | Start a workflow once per ID (`use-existing`) from a handler |
 | [sdk-rust#408](https://github.com/durable-workflow/sdk-rust/issues/408) | Run activities with Laravel services without hand-written scope and error mapping |
 
-Already filed and not duplicated:
+Related issues:
 
 - sdk-rust #386–#391 and #396
 - sdk-php #548–#552, #556, #557 and #569
@@ -333,7 +346,7 @@ func Options() laravel.Options {
 	return laravel.Options{
 		// ...
 		Packages: []laravel.Package{
-			dwlaravel.New(durable.All),
+			dwlaravel.New(durable.Register),
 		},
 	}
 }
@@ -349,7 +362,7 @@ The installer runs from the application's directory, and its changes are idempot
 
 1. It runs `go get` for the module.
 2. It creates `durable/durable.go` with an empty `All` list.
-3. It adds `dwlaravel.New(durable.All)` to `Packages` in `bootstrap/app.go`, through a `go/ast`
+3. It adds `dwlaravel.New(durable.Register)` to `Packages` in `bootstrap/app.go`, through a `go/ast`
    edit that leaves the rest of the file unchanged. If `Packages` is written in a form it can't
    edit safely, it prints the line to add instead.
 4. It adds the `DURABLE_WORKFLOW_*` keys to `.env.example`, commented with their defaults, and
@@ -368,7 +381,7 @@ Configuration is the `dwlaravel.Config` type, filled from the environment at the
 ([packages.md: Configuration](https://laravel.com/go/docs/packages#configuration)):
 
 ```go
-dwlaravel.New(durable.All, func(cfg *dwlaravel.Config) {
+dwlaravel.New(durable.Register, func(cfg *dwlaravel.Config) {
 	cfg.TaskQueue = "orders"
 	cfg.Worker.MaxConcurrentActivities = 8
 })
@@ -417,8 +430,9 @@ The variables and defaults are the same as in PHP and Rust:
 ### 5.4 Defining workflows and activities
 
 Definitions live in the application's `durable/` package, beside Laravel Go's own `workflows/`.
-Each wire name is explicit, and each definition is a typed reference. A workflow or activity that
-another language implements is a *remote* reference, which has a name and types but no Go body.
+Each wire name is explicit, and each definition is a name-only typed reference. Handlers are
+separate functions, registered in `durable.Register` (§5.5). A workflow or activity that another
+language implements is the same kind of reference: this worker just registers no handler for it.
 
 ```go
 // durable/checkout.go
@@ -429,6 +443,7 @@ import (
 	"time"
 
 	dw "github.com/durable-workflow/sdk-go"
+	"github.com/durable-workflow/sdk-go/workflow"
 	"go.laravel.com/model"
 
 	"app/models"
@@ -452,67 +467,78 @@ type Receipt struct {
 	PDFPath string `json:"pdf_path"`
 }
 
-// ChargeCard runs in this application's durable-workflow:work process. Its ctx
+var (
+	Checkout   = dw.Workflow[CheckoutInput, Receipt]("orders.checkout")
+	ChargeCard = dw.Activity[CheckoutInput, Invoice]("orders.charge_card")
+
+	// RenderInvoicePDF is implemented by the Laravel PHP application:
+	// #[Activity('billing.render_invoice_pdf')]. No Go handler is registered for it.
+	RenderInvoicePDF = dw.Activity[Invoice, RenderedInvoice]("billing.render_invoice_pdf")
+)
+
+// chargeCard runs in this application's durable-workflow:work process. Its ctx
 // carries the Laravel application, as a queued job's does.
-var ChargeCard = dw.Activity("orders.charge_card",
-	func(ctx context.Context, in CheckoutInput) (Invoice, error) {
-		order, err := model.Find[models.Order](ctx, in.OrderID)
-		if err != nil {
-			return Invoice{}, err
-		}
-		if _, err := services.From(ctx).Billing.Charge(ctx, order); err != nil {
-			return Invoice{}, err
-		}
+func chargeCard(ctx context.Context, in CheckoutInput) (Invoice, error) {
+	order, err := model.Find[models.Order](ctx, in.OrderID)
+	if err != nil {
+		return Invoice{}, err
+	}
+	if _, err := services.From(ctx).Billing.Charge(ctx, order); err != nil {
+		return Invoice{}, err
+	}
 
-		return Invoice{OrderID: order.ID, TotalCents: order.Total}, nil
-	})
+	return Invoice{OrderID: order.ID, TotalCents: order.Total}, nil
+}
 
-// RenderInvoicePDF is implemented by the Laravel PHP application:
-// #[Activity('billing.render_invoice_pdf')].
-var RenderInvoicePDF = dw.RemoteActivity[Invoice, RenderedInvoice]("billing.render_invoice_pdf")
+func checkout(ctx workflow.Context, in CheckoutInput) (Receipt, error) {
+	// pending core API
+	invoice, err := workflow.ExecuteActivity(ctx, ChargeCard, in,
+		workflow.ActivityOptions{StartToCloseTimeout: 30 * time.Second}).Get(ctx)
+	if err != nil {
+		return Receipt{}, err
+	}
 
-var Checkout = dw.Workflow("orders.checkout",
-	func(ctx dw.Context, in CheckoutInput) (Receipt, error) {
-		invoice, err := ChargeCard.Execute(ctx, in, dw.StartToClose(30*time.Second))
-		if err != nil {
-			return Receipt{}, err
-		}
+	// pending core API
+	pdf, err := workflow.ExecuteActivity(ctx, RenderInvoicePDF, invoice,
+		workflow.ActivityOptions{StartToCloseTimeout: 5 * time.Minute}).Get(ctx)
+	if err != nil {
+		return Receipt{}, err
+	}
 
-		pdf, err := RenderInvoicePDF.Execute(ctx, invoice, dw.StartToClose(5*time.Minute))
-		if err != nil {
-			return Receipt{}, err
-		}
-
-		return Receipt{PDFPath: pdf.Path}, nil
-	})
+	return Receipt{PDFPath: pdf.Path}, nil
+}
 ```
 
 **How this lines up with PHP, Rust and Laravel Go**
 
 - **Payloads.** Struct fields use `json` tags, as Laravel Go workflow and job fields do.
-- **One input value.** One input value is sent as one argument. A PHP activity receives it as
-  one `array` parameter, which is the direction of sdk-rust#386.
+- **One input struct.** Every workflow, activity, signal, query and update takes one input
+  struct, and the core refuses any other input type at registration and at `client.Start`. The
+  struct is sent as one argument. A PHP activity receives it as one `array` parameter, which is
+  the direction of sdk-rust#386.
 - **Explicit names everywhere.** PHP's `#[Workflow('…')]` and Rust's
   `register_typed_workflow("…")` already require explicit names. Laravel Go's own workflows derive
   the name from the package path and type unless `WorkflowName()` is given. Durable Workflow
   always requires the name, because another language has to call it by that name.
-- **A distinct workflow context.** The core v0 design gives workflow code its own
-  `workflow.Context`, which is not a `context.Context`. The compiler therefore rejects
+- **A distinct workflow context.** The core gives workflow code its own `workflow.Context`, from
+  `github.com/durable-workflow/sdk-go/workflow`, which is not a `context.Context`. The compiler therefore rejects
   `model.Find(ctx, …)` inside workflow code. Laravel Go's own `Handle` can only check such rules when the run executes
   ([Rules for `Handle`](https://laravel.com/go/docs/workflows#rules-for-handle)). A Laravel Go
   developer already knows the rules: replay from the top, and do I/O in steps.
 
 **Package name clash.** The core's `workflow` package and Laravel Go's `go.laravel.com/workflow`
-have the same name. A file that imports both must alias one of them. The generators write
-`durable/` files that import only the core.
+have the same name, and every generated workflow file imports the core's. The generators write
+`durable/` files that import only the core packages. When a `durable/` file also needs Laravel
+Go's package, it imports that one as `lgworkflow`.
 
-**Remote references.** The v0 design keeps dynamic string calls for workflows and activities that
-another SDK implements. This design asks the core for a thin typed wrapper over those calls:
-`dw.RemoteActivity[In, Out](name)` and `dw.RemoteWorkflow[In, Out](name)`. A remote reference
-has a name and types, but no body. Workflow code then calls a PHP activity the same way it calls
-a Go activity, and the compiler checks the input and result types on the Go side.
+**References to other languages.** A reference carries only a name and types, so a reference
+with no handler registered in this worker is already the typed reference to a workflow or
+activity in another SDK. Whether a call is served locally depends only on whether some worker's
+registry binds a handler for that name. Workflow code calls a PHP activity the same way it calls
+a Go activity, and the compiler checks the input and result types on the Go side. The v0
+design's dynamic string calls remain for types the Go code doesn't describe.
 
-Signals, queries and updates are references too:
+Signals, queries and updates are references too. Their inputs are structs as well:
 
 ```go
 type Decision string
@@ -522,9 +548,33 @@ const (
 	Rejected Decision = "rejected"
 )
 
-var Decide = dw.Signal[Decision]("decide")
-var Status = dw.Query[struct{}, string]("status")
+type ExpenseInput struct {
+	ExpenseID    int64  `json:"expense_id"`
+	ManagerEmail string `json:"manager_email"`
+}
+
+type ExpenseResult struct {
+	Decision Decision `json:"decision"`
+}
+
+// DecisionInput is the decide signal's input.
+type DecisionInput struct {
+	Decision Decision `json:"decision"`
+}
+
+type StatusInput struct{}
+
+var (
+	ApproveExpense = dw.Workflow[ExpenseInput, ExpenseResult]("expenses.approve")
+	Decide         = dw.Signal[DecisionInput]("decide")
+	Status         = dw.Query[StatusInput, string]("status")
+)
 ```
+
+A signal, query or update handler is registered against the workflow that receives it, after that
+workflow: `worker.RegisterSignal(r, ApproveExpense, Decide, fn)` with
+`fn func(workflow.Context, DecisionInput) error`, and `worker.RegisterQuery(r, ApproveExpense,
+Status, fn)` with `fn func(workflow.ReadOnlyContext, StatusInput) (string, error)`.
 
 ### 5.5 Registering
 
@@ -532,19 +582,30 @@ var Status = dw.Query[struct{}, string]("status")
 // durable/durable.go
 package durable
 
-import dw "github.com/durable-workflow/sdk-go"
+import (
+	"errors"
 
-var All = []dw.Definition{
-	Checkout,
-	ChargeCard,
+	"github.com/durable-workflow/sdk-go/worker"
+)
+
+// Register binds this application's handlers. The make generators append to it.
+func Register(r *worker.Registry) error {
+	return errors.Join(
+		worker.RegisterWorkflow(r, Checkout, checkout),
+		worker.RegisterActivity(r, ChargeCard, chargeCard),
+		worker.RegisterActivity(r, EmailManager, emailManager),
+	)
 }
 ```
 
-`durable.All` works like `jobs.All` and `workflows.All`. A remote reference is not a
-`dw.Definition`, so listing one fails to compile.
+`durable.Register` plays the part of `jobs.All` and `workflows.All`. `dwlaravel.New` keeps the
+function, and `durable-workflow:work` calls it with a fresh `worker.Registry`. References with no
+handler, such as `RenderInvoicePDF`, are not registered.
 
-The generators follow Laravel Go's `make:job` pattern: they write the file and add it to
-`durable.All`. Both names are explicit: the Go identifier and the wire name.
+The generators follow Laravel Go's `make:job` pattern: they write the file and append a
+`worker.Register…` line to `durable.Register`. Both names are explicit: the Go identifier and the
+wire name. With `--remote`, the generator writes only the reference and its input and result
+structs, and registers nothing.
 
 ```shell
 laravel durable-workflow:make-workflow Checkout orders.checkout
@@ -554,16 +615,16 @@ laravel durable-workflow:make-activity RenderInvoicePDF billing.render_invoice_p
 
 **Mistakes the integration catches**
 
-- **At `Register`, which stops startup:**
-  - duplicate wire names, with both registration sites from the core registry;
-  - an unnamed closure or a generic function registered without a name;
-  - an empty name.
-- **When the worker starts:** an empty `durable.All`. Only the command refuses, so web processes
-  still start.
-- **When a workflow runs:** a workflow calls a local activity reference (one that has a Go body)
-  that this worker doesn't register. The worker logs a warning once per type, naming the
-  reference and `durable.All`, and still schedules the task, because another Go worker may serve
-  it. This is the Go counterpart of sdk-php#556, and it needs no global registry.
+- **At `Register`, which stops startup.** `dwlaravel` calls `durable.Register` on a scratch
+  registry, so the core's refusals surface before any command runs:
+  - duplicate wire names or aliases, with both registration sites;
+  - an input type that is not a struct;
+  - a nil handler;
+  - an empty name, or one longer than 255 bytes;
+  - a workflow or command name with surrounding whitespace;
+  - a signal, query or update whose workflow isn't registered first.
+- **When the worker starts:** a `durable.Register` that registers nothing. Only the command
+  refuses, so web processes still start.
 
 ### 5.6 Starting and talking to workflows from handlers
 
@@ -618,10 +679,10 @@ func Store(r *web.Request) *web.Response {
 These calls work from handlers, jobs, listeners, commands and Laravel Go workflow steps, because
 every one of those receives a context that carries the application.
 
-**Workflows in other languages** are started the same way, through a remote reference:
+**Workflows in other languages** are started the same way, through a reference with no Go handler:
 
 ```go
-var CloseInvoice = dw.RemoteWorkflow[CloseInvoiceInput, Posted]("billing.close_invoice")
+var CloseInvoice = dw.Workflow[CloseInvoiceInput, Posted]("billing.close_invoice")
 
 run, err := dwlaravel.Start(r, durable.CloseInvoice, input)
 ```
@@ -685,7 +746,8 @@ laravel durable-workflow:work --queue=orders --poll-timeout=10 --worker-id=web-1
   ```
 - **Resilience.** When the Server rejects one workflow task's commands, for example with HTTP 422,
   that task fails and the worker keeps polling. This is the PHP bug in sdk-php#569.
-- **Refusals.** The command refuses to start with an empty `durable.All` or an invalid override.
+- **Refusals.** The command refuses to start when `durable.Register` registers nothing, or with
+  an invalid override.
 
 **`laravel dev`.** The installer adds one script and one entry to `concurrently`, in the same form
 as the skeleton's `dev:queue`:
@@ -712,19 +774,20 @@ At parity with Rust's `signal_url`
 ([`signal_url.rs`](https://github.com/durable-workflow/sdk-rust/blob/d02f472a34e6ef9bb2f8d0fabe390f4c88c321de/integrations/laravel/src/signal_url.rs)):
 
 ```go
-// In an activity, because minting reads the clock and APP_KEY.
-var EmailManager = dw.Activity("expenses.email_manager",
-	func(ctx context.Context, in ExpenseInput) (struct{}, error) { // the core's unit type in v0
-		info := dw.ActivityInfo(ctx)
-		approve, err := dwlaravel.SignalURL(ctx, info.WorkflowID, info.RunID,
-			Decide, Approved, dwlaravel.Expires(3*24*time.Hour))
-		if err != nil {
-			return struct{}{}, err
-		}
+// Minting runs in an activity, because it reads the clock and APP_KEY.
+var EmailManager = dw.Activity[ExpenseInput, dw.Unit]("expenses.email_manager")
 
-		return struct{}{}, mail.To(mail.Addr(in.ManagerEmail)).
-			Send(ctx, mails.ApproveExpense{ApproveURL: approve})
-	})
+func emailManager(ctx context.Context, in ExpenseInput) (dw.Unit, error) {
+	info := worker.ActivityInfo(ctx) // pending core API
+	approve, err := dwlaravel.SignalURL(ctx, info.WorkflowID, info.RunID,
+		Decide, DecisionInput{Decision: Approved}, dwlaravel.Expires(3*24*time.Hour))
+	if err != nil {
+		return dw.Unit{}, err
+	}
+
+	return dw.Unit{}, mail.To(mail.Addr(in.ManagerEmail)).
+		Send(ctx, mails.ApproveExpense{ApproveURL: approve})
+}
 ```
 
 **Behaviour**
@@ -808,12 +871,12 @@ func TestCheckoutRendersTheInvoice(t *testing.T) {
 }
 ```
 
-- **Local activities run for real** with the test client's context, so `RefreshDatabase`
-  transactions and `mailtest` or `queuetest` fakes apply.
-- **Remote activities must be stubbed.** An unstubbed remote reference fails the test and names
-  the reference.
+- **Activities registered in `durable.Register` run for real** with the test client's context, so
+  `RefreshDatabase` transactions and `mailtest` or `queuetest` fakes apply.
+- **Other activities must be stubbed.** A call to a reference with no registered handler and no
+  stub fails the test and names the reference.
 - **Timers are skipped.**
-- **Signals and waits.** `run.Signal(durable.Decide, durable.Approved)` and
+- **Signals and waits.** `run.Signal(durable.Decide, durable.DecisionInput{Decision: durable.Approved})` and
   `run.AssertWaitingForSignal(durable.Decide)` test waits.
 - **Assertion names** follow `workflowtest`: `AssertCompleted`, `AssertCompletedWith`,
   `AssertFailed` and `AssertCancelled`.
@@ -827,7 +890,7 @@ client := tests.New(t, dwlaraveltest.DevServer(t))
 - **The runtime.** `DevServer` starts `dw server:start-dev --port=0 --data-dir=<t.TempDir()>`
   from a pinned `dw` version, verified by checksum, and stops it with the test.
 - **The application.** It sets the runtime URL and token through `laraveltest.Env`, and runs a
-  worker for `durable.All` in the test.
+  worker for `durable.Register` in the test.
 - **Without `dw`.** If `dw` is not available, the test is skipped with a message. CI installs `dw`.
 
 **No accidental runtime in tests.** Under `APP_ENV=testing`, calls fail when neither a fake nor
@@ -839,13 +902,13 @@ the developer's local runtime. Laravel Go tests otherwise read the same `.env`.
 | Situation | When | Message (shape) |
 | --- | --- | --- |
 | A variable doesn't parse or is out of range | `Register`, which stops the application | Listed with Laravel Go's other environment errors, naming the variable |
-| Duplicate wire name | `Register` | `durable workflow name "orders.checkout" is registered twice: durable/checkout.go:31 and durable/legacy.go:12` |
-| `durable.All` is empty | `durable-workflow:work` | `no workflows or activities are registered: add them to durable.All (laravel durable-workflow:make-workflow)` |
+| Duplicate wire name | `Register` | The core's `workflow registration "orders.checkout" at durable/durable.go:12 collides with durable/legacy.go:8` |
+| Non-struct input | `Register` | The core's `signal registration "decide" at durable/durable.go:15: input type must be a struct` |
+| `durable.Register` registers nothing | `durable-workflow:work` | `no workflows or activities are registered: add them to durable.Register (laravel durable-workflow:make-workflow)` |
 | Runtime unreachable | First client call, worker registration | `can't reach the Durable Workflow runtime at http://localhost:8080 (connection refused): start one with "dw server:start-dev", or set DURABLE_WORKFLOW_RUNTIME_URL` |
 | Credential refused | First client call, worker registration | `the runtime at http://localhost:8080 refused the worker credential (401): set DURABLE_WORKFLOW_WORKER_TOKEN or DURABLE_WORKFLOW_TOKEN ("dw server:start-dev" uses dev-token)` |
 | Namespace missing | Same | `namespace "billing" doesn't exist on http://localhost:8080: create it with "dw namespace:create billing", or set DURABLE_WORKFLOW_NAMESPACE` |
 | Signal URLs unsupported | `POST` to a signal URL, or `SignalURLsSupported` | `501`, and a log line naming `command_request_keys` |
-| Local activity not registered | First schedule from a workflow | Warning naming the reference and `durable.All` |
 
 `Register` makes no network calls. It runs for every command and every test, and it may run more
 than once ([packages.md](https://laravel.com/go/docs/packages#checks-at-startup)).
@@ -872,9 +935,9 @@ than once ([packages.md](https://laravel.com/go/docs/packages#checks-at-startup)
 
 | | Laravel Go workflows | Durable Workflow |
 | --- | --- | --- |
-| Application directory and list | `workflows/`, `workflows.All` | `durable/`, `durable.All` |
-| Registration | `laravel.Options.Workflows` | `laravel.Options.Packages` → `dwlaravel.New(durable.All)` |
-| Go package | `go.laravel.com/workflow` | `durableworkflow` (core, as `dw`) and `dwlaravel` |
+| Application directory and list | `workflows/`, `workflows.All` | `durable/`, `durable.Register` |
+| Registration | `laravel.Options.Workflows` | `laravel.Options.Packages` → `dwlaravel.New(durable.Register)` |
+| Go package | `go.laravel.com/workflow` (as `lgworkflow` beside the core's) | `durableworkflow` (core, as `dw`), the core's `workflow` and `worker`, and `dwlaravel` |
 | Commands | `workflow:list`, `workflow:show`, `workflow:retry`, `workflow:cancel`, `workflow:recover`, `workflow:prune` | `durable-workflow:work` and `durable-workflow:make-*`, with `dw workflow:*` for operations |
 | Routes | `/_workflow/resume` | `/durable-workflow/signal` |
 | Environment | `WORKFLOW_STORE`, `DB_WORKFLOW_CONNECTION` | `DURABLE_WORKFLOW_*` |
@@ -919,14 +982,14 @@ states this limit.
 
 | Laravel Go | Durable Workflow (Go) | Notes |
 | --- | --- | --- |
-| `type Checkout struct{…}` with `Handle(run *workflow.Run)` | `dw.Workflow("orders.checkout", func(ctx dw.Context, in CheckoutInput) (Receipt, error))` | Explicit name, typed input and result |
-| `run.Step("charge card", fn)` / `run.Do` | `ChargeCard.Execute(ctx, in, opts…)` | An activity runs on any worker that polls its queue, in any language |
+| `type Checkout struct{…}` with `Handle(run *workflow.Run)` | `dw.Workflow[CheckoutInput, Receipt]("orders.checkout")`, and `worker.RegisterWorkflow(r, Checkout, func(ctx workflow.Context, in CheckoutInput) (Receipt, error))` | Explicit name, typed input struct and result |
+| `run.Step("charge card", fn)` / `run.Do` | An activity reference, run from the workflow (pending core API) | An activity runs on any worker that polls its queue, in any language |
 | `workflow.Tries`, `Backoff`, `Timeout`, `Fatal`, `RetryAfter` | Activity retry policy, `StartToClose` and `ScheduleToClose`, and non-retryable errors | Errors cross languages as data |
-| `run.Go` | `dw.All` and `dw.Select` over futures | Activities run on any worker, not on the current one |
-| `run.Sleep`, `SleepUntil` | `dw.Sleep(ctx, d)` | A durable timer kept by the runtime |
-| `run.WaitFor(token)`, `WaitWithin` | `Decide.Receive(ctx)` / `ReceiveWithin(ctx, d)` | Signals are addressed by workflow ID and name, not by token |
-| `run.Inbox(token)` | `Decide.Receive` in a loop | No 1,000-read limit. Continue-as-new handles long histories |
-| `workflow.Resume(r, token, v)` | `dwlaravel.Signal(r, id, Decide, v)` | |
+| `run.Go` | `All`, `Select` and `Parallel` over futures (v0 design §2, pending core API) | Activities run on any worker, not on the current one |
+| `run.Sleep`, `SleepUntil` | A durable timer (pending core API) | A durable timer kept by the runtime |
+| `run.WaitFor(token)`, `WaitWithin` | A `worker.RegisterSignal` handler for `Decide`, which updates workflow state that the workflow waits on | Signals are addressed by workflow ID and name, not by token |
+| `run.Inbox(token)` | The same signal handler, called once per signal | No 1,000-read limit. Continue-as-new handles long histories |
+| `workflow.Resume(r, token, v)` | `dwlaravel.Signal(r, id, Decide, DecisionInput{…})` | |
 | `workflow.ResumeURL` | `dwlaravel.SignalURL` | `GET` confirms. `POST` sends once |
 | `workflow.WebhookURL` | Your route, calling `dwlaravel.Signal` or `dwlaravel.Update` | You choose authentication and validation |
 | `workflow.StartOnce(r, key, w)` | `dwlaravel.StartOnce(r, id, ref, in)` | |
@@ -978,9 +1041,10 @@ states this limit.
 3. **`Stop(ctx)` drains and returns.** The integration also needs an immediate stop for a second
    signal.
 4. **The registry's workflow and activity names,** for the startup line.
-5. **Local and remote references.** A local reference knows it has an implementation, for the
-   unregistered-activity warning. A typed remote reference is a thin wrapper over the v0 design's
-   dynamic string calls (§5.4).
+5. **Workflow-side commands.** Running an activity or child workflow from a typed reference,
+   durable timers, and the v0 design's futures. The examples mark these as pending core API. The
+   references themselves are already on `main`, and a reference with no registered handler
+   already serves as the reference to another language (§5.4).
 6. **Start options.** ID, queue, execution and run timeouts (unset values are omitted), the
    duplicate policy with a new-or-existing outcome, memo, and search attributes.
 7. **Signals with a caller request ID,** and a probe for the `command_request_keys` capability.
@@ -1068,8 +1132,9 @@ laravel durable-workflow:make-workflow Checkout orders.checkout
 laravel durable-workflow:make-activity RenderInvoicePDF billing.render_invoice_pdf --remote
 ```
 
-Fill in `durable/checkout.go` as in §5.4. For a first run, drop `ChargeCard` and pass an
-`Invoice` straight to `RenderInvoicePDF`. Then add a route and a handler:
+Fill in `durable/checkout.go` as in §5.4. For a first run, drop `ChargeCard` and its
+`worker.RegisterActivity` line in `durable.Register`, and pass an `Invoice` straight to
+`RenderInvoicePDF`. Then add a route and a handler:
 
 ```go
 // routes/api.go
@@ -1113,15 +1178,19 @@ application with `worker.register_typed_activity("billing.render_invoice_pdf", �
    application to add the routes.
 5. **The test guard** that refuses runtime calls under `APP_ENV=testing` without a fake or
    `DevServer`. PHP and Rust could adopt it after Go proves it.
-6. **Core API names** (`dw.Workflow`, `dw.Activity`, `dw.RemoteActivity`, `dw.Signal`) are
-   placeholders until the core SDK settles them. The typed remote reference is a request to the
-   core; without it, remote calls use the v0 dynamic string calls.
+6. **Core API.** The design uses the references and registration on `main`, as specified in
+   [`docs/v0-design.md`](v0-design.md): name-only references (`dw.Workflow`, `dw.Activity`,
+   `dw.Signal`, `dw.Query`, `dw.Update`), handlers bound with `worker.Register…`, one input
+   struct, and `workflow.Context`. Only the workflow-side commands marked as pending core API
+   remain to be named by the core.
 
 ## 8. Unverified claims
 
 - That Laravel Go workflows have no web UI. The docs describe none, but this is an absence in
   the docs, not in source.
-- Every API of the core Go SDK shown here.
+- The core Go SDK calls marked `// pending core API`: running an activity, durable timers and
+  futures, and `worker.ActivityInfo`. The references, registration functions, `workflow.Context`
+  and `client.Start` shown here are on `main`.
 
 **Integration acceptance check.** The CLI dispatch is verified: Laravel CLI 0.4.0 runs
 `npm run dev` for `laravel dev` on the pinned skeleton
