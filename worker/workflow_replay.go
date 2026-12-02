@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"runtime/debug"
 	"time"
 
 	"github.com/durable-workflow/sdk-go/avro"
@@ -38,6 +39,15 @@ func shapeMismatch(sequence int, expected, recorded, reason, detail string, sour
 		Sequence: sequence, Expected: expected, Recorded: recorded,
 		File: source.File, Line: source.Line, reason: reason, detail: detail,
 	}
+}
+
+type workflowPanicError struct {
+	value any
+	stack string
+}
+
+func (err *workflowPanicError) Error() string {
+	return fmt.Sprintf("workflow handler panicked: %v", err.value)
 }
 
 type historyEvent struct {
@@ -103,8 +113,16 @@ func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time
 	go func() {
 		result := replayResult{err: errors.New("workflow coroutine ended without returning")}
 		defer func() {
-			if recover() != nil {
-				result = replayResult{err: errors.New("workflow handler panicked")}
+			value := recover()
+			switch {
+			case r.fault != nil:
+				result = replayResult{err: r.fault}
+			case r.suspended:
+				// A durable command has already been selected. The callback's
+				// subsequent unwinding cannot replace it.
+				result = replayResult{}
+			case value != nil:
+				result = replayResult{err: &workflowPanicError{value: value, stack: string(debug.Stack())}}
 			}
 			done <- result
 		}()
@@ -135,10 +153,7 @@ func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time
 func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow.Context]) replayResult {
 	ctx := workflowcontext.WithRuntime(func() time.Time { return r.now }, r.sleep, r.callActivity, r.continueAsNew, r.watch.pause)
 	result, err := handler.execute(ctx, input, r.watch.run)
-	if r.fault != nil {
-		return replayResult{err: r.fault}
-	}
-	if errors.Is(err, errWorkflowSuspended) {
+	if r.fault != nil || r.suspended {
 		return replayResult{}
 	}
 	if err != nil {
