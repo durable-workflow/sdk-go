@@ -144,8 +144,9 @@ fixtures](https://github.com/durable-workflow/.github/issues/533)
 
 Use the worker's own replay engine for in-process tests, with isolated registrations and activity
 fakes that can run in parallel. Keep time skipping in-process for v0. Dev-server tests use real time
-and a pinned, checksum-verified `dw server:start-dev` binary. The harness waits for readiness and
-can export histories that the offline replayer consumes. The two paths prove different parts of the
+and a pinned, checksum-verified `dw server:start-dev` binary. The harness requests an available port
+with `--port=0`, reads the bound loopback address from startup output, and waits for `/api/ready`.
+It can export histories that the offline replayer consumes. The two paths prove different parts of the
 same behavior. In-process tests can advance durable timers cheaply. Dev-server tests prove that a
 released client and worker reach the server, obey its leases, and exchange portable histories. [Go
 test harness](https://github.com/durable-workflow/sdk-go/issues/8) · [Development
@@ -191,3 +192,8 @@ is the audit scope. Qualification needs a reproducible run against the published
 version
 declaration](https://github.com/durable-workflow/workflow/blob/29a4ff543c695fa1881ed68fefbd44034598e78a/src/V2/Support/WorkerProtocolVersion.php#L33)
 · [Public protocol catalog](https://durable-workflow.github.io/platform-protocol-specs.json)
+
+The audited Server revision's OpenAPI specification advertises 1.20 by default and documents
+accepted request versions through 1.20. Confirm which released Server advertises 1.23, or record
+the agreed earlier target and its supported capabilities before qualification. A Workflow source
+version alone cannot establish Server support. [Server worker protocol specification](https://github.com/durable-workflow/server/blob/7c0ea3ff451117fb930437425bfaa1d259360f21/resources/platform-protocol-specs/worker-protocol-api.openapi.yaml#L15-L21)
