@@ -49,17 +49,31 @@ type registeredHandler[C any] struct {
 	call func(C, []byte) ([]byte, error)
 }
 
+type handlerInputError struct{ cause error }
+
+func (err *handlerInputError) Error() string { return err.cause.Error() }
+func (err *handlerInputError) Unwrap() error { return err.cause }
+
+type handlerOutputError struct{ cause error }
+
+func (err *handlerOutputError) Error() string { return err.cause.Error() }
+func (err *handlerOutputError) Unwrap() error { return err.cause }
+
 func bindHandler[C, In, Out any](site RegistrationSite, handler func(C, In) (Out, error)) registeredHandler[C] {
 	return registeredHandler[C]{site: site, call: func(ctx C, frame []byte) ([]byte, error) {
 		var in In
 		if err := avro.Unmarshal(frame, &in); err != nil {
-			return nil, err
+			return nil, &handlerInputError{cause: err}
 		}
 		out, err := handler(ctx, in)
 		if err != nil {
 			return nil, err
 		}
-		return avro.Marshal(out)
+		result, err := avro.Marshal(out)
+		if err != nil {
+			return nil, &handlerOutputError{cause: err}
+		}
+		return result, nil
 	}}
 }
 
