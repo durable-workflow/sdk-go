@@ -178,7 +178,7 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 
 func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim *workflowClaim, fault error) error {
 	failure := map[string]string{"type": "GoWorkflowTaskFailure", "message": fault.Error()}
-	var mismatch *workflowReplayError
+	var mismatch *ShapeMismatch
 	if errors.As(fault, &mismatch) {
 		failure["reason"] = mismatch.reason
 	}

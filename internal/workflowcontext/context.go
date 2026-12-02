@@ -4,6 +4,7 @@ package workflowcontext
 import (
 	"errors"
 	"reflect"
+	"runtime"
 	"time"
 )
 
@@ -22,8 +23,20 @@ type ReadOnlyContext struct {
 // Context is the writable context assigned to an executing workflow or handler.
 type Context struct {
 	view     ReadOnlyContext
-	sleep    func(time.Duration) error
-	activity func(string, string, any) error
+	sleep    func(time.Duration, Source) error
+	activity func(string, string, any, Source) error
+}
+
+// Source identifies the workflow call that authored a durable command.
+type Source struct {
+	File string
+	Line int
+}
+
+// Caller returns the call site above the public workflow operation.
+func Caller() Source {
+	_, file, line, _ := runtime.Caller(2)
+	return Source{File: file, Line: line}
 }
 
 // New constructs a context at the workflow's replayed time.
@@ -32,24 +45,24 @@ func New(now time.Time) Context {
 }
 
 // WithRuntime provides the observations and yield point owned by a replay.
-func WithRuntime(clock func() time.Time, sleep func(time.Duration) error, activity func(string, string, any) error) Context {
+func WithRuntime(clock func() time.Time, sleep func(time.Duration, Source) error, activity func(string, string, any, Source) error) Context {
 	return Context{view: ReadOnlyContext{clock: clock}, sleep: sleep, activity: activity}
 }
 
 // CallActivity dispatches a prepared Avro argument list and decodes the result.
-func CallActivity(ctx Context, name, arguments string, destination any) error {
+func CallActivity(ctx Context, name, arguments string, destination any, source Source) error {
 	if ctx.activity == nil {
 		return errors.New("workflow activities require an executing workflow")
 	}
-	return ctx.activity(name, arguments, destination)
+	return ctx.activity(name, arguments, destination, source)
 }
 
 // Sleep calls the replay-owned yield point.
-func Sleep(ctx Context, duration time.Duration) error {
+func Sleep(ctx Context, duration time.Duration, source Source) error {
 	if ctx.sleep == nil {
 		return errors.New("workflow sleep requires an executing workflow")
 	}
-	return ctx.sleep(duration)
+	return ctx.sleep(duration, source)
 }
 
 // WithValue returns a child context with one additional workflow-scoped value.
