@@ -138,6 +138,7 @@ type registryDeclaration struct {
 	Commands         map[string]commandContract
 	ActivityHandlers map[string]registeredHandler[context.Context]
 	WorkflowHandlers map[string]registeredHandler[workflow.Context]
+	QueryHandlers    map[string]map[string]registeredHandler[workflow.ReadOnlyContext]
 }
 
 func (registry *Registry) declaration() (registryDeclaration, error) {
@@ -153,9 +154,13 @@ func (registry *Registry) declaration() (registryDeclaration, error) {
 		Commands:         make(map[string]commandContract, len(registry.workflows)),
 		ActivityHandlers: maps.Clone(registry.activities),
 		WorkflowHandlers: make(map[string]registeredHandler[workflow.Context], len(registry.workflows)),
+		QueryHandlers:    make(map[string]map[string]registeredHandler[workflow.ReadOnlyContext]),
 	}
 	for name, entry := range registry.workflows {
 		declaration.WorkflowHandlers[name] = entry.main
+		if len(entry.queries) > 0 {
+			declaration.QueryHandlers[name] = maps.Clone(entry.queries)
+		}
 		declaration.Commands[name] = commandContract{
 			Signals: sortedNames(entry.signals),
 			Queries: sortedNames(entry.queries),

@@ -83,6 +83,7 @@ type activityStep struct {
 type replayResult struct {
 	command *workflowCommand
 	err     error
+	clock   time.Time
 }
 
 type workflowReplay struct {
@@ -122,6 +123,7 @@ func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time
 	select {
 	case result := <-done:
 		close(r.unwind)
+		result.clock = r.now
 		return result, false
 	case command := <-r.yielded:
 		close(r.unwind)
@@ -130,7 +132,7 @@ func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time
 			if result.err != nil {
 				return result, false
 			}
-			return replayResult{command: command}, false
+			return replayResult{command: command, clock: r.now}, false
 		case <-ctx.Done():
 			return replayResult{err: ctx.Err()}, true
 		}
