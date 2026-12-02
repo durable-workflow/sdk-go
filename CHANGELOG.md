@@ -17,4 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to null. `time.Duration` requires explicit conversion.
 - Typed references name workflows, activities, signals, queries, and updates.
 - Package `worker` registers typed activities and refuses conflicting names or aliases.
+- Package `worker` registers typed workflows and their signal, query, and update handlers.
+- Go workers can register and release a fenced incarnation using Native worker protocol 1.20.
+- Package `workflow` supplies replay-safe contexts with read-only query observations.
 - Package `client` starts typed or named workflows and reads a selected run's result.

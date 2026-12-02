@@ -29,7 +29,9 @@ func (site RegistrationSite) String() string {
 // RegistrationError describes a refused registration. On a collision,
 // Original identifies the registration that already owns the name.
 type RegistrationError struct {
-	Name     string
+	Name string
+	// Kind identifies the workflow, activity, or command that was refused.
+	Kind     string
 	Site     RegistrationSite
 	Original *RegistrationSite
 	reason   string
@@ -37,21 +39,36 @@ type RegistrationError struct {
 
 func (err *RegistrationError) Error() string {
 	if err.Original != nil {
-		return fmt.Sprintf("activity registration %q at %s collides with %s", err.Name, err.Site, err.Original)
+		return fmt.Sprintf("%s registration %q at %s collides with %s", err.Kind, err.Name, err.Site, err.Original)
 	}
-	return fmt.Sprintf("activity registration %q at %s: %s", err.Name, err.Site, err.reason)
+	return fmt.Sprintf("%s registration %q at %s: %s", err.Kind, err.Name, err.Site, err.reason)
 }
 
-type activity struct {
+type registeredHandler[C any] struct {
 	site RegistrationSite
-	call func(context.Context, []byte) ([]byte, error)
+	call func(C, []byte) ([]byte, error)
+}
+
+func bindHandler[C, In, Out any](site RegistrationSite, handler func(C, In) (Out, error)) registeredHandler[C] {
+	return registeredHandler[C]{site: site, call: func(ctx C, frame []byte) ([]byte, error) {
+		var in In
+		if err := avro.Unmarshal(frame, &in); err != nil {
+			return nil, err
+		}
+		out, err := handler(ctx, in)
+		if err != nil {
+			return nil, err
+		}
+		return avro.Marshal(out)
+	}}
 }
 
 // Registry holds the handlers for one worker. Its zero value is ready to use.
 // Use a fresh registry to correct a refused registration before startup.
 type Registry struct {
 	mu         sync.RWMutex
-	activities map[string]activity
+	activities map[string]registeredHandler[context.Context]
+	workflows  map[string]*registeredWorkflow
 	firstError *RegistrationError
 }
 
@@ -74,48 +91,54 @@ func RegisterActivity[In, Out any](
 	registry.mu.Lock()
 	defer registry.mu.Unlock()
 
-	if reflect.TypeFor[In]().Kind() != reflect.Struct {
-		return registry.reject(&RegistrationError{Name: name, Site: site, reason: "input type must be a struct"})
-	}
-	if handler == nil {
-		return registry.reject(&RegistrationError{Name: name, Site: site, reason: "handler is nil"})
+	if err := checkHandler[In]("activity", name, site, handler != nil); err != nil {
+		return registry.reject(err)
 	}
 
-	candidates := append([]string{name}, aliases...)
+	names := append([]string{name}, aliases...)
+	if err := checkNames("activity", names, site, func(candidate string) (RegistrationSite, bool) {
+		entry, ok := registry.activities[candidate]
+		return entry.site, ok
+	}); err != nil {
+		return registry.reject(err)
+	}
+
+	registered := bindHandler(site, handler)
+	if registry.activities == nil {
+		registry.activities = make(map[string]registeredHandler[context.Context])
+	}
+	for _, candidate := range names {
+		registry.activities[candidate] = registered
+	}
+	return nil
+}
+
+func checkHandler[In any](kind, name string, site RegistrationSite, present bool) *RegistrationError {
+	if reflect.TypeFor[In]().Kind() != reflect.Struct {
+		return &RegistrationError{Kind: kind, Name: name, Site: site, reason: "input type must be a struct"}
+	}
+	if !present {
+		return &RegistrationError{Kind: kind, Name: name, Site: site, reason: "handler is nil"}
+	}
+	return nil
+}
+
+func checkNames(kind string, candidates []string, site RegistrationSite, existing func(string) (RegistrationSite, bool)) *RegistrationError {
 	seen := make(map[string]struct{}, len(candidates))
 	for _, candidate := range candidates {
 		if !names.Valid(candidate) {
-			return registry.reject(&RegistrationError{
-				Name:   candidate,
-				Site:   site,
+			return &RegistrationError{
+				Kind: kind, Name: candidate, Site: site,
 				reason: "an explicit UTF-8 wire name of 1 to 255 bytes is required",
-			})
+			}
 		}
-		if existing, ok := registry.activities[candidate]; ok {
-			return registry.reject(&RegistrationError{Name: candidate, Site: site, Original: &existing.site})
+		if original, ok := existing(candidate); ok {
+			return &RegistrationError{Kind: kind, Name: candidate, Site: site, Original: &original}
 		}
 		if _, ok := seen[candidate]; ok {
-			return registry.reject(&RegistrationError{Name: candidate, Site: site, Original: &site})
+			return &RegistrationError{Kind: kind, Name: candidate, Site: site, Original: &site}
 		}
 		seen[candidate] = struct{}{}
-	}
-
-	registered := activity{site: site, call: func(ctx context.Context, frame []byte) ([]byte, error) {
-		var in In
-		if err := avro.Unmarshal(frame, &in); err != nil {
-			return nil, err
-		}
-		out, err := handler(ctx, in)
-		if err != nil {
-			return nil, err
-		}
-		return avro.Marshal(out)
-	}}
-	if registry.activities == nil {
-		registry.activities = make(map[string]activity)
-	}
-	for _, candidate := range candidates {
-		registry.activities[candidate] = registered
 	}
 	return nil
 }
@@ -139,10 +162,14 @@ func (registry *Registry) ActivityTypes() ([]string, error) {
 	if registry.firstError != nil {
 		return nil, registry.firstError
 	}
-	names := make([]string, 0, len(registry.activities))
-	for name := range registry.activities {
+	return sortedNames(registry.activities), nil
+}
+
+func sortedNames[V any](entries map[string]V) []string {
+	names := make([]string, 0, len(entries))
+	for name := range entries {
 		names = append(names, name)
 	}
 	slices.Sort(names)
-	return names, nil
+	return names
 }
