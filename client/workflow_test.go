@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -55,7 +56,7 @@ func TestStartAndReadSelectedRun(t *testing.T) {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			if body.Type != "billing.invoice" || body.ID != "invoice/42" || body.Queue != "billing-worker" || body.Input.Codec != "avro" {
+			if body.Type != "billing.invoice" || body.ID != "invoice:42" || body.Queue != "billing-worker" || body.Input.Codec != "avro" {
 				t.Errorf("unexpected start payload: %+v", body)
 			}
 			value, err := avro.DecodeBlob(body.Input.Blob)
@@ -64,8 +65,8 @@ func TestStartAndReadSelectedRun(t *testing.T) {
 				t.Errorf("workflow input = %#v, %v", value, err)
 			}
 			w.WriteHeader(http.StatusCreated)
-			_, _ = io.WriteString(w, `{"workflow_id":"invoice/42","run_id":"run-42"}`)
-		case r.Method == http.MethodGet && r.URL.EscapedPath() == "/runtime/api/workflows/invoice%2F42/runs/run-42":
+			_, _ = io.WriteString(w, `{"workflow_id":"invoice:42","run_id":"run/42"}`)
+		case r.Method == http.MethodGet && r.URL.EscapedPath() == "/runtime/api/workflows/invoice:42/runs/run%2F42":
 			if reads.Add(1) == 1 {
 				_, _ = io.WriteString(w, `{"status":"running"}`)
 				return
@@ -89,14 +90,14 @@ func TestStartAndReadSelectedRun(t *testing.T) {
 	defer cancel()
 	handle, err := client.Start(
 		ctx, sdk, durableworkflow.Workflow[invoiceInput, invoiceResult]("billing.invoice"),
-		client.StartOptions{WorkflowID: "invoice/42", TaskQueue: "billing-worker"},
+		client.StartOptions{WorkflowID: "invoice:42", TaskQueue: "billing-worker"},
 		invoiceInput{OrderID: "42"},
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
 	result, err := handle.Result(ctx)
-	if handle.RunID != "run-42" || err != nil || result.Tax != 21 || reads.Load() != 2 {
+	if handle.RunID != "run/42" || err != nil || result.Tax != 21 || reads.Load() != 2 {
 		t.Fatalf("handle run %q returned %+v, %v after %d reads", handle.RunID, result, err, reads.Load())
 	}
 }
@@ -127,5 +128,83 @@ func TestStartNamedReportsServerRefusalAndContextErrors(t *testing.T) {
 	_, err = sdk.StartNamed(ctx, "polyglot.invoice", options)
 	if !errors.As(err, &refusal) || !errors.Is(err, context.Canceled) || requests.Load() != 1 {
 		t.Fatalf("cancelled request count %d and error %v", requests.Load(), err)
+	}
+}
+
+func TestResultDistinguishesMissingContinuedAndExternalOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		body  string
+		code  string
+		codec bool
+	}{
+		{"missing", `{"status":"completed","output_envelope":null}`, "workflow_output_unavailable", false},
+		{"continued", `{"status":"completed","closed_reason":"continued","output_envelope":null}`, "continued_as_new", false},
+		{"external", `{"status":"completed","output_envelope":{"codec":"avro","external_payload":{"reference_id":"fixture"}}}`, "external_payload_unsupported", false},
+		{"invalid Avro", `{"status":"completed","output_envelope":{"codec":"avro","blob":"AA=="}}`, "invalid_workflow_output", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+				if request.Method == http.MethodPost {
+					_, _ = io.WriteString(w, `{"workflow_id":"example","run_id":"run-1"}`)
+					return
+				}
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer server.Close()
+			sdk, err := client.New(client.Config{Endpoint: server.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := context.Background()
+			h, err := sdk.StartNamed(ctx, "fixture.echo", client.StartOptions{WorkflowID: "example", TaskQueue: "queue"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = h.Result(ctx)
+			var resultError *client.Error
+			var codecError *avro.Error
+			if !errors.As(err, &resultError) || resultError.Code != tc.code || errors.As(err, &codecError) != tc.codec {
+				t.Fatalf("result error = %v, want %s", err, tc.code)
+			}
+		})
+	}
+}
+
+func TestInvalidIdentitiesAndNilClientDoNotSendRequests(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("invalid input reached the server")
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer server.Close()
+	sdk, err := client.New(client.Config{Endpoint: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	valid := client.StartOptions{WorkflowID: "invoice:42", TaskQueue: "queue"}
+	for _, tc := range []struct {
+		name    string
+		options client.StartOptions
+	}{
+		{"invoice", client.StartOptions{WorkflowID: "invoice/42", TaskQueue: "queue"}},
+		{"invoice", client.StartOptions{WorkflowID: strings.Repeat("a", 129), TaskQueue: "queue"}},
+		{"invoice", client.StartOptions{WorkflowID: "invoicé", TaskQueue: "queue"}},
+		{strings.Repeat("a", 256), valid},
+		{string([]byte{255}), valid},
+	} {
+		if _, err := sdk.StartNamed(ctx, tc.name, tc.options); err == nil {
+			t.Error("invalid workflow identity was accepted")
+		}
+	}
+	if _, err := client.Start(ctx, nil, durableworkflow.Workflow[durableworkflow.Unit, string]("invoice"), valid, durableworkflow.Unit{}); err == nil {
+		t.Error("nil client was accepted")
+	}
+	var h *client.Handle[string]
+	if _, err := h.Result(ctx); err == nil {
+		t.Error("nil handle was accepted")
+	}
+	if _, err := (new(client.Handle[string])).Result(ctx); err == nil {
+		t.Error("zero handle was accepted")
 	}
 }
