@@ -21,17 +21,19 @@ type Application struct {
 	Message      string   `json:"message"`
 	NonRetryable bool     `json:"non_retryable"`
 	Details      *Details `json:"details,omitempty"`
+	Kind         string   `json:"kind,omitempty"`
 }
 
 // ReportApplication uses the innermost classification and preserves every
 // classified non-retryable decision. It returns false for unclassified errors.
+// When metadata is invalid, only the retry decision is retained in the report.
 func ReportApplication(err error) (Application, bool, error) {
 	classified, nonRetryable := classify(err)
 	if classified == nil {
 		return Application{}, false, nil
 	}
 	if classified.Type == "" || classified.Message == "" {
-		return Application{}, true, errors.New("application failure requires a type and message")
+		return Application{NonRetryable: nonRetryable}, true, errors.New("application failure requires a type and message")
 	}
 	report := Application{
 		Type:         classified.Type,
@@ -41,11 +43,11 @@ func ReportApplication(err error) (Application, bool, error) {
 	if classified.Details != nil {
 		value, err := avro.ValueOf(classified.Details)
 		if err != nil {
-			return Application{}, true, fmt.Errorf("map application failure details: %w", err)
+			return Application{NonRetryable: nonRetryable}, true, fmt.Errorf("map application failure details: %w", err)
 		}
 		blob, err := avro.EncodeBlob(value)
 		if err != nil {
-			return Application{}, true, fmt.Errorf("encode application failure details: %w", err)
+			return Application{NonRetryable: nonRetryable}, true, fmt.Errorf("encode application failure details: %w", err)
 		}
 		report.Details = &Details{Codec: "avro", Blob: blob}
 	}

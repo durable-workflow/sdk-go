@@ -70,7 +70,9 @@ type Error struct {
 	Code string
 	// StatusCode holds the HTTP status when available.
 	StatusCode int
-	cause      error
+	// RetryAfterSeconds carries the Server's minimum retry delay when supplied.
+	RetryAfterSeconds int
+	cause             error
 }
 
 func (err *Error) Error() string {
@@ -161,11 +163,13 @@ func (c *HTTP) decodeResponse(operation string, response *http.Response, output 
 	}
 	if refused {
 		var refusal struct {
-			Reason string `json:"reason"`
-			Code   string `json:"code"`
+			Reason            string `json:"reason"`
+			Code              string `json:"code"`
+			RetryAfterSeconds int    `json:"retry_after_seconds"`
 		}
 		failure.Code = "request_refused"
 		if err := json.Unmarshal(body, &refusal); err == nil {
+			failure.RetryAfterSeconds = refusal.RetryAfterSeconds
 			switch {
 			case refusal.Reason != "":
 				failure.Code = refusal.Reason

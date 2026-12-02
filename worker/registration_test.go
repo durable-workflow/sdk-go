@@ -43,6 +43,8 @@ func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 				Runtime    string                           `json:"runtime"`
 				Queue      string                           `json:"task_queue"`
 				Names      []string                         `json:"supported_activity_types"`
+				WorkSlots  *int                             `json:"max_concurrent_workflow_tasks"`
+				ActSlots   *int                             `json:"max_concurrent_activity_tasks"`
 				Affinities map[string]capabilityDeclaration `json:"capability_manifest"`
 				Workflows  []string                         `json:"supported_workflow_types"`
 				Commands   map[string]commandContract       `json:"workflow_command_contracts"`
@@ -55,6 +57,9 @@ func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 			}
 			if !slices.Equal(declaration.Workflows, []string{"billing.invoice", "billing.invoice.legacy"}) {
 				t.Errorf("unexpected workflow types: %v", declaration.Workflows)
+			}
+			if declaration.WorkSlots == nil || *declaration.WorkSlots != 1 || declaration.ActSlots == nil || *declaration.ActSlots != 1 {
+				t.Error("registration did not declare one slot for each supported task family")
 			}
 			for _, name := range declaration.Workflows {
 				commands := declaration.Commands[name]
