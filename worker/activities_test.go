@@ -141,7 +141,7 @@ func activityTestRegistration(t *testing.T, server *httptest.Server, handler reg
 		t.Fatal(err)
 	}
 	return &Registration{
-		http: client, workerID: "owner", taskQueue: "queue", operation: make(chan struct{}, 1),
+		http: client, workerID: "owner", taskQueue: "queue", activitySlot: make(chan struct{}, 1),
 		activities: map[string]registeredHandler[context.Context]{"example.echo": handler},
 	}
 }
