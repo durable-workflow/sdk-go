@@ -79,7 +79,7 @@ func start[Out any](ctx context.Context, c *Client, name string, options StartOp
 		return nil, err
 	}
 	if result.WorkflowID != options.WorkflowID || result.RunID == "" {
-		return nil, &Error{Operation: "start workflow", Endpoint: c.endpoint, Code: "invalid_execution_identity"}
+		return nil, &Error{Operation: "start workflow", Endpoint: c.http.Endpoint(), Code: "invalid_execution_identity"}
 	}
 	return &Handle[Out]{WorkflowID: result.WorkflowID, RunID: result.RunID, client: c}, nil
 }
@@ -104,7 +104,7 @@ func (h *Handle[Out]) Result(ctx context.Context) (Out, error) {
 		switch response.Status {
 		case "completed":
 			if response.Output.Codec != "avro" {
-				return result, &Error{Operation: operation, Endpoint: h.client.endpoint, Code: "unsupported_payload_codec"}
+				return result, &Error{Operation: operation, Endpoint: h.client.http.Endpoint(), Code: "unsupported_payload_codec"}
 			}
 			value, err := avro.DecodeBlob(response.Output.Blob)
 			if err != nil {
@@ -113,15 +113,15 @@ func (h *Handle[Out]) Result(ctx context.Context) (Out, error) {
 			err = value.Decode(&result)
 			return result, err
 		case "failed", "cancelled", "terminated":
-			return result, &Error{Operation: operation, Endpoint: h.client.endpoint, Code: response.Status}
+			return result, &Error{Operation: operation, Endpoint: h.client.http.Endpoint(), Code: response.Status}
 		case "pending", "running", "waiting":
 			// The run can still produce a result.
 		default:
-			return result, &Error{Operation: operation, Endpoint: h.client.endpoint, Code: "invalid_execution_status"}
+			return result, &Error{Operation: operation, Endpoint: h.client.http.Endpoint(), Code: "invalid_execution_status"}
 		}
 		select {
 		case <-ctx.Done():
-			return result, &Error{Operation: operation, Endpoint: h.client.endpoint, Code: "request_ended", cause: ctx.Err()}
+			return result, h.client.http.WrapContext(operation, "request_ended", ctx.Err())
 		case <-poll.C:
 		}
 	}
