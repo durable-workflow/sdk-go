@@ -53,6 +53,9 @@ func (r *Registration) RunOneWorkflow(ctx context.Context) (bool, error) {
 	if r.closing {
 		return false, errors.New("worker registration is closing")
 	}
+	if r.workflowRetired {
+		return false, errors.New("workflow execution slot is retired")
+	}
 	if len(r.workflows) == 0 {
 		return false, errors.New("worker has no registered workflows")
 	}
@@ -82,9 +85,12 @@ func (r *Registration) RunOneWorkflow(ctx context.Context) (bool, error) {
 	path := workflowTaskPath + "/" + url.PathEscape(claim.TaskID)
 	replay, abandoned := r.replayClaim(taskContext, path, claim)
 	if abandoned {
-		// The user callback may still be running. Retire the registration's
-		// single execution slot until it is deregistered and replaced.
-		r.closing = true
+		// The user callback may still be running. No further workflow tasks
+		// can use this slot while activity polling and deregistration continue.
+		r.workflowRetired = true
+		r.logger.WarnContext(ctx, "Retired Go workflow execution slot",
+			"workflow_type", claim.Type, "run_id", claim.RunID, "worker_id", r.workerID,
+			"retired_workflow_slots", 1, "cause", replay.err)
 	}
 	reportDeadline := claim.LeaseExpires
 	if budget := time.Now().Add(5 * time.Second); budget.Before(reportDeadline) {
@@ -125,7 +131,8 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 	if err := ctx.Err(); err != nil {
 		return replayResult{err: err}, false
 	}
-	return replayWorkflow(ctx, history, clock.Start, input, handler)
+	watch := newWorkflowWatch(ctx, r.logger, r.warningAfter, claim.Type, claim.RunID)
+	return replayWorkflow(ctx, history, clock.Start, input, handler, watch)
 }
 
 func (r *Registration) loadWorkflowHistory(ctx context.Context, path string, claim *workflowClaim) ([]historyEvent, error) {

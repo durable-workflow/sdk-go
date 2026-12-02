@@ -3,11 +3,13 @@ package worker
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/durable-workflow/sdk-go/internal/names"
 	"github.com/durable-workflow/sdk-go/internal/transport"
@@ -36,18 +38,26 @@ type RegistrationConfig struct {
 	TaskQueue string
 	// HTTPClient overrides HTTP transport and redirect handling.
 	HTTPClient *http.Client
+	// WorkflowWarningAfter defaults to five seconds.
+	WorkflowWarningAfter time.Duration
+	// WorkflowDebugger suppresses slow-code warnings. Lease deadlines still apply.
+	WorkflowDebugger bool
+	Logger           *slog.Logger
 }
 
 // Registration holds the Server's fence for one worker incarnation.
 type Registration struct {
-	http       *transport.HTTP
-	workerID   string
-	taskQueue  string
-	token      string
-	activities map[string]registeredHandler[context.Context]
-	workflows  map[string]registeredHandler[workflow.Context]
-	operation  chan struct{}
-	closing    bool
+	http            *transport.HTTP
+	workerID        string
+	taskQueue       string
+	token           string
+	activities      map[string]registeredHandler[context.Context]
+	workflows       map[string]registeredHandler[workflow.Context]
+	operation       chan struct{}
+	closing         bool
+	workflowRetired bool
+	warningAfter    time.Duration
+	logger          *slog.Logger
 }
 
 type capabilityDeclaration struct {
@@ -64,6 +74,20 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	}
 	if !names.Valid(config.WorkerID) || !names.Valid(config.TaskQueue) {
 		return nil, errors.New("worker ID and task queue must be UTF-8 names of 1 to 255 bytes")
+	}
+	if config.WorkflowWarningAfter < 0 {
+		return nil, errors.New("workflow warning threshold cannot be negative")
+	}
+	warningAfter := config.WorkflowWarningAfter
+	if warningAfter == 0 {
+		warningAfter = 5 * time.Second
+	}
+	if config.WorkflowDebugger {
+		warningAfter = 0
+	}
+	logger := config.Logger
+	if logger == nil {
+		logger = slog.Default()
 	}
 
 	httpClient, err := transport.New(transport.Config{
@@ -147,6 +171,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	return &Registration{
 		http: httpClient, workerID: response.WorkerID, taskQueue: response.TaskQueue, token: response.Token,
 		activities: declaration.ActivityHandlers, workflows: declaration.WorkflowHandlers, operation: make(chan struct{}, 1),
+		warningAfter: warningAfter, logger: logger,
 	}, nil
 }
 

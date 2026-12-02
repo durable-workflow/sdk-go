@@ -25,6 +25,7 @@ type Context struct {
 	view     ReadOnlyContext
 	sleep    func(time.Duration, Source) error
 	activity func(string, string, any, Source) error
+	pause    func() func()
 }
 
 // Source identifies the workflow call that authored a durable command.
@@ -45,8 +46,16 @@ func New(now time.Time) Context {
 }
 
 // WithRuntime provides the observations and yield point owned by a replay.
-func WithRuntime(clock func() time.Time, sleep func(time.Duration, Source) error, activity func(string, string, any, Source) error) Context {
-	return Context{view: ReadOnlyContext{clock: clock}, sleep: sleep, activity: activity}
+func WithRuntime(clock func() time.Time, sleep func(time.Duration, Source) error, activity func(string, string, any, Source) error, pause func() func()) Context {
+	return Context{view: ReadOnlyContext{clock: clock}, sleep: sleep, activity: activity, pause: pause}
+}
+
+// Pause pauses workflow diagnostics while an SDK operation runs.
+func Pause(ctx Context) func() {
+	if ctx.pause == nil {
+		return func() {}
+	}
+	return ctx.pause()
 }
 
 // CallActivity dispatches a prepared Avro argument list and decodes the result.

@@ -59,7 +59,7 @@ func TestWorkflowReplaysActivityBeforeTimer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	replay := func(events int, value map[string]string, timerFirst bool) replayResult {
-		got, abandoned := replayWorkflow(ctx, history[:events], start, workflowInput, handler(value, timerFirst))
+		got, abandoned := replayWorkflow(ctx, history[:events], start, workflowInput, handler(value, timerFirst), nil)
 		if abandoned {
 			t.Fatal("fixture abandoned its coroutine")
 		}
@@ -125,7 +125,7 @@ func TestWorkflowActivityResultDecodeFaultRemainsRecoverable(t *testing.T) {
 		_, _ = workflow.CallActivity(ctx, wrongRef, unit)
 		return "the workflow attempted to ignore the codec error", nil
 	})
-	refused, abandoned := replayWorkflow(context.Background(), history, start, input, wrong)
+	refused, abandoned := replayWorkflow(context.Background(), history, start, input, wrong, nil)
 	var fault *workflowHistoryDecodeError
 	if abandoned || refused.command != nil || !errors.As(refused.err, &fault) || fault.event != "ActivityCompleted" || fault.sequence != 5 ||
 		!errors.Is(refused.err, &avro.Error{Code: avro.CodeUnsupportedValueType}) {
@@ -135,7 +135,7 @@ func TestWorkflowActivityResultDecodeFaultRemainsRecoverable(t *testing.T) {
 	correct := bindHandler(RegistrationSite{}, func(ctx workflow.Context, unit durableworkflow.Unit) (string, error) {
 		return workflow.CallActivity(ctx, correctRef, unit)
 	})
-	repaired, abandoned := replayWorkflow(context.Background(), history, start, input, correct)
+	repaired, abandoned := replayWorkflow(context.Background(), history, start, input, correct, nil)
 	if abandoned || repaired.err != nil || repaired.command == nil || repaired.command.Type != "complete_workflow" ||
 		repaired.command.Result == nil || repaired.command.Result.Blob != completed {
 		t.Fatalf("compatible result type failed to complete the same history: %+v, abandoned=%t", repaired, abandoned)
