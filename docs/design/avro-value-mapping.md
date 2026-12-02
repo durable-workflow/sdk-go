@@ -97,7 +97,8 @@ cross-SDK rules and can change before a release without affecting wire bytes.
 ## TODO decisions
 
 These need a cross-SDK rule in the polyglot codec contract, with fixtures,
-before the Go mapping can choose. Until then the codec refuses the value in
+before the Go mapping can choose
+([durable-workflow/workflow#1380](https://github.com/durable-workflow/workflow/issues/1380)). Until then the codec refuses the value in
 both directions rather than record bytes that a later rule might contradict.
 
 1. **Nil versus empty `[]byte`.** An empty non-nil `[]byte` encodes as empty
@@ -115,8 +116,8 @@ both directions rather than record bytes that a later rule might contradict.
 
 ## Remaining contract-proof work
 
-- Add the Go mappings and refusals above to the polyglot codec contract, with
-  fixtures for uint64, non-finite floats, nil and empty values, sorted keys,
+- Add the Go mappings and refusals above to the polyglot codec contract
+  (durable-workflow/workflow#1380), with fixtures for uint64, non-finite floats, nil and empty values, sorted keys,
   integer-like keys and time strings.
 - Add a `go` binding to the regression-corpus policy schema, then add this
   repository's `regression-corpus-policy.json` with the golden vectors and
