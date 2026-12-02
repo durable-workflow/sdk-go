@@ -55,12 +55,11 @@ jobs:
       - name: Golden Avro Value vectors
         shell: bash
         run: |
-          if [ ! -d avro ]; then
-            echo "::notice::No codec package yet; the golden-vector tests arrive with it."
-            exit 0
-          fi
-          go test -race -count=1 -v -run 'Golden|Malformed|AlternateMapOrder' ./avro/ | tee golden.log
-          grep -q -- '--- PASS: TestGolden' golden.log
+          go test -race -count=1 -v -run '^TestGolden' ./avro/ | tee golden.log
+          for test in TestGoldenFixtureIdentity TestGoldenSchemaFingerprint TestGoldenCasesByteForByte \
+            TestGoldenGoValuesByteForByte TestGoldenAlternateMapOrders TestGoldenMalformedFrames; do
+            grep -q -- "^--- PASS: $test " golden.log || { echo "$test did not pass" >&2; exit 1; }
+          done
       - name: Check the dependency budget
         run: scripts/ci/check-dependency-budget.sh
 
