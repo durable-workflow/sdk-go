@@ -90,3 +90,19 @@ func TestDuplicateWorkflowCommandPreservesTheOriginalHandler(t *testing.T) {
 		t.Fatalf("refused command must block startup, got %v", err)
 	}
 }
+
+func TestNilRegistryRefusesWorkflowRegistration(t *testing.T) {
+	var registry *Registry
+	ref := durableworkflow.Workflow[input, string]("billing.invoice")
+	handler := func(workflow.Context, input) (string, error) { return "", nil }
+	if err := RegisterWorkflow(registry, ref, handler); err == nil {
+		t.Error("nil registry accepted a workflow")
+	}
+	update := durableworkflow.Update[input, string]("address")
+	if err := RegisterUpdate(registry, ref, update, handler); err == nil {
+		t.Error("nil registry accepted a workflow command")
+	}
+	if _, err := registry.declaration(); err == nil {
+		t.Error("nil registry supplied a worker declaration")
+	}
+}
