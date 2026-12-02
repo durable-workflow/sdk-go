@@ -54,6 +54,7 @@ type Registration struct {
 	token           string
 	activities      map[string]registeredHandler[context.Context]
 	workflows       map[string]registeredHandler[workflow.Context]
+	observeActivity bool
 	activitySlot    chan struct{}
 	workflowSlot    chan struct{}
 	closing         atomic.Bool
@@ -105,7 +106,9 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		WorkerProtocol struct {
 			Version            string `json:"version"`
 			ServerCapabilities struct {
-				FencedDeregistration struct {
+				CooperativeCancellation     bool `json:"cooperative_cancellation"`
+				CancellationAcknowledgement bool `json:"activity_cancellation_acknowledgement"`
+				FencedDeregistration        struct {
 					Supported bool `json:"supported"`
 				} `json:"worker_deregistration_fencing"`
 			} `json:"server_capabilities"`
@@ -130,10 +133,15 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	if len(declaration.Workflows) != 0 {
 		workflowSlots = 1
 	}
+	// The capability covers the entire registration. Advertise it only when
+	// every served task family can handle cancellation.
+	cooperativeActivity := activitySlots > 0 && workflowSlots == 0 && ad.ServerCapabilities.CooperativeCancellation &&
+		ad.ServerCapabilities.CancellationAcknowledgement
 	request := struct {
 		WorkerID            string                           `json:"worker_id"`
 		TaskQueue           string                           `json:"task_queue"`
 		Runtime             string                           `json:"runtime"`
+		Capabilities        []string                         `json:"capabilities,omitempty"`
 		SupportedWorkflows  []string                         `json:"supported_workflow_types"`
 		SupportedActivities []string                         `json:"supported_activity_types"`
 		WorkflowSlots       int                              `json:"max_concurrent_workflow_tasks"`
@@ -155,6 +163,9 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 			"sticky_execution": {MinimumProtocolVersion: "1.18"},
 		},
 	}
+	if cooperativeActivity {
+		request.Capabilities = []string{"cooperative_cancellation"}
+	}
 	var response struct {
 		Registered bool   `json:"registered"`
 		WorkerID   string `json:"worker_id"`
@@ -173,7 +184,8 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	return &Registration{
 		http: httpClient, workerID: response.WorkerID, taskQueue: response.TaskQueue, token: response.Token,
 		activities: declaration.ActivityHandlers, workflows: declaration.WorkflowHandlers,
-		activitySlot: make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1),
+		observeActivity: cooperativeActivity,
+		activitySlot:    make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1),
 		warningAfter: warningAfter, logger: logger,
 	}, nil
 }

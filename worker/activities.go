@@ -74,15 +74,30 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context) 
 	}
 
 	handler, registered := r.activities[claim.Type]
-	activityContext, cancel := context.WithDeadline(taskContext, claim.LeaseExpires)
-	defer cancel()
+	executionContext, endExecution := context.WithDeadline(taskContext, claim.LeaseExpires)
+	defer endExecution()
+	activityContext, cancelActivity := context.WithCancelCause(executionContext)
+	defer cancelActivity(nil)
 	if err := activityContext.Err(); err != nil {
 		return true, err
 	}
 	var result []byte
 	var failed error
 	if registered {
+		var stopObservation func() activityStop
+		if r.observeActivity {
+			stopObservation = r.beginActivityObservation(activityContext, claim, cancelActivity)
+		}
 		result, failed = invokeActivity(activityContext, handler, claim)
+		if stopObservation != nil {
+			stop := stopObservation()
+			if stop.requestID != "" {
+				return true, r.acknowledgeActivityStop(taskContext, claim, stop.requestID)
+			}
+			if stop.cause != nil {
+				return true, stop.cause
+			}
+		}
 	} else {
 		failed = &durableworkflow.ApplicationError{
 			Type: "ActivityNotRegistered", Message: "The activity type is not registered", NonRetryable: true,
