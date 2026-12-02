@@ -133,8 +133,11 @@ The gap table in [§4](#4-gap-table-php-rust-and-go) measures each integration a
   ([development.md](https://laravel.com/go/docs/development)). The skeleton's `package.json`
   runs those three processes with `concurrently` and `nodemon`
   ([`package.json:5-8`](https://github.com/laravel/go/blob/1810b091ebfab8a12931ba76a30d1e18017296e9/package.json#L5-L8)).
-  That `laravel dev` runs the `dev` script of `package.json` is **(unverified)**: the Laravel CLI
-  source is in neither repository.
+  [Laravel CLI 0.4.0](https://github.com/laravel/cli-releases/releases/tag/v0.4.0) (the Linux
+  x86-64 release binary, checked against its release SHA-256) runs `npm run dev` for
+  `laravel dev` on the pinned skeleton's project files. This proves the CLI dispatch only.
+  Starting and stopping the Durable Workflow worker from that script is an integration
+  acceptance check ([§8](#8-unverified-claims)).
 - **Tests.**
   - Each `laraveltest.New(t, bootstrap.Options())` builds a fresh application. The skeleton's
     `tests.New` sets `APP_ENV=testing`, `QUEUE_CONNECTION=sync` and `WORKFLOW_STORE=memory`
@@ -693,8 +696,9 @@ as the skeleton's `dev:queue`:
 ```
 
 `nodemon` restarts the worker when Go code or `.env` changes, so the worker never serves stale
-workflow code. That this reaches `laravel dev` depends on the **(unverified)** claim in §2. If it
-doesn't, `npm run dev` gives the same result.
+workflow code. `laravel dev` runs `npm run dev` (§2), so the worker starts alongside the server,
+queue worker and Vite. That `laravel dev` starts the worker and stops it cleanly is an integration
+acceptance check (§8).
 
 **Rejected alternative: run the worker inside `queue:work` through a tick.** Ticks are periodic
 upkeep that never overlaps ([tasks.md](https://laravel.com/go/docs/tasks#ticks)). A tick that
@@ -899,9 +903,9 @@ states this limit.
 
   ```go
   _, err := run.Step("start invoice close", func(ctx context.Context) (string, error) {
-  	started, err := dwlaravel.StartOnce(ctx, workflow.CurrentStep(ctx).Key,
-  		durable.CloseInvoice, durable.CloseInvoiceInput{InvoiceID: c.InvoiceID})
-  	return started.ID, err
+      started, err := dwlaravel.StartOnce(ctx, workflow.CurrentStep(ctx).Key,
+          durable.CloseInvoice, durable.CloseInvoiceInput{InvoiceID: c.InvoiceID})
+      return started.ID, err
   })
   ```
 
@@ -1115,8 +1119,16 @@ application with `worker.register_typed_activity("billing.render_invoice_pdf", �
 
 ## 8. Unverified claims
 
-- That `laravel dev` runs the `dev` script of `package.json`. The docs and the skeleton's scripts
-  agree, but the Laravel CLI source was not available.
 - That Laravel Go workflows have no web UI. The docs describe none, but this is an absence in
   the docs, not in source.
 - Every API of the core Go SDK shown here.
+
+**Integration acceptance check.** The CLI dispatch is verified: Laravel CLI 0.4.0 runs
+`npm run dev` for `laravel dev` on the pinned skeleton
+([`package.json:5-8`](https://github.com/laravel/go/blob/1810b091ebfab8a12931ba76a30d1e18017296e9/package.json#L5-L8)).
+What remains to check once the integration exists:
+
+- `laravel dev` starts `durable-workflow:work` through the `dev:workflow` script, and the worker
+  registers and polls.
+- Stopping `laravel dev` stops the worker: it drains within `SERVER_SHUTDOWN_TIMEOUT` and leaves
+  no orphaned process.
