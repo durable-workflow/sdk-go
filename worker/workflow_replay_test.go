@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -113,6 +114,43 @@ func TestWorkflowReplayRefusesChangedTimerOrderAndRecoversPanic(t *testing.T) {
 				t.Fatalf("replay result = %+v, abandoned=%t, want %q", result, abandoned, tc.want)
 			}
 		})
+	}
+}
+
+func TestWorkflowYieldPreservesItsCommandDuringUnwinding(t *testing.T) {
+	input, err := avro.Marshal(durableworkflow.Unit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	history := []historyEvent{{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"}}
+	for _, tc := range []struct {
+		name   string
+		unwind func(error) error
+	}{
+		{"replacement error", func(error) error { return errors.New("timer error") }},
+		{"formatted error", func(err error) error { return fmt.Errorf("timer error: %v", err) }},
+		{"panic", func(error) error { panic("during unwinding") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cleaned := false
+			handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (string, error) {
+				defer func() { cleaned = true }()
+				return "", tc.unwind(workflow.Sleep(ctx, time.Second))
+			})
+			result, abandoned := replayWorkflow(t.Context(), history, time.Now(), input, handler)
+			if abandoned || result.err != nil || result.command == nil || result.command.Type != "start_timer" || !cleaned {
+				t.Fatalf("yield produced %+v and abandoned=%t with cleanup=%t", result, abandoned, cleaned)
+			}
+		})
+	}
+
+	handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (string, error) {
+		_ = workflow.Sleep(ctx, -time.Second)
+		panic("after a replay fault")
+	})
+	result, abandoned := replayWorkflow(t.Context(), history, time.Now(), input, handler)
+	if abandoned || result.command != nil || result.err == nil || !strings.Contains(result.err.Error(), "positive whole-second") {
+		t.Fatalf("recorded fault was replaced by the panic: %+v, abandoned=%t", result, abandoned)
 	}
 }
 
