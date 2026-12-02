@@ -13,6 +13,8 @@ import (
 
 const workflowTaskPath = "/api/worker/workflow-tasks"
 
+var errWorkflowSlotRetired = errors.New("workflow execution slot is retired")
+
 type workflowFence struct {
 	LeaseOwner string `json:"lease_owner"`
 	Attempt    int    `json:"workflow_task_attempt"`
@@ -46,15 +48,22 @@ type workflowClaim struct {
 // RunOneWorkflow polls for one workflow task and cold-replays its history.
 // This prototype supports sequential durable timers and remote activities.
 func (r *Registration) RunOneWorkflow(ctx context.Context) (bool, error) {
-	if err := r.enter(ctx); err != nil {
+	return r.runOneWorkflow(ctx, ctx)
+}
+
+func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context) (bool, error) {
+	if r == nil || r.http == nil {
+		return false, errors.New("worker is not registered")
+	}
+	if err := enterSlot(pollContext, r.workflowSlot); err != nil {
 		return false, err
 	}
-	defer r.leave()
-	if r.closing {
+	defer func() { <-r.workflowSlot }()
+	if r.closing.Load() {
 		return false, errors.New("worker registration is closing")
 	}
 	if r.workflowRetired {
-		return false, errors.New("workflow execution slot is retired")
+		return false, errWorkflowSlotRetired
 	}
 	if len(r.workflows) == 0 {
 		return false, errors.New("worker has no registered workflows")
@@ -68,7 +77,7 @@ func (r *Registration) RunOneWorkflow(ctx context.Context) (bool, error) {
 	var response struct {
 		Task *workflowClaim `json:"task"`
 	}
-	if err := r.http.Request(ctx, "poll workflow", http.MethodPost, workflowTaskPath+"/poll", protocolHeader, protocolVersion, poll, &response); err != nil {
+	if err := r.http.Request(pollContext, "poll workflow", http.MethodPost, workflowTaskPath+"/poll", protocolHeader, protocolVersion, poll, &response); err != nil {
 		return false, err
 	}
 	claim := response.Task
@@ -80,7 +89,7 @@ func (r *Registration) RunOneWorkflow(ctx context.Context) (bool, error) {
 		return true, &transport.Error{Operation: "poll workflow", Endpoint: r.http.Endpoint(), Code: "invalid_workflow_claim"}
 	}
 
-	taskContext, cancel := context.WithDeadline(ctx, claim.LeaseExpires)
+	taskContext, cancel := context.WithDeadline(taskParent, claim.LeaseExpires)
 	defer cancel()
 	path := workflowTaskPath + "/" + url.PathEscape(claim.TaskID)
 	replay, abandoned := r.replayClaim(taskContext, path, claim)
@@ -88,7 +97,7 @@ func (r *Registration) RunOneWorkflow(ctx context.Context) (bool, error) {
 		// The user callback may still be running. No further workflow tasks
 		// can use this slot while activity polling and deregistration continue.
 		r.workflowRetired = true
-		r.logger.WarnContext(ctx, "Retired Go workflow execution slot",
+		r.logger.WarnContext(taskParent, "Retired Go workflow execution slot",
 			"workflow_type", claim.Type, "run_id", claim.RunID, "worker_id", r.workerID,
 			"retired_workflow_slots", 1, "cause", replay.err)
 	}
@@ -96,7 +105,7 @@ func (r *Registration) RunOneWorkflow(ctx context.Context) (bool, error) {
 	if budget := time.Now().Add(5 * time.Second); budget.Before(reportDeadline) {
 		reportDeadline = budget
 	}
-	reportContext, stop := context.WithDeadline(context.WithoutCancel(ctx), reportDeadline)
+	reportContext, stop := context.WithDeadline(context.WithoutCancel(taskParent), reportDeadline)
 	defer stop()
 	if err := reportContext.Err(); err != nil {
 		return true, errors.Join(replay.err, err)

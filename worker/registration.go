@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/durable-workflow/sdk-go/internal/names"
@@ -53,8 +54,9 @@ type Registration struct {
 	token           string
 	activities      map[string]registeredHandler[context.Context]
 	workflows       map[string]registeredHandler[workflow.Context]
-	operation       chan struct{}
-	closing         bool
+	activitySlot    chan struct{}
+	workflowSlot    chan struct{}
+	closing         atomic.Bool
 	workflowRetired bool
 	warningAfter    time.Duration
 	logger          *slog.Logger
@@ -170,7 +172,8 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	}
 	return &Registration{
 		http: httpClient, workerID: response.WorkerID, taskQueue: response.TaskQueue, token: response.Token,
-		activities: declaration.ActivityHandlers, workflows: declaration.WorkflowHandlers, operation: make(chan struct{}, 1),
+		activities: declaration.ActivityHandlers, workflows: declaration.WorkflowHandlers,
+		activitySlot: make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1),
 		warningAfter: warningAfter, logger: logger,
 	}, nil
 }
@@ -196,11 +199,18 @@ func (r *Registration) WorkerID() string {
 // Deregister releases this incarnation's leases. Retrying uses the same fence.
 func (r *Registration) Deregister(ctx context.Context) error {
 	const operation = "deregister worker"
-	if err := r.enter(ctx); err != nil {
+	if r == nil || r.http == nil || r.workflowSlot == nil || r.activitySlot == nil {
+		return errors.New("worker is not registered")
+	}
+	r.closing.Store(true)
+	if err := enterSlot(ctx, r.workflowSlot); err != nil {
 		return err
 	}
-	defer r.leave()
-	r.closing = true
+	defer func() { <-r.workflowSlot }()
+	if err := enterSlot(ctx, r.activitySlot); err != nil {
+		return err
+	}
+	defer func() { <-r.activitySlot }()
 	path := "/api/worker/registrations/" + url.PathEscape(r.workerID) + "/deregister"
 	body := struct {
 		Token string `json:"registration_token"`
@@ -221,21 +231,17 @@ func (r *Registration) Deregister(ctx context.Context) error {
 	return nil
 }
 
-func (r *Registration) enter(ctx context.Context) error {
-	if r == nil || r.http == nil || r.operation == nil {
+func enterSlot(ctx context.Context, slot chan struct{}) error {
+	if slot == nil {
 		return errors.New("worker is not registered")
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	select {
-	case r.operation <- struct{}{}:
+	case slot <- struct{}{}:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-}
-
-func (r *Registration) leave() {
-	<-r.operation
 }

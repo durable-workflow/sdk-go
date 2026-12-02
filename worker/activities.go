@@ -34,13 +34,20 @@ type avroEnvelope struct {
 }
 
 // RunOneActivity polls for one activity and records its result. It returns
-// false when the poll is empty. The registration serializes work and shutdown.
+// false when the poll is empty.
 func (r *Registration) RunOneActivity(ctx context.Context) (bool, error) {
-	if err := r.enter(ctx); err != nil {
+	return r.runOneActivity(ctx, ctx)
+}
+
+func (r *Registration) runOneActivity(pollContext, taskContext context.Context) (bool, error) {
+	if r == nil || r.http == nil {
+		return false, errors.New("worker is not registered")
+	}
+	if err := enterSlot(pollContext, r.activitySlot); err != nil {
 		return false, err
 	}
-	defer r.leave()
-	if r.closing {
+	defer func() { <-r.activitySlot }()
+	if r.closing.Load() {
 		return false, errors.New("worker registration is closing")
 	}
 	if len(r.activities) == 0 {
@@ -55,7 +62,7 @@ func (r *Registration) RunOneActivity(ctx context.Context) (bool, error) {
 	var response struct {
 		Task *activityClaim `json:"task"`
 	}
-	if err := r.http.Request(ctx, "poll activity", http.MethodPost, "/api/worker/activity-tasks/poll", protocolHeader, protocolVersion, poll, &response); err != nil {
+	if err := r.http.Request(pollContext, "poll activity", http.MethodPost, "/api/worker/activity-tasks/poll", protocolHeader, protocolVersion, poll, &response); err != nil {
 		return false, err
 	}
 	claim := response.Task
@@ -67,7 +74,7 @@ func (r *Registration) RunOneActivity(ctx context.Context) (bool, error) {
 	}
 
 	handler, registered := r.activities[claim.Type]
-	activityContext, cancel := context.WithDeadline(ctx, claim.LeaseExpires)
+	activityContext, cancel := context.WithDeadline(taskContext, claim.LeaseExpires)
 	defer cancel()
 	if err := activityContext.Err(); err != nil {
 		return true, err
@@ -86,7 +93,7 @@ func (r *Registration) RunOneActivity(ctx context.Context) (bool, error) {
 	if budget := time.Now().Add(5 * time.Second); budget.Before(reportDeadline) {
 		reportDeadline = budget
 	}
-	reportContext, reportCancel := context.WithDeadline(context.WithoutCancel(ctx), reportDeadline)
+	reportContext, reportCancel := context.WithDeadline(context.WithoutCancel(taskContext), reportDeadline)
 	defer reportCancel()
 	if err := reportContext.Err(); err != nil {
 		return true, fmt.Errorf("activity lease expired before reporting: %w", errors.Join(err, failed))
