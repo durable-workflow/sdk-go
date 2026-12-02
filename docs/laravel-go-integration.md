@@ -361,7 +361,8 @@ go run github.com/durable-workflow/sdk-go/integrations/laravel/cmd/install@lates
 The installer runs from the application's directory, and its changes are idempotent:
 
 1. It runs `go get` for the module.
-2. It creates `durable/durable.go` with an empty `All` list.
+2. It creates `durable/durable.go` with an empty `Register` function,
+   `func Register(r *worker.Registry) error { return nil }`, for the generators to append to.
 3. It adds `dwlaravel.New(durable.Register)` to `Packages` in `bootstrap/app.go`, through a `go/ast`
    edit that leaves the rest of the file unchanged. If `Packages` is written in a form it can't
    edit safely, it prints the line to add instead.
@@ -935,7 +936,7 @@ than once ([packages.md](https://laravel.com/go/docs/packages#checks-at-startup)
 
 | | Laravel Go workflows | Durable Workflow |
 | --- | --- | --- |
-| Application directory and list | `workflows/`, `workflows.All` | `durable/`, `durable.Register` |
+| Application directory and where definitions are listed | `workflows/`, `workflows.All` | `durable/`, `durable.Register` |
 | Registration | `laravel.Options.Workflows` | `laravel.Options.Packages` → `dwlaravel.New(durable.Register)` |
 | Go package | `go.laravel.com/workflow` (as `lgworkflow` beside the core's) | `durableworkflow` (core, as `dw`), the core's `workflow` and `worker`, and `dwlaravel` |
 | Commands | `workflow:list`, `workflow:show`, `workflow:retry`, `workflow:cancel`, `workflow:recover`, `workflow:prune` | `durable-workflow:work` and `durable-workflow:make-*`, with `dw workflow:*` for operations |
