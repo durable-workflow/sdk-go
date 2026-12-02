@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/durable-workflow/sdk-go"
@@ -81,10 +82,17 @@ func (r *Registration) RunOneActivity(ctx context.Context) (bool, error) {
 		}
 	}
 
-	reportContext, reportCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	reportDeadline := claim.LeaseExpires
+	if budget := time.Now().Add(5 * time.Second); budget.Before(reportDeadline) {
+		reportDeadline = budget
+	}
+	reportContext, reportCancel := context.WithDeadline(context.WithoutCancel(ctx), reportDeadline)
 	defer reportCancel()
+	if err := reportContext.Err(); err != nil {
+		return true, fmt.Errorf("activity lease expired before reporting: %w", errors.Join(err, failed))
+	}
 	if failed != nil {
-		return true, r.failActivity(reportContext, claim, failed)
+		return true, r.failActivity(reportContext, claim, failed, activityContext.Err() != nil)
 	}
 	request := struct {
 		AttemptID  string       `json:"activity_attempt_id"`
@@ -100,17 +108,19 @@ func (r *Registration) RunOneActivity(ctx context.Context) (bool, error) {
 func invokeActivity(ctx context.Context, handler registeredHandler[context.Context], claim *activityClaim) (result []byte, err error) {
 	defer func() {
 		if value := recover(); value != nil {
+			message := fmt.Sprint(value)
+			if strings.TrimSpace(message) == "" {
+				message = "Go activity panicked"
+			}
 			err = &durableworkflow.ApplicationError{
-				Type: "GoActivityPanic", Message: fmt.Sprint(value),
+				Type: "GoActivityPanic", Message: message,
 				Details: map[string]string{"stack": string(debug.Stack())},
 			}
 		}
 	}()
 	argument, err := decodeActivityArgument(claim)
 	if err != nil {
-		return nil, &durableworkflow.ApplicationError{
-			Type: "ActivityCodecError", Message: err.Error(), NonRetryable: true, Cause: err,
-		}
+		return nil, &handlerInputError{cause: err}
 	}
 	return handler.call(ctx, argument)
 }
@@ -138,16 +148,41 @@ func decodeActivityArgument(claim *activityClaim) ([]byte, error) {
 	return avro.EncodeValue(items[0])
 }
 
-func (r *Registration) failActivity(ctx context.Context, claim *activityClaim, failed error) error {
+func classifyActivityFailure(failed error) (failure.Application, bool) {
+	var codecKind string
+	switch failed.(type) {
+	case *handlerInputError:
+		codecKind = "decode_failure"
+	case *handlerOutputError:
+		codecKind = "malformed_output"
+	}
+	if codecKind != "" {
+		return failure.Application{
+			Type: "ActivityCodecError", Message: failed.Error(), NonRetryable: true, Kind: codecKind,
+		}, true
+	}
 	report, classified, err := failure.ReportApplication(failed)
-	if err != nil {
-		report = failure.Application{Type: "ActivityCodecError", Message: err.Error(), NonRetryable: true}
-	} else if !classified {
+	if err != nil || !classified {
 		message := failed.Error()
-		if message == "" {
+		if strings.TrimSpace(message) == "" {
 			message = "Go activity failed"
 		}
-		report = failure.Application{Type: "GoActivityFailure", Message: message}
+		report.Type, report.Message = "GoActivityFailure", message
+	}
+	return report, classified
+}
+
+func (r *Registration) failActivity(ctx context.Context, claim *activityClaim, failed error, interrupted bool) error {
+	report, classified := classifyActivityFailure(failed)
+	if interrupted && !classified {
+		release, _, err := failure.ReportApplication(&durableworkflow.ApplicationError{
+			Type: "worker_lost", Message: "The worker stopped before the activity produced an outcome",
+			Details: map[string]string{"reason": "worker_lost", "cause": "worker_shutdown"},
+		})
+		if err != nil {
+			return err
+		}
+		report = release
 	}
 	request := struct {
 		AttemptID  string              `json:"activity_attempt_id"`
@@ -168,7 +203,7 @@ func (r *Registration) recordActivity(ctx context.Context, claim *activityClaim,
 	}
 	err := r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, protocolVersion, request, &receipt)
 	var refusal *transport.Error
-	if errors.As(err, &refusal) && refusal.StatusCode == http.StatusServiceUnavailable && ctx.Err() == nil {
+	if errors.As(err, &refusal) && refusal.StatusCode == http.StatusServiceUnavailable && waitForActivityReportRetry(ctx, refusal.RetryAfterSeconds) {
 		err = r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, protocolVersion, request, &receipt)
 	}
 	if err != nil {
@@ -178,4 +213,25 @@ func (r *Registration) recordActivity(ctx context.Context, claim *activityClaim,
 		return &transport.Error{Operation: operation, Endpoint: r.http.Endpoint(), Code: "invalid_activity_receipt"}
 	}
 	return nil
+}
+
+func waitForActivityReportRetry(ctx context.Context, seconds int) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	if seconds <= 0 {
+		return true
+	}
+	deadline, ok := ctx.Deadline()
+	if !ok || float64(seconds) >= time.Until(deadline).Seconds() {
+		return false
+	}
+	timer := time.NewTimer(time.Duration(seconds) * time.Second)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return ctx.Err() == nil
+	case <-ctx.Done():
+		return false
+	}
 }

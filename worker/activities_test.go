@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/durable-workflow/sdk-go"
 	"github.com/durable-workflow/sdk-go/avro"
 	"github.com/durable-workflow/sdk-go/internal/transport"
+	"github.com/durable-workflow/sdk-go/worker/internal/failure"
 )
 
 func TestActivityCompletionRetriesItsReportWithoutRepeatingTheCallback(t *testing.T) {
@@ -26,6 +28,7 @@ func TestActivityCompletionRetriesItsReportWithoutRepeatingTheCallback(t *testin
 		Result     avroEnvelope `json:"result"`
 	}
 	var reports atomic.Int32
+	reportTimes := make(chan time.Time, 2)
 	expiry := time.Now().Add(time.Minute).Round(time.Second)
 	argument, err := avro.EncodeBlob(avro.Array(avro.Map(map[string]avro.Value{"Value": avro.String("sent")})))
 	if err != nil {
@@ -43,6 +46,7 @@ func TestActivityCompletionRetriesItsReportWithoutRepeatingTheCallback(t *testin
 				"arguments": avroEnvelope{Codec: "avro", Blob: argument},
 			}})
 		case "/api/worker/activity-tasks/task-1/complete":
+			reportTimes <- time.Now()
 			var outcome receiptRequest
 			if err := json.NewDecoder(r.Body).Decode(&outcome); err != nil {
 				t.Errorf("invalid completion request: %v", err)
@@ -54,7 +58,7 @@ func TestActivityCompletionRetriesItsReportWithoutRepeatingTheCallback(t *testin
 			}
 			if reports.Add(1) == 1 {
 				w.WriteHeader(http.StatusServiceUnavailable)
-				_, _ = io.WriteString(w, `{"reason":"backend_unavailable"}`)
+				_, _ = io.WriteString(w, `{"reason":"backend_unavailable","retry_after_seconds":1}`)
 				return
 			}
 			_, _ = io.WriteString(w, `{"task_id":"task-1","activity_attempt_id":"attempt-1","recorded":true,"outcome":"completed"}`)
@@ -80,6 +84,19 @@ func TestActivityCompletionRetriesItsReportWithoutRepeatingTheCallback(t *testin
 	worked, err := registration.RunOneActivity(ctx)
 	if !worked || err != nil || callbacks != 1 || reports.Load() != 2 {
 		t.Fatalf("worked=%v err=%v callbacks=%d reports=%d", worked, err, callbacks, reports.Load())
+	}
+	first, second := <-reportTimes, <-reportTimes
+	if second.Sub(first) < time.Second {
+		t.Fatalf("activity report retried after %s, want at least one second", second.Sub(first))
+	}
+}
+
+func TestActivityReportRetryDoesNotOutliveTheLease(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if waitForActivityReportRetry(ctx, 6) {
+		t.Fatal("retried after the lease would have expired")
 	}
 }
 
@@ -217,6 +234,199 @@ func TestDeregisterWaitsForTheActivityReport(t *testing.T) {
 	}
 	if worked, err := registration.RunOneActivity(ctx); worked || err == nil || polls.Load() != 1 {
 		t.Fatalf("activity after deregistration: worked=%v err=%v polls=%d", worked, err, polls.Load())
+	}
+}
+
+func TestActivityFailuresKeepTheirSourceAndFence(t *testing.T) {
+	t.Parallel()
+
+	validInput := avro.Map(map[string]avro.Value{"Value": avro.String("sent")})
+	for _, tc := range []struct {
+		name         string
+		changeClaim  func(map[string]any)
+		argument     avro.Value
+		handler      func(ctx context.Context, shutdown context.CancelFunc) (any, error)
+		calls        int
+		wantError    string
+		wantType     string
+		wantKind     string
+		wantMessage  string
+		nonRetryable bool
+	}{
+		{
+			name: "worker shutdown releases the stopped callback",
+			handler: func(ctx context.Context, shutdown context.CancelFunc) (any, error) {
+				shutdown()
+				return nil, ctx.Err()
+			},
+			calls: 1, wantType: "worker_lost",
+		},
+		{
+			name: "classified outcome survives worker shutdown",
+			handler: func(_ context.Context, shutdown context.CancelFunc) (any, error) {
+				shutdown()
+				return nil, &durableworkflow.ApplicationError{Type: "example.declined", Message: "declined", NonRetryable: true}
+			},
+			calls: 1, wantType: "example.declined", wantMessage: "declined", nonRetryable: true,
+		},
+		{
+			name:        "expired lease makes no report",
+			changeClaim: func(claim map[string]any) { claim["lease_expires_at"] = time.Now().Add(750 * time.Millisecond) },
+			handler: func(ctx context.Context, _ context.CancelFunc) (any, error) {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			},
+			calls: 1, wantError: "activity lease expired before reporting",
+		},
+		{
+			name:        "already expired claim makes no report",
+			changeClaim: func(claim map[string]any) { claim["lease_expires_at"] = time.Now().Add(-time.Second) },
+			wantError:   context.DeadlineExceeded.Error(),
+		},
+		{
+			name:        "wrong lease owner",
+			changeClaim: func(claim map[string]any) { claim["lease_owner"] = "different-worker" },
+			wantError:   "invalid_activity_claim",
+		},
+		{
+			name:        "missing attempt",
+			changeClaim: func(claim map[string]any) { delete(claim, "activity_attempt_id") },
+			wantError:   "invalid_activity_claim",
+		},
+		{
+			name:        "unregistered activity",
+			changeClaim: func(claim map[string]any) { claim["activity_type"] = "example.other" },
+			wantType:    "ActivityNotRegistered", nonRetryable: true,
+		},
+		{
+			name:     "incompatible input",
+			argument: avro.Map(map[string]avro.Value{"Value": avro.Long(4)}),
+			wantType: "ActivityCodecError", wantKind: "decode_failure", wantMessage: string(avro.CodeUnsupportedValueType), nonRetryable: true,
+		},
+		{
+			name: "unencodable output",
+			handler: func(context.Context, context.CancelFunc) (any, error) {
+				return time.Second, nil
+			},
+			calls: 1, wantType: "ActivityCodecError", wantKind: "malformed_output", wantMessage: string(avro.CodeUnsupportedValueType), nonRetryable: true,
+		},
+		{
+			name: "empty panic",
+			handler: func(context.Context, context.CancelFunc) (any, error) {
+				panic("")
+			},
+			calls: 1, wantType: "GoActivityPanic", wantMessage: "Go activity panicked",
+		},
+		{
+			name: "invalid metadata retains a non-retryable wrapper",
+			handler: func(context.Context, context.CancelFunc) (any, error) {
+				return nil, &durableworkflow.ApplicationError{
+					Type: "example.outer", Message: "stop", NonRetryable: true,
+					Cause: &durableworkflow.ApplicationError{Message: "missing type"},
+				}
+			},
+			calls: 1, wantType: "GoActivityFailure", wantMessage: "stop", nonRetryable: true,
+		},
+		{
+			name: "unencodable details preserve retry eligibility",
+			handler: func(context.Context, context.CancelFunc) (any, error) {
+				return nil, &durableworkflow.ApplicationError{Type: "example.temporary", Message: "try again", Details: time.Second}
+			},
+			calls: 1, wantType: "GoActivityFailure", wantMessage: "try again",
+		},
+		{
+			name: "callback error retains application semantics",
+			handler: func(context.Context, context.CancelFunc) (any, error) {
+				return nil, &avro.Error{Code: avro.CodeUnsupportedValueType, Message: "from callback"}
+			},
+			calls: 1, wantType: "GoActivityFailure", wantMessage: "from callback",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			argument := tc.argument
+			if argument.Kind() == avro.KindNull {
+				argument = validInput
+			}
+			wire, err := avro.EncodeBlob(avro.Array(argument))
+			if err != nil {
+				t.Fatal(err)
+			}
+			observed := make(chan failure.Application, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/worker/activity-tasks/poll":
+					claim := map[string]any{
+						"task_id": "task-1", "activity_attempt_id": "attempt-1", "lease_owner": "owner",
+						"lease_expires_at": time.Now().Add(time.Minute), "activity_type": "example.echo",
+						"payload_codec": "avro", "arguments": wire,
+					}
+					if tc.changeClaim != nil {
+						tc.changeClaim(claim)
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"task": claim})
+				case "/api/worker/activity-tasks/task-1/fail":
+					var body struct {
+						AttemptID string `json:"activity_attempt_id"`
+						Owner     string `json:"lease_owner"`
+						Failure   failure.Application
+					}
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.AttemptID != "attempt-1" || body.Owner != "owner" {
+						t.Error("invalid activity failure fence")
+					}
+					observed <- body.Failure
+					_, _ = io.WriteString(w, `{"task_id":"task-1","activity_attempt_id":"attempt-1","recorded":true,"outcome":"failed"}`)
+				default:
+					t.Errorf("unexpected worker request %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+			ctx, shutdown := context.WithTimeout(context.Background(), 5*time.Second)
+			defer shutdown()
+			calls := 0
+			handler := bindHandler(RegistrationSite{}, func(activity context.Context, _ input) (any, error) {
+				calls++
+				if tc.handler == nil {
+					return nil, errors.New("the callback should not start")
+				}
+				return tc.handler(activity, shutdown)
+			})
+			worked, err := activityTestRegistration(t, server, handler).RunOneActivity(ctx)
+			if !worked || calls != tc.calls {
+				t.Fatalf("worked=%v calls=%d err=%v", worked, calls, err)
+			}
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) || len(observed) != 0 {
+					t.Fatalf("expected %q with no report, got %v and %d reports", tc.wantError, err, len(observed))
+				}
+				return
+			}
+			if err != nil || len(observed) != 1 {
+				t.Fatalf("activity report error=%v count=%d", err, len(observed))
+			}
+			report := <-observed
+			if report.Type != tc.wantType || report.Kind != tc.wantKind || report.NonRetryable != tc.nonRetryable ||
+				!strings.Contains(report.Message, tc.wantMessage) {
+				t.Fatalf("unexpected report %+v", report)
+			}
+			if report.Type == "worker_lost" {
+				assertWorkerLostDetails(t, report.Details)
+			}
+		})
+	}
+}
+
+func assertWorkerLostDetails(t *testing.T, details *failure.Details) {
+	t.Helper()
+	if details == nil || details.Codec != "avro" {
+		t.Fatal("worker_lost omitted its Avro details")
+	}
+	value, err := avro.DecodeBlob(details.Blob)
+	if err != nil || !value.Equal(avro.Map(map[string]avro.Value{
+		"reason": avro.String("worker_lost"), "cause": avro.String("worker_shutdown"),
+	})) {
+		t.Fatalf("unexpected worker_lost details %v", err)
 	}
 }
 
