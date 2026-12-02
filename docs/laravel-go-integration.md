@@ -22,8 +22,16 @@ integration should meet, and it measures the PHP and Rust integrations against t
   package that never imports worker code, and `Run(ctx)`/`Stop(ctx)`. The final names come from
   the core SDK. [§5.15](#515-what-the-integration-needs-from-the-core-sdk) lists what this design
   needs from the core SDK.
-- **Package aliases.** Examples import the core package `durableworkflow` as `dw`. They import
-  this integration under its package name, `dwlaravel`.
+- **The core v0 design.** The core's proposed v0 API is in
+  [sdk-go#11](https://github.com/durable-workflow/sdk-go/pull/11) (`docs/v0-design.md`). It
+  specifies kind-specific typed references built around `Ref[In, Out]`, explicit wire names, a
+  unit type for operations without a result, and dynamic string calls for types that live in
+  another SDK. It gives workflow code a distinct `workflow.Context`, while activities use
+  `context.Context`. Shutdown uses `Stop(ctx)`, which drains. Tests use the worker's own engine
+  and a pinned `dw server:start-dev`. This design builds on those decisions.
+- **Package aliases.** Examples import the core package `durableworkflow` as `dw`, and write the
+  workflow context as `dw.Context`. They import this integration under its package name,
+  `dwlaravel`.
 
 ## Summary
 
@@ -485,11 +493,21 @@ var Checkout = dw.Workflow("orders.checkout",
   `register_typed_workflow("…")` already require explicit names. Laravel Go's own workflows derive
   the name from the package path and type unless `WorkflowName()` is given. Durable Workflow
   always requires the name, because another language has to call it by that name.
-- **A distinct workflow context.** If the core keeps a workflow context type that is not a
-  `context.Context` (an open core decision), the compiler rejects `model.Find(ctx, …)` inside
-  workflow code. Laravel Go's own `Handle` can only check such rules when the run executes
+- **A distinct workflow context.** The core v0 design gives workflow code its own
+  `workflow.Context`, which is not a `context.Context`. The compiler therefore rejects
+  `model.Find(ctx, …)` inside workflow code. Laravel Go's own `Handle` can only check such rules when the run executes
   ([Rules for `Handle`](https://laravel.com/go/docs/workflows#rules-for-handle)). A Laravel Go
   developer already knows the rules: replay from the top, and do I/O in steps.
+
+**Package name clash.** The core's `workflow` package and Laravel Go's `go.laravel.com/workflow`
+have the same name. A file that imports both must alias one of them. The generators write
+`durable/` files that import only the core.
+
+**Remote references.** The v0 design keeps dynamic string calls for workflows and activities that
+another SDK implements. This design asks the core for a thin typed wrapper over those calls:
+`dw.RemoteActivity[In, Out](name)` and `dw.RemoteWorkflow[In, Out](name)`. A remote reference
+has a name and types, but no body. Workflow code then calls a PHP activity the same way it calls
+a Go activity, and the compiler checks the input and result types on the Go side.
 
 Signals, queries and updates are references too:
 
@@ -692,7 +710,7 @@ At parity with Rust's `signal_url`
 ```go
 // In an activity, because minting reads the clock and APP_KEY.
 var EmailManager = dw.Activity("expenses.email_manager",
-	func(ctx context.Context, in ExpenseInput) (struct{}, error) {
+	func(ctx context.Context, in ExpenseInput) (struct{}, error) { // the core's unit type in v0
 		info := dw.ActivityInfo(ctx)
 		approve, err := dwlaravel.SignalURL(ctx, info.WorkflowID, info.RunID,
 			Decide, Approved, dwlaravel.Expires(3*24*time.Hour))
@@ -957,7 +975,8 @@ states this limit.
    signal.
 4. **The registry's workflow and activity names,** for the startup line.
 5. **Local and remote references.** A local reference knows it has an implementation, for the
-   unregistered-activity warning.
+   unregistered-activity warning. A typed remote reference is a thin wrapper over the v0 design's
+   dynamic string calls (§5.4).
 6. **Start options.** ID, queue, execution and run timeouts (unset values are omitted), the
    duplicate policy with a new-or-existing outcome, memo, and search attributes.
 7. **Signals with a caller request ID,** and a probe for the `command_request_keys` capability.
@@ -1091,7 +1110,8 @@ application with `worker.register_typed_activity("billing.render_invoice_pdf", �
 5. **The test guard** that refuses runtime calls under `APP_ENV=testing` without a fake or
    `DevServer`. PHP and Rust could adopt it after Go proves it.
 6. **Core API names** (`dw.Workflow`, `dw.Activity`, `dw.RemoteActivity`, `dw.Signal`) are
-   placeholders until the core SDK settles them.
+   placeholders until the core SDK settles them. The typed remote reference is a request to the
+   core; without it, remote calls use the v0 dynamic string calls.
 
 ## 8. Unverified claims
 
