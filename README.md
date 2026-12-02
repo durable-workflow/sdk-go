@@ -67,8 +67,9 @@ CI check before the prototype can become a preview release.
 
 Workflow payloads use the shared Durable Workflow Avro `Value` schema with
 single-object framing, the same wire format as the PHP, Python and Rust SDKs.
-The Go codec is hand-written and must match the shared golden vectors and
-malformed frames byte for byte.
+The Go codec in the `avro` package is hand-written, matches the shared golden
+vectors and malformed frames byte for byte, and maps Go values to and from the
+eight schema branches. See the [mapping design note](docs/design/avro-value-mapping.md).
 
 ## Supported Go versions
 
