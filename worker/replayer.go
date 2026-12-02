@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"math"
 	"strings"
 	"time"
 
@@ -24,14 +26,42 @@ type exportedPayload struct {
 	Data      json.RawMessage `json:"data"`
 }
 
+const defaultReplayBundleLimit = 64 << 20
+const defaultReplayTimeout = 30 * time.Second
+
+// ReplayOptions controls offline replay limits. A zero MaxBundleBytes uses
+// the default maximum of 64 MiB per export.
+type ReplayOptions struct {
+	MaxBundleBytes int64
+}
+
+// ExportTooLarge reports an export that exceeds the configured byte limit.
+// File is set when replaying a directory.
+type ExportTooLarge struct {
+	File  string
+	Limit int64
+}
+
+func (err *ExportTooLarge) Error() string {
+	if err.File != "" {
+		return fmt.Sprintf("export_too_large: history export %q exceeds %d bytes", err.File, err.Limit)
+	}
+	return fmt.Sprintf("export_too_large: history export exceeds %d bytes", err.Limit)
+}
+
 // ReplayDirectory replays the JSON bundles in the root of a filesystem in
-// filename order. Use os.DirFS to replay a local directory. The first failure
-// includes the bundle name and retains the underlying replay error.
-func ReplayDirectory(ctx context.Context, registry *Registry, directory fs.FS) error {
+// filename order. For a local directory, open it with os.OpenRoot and pass its
+// FS to keep resolution within that directory. Each bundle has the limits
+// documented by ReplayExport. The first error includes the bundle name.
+func ReplayDirectory(ctx context.Context, registry *Registry, directory fs.FS, options ...ReplayOptions) error {
 	if directory == nil {
 		return errors.New("workflow replay requires a directory")
 	}
 	if err := ctx.Err(); err != nil {
+		return err
+	}
+	limit, err := replayBundleLimit(options)
+	if err != nil {
 		return err
 	}
 	entries, err := fs.ReadDir(directory, ".")
@@ -48,11 +78,11 @@ func ReplayDirectory(ctx context.Context, registry *Registry, directory fs.FS) e
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		bundle, err := fs.ReadFile(directory, name)
+		bundle, err := readReplayBundle(directory, name, limit)
 		if err != nil {
-			return fmt.Errorf("read history export %q: %w", name, err)
+			return err
 		}
-		if err := ReplayExport(ctx, registry, bundle); err != nil {
+		if err := replayExport(ctx, registry, bundle); err != nil {
 			return fmt.Errorf("replay history export %q: %w", name, err)
 		}
 	}
@@ -62,10 +92,67 @@ func ReplayDirectory(ctx context.Context, registry *Registry, directory fs.FS) e
 	return nil
 }
 
+func readReplayBundle(directory fs.FS, name string, limit int64) ([]byte, error) {
+	file, err := directory.Open(name)
+	if err != nil {
+		return nil, fmt.Errorf("open history export %q: %w", name, err)
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("stat history export %q: %w", name, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("history export %q is not a regular file", name)
+	}
+	if info.Size() > limit {
+		return nil, &ExportTooLarge{File: name, Limit: limit}
+	}
+	bundle, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return nil, fmt.Errorf("read history export %q: %w", name, err)
+	}
+	if int64(len(bundle)) > limit {
+		return nil, &ExportTooLarge{File: name, Limit: limit}
+	}
+	return bundle, nil
+}
+
+func replayBundleLimit(options []ReplayOptions) (int64, error) {
+	if len(options) > 1 {
+		return 0, errors.New("workflow replay accepts one ReplayOptions value")
+	}
+	if len(options) == 0 || options[0].MaxBundleBytes == 0 {
+		return defaultReplayBundleLimit, nil
+	}
+	limit := options[0].MaxBundleBytes
+	if limit < 0 || limit == math.MaxInt64 {
+		return 0, errors.New("invalid workflow replay bundle limit")
+	}
+	return limit, nil
+}
+
 // ReplayExport cold-replays a complete, unredacted history export using the
 // same Registry and ordered command matcher as the worker. The sequential
 // runtime supports ordinary successful runs with remote activities and timers.
-func ReplayExport(ctx context.Context, registry *Registry, export []byte) error {
+// The default input limit is 64 MiB, configurable with ReplayOptions. Replay
+// uses a 30-second execution deadline when ctx has none. Verify the bundle's
+// integrity before invoking replay if its origin requires validation.
+func ReplayExport(ctx context.Context, registry *Registry, export []byte, options ...ReplayOptions) error {
+	limit, err := replayBundleLimit(options)
+	if err != nil {
+		return err
+	}
+	if int64(len(export)) > limit {
+		return &ExportTooLarge{Limit: limit}
+	}
+	return replayExport(ctx, registry, export)
+}
+
+func replayExport(ctx context.Context, registry *Registry, export []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	var bundle struct {
 		Schema   string `json:"schema"`
 		Version  int    `json:"schema_version"`
@@ -148,7 +235,9 @@ func ReplayExport(ctx context.Context, registry *Registry, export []byte) error 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	replayed, _ := runWorkflowReplay(ctx, history, bundle.Workflow.StartedAt, input, handler, nil, true)
+	execution, cancel := replayExecutionContext(ctx)
+	defer cancel()
+	replayed, _ := runWorkflowReplay(execution, history, bundle.Workflow.StartedAt, input, handler, nil, true)
 	if replayed.err != nil {
 		return replayed.err
 	}
@@ -166,4 +255,11 @@ func ReplayExport(ctx context.Context, registry *Registry, export []byte) error 
 			"recorded_command_detail_mismatch", "workflow result differs from its recorded completion", source)
 	}
 	return nil
+}
+
+func replayExecutionContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if _, bounded := ctx.Deadline(); bounded {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, defaultReplayTimeout)
 }
