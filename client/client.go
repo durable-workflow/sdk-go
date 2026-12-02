@@ -10,9 +10,14 @@ import (
 
 // Config configures a client for a Server endpoint and namespace.
 type Config struct {
-	Endpoint   string
-	Namespace  string
-	Token      string
+	// Endpoint is the Server base URL before the /api path.
+	Endpoint string
+	// Namespace defaults to "default".
+	Namespace string
+	// Token authenticates requests in the HTTP Authorization header using Bearer.
+	Token string
+	// HTTPClient controls transport and redirects. When omitted, redirects
+	// are refused. A supplied client's redirect policy applies.
 	HTTPClient *http.Client
 }
 

@@ -3,15 +3,16 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"runtime"
 	"slices"
 	"sync"
-	"unicode/utf8"
 
 	"github.com/durable-workflow/sdk-go"
 	"github.com/durable-workflow/sdk-go/avro"
+	"github.com/durable-workflow/sdk-go/internal/names"
 )
 
 // RegistrationSite identifies the call to a registration function.
@@ -20,6 +21,7 @@ type RegistrationSite struct {
 	Line int
 }
 
+// String returns the source file and line of the registration call.
 func (site RegistrationSite) String() string {
 	return fmt.Sprintf("%s:%d", site.File, site.Line)
 }
@@ -78,6 +80,9 @@ func RegisterActivity[In, Out any](
 	handler func(context.Context, In) (Out, error),
 	aliases ...string,
 ) error {
+	if registry == nil {
+		return errors.New("register activity requires a registry")
+	}
 	_, file, line, _ := runtime.Caller(1)
 	site := RegistrationSite{File: file, Line: line}
 	name := ref.Name()
@@ -117,10 +122,10 @@ func checkHandler[In any](kind, name string, site RegistrationSite, present bool
 	return nil
 }
 
-func checkNames(kind string, names []string, site RegistrationSite, existing func(string) (RegistrationSite, bool)) *RegistrationError {
-	seen := make(map[string]struct{}, len(names))
-	for _, candidate := range names {
-		if candidate == "" || len(candidate) > 255 || !utf8.ValidString(candidate) {
+func checkNames(kind string, candidates []string, site RegistrationSite, existing func(string) (RegistrationSite, bool)) *RegistrationError {
+	seen := make(map[string]struct{}, len(candidates))
+	for _, candidate := range candidates {
+		if !names.Valid(candidate) {
 			return &RegistrationError{
 				Kind: kind, Name: candidate, Site: site,
 				reason: "an explicit UTF-8 wire name of 1 to 255 bytes is required",
@@ -147,6 +152,9 @@ func (registry *Registry) reject(err *RegistrationError) error {
 // ActivityTypes returns the sorted activity names to advertise on startup,
 // including aliases. It returns the first registration error if any was refused.
 func (registry *Registry) ActivityTypes() ([]string, error) {
+	if registry == nil {
+		return nil, errors.New("activity types require a registry")
+	}
 	registry.mu.RLock()
 	defer registry.mu.RUnlock()
 

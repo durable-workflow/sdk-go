@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"errors"
 	"runtime"
 	"strings"
 
@@ -22,6 +23,9 @@ func RegisterWorkflow[In, Out any](
 	handler func(workflow.Context, In) (Out, error),
 	aliases ...string,
 ) error {
+	if registry == nil {
+		return errors.New("register workflow requires a registry")
+	}
 	_, file, line, _ := runtime.Caller(1)
 	site := RegistrationSite{File: file, Line: line}
 	registry.mu.Lock()
@@ -100,6 +104,9 @@ func registerCommand[C, In, Out any](
 	handler func(C, In) (Out, error),
 	handlers func(*registeredWorkflow) map[string]registeredHandler[C],
 ) error {
+	if registry == nil {
+		return errors.New("register workflow command requires a registry")
+	}
 	registry.mu.Lock()
 	defer registry.mu.Unlock()
 
@@ -137,6 +144,9 @@ type registryDeclaration struct {
 }
 
 func (registry *Registry) declaration() (registryDeclaration, error) {
+	if registry == nil {
+		return registryDeclaration{}, errors.New("worker registration requires a registry")
+	}
 	registry.mu.RLock()
 	defer registry.mu.RUnlock()
 

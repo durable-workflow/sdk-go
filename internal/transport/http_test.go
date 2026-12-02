@@ -1,0 +1,88 @@
+package transport
+
+import (
+	"context"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+)
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(request *http.Request) (*http.Response, error) {
+	return f(request)
+}
+
+type countedSpaces struct {
+	remaining int
+	read      int
+}
+
+func (reader *countedSpaces) Read(buffer []byte) (int, error) {
+	size := min(len(buffer), reader.remaining)
+	for i := range size {
+		buffer[i] = ' '
+	}
+	reader.remaining -= size
+	reader.read += size
+	if size == 0 {
+		return 0, io.EOF
+	}
+	return size, nil
+}
+
+func TestRequestStopsReadingAtTheResponseLimit(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		limit  int
+	}{
+		{"success", http.StatusOK, maxResponseBytes},
+		{"refusal", http.StatusBadRequest, maxErrorBytes},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reader := &countedSpaces{remaining: tc.limit + 32}
+			sdk := &HTTP{endpoint: "https://fixture.invalid", http: &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: tc.status, Body: io.NopCloser(reader)}, nil
+			})}}
+			var output map[string]any
+			err := sdk.Request(context.Background(), "fixture request", http.MethodGet, "/fixture", "", "", nil, &output)
+			var failure *Error
+			if !errors.As(err, &failure) || failure.Code != "response_too_large" ||
+				failure.StatusCode != tc.status || reader.read != tc.limit+1 {
+				t.Fatalf("request read %d bytes and returned %v", reader.read, err)
+			}
+		})
+	}
+}
+
+func TestRequestPreservesTransportAndJSONErrors(t *testing.T) {
+	sdk := &HTTP{endpoint: "https://fixture.invalid", http: &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+		return nil, x509.UnknownAuthorityError{}
+	})}}
+	var output map[string]any
+	err := sdk.Request(context.Background(), "fixture request", http.MethodGet, "/fixture", "", "", nil, &output)
+	var tlsError x509.UnknownAuthorityError
+	var urlError *url.Error
+	if !errors.As(err, &tlsError) || !errors.As(err, &urlError) {
+		t.Fatalf("transport cause was lost: %v", err)
+	}
+	sdk.http.Transport = roundTrip(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("{"))}, nil
+	})
+	err = sdk.Request(context.Background(), "fixture request", http.MethodGet, "/fixture", "", "", nil, &output)
+	var syntaxError *json.SyntaxError
+	var failure *Error
+	if !errors.As(err, &syntaxError) || !errors.As(err, &failure) || failure.Code != "invalid_response" {
+		t.Fatalf("JSON cause was lost: %v", err)
+	}
+	err = sdk.Request(context.Background(), "fixture request", "bad method", "/fixture", "", "", nil, &output)
+	if !errors.As(err, &failure) || failure.Code != "invalid_request" || errors.Unwrap(failure) == nil {
+		t.Fatalf("request creation cause was lost: %v", err)
+	}
+}

@@ -6,11 +6,15 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"regexp"
 	"time"
 
 	"github.com/durable-workflow/sdk-go"
 	"github.com/durable-workflow/sdk-go/avro"
+	"github.com/durable-workflow/sdk-go/internal/names"
 )
+
+var workflowIDPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 
 // StartOptions identifies the new execution and the task queue that serves it.
 type StartOptions struct {
@@ -20,14 +24,17 @@ type StartOptions struct {
 
 // Handle identifies a selected run whose successful result has type Out.
 type Handle[Out any] struct {
+	// WorkflowID is the external workflow instance ID.
 	WorkflowID string
-	RunID      string
-	client     *Client
+	// RunID identifies the selected run.
+	RunID  string
+	client *Client
 }
 
 type payloadEnvelope struct {
-	Codec string `json:"codec"`
-	Blob  string `json:"blob"`
+	Codec    string    `json:"codec"`
+	Blob     string    `json:"blob,omitempty"`
+	External *struct{} `json:"external_payload,omitempty"`
 }
 
 // Start starts a typed workflow with one input struct.
@@ -48,8 +55,17 @@ func (c *Client) StartNamed(ctx context.Context, name string, options StartOptio
 }
 
 func start[Out any](ctx context.Context, c *Client, name string, options StartOptions, arguments []any) (*Handle[Out], error) {
-	if name == "" || options.WorkflowID == "" || options.TaskQueue == "" {
-		return nil, errors.New("workflow type, workflow ID and task queue must be supplied")
+	if c == nil || c.http == nil {
+		return nil, errors.New("start workflow requires a configured client")
+	}
+	if !names.Valid(name) {
+		return nil, errors.New("workflow type must be a UTF-8 wire name of 1 to 255 bytes")
+	}
+	if !workflowIDPattern.MatchString(options.WorkflowID) {
+		return nil, errors.New("workflow ID must use 1 to 128 ASCII letters, digits, or ._:-")
+	}
+	if !names.Valid(options.TaskQueue) {
+		return nil, errors.New("task queue must be a UTF-8 name of 1 to 255 bytes")
 	}
 	value, err := avro.ValueOf(arguments)
 	if err != nil {
@@ -89,28 +105,28 @@ func start[Out any](ctx context.Context, c *Client, name string, options StartOp
 func (h *Handle[Out]) Result(ctx context.Context) (Out, error) {
 	const operation = "read workflow result"
 	var result Out
+	if h == nil || h.client == nil || h.client.http == nil {
+		return result, errors.New("read workflow result requires a configured handle")
+	}
+	if !workflowIDPattern.MatchString(h.WorkflowID) || h.RunID == "" {
+		return result, &Error{Operation: operation, Endpoint: h.client.http.Endpoint(), Code: "invalid_execution_identity"}
+	}
 	path := "/api/workflows/" + url.PathEscape(h.WorkflowID) + "/runs/" + url.PathEscape(h.RunID)
 	poll := time.NewTicker(250 * time.Millisecond)
 	defer poll.Stop()
 
 	for {
 		var response struct {
-			Status string          `json:"status"`
-			Output payloadEnvelope `json:"output_envelope"`
+			Status       string           `json:"status"`
+			ClosedReason string           `json:"closed_reason"`
+			Output       *payloadEnvelope `json:"output_envelope"`
 		}
 		if err := h.client.request(ctx, operation, http.MethodGet, path, nil, &response); err != nil {
 			return result, err
 		}
 		switch response.Status {
 		case "completed":
-			if response.Output.Codec != "avro" {
-				return result, &Error{Operation: operation, Endpoint: h.client.http.Endpoint(), Code: "unsupported_payload_codec"}
-			}
-			value, err := avro.DecodeBlob(response.Output.Blob)
-			if err != nil {
-				return result, err
-			}
-			err = value.Decode(&result)
+			err := h.decodeOutput(operation, response.ClosedReason, response.Output, &result)
 			return result, err
 		case "failed", "cancelled", "terminated":
 			return result, &Error{Operation: operation, Endpoint: h.client.http.Endpoint(), Code: response.Status}
@@ -121,8 +137,32 @@ func (h *Handle[Out]) Result(ctx context.Context) (Out, error) {
 		}
 		select {
 		case <-ctx.Done():
-			return result, h.client.http.WrapContext(operation, "request_ended", ctx.Err())
+			return result, h.client.http.WrapError(operation, "request_ended", ctx.Err())
 		case <-poll.C:
 		}
 	}
+}
+
+func (h *Handle[Out]) decodeOutput(operation, closedReason string, output *payloadEnvelope, result *Out) error {
+	failure := &Error{Operation: operation, Endpoint: h.client.http.Endpoint()}
+	switch {
+	case closedReason == "continued":
+		failure.Code = "continued_as_new"
+	case output == nil:
+		failure.Code = "workflow_output_unavailable"
+	case output.External != nil && output.Blob == "":
+		failure.Code = "external_payload_unsupported"
+	case output.Codec != "avro":
+		failure.Code = "unsupported_payload_codec"
+	default:
+		value, err := avro.DecodeBlob(output.Blob)
+		if err == nil {
+			err = value.Decode(result)
+		}
+		if err == nil {
+			return nil
+		}
+		return h.client.http.WrapError(operation, "invalid_workflow_output", err)
+	}
+	return failure
 }

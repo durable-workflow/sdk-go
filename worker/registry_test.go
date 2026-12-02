@@ -175,3 +175,13 @@ func assertActivityResult(t *testing.T, registry *Registry, name, want string) {
 		t.Fatalf("%s returned %q, %v. Want %q", name, got, err, want)
 	}
 }
+
+func TestNilRegistryReturnsAnError(t *testing.T) {
+	var registry *Registry
+	if err := RegisterActivity(registry, durableworkflow.Activity[input, string]("example"), alpha.Run); err == nil {
+		t.Error("nil registry accepted a handler")
+	}
+	if _, err := registry.ActivityTypes(); err == nil {
+		t.Error("nil registry advertised activity types")
+	}
+}
