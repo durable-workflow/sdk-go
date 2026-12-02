@@ -41,12 +41,15 @@ by accident. [Replay-safe clock](https://github.com/durable-workflow/.github/iss
 Measure the time spent running workflow code between SDK yield points, excluding codec work. After
 the diagnostic threshold, report the workflow and branch with the available stack. While a task
 still has time to report safely under a healthy lease, the threshold only produces diagnostics.
-Before that reporting budget expires, fence the attempt against completion and request cooperative
-teardown and recoverable task failure. Debugger mode may suppress watchdog diagnostics. Lease
-fencing remains in force. Go cannot forcibly stop a goroutine blocked in user code. The non-yielding
-fixture must therefore prove that the execution host can be recycled and the run recovered. Preview
-qualification requires that proof as well as clean teardown for yielding workflows. [Dispatcher and
-watchdog](https://github.com/durable-workflow/sdk-go/issues/4)
+Fence the stuck attempt against completion before its reporting budget expires. Report a
+recoverable task failure when possible, or let the lease expire so the Server can redeliver the
+task. The worker continues serving other tasks and can retire the stuck slot. A retired slot is
+bounded, counted, and logged until process restart. Debugger mode may suppress watchdog diagnostics
+while lease fencing remains in force.
+
+Preview qualification needs separate fixtures for cooperative teardown and permanent non-yielding
+code. The non-yielding fixture proves that another task can continue and that the original run
+completes after deploying fixed workflow code. [Dispatcher and watchdog](https://github.com/durable-workflow/sdk-go/issues/4)
 
 ## 5. Typed references and registration
 
@@ -93,12 +96,11 @@ This makes the unit visible and avoids silently truncating a duration in a runti
 precision. [Go mapping contract](https://github.com/durable-workflow/workflow/issues/1380) · [Avro
 Value policy](https://durable-workflow.com/docs/2.0/polyglot/avro-value-protocol/)
 
-The proposed codec is limited to the fixed `Value` schema. The Go module's dependency budget
-excludes third-party imports and Apache Avro's supported language APIs do not include Go.
-Organization-wide implementation guidance requires official Avro packages and reuse of ecosystem
-implementations. Resolve the Go-specific exception explicitly before merging a hand-written codec.
-The golden vectors, malformed frames, and cross-language cases remain required for either
-implementation. [Organization engineering
+Go implements the pinned, closed Avro `Value` schema with the standard library. Apache Avro's
+supported language APIs do not include Go, and the core dependency budget excludes third-party
+imports. The approved exception requires shared golden vectors and malformed frames to verify the
+wire contract byte for byte. The shared mapping and cross-language cases remain part of preview
+qualification. [Organization engineering
 rules](https://github.com/durable-workflow/.github/blob/main/AGENTS.md#engineering-rules) · [Apache
 Avro language APIs](https://avro.apache.org/docs/1.12.0/) · [Go codec
 issue](https://github.com/durable-workflow/sdk-go/issues/6)
