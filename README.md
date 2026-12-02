@@ -1,0 +1,106 @@
+# Durable Workflow Go SDK
+
+[![Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=durable-workflow_sdk-go&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=durable-workflow_sdk-go)
+[![CI](https://github.com/durable-workflow/sdk-go/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/durable-workflow/sdk-go/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+> **Pre-release prototype.** This repository is a design prototype of a Go SDK
+> for [Durable Workflow](https://durable-workflow.com/), written against the
+> published protocol. It has no release, its API will change without notice,
+> and it must not be used in production. The first-party service-mode SDKs
+> are [PHP](https://github.com/durable-workflow/sdk-php),
+> [Python](https://github.com/durable-workflow/sdk-python) and
+> [Rust](https://github.com/durable-workflow/sdk-rust).
+
+The module path is `github.com/durable-workflow/sdk-go`.
+
+## Documentation
+
+- [Durable Workflow documentation](https://durable-workflow.com/docs/2.0/)
+- [Capability matrix](https://durable-workflow.com/docs/2.0/capabilities/)
+- [Compatibility guide](https://durable-workflow.com/docs/2.0/compatibility/)
+
+## Goals
+
+The prototype is built around these rules. Each one is proved by a test or a
+CI check before the prototype can become a preview release.
+
+**Names and types are the contract.**
+
+- Every workflow, activity, signal, query and update is bound to an explicit
+  wire name through a typed reference, `Ref[In, Out]`, with one input struct
+  and one result.
+- Registration goes through a per-worker registry. Duplicates, alias
+  collisions, unnamed closures and generic functions are refused with an error
+  that names both registration sites, before the worker polls.
+- Names are never derived from Go function symbols, and definition identity is
+  never a binary hash.
+
+**Determinism is the SDK's own job, and fixtures prove it.**
+
+- Workflow tasks replay cold. The SDK owns the start and teardown of each
+  task's goroutines, and tests run under `-race` with leak checks.
+- Every runtime ordering is specified and fixture-tested.
+- Runtime behaviour changes are recorded in history and gated across releases.
+- `Patched` and `DeprecatePatch` handle code changes. The live worker and the
+  offline replayer share one matcher and one registry.
+- Payload decode failures, replay drift and workflow panics are recoverable
+  task failures.
+
+**Go-native and light.**
+
+- The core package imports only the Go standard library and a hand-written
+  Avro `Value` codec. CI enforces this dependency budget with `go list -deps`.
+- A `client` package never imports worker code.
+- APIs use `context`, `errors.As` targets, `log/slog`, and `Run(ctx)` and
+  `Stop(ctx)`, which return once the worker has drained.
+- Errors cross process boundaries as data: type, message, non-retryable flag,
+  details and cause. Non-retryable is honoured anywhere in a wrap chain.
+- Concrete client and handle types. Interfaces exist only for extension points.
+- Testing helpers, the static analyzer and OpenTelemetry live in separate
+  modules.
+- No protobuf, gRPC or MD5.
+- Tests run on the worker's own engine and against `dw server:start-dev`, not
+  on a separate simulator.
+
+## Payloads
+
+Workflow payloads use the shared Durable Workflow Avro `Value` schema with
+single-object framing, the same wire format as the PHP, Python and Rust SDKs.
+The Go codec is hand-written and must match the shared golden vectors and
+malformed frames byte for byte.
+
+## Supported Go versions
+
+The SDK supports the two most recent major Go releases, matching the Go
+project's own [release policy](https://go.dev/doc/devel/release#policy).
+Today that is Go 1.26 and Go 1.27.
+
+- `go.mod` declares the older supported release (`go 1.26`). The SDK does not
+  use language features or standard-library APIs newer than that release.
+- CI runs vet, the race-enabled tests and the golden vectors on both supported
+  releases.
+- When a new major Go release ships, CI adds it, and a later SDK release raises
+  the `go` directive to drop the release that left Go's support window. That
+  change is recorded in the changelog.
+- The Go version floor follows this policy, never a dependency: the core
+  module has no third-party dependencies.
+
+## Development
+
+```sh
+gofmt -l .
+go vet ./...
+go test -race ./...
+scripts/ci/check-dependency-budget.sh
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the review and fixture rules.
+
+## Security
+
+See [SECURITY.md](SECURITY.md).
+
+## License
+
+[MIT](LICENSE)

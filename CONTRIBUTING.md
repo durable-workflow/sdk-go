@@ -1,0 +1,28 @@
+# Contributing
+
+This repository is a pre-release prototype. Open an issue before a large change
+so the design can be agreed first.
+
+Run `gofmt -l .` (it must print nothing), `go vet ./...`, focused tests, and
+`go test -race ./...` for changed code. Check the dependency budget:
+
+```bash
+scripts/ci/check-dependency-budget.sh
+```
+
+CI runs the same commands on every supported Go release listed in the README.
+The core module has no third-party dependencies. Testing helpers, the analyzer
+and OpenTelemetry support belong in their own modules.
+
+Replay and payload-codec fixes also follow the organization
+[regression-corpus contract](https://github.com/durable-workflow/.github/tree/main/regression-corpus).
+The shared Avro `Value` golden vectors live in `schema/` as an unmodified copy
+of the shared fixture. Never edit them here; change the shared fixture first and
+copy the new bytes into every official binding. Codec fixes add the same wire
+fixture under `testdata/codec-regressions/`. Replay fixes add one minimal
+history or command-sequence fixture under `testdata/replay-regressions/`.
+
+Fixtures preserve the value and type, framing, and stable failure policy.
+Existing evidence is append-only; protocol evolution adds a new fixture with a
+`supersedes` identity. Each new fixture must fail with the base implementation
+and pass with the candidate implementation.

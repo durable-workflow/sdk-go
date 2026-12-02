@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    name: Go ${{ matrix.go }}
+    runs-on: ubuntu-latest
+    # Per-job groups keep an obsolete run's final gate from holding a new revision.
+    concurrency:
+      group: ${{ github.workflow }}-go-${{ matrix.go }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The two supported Go releases (README: Supported Go versions).
+          # Official images, pinned by multi-platform index digest.
+          - go: "1.26"
+            image: golang:1.26.11@sha256:dd1390438221f8eeb6ac8d2c298a22a55a7212a09d2e66bee100f6103e036d62
+          - go: "1.27"
+            image: golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5
+    container:
+      image: ${{ matrix.image }}
+      env:
+        GOTOOLCHAIN: local
+        GOFLAGS: -mod=readonly
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+        with:
+          persist-credentials: false
+      - name: Report the Go toolchain
+        run: go version
+      - name: Check formatting
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "gofmt reports unformatted files:" >&2
+            echo "$unformatted" >&2
+            exit 1
+          fi
+      - name: Vet
+        run: go vet ./...
+      - name: Test with the race detector
+        run: go test -race -count=1 ./...
+      - name: Golden Avro Value vectors
+        shell: bash
+        run: |
+          if [ ! -d avro ]; then
+            echo "::notice::No codec package yet; the golden-vector tests arrive with it."
+            exit 0
+          fi
+          go test -race -count=1 -v -run 'Golden|Malformed|AlternateMapOrder' ./avro/ | tee golden.log
+          grep -q -- '--- PASS: TestGolden' golden.log
+      - name: Check the dependency budget
+        run: scripts/ci/check-dependency-budget.sh
+
+  target-branch-qualification:
+    name: Target branch qualification
+    if: ${{ always() }}
+    needs: [go]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require every supported Go release
+        env:
+          GO_RESULT: ${{ needs.go.result }}
+        run: test "$GO_RESULT" = success
