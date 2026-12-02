@@ -32,9 +32,10 @@ type Handle[Out any] struct {
 }
 
 type payloadEnvelope struct {
-	Codec    string    `json:"codec"`
-	Blob     string    `json:"blob,omitempty"`
-	External *struct{} `json:"external_payload,omitempty"`
+	Codec           string    `json:"codec"`
+	Blob            string    `json:"blob,omitempty"`
+	External        *struct{} `json:"external_payload,omitempty"`
+	ExternalStorage *struct{} `json:"external_storage,omitempty"`
 }
 
 // Start starts a typed workflow with one input struct.
@@ -150,7 +151,7 @@ func (h *Handle[Out]) decodeOutput(operation, closedReason string, output *paylo
 		failure.Code = "continued_as_new"
 	case output == nil:
 		failure.Code = "workflow_output_unavailable"
-	case output.External != nil && output.Blob == "":
+	case output.Blob == "" && (output.External != nil || output.ExternalStorage != nil):
 		failure.Code = "external_payload_unsupported"
 	case output.Codec != "avro":
 		failure.Code = "unsupported_payload_codec"
