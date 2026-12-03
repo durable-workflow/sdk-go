@@ -31,6 +31,7 @@ type Context struct {
 	continuation func(string, Source) error
 	sideEffect   func(func() (avro.Value, error), any, Source) error
 	awaitSignal  func(string, any, Source) error
+	condition    func(Condition, func() bool, ReadOnlyContext, Source) (bool, error)
 	pause        func() func()
 	atOperation  func(ReadOnlyContext)
 }

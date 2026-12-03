@@ -20,6 +20,13 @@ a mismatch at the existing occurrence before an open command is emitted.
 Advance the workflow clock by the fixture's elapsed time to test the false
 wake. Reopening keeps the occurrence and the remaining timeout.
 
+`TestCompiledConditionLiveReplayKeepsOccurrenceAndRemainingBudget` runs the
+sequential wait, the false-wake retry, the authored mismatch and the next loop
+pass through the Go matcher. The branch path comparison is exercised by
+`TestCompiledConditionOccurrencesDependOnLogicalBranchAndOrdinal`; the Go
+worker currently schedules sequential waits. `TestReplayPublishedNativeConditionExport`
+replays a retained export from a signal-driven run on Native 3.33.2.
+
 The fixture defines the expected observations. Executable results are tracked
 in [Workflow #1381](https://github.com/durable-workflow/workflow/issues/1381)
 and [SDK #4](https://github.com/durable-workflow/sdk-go/issues/4).
