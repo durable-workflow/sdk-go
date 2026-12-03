@@ -38,15 +38,16 @@ func (err *workflowHistoryDecodeError) Unwrap() error {
 
 // collectWorkflowSteps projects sequential commands from canonical history.
 func collectWorkflowSteps(history []historyEvent) ([]replayStep, error) {
-	if len(history) < 2 || history[0].Kind != "StartAccepted" || history[1].Kind != "WorkflowStarted" {
-		return nil, errors.New("workflow history requires a canonical start")
+	start, err := workflowStartLength(history)
+	if err != nil {
+		return nil, err
 	}
 	var steps []replayStep
 	for i, event := range history {
 		if event.Sequence != i+1 {
 			return nil, errors.New("workflow history sequence is incomplete or reordered")
 		}
-		if i < 2 {
+		if i < start {
 			continue
 		}
 		var payload stepEvent
@@ -75,6 +76,24 @@ func collectWorkflowSteps(history []historyEvent) ([]replayStep, error) {
 		}
 	}
 	return steps, nil
+}
+
+func workflowStartLength(history []historyEvent) (int, error) {
+	if len(history) >= 2 && history[0].Kind == "StartAccepted" && history[1].Kind == "WorkflowStarted" {
+		return 2, nil
+	}
+	if len(history) != 0 && history[0].Kind == "WorkflowStarted" {
+		var successor struct {
+			RunID       string `json:"workflow_run_id"`
+			Predecessor string `json:"continued_from_run_id"`
+			LinkID      string `json:"workflow_link_id"`
+		}
+		if err := json.Unmarshal(history[0].Payload, &successor); err == nil &&
+			successor.RunID != "" && successor.Predecessor != "" && successor.LinkID != "" && successor.RunID != successor.Predecessor {
+			return 1, nil
+		}
+	}
+	return 0, errors.New("workflow history requires a canonical start")
 }
 
 func scheduledStep(kind string, payload stepEvent) (replayStep, error) {

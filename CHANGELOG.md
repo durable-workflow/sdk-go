@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Registered Go workers can execute a remote activity and record its fenced outcome.
 - Registered Go workers can cold-replay sequential timers and remote activities.
 - Offline replay checks Native history exports using the live worker's command matcher.
+- Workflows can continue as new with a fresh typed input on the same queue.
 - Package `workflow` supplies replay-safe contexts with read-only query observations.
 - Package `client` starts typed or named workflows and reads a selected run's result.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
