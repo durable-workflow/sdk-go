@@ -95,9 +95,17 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	var failed error
 	leaseExpires := claim.LeaseExpires
 	if registered {
+		var heartbeats chan activityHeartbeatRequest
+		if r.renewActivity {
+			heartbeats = make(chan activityHeartbeatRequest)
+			activityContext = context.WithValue(activityContext, activityHeartbeatKey{}, activityHeartbeats{
+				activity: activityContext, fence: claim.fence(), requests: heartbeats,
+				maxBytes: r.payloadLimits.payload(),
+			})
+		}
 		var stopObservation func() activityLifetime
 		if r.observeActivity || r.renewActivity {
-			stopObservation = r.watchActivity(activityContext, claim, cancelActivity)
+			stopObservation = r.watchActivity(activityContext, claim, cancelActivity, heartbeats)
 		}
 		var stopped bool
 		result, failed, stopped = waitForActivityCallback(activityContext, handler, claim, abandon)
