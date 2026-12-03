@@ -104,15 +104,22 @@ type workflowReplay struct {
 	unwind              chan struct{}
 	watch               *workflowWatch
 	offline             bool
+	payloadLimits       workerPayloadLimits
+	sideEffectBytes     int
 	computingSideEffect bool
 	prefix              []workflowCommand
 }
 
-func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch) (replayResult, bool) {
-	return runWorkflowReplay(ctx, history, start, input, handler, watch, false)
+type workflowReplayOptions struct {
+	offline       bool
+	payloadLimits workerPayloadLimits
 }
 
-func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch, offline bool) (replayResult, bool) {
+func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch) (replayResult, bool) {
+	return runWorkflowReplay(ctx, history, start, input, handler, watch, workflowReplayOptions{})
+}
+
+func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch, options workflowReplayOptions) (replayResult, bool) {
 	steps, err := collectWorkflowSteps(history)
 	if err != nil {
 		return replayResult{err: err}, false
@@ -120,7 +127,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 	r := workflowReplay{
 		steps: steps, now: start,
 		yielded: make(chan *workflowCommand), unwind: make(chan struct{}),
-		watch: watch, offline: offline,
+		watch: watch, offline: options.offline, payloadLimits: options.payloadLimits,
 	}
 	defer watch.stop()
 	done := make(chan replayResult, 1)

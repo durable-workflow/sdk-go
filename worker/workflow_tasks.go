@@ -148,7 +148,7 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 		return replayResult{err: err}, false
 	}
 	watch := newWorkflowWatch(ctx, r.logger, r.warningAfter, claim.Type, claim.RunID)
-	return replayWorkflow(ctx, history, clock.Start, input, handler, watch)
+	return runWorkflowReplay(ctx, history, clock.Start, input, handler, watch, workflowReplayOptions{payloadLimits: r.payloadLimits})
 }
 
 func (r *Registration) loadWorkflowHistory(ctx context.Context, path string, claim *workflowClaim) ([]historyEvent, error) {
@@ -182,6 +182,18 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 	if replay.command != nil {
 		request.Commands = append(request.Commands, *replay.command)
 	}
+	var body any = request
+	if len(replay.prefix) != 0 {
+		frame, err := json.Marshal(request)
+		if err != nil {
+			return err
+		}
+		if limit := r.payloadLimits.completion(); len(frame) > limit {
+			fault := &workflowPayloadTooLarge{part: "workflow task completion", bytes: len(frame), limit: limit}
+			return errors.Join(fault, r.failWorkflowTask(ctx, path, claim, fault))
+		}
+		body = json.RawMessage(frame)
+	}
 	var receipt struct {
 		TaskID   string `json:"task_id"`
 		RunID    string `json:"run_id"`
@@ -190,7 +202,7 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 		Recorded bool   `json:"recorded"`
 	}
 	const operation = "complete workflow task"
-	if err := r.http.Request(ctx, operation, http.MethodPost, path+"/complete", protocolHeader, protocolVersion, request, &receipt); err != nil {
+	if err := r.http.Request(ctx, operation, http.MethodPost, path+"/complete", protocolHeader, protocolVersion, body, &receipt); err != nil {
 		return err
 	}
 	if receipt.TaskID != claim.TaskID || receipt.RunID != claim.RunID || receipt.Attempt != claim.Attempt || receipt.Outcome != "completed" || !receipt.Recorded {
@@ -228,6 +240,11 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 	if errors.As(fault, &panicFailure) {
 		failure.Message = "Go workflow handler panicked"
 		failure.StackTrace += "\n" + panicFailure.stack
+	}
+	var oversized *workflowPayloadTooLarge
+	if errors.As(fault, &oversized) {
+		failure.Message = "Go workflow payload exceeds the Server limit"
+		failure.Reason = "payload_too_large"
 	}
 	request := struct {
 		workflowFence
