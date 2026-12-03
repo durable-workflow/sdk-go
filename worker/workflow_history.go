@@ -55,11 +55,11 @@ func collectWorkflowSteps(history []historyEvent) ([]replayStep, error) {
 			return nil, errors.New("invalid workflow history payload")
 		}
 		switch event.Kind {
-		case "TimerScheduled", "ActivityScheduled":
+		case "TimerScheduled", "ActivityScheduled", "SideEffectRecorded":
 			if payload.Index != len(steps)+1 || (len(steps) > 0 && steps[len(steps)-1].resolved.IsZero()) {
 				return nil, errors.New("commands are outside sequential replay order")
 			}
-			step, err := scheduledStep(event.Kind, payload)
+			step, err := recordedStep(event, payload)
 			if err != nil {
 				return nil, err
 			}
@@ -96,7 +96,11 @@ func workflowStartLength(history []historyEvent) (int, error) {
 	return 0, errors.New("workflow history requires a canonical start")
 }
 
-func scheduledStep(kind string, payload stepEvent) (replayStep, error) {
+func recordedStep(event historyEvent, payload stepEvent) (replayStep, error) {
+	kind := event.Kind
+	if kind == "SideEffectRecorded" {
+		return recordedSideEffect(event, payload.Result)
+	}
 	if kind == "TimerScheduled" {
 		if payload.TimerID == "" || payload.Delay <= 0 {
 			return replayStep{}, errors.New("invalid timer schedule")
