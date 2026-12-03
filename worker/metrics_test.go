@@ -223,3 +223,21 @@ func TestGenericPollFailureDoesNotBecomeBackpressure(t *testing.T) {
 		t.Fatalf("a generic poll failure produced %+v", recorder.samples)
 	}
 }
+
+func assertTaskMetric(t *testing.T, recorder *metricRecorder, kind, outcome string) {
+	t.Helper()
+	names := map[string]int{}
+	for _, observed := range recorder.samples {
+		if observed.name != metrics.WorkerTasks && observed.name != metrics.WorkerTaskDurationSeconds {
+			continue
+		}
+		names[observed.name]++
+		if !slices.Contains(observed.tags, metrics.Tag{Key: "task_kind", Value: kind}) ||
+			!slices.Contains(observed.tags, metrics.Tag{Key: "outcome", Value: outcome}) || observed.value < 0 {
+			t.Errorf("task observation does not describe %s/%s: %+v", kind, outcome, observed)
+		}
+	}
+	if names[metrics.WorkerTasks] != 1 || names[metrics.WorkerTaskDurationSeconds] != 1 {
+		t.Fatalf("expected one counter and duration for %s/%s, got %v", kind, outcome, names)
+	}
+}

@@ -49,7 +49,8 @@ type RegistrationConfig struct {
 	// callbacks before cancellation. Zero defaults to 20 seconds.
 	ShutdownTimeout time.Duration
 	Logger          *slog.Logger
-	// Metrics receives shared SDK observations. Nil disables them.
+	// Metrics is configured independently for the worker. Leave the interface
+	// nil to disable observations. A typed nil still implements the interface.
 	Metrics metrics.Recorder
 }
 

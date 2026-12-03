@@ -85,6 +85,8 @@ func testActivityCancellationAcknowledgement(t *testing.T, retire bool) {
 	}))
 	defer server.Close()
 	registration := activityTestRegistration(t, server, handler)
+	recorder := &metricRecorder{}
+	registration.metrics = recorder
 	registration.observeActivity = true
 	registration.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
@@ -129,6 +131,7 @@ func testActivityCancellationAcknowledgement(t *testing.T, retire bool) {
 	if worked, err := registration.RunOneActivity(ctx); !worked || err != nil || acknowledgements.Load() != 1 {
 		t.Fatalf("worked=%t, err=%v, acknowledgements=%d", worked, err, acknowledgements.Load())
 	}
+	assertTaskMetric(t, recorder, "activity", "cancelled")
 }
 
 func TestActivityObservationPreservesServerHeartbeatTimeout(t *testing.T) {

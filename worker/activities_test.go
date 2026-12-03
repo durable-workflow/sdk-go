@@ -16,6 +16,7 @@ import (
 	"github.com/durable-workflow/sdk-go"
 	"github.com/durable-workflow/sdk-go/avro"
 	"github.com/durable-workflow/sdk-go/internal/transport"
+	"github.com/durable-workflow/sdk-go/metrics"
 	"github.com/durable-workflow/sdk-go/worker/internal/failure"
 )
 
@@ -43,7 +44,8 @@ func TestActivityCompletionRetriesItsReportWithoutRepeatingTheCallback(t *testin
 			_ = json.NewEncoder(w).Encode(map[string]any{"task": map[string]any{
 				"task_id": "task-1", "activity_attempt_id": "attempt-1", "lease_owner": "owner",
 				"lease_expires_at": expiry, "activity_type": "example.echo", "payload_codec": "avro",
-				"arguments": avroEnvelope{Codec: "avro", Blob: argument},
+				"ready_age_ms": 1234,
+				"arguments":    avroEnvelope{Codec: "avro", Blob: argument},
 			}})
 		case "/api/worker/activity-tasks/task-1/complete":
 			reportTimes <- time.Now()
@@ -81,6 +83,8 @@ func TestActivityCompletionRetriesItsReportWithoutRepeatingTheCallback(t *testin
 		return "received " + in.Value, nil
 	})
 	registration := activityTestRegistration(t, server, handler)
+	recorder := &metricRecorder{}
+	registration.metrics, registration.readyAge = recorder, true
 	worked, err := registration.RunOneActivity(ctx)
 	if !worked || err != nil || callbacks != 1 || reports.Load() != 2 {
 		t.Fatalf("worked=%v err=%v callbacks=%d reports=%d", worked, err, callbacks, reports.Load())
@@ -88,6 +92,20 @@ func TestActivityCompletionRetriesItsReportWithoutRepeatingTheCallback(t *testin
 	first, second := <-reportTimes, <-reportTimes
 	if second.Sub(first) < time.Second {
 		t.Fatalf("activity report retried after %s, want at least one second", second.Sub(first))
+	}
+	assertTaskMetric(t, recorder, "activity", "completed")
+	ages := 0
+	for _, observation := range recorder.samples {
+		if observation.name == metrics.WorkerTaskScheduleToStartSeconds {
+			ages++
+			if observation.value != 1.234 || len(observation.tags) != 2 ||
+				!slices.Contains(observation.tags, metrics.Tag{Key: "task_kind", Value: "activity"}) {
+				t.Errorf("wrong activity schedule-to-start observation: %+v", observation)
+			}
+		}
+	}
+	if ages != 1 {
+		t.Fatalf("expected one ready-age sample after a retried activity report, got %d", ages)
 	}
 }
 
@@ -145,11 +163,14 @@ func TestActivityFailureUsesTheTypedPortableReport(t *testing.T) {
 		return "", &durableworkflow.ApplicationError{Type: "ledger.period_closed", Message: "closed", NonRetryable: true}
 	})
 	registration := activityTestRegistration(t, server, handler)
+	recorder := &metricRecorder{}
+	registration.metrics = recorder
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if worked, err := registration.RunOneActivity(ctx); !worked || err != nil || len(reported) != 1 {
 		t.Fatalf("worked=%v err=%v reported=%d", worked, err, len(reported))
 	}
+	assertTaskMetric(t, recorder, "activity", "failed")
 }
 
 func TestDeregisterWaitsForTheActivityReport(t *testing.T) {

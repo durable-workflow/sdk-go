@@ -14,7 +14,6 @@ import (
 var metricRoutes = []string{
 	"/cluster/info",
 	"/workflows",
-	"/workflows/{workflow_id}/request-cancellation",
 	"/workflows/{workflow_id}/runs/{run_id}",
 	"/workflows/{workflow_id}/runs/{run_id}/signal/{name}",
 	"/workflows/{workflow_id}/runs/{run_id}/query/{name}",

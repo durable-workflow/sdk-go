@@ -126,6 +126,8 @@ seconds histograms. The recorder receives bounded route templates such as
 `/workflows/{workflow_id}/runs/{run_id}`. Use a bounded set of worker queue
 names to control label cardinality. Schedule-to-start samples come from the
 Server's negotiated ready age at workflow or activity dispatch.
+Configure the worker's recorder on its own registration. Omit the recorder
+to disable recording. An interface holding a typed nil still counts as configured.
 [Shared metric names and labels](https://github.com/durable-workflow/.github/blob/3b27830994a501fff53439436ab40c8affdce6e4/sdk-metrics/contract.json)
 
 ## Supported Go versions
