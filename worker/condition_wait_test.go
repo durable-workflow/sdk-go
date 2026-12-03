@@ -346,6 +346,51 @@ func TestUncontractedConditionSignalReplayCorpus(t *testing.T) {
 	})
 }
 
+func TestConditionSatisfactionRequiresMatchingSignalIdentity(t *testing.T) {
+	for _, test := range []struct {
+		name, id, signal, stream string
+		bindBeforeSatisfaction   bool
+	}{
+		{name: "unknown receipt", id: "unknown", signal: "adjust", stream: "instance:instance-1"},
+		{name: "different signal name", id: "input-1", signal: "other", stream: "instance:instance-1"},
+		{name: "different receipt than SignalApplied", id: "input-2", signal: "adjust", stream: "instance:instance-1", bindBeforeSatisfaction: true},
+		{name: "cursor on another instance stream", id: "input-1", signal: "adjust", stream: "instance:another-instance"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+			fields := conditionFields{Key: "ready", Revision: "revision:v1:r1", Occurrence: "go:condition:v1:0"}
+			step := replayStep{id: "wait-1", condition: &conditionStep{conditionFields: fields}}
+			arguments := avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, []any{true})}
+			receipt := &conditionSignal{receipt: signalPayload{
+				WorkflowID: "instance-1", RunID: "run-1", SignalID: "input-1", SignalName: "adjust", CommandID: "command-1", Arguments: arguments,
+			}, at: start, sequence: 4}
+			pending := map[string]*conditionSignal{"input-1": receipt}
+			previous := 0
+			cursor := stepEvent{signalPayload: signalPayload{Stream: test.stream, Previous: &previous, Position: 1}}
+			if err := step.recordConditionSignal(historyEvent{Kind: "MessageCursorAdvanced", Sequence: 6}, cursor, pending); err != nil {
+				t.Fatalf("cursor did not participate in the test: %v", err)
+			}
+			if test.bindBeforeSatisfaction {
+				other := *receipt
+				other.receipt.SignalID, other.receipt.CommandID, other.sequence = "input-2", "command-2", 5
+				pending[other.receipt.SignalID] = &other
+				application := stepEvent{signalPayload: receipt.receipt}
+				application.Value = avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, true)}
+				if err := step.recordConditionSignal(historyEvent{Kind: "SignalApplied", Sequence: 7}, application, pending); err != nil {
+					t.Fatalf("valid SignalApplied did not bind the first receipt: %v", err)
+				}
+			}
+			bound, count := step.condition.signal, len(pending)
+			satisfaction := stepEvent{ConditionID: step.id, ConditionSignalID: test.id, conditionFields: fields,
+				signalPayload: signalPayload{SignalName: test.signal}}
+			err := step.recordConditionSignal(historyEvent{Kind: "ConditionWaitSatisfied", Sequence: 8}, satisfaction, pending)
+			if err == nil || !step.resolved.IsZero() || step.condition.signal != bound || len(pending) != count {
+				t.Fatalf("mismatched satisfaction affected the recorded wait or pending receipts: %v", err)
+			}
+		})
+	}
+}
+
 func TestRecordedConditionClockProducesTypedFencedRefusal(t *testing.T) {
 	t.Run("marked opening", func(t *testing.T) {
 		claim := newWorkflowClaimFixture(t)
