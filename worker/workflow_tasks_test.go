@@ -319,14 +319,15 @@ func TestRunOneWorkflowKeepsAuthoredDiagnosticOutOfFailureMessage(t *testing.T) 
 
 func TestRunOneWorkflowReportsPanicValueAndStack(t *testing.T) {
 	claim := newWorkflowClaimFixture(t)
+	const diagnostic = "fixture panic\n\tcallback detail"
 	worker := newWorkflowTaskHTTPWorker(t, func(workflow.Context, durableworkflow.Unit) (string, error) {
-		panic("fixture panic")
+		panic(diagnostic)
 	}, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case workflowTaskPath + "/poll":
 			writeWorkflowClaimFixture(w, claim)
 		case workflowFixturePath + "/fail":
-			checkWorkflowFailureFixture(t, r.Body, claim.workflowFence, "fixture panic", true)
+			checkWorkflowFailureFixture(t, r.Body, claim.workflowFence, diagnostic, true)
 			_, _ = io.WriteString(w, `{"recorded":true}`)
 		default:
 			t.Errorf("unexpected workflow request %s", r.URL.Path)
@@ -335,8 +336,51 @@ func TestRunOneWorkflowReportsPanicValueAndStack(t *testing.T) {
 	})
 	worked, err := worker.RunOneWorkflow(t.Context())
 	var panicFailure *workflowPanicError
-	if !worked || !errors.As(err, &panicFailure) || panicFailure.value != "fixture panic" {
+	if !worked || !errors.As(err, &panicFailure) || panicFailure.value != diagnostic {
 		t.Fatalf("unexpected worker result, worked=%v fault=%v", worked, err)
+	}
+}
+
+func TestRunOneWorkflowReportsHistoryMismatchThroughTheTypedReason(t *testing.T) {
+	claim := newWorkflowClaimFixture(t)
+	claim.Events = append(claim.Events, timerEvent(3, "TimerScheduled", 1, "timer-1", 1, claim.Clock.Start))
+	claim.LastSequence = 3
+	var reports atomic.Int32
+	worker := newWorkflowTaskHTTPWorker(t, func(ctx workflow.Context, _ durableworkflow.Unit) (string, error) {
+		return "", workflow.Sleep(ctx, 2*time.Second)
+	}, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case workflowTaskPath + "/poll":
+			writeWorkflowClaimFixture(w, claim)
+		case workflowFixturePath + "/fail":
+			reports.Add(1)
+			var body struct {
+				workflowFence
+				Failure struct {
+					Type    string `json:"type"`
+					Message string `json:"message"`
+					Reason  string `json:"reason"`
+					Stack   string `json:"stack_trace"`
+				} `json:"failure"`
+			}
+			err := json.NewDecoder(r.Body).Decode(&body)
+			if err != nil || body.workflowFence != claim.workflowFence ||
+				body.Failure.Type != "GoWorkflowTaskFailure" ||
+				body.Failure.Message != "Go workflow command does not match history" ||
+				body.Failure.Reason != "timer_delay_mismatch" ||
+				!strings.Contains(body.Failure.Stack, "timer with 2s delay") {
+				t.Errorf("unexpected workflow failure report %+v, %v", body, err)
+			}
+			_, _ = io.WriteString(w, `{"recorded":true}`)
+		default:
+			t.Errorf("unexpected workflow request %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	worked, err := worker.RunOneWorkflow(t.Context())
+	var mismatch *ShapeMismatch
+	if !worked || reports.Load() != 1 || !errors.As(err, &mismatch) || mismatch.Reason != "timer_delay_mismatch" {
+		t.Fatalf("unexpected worker result, worked=%v reports=%d fault=%v", worked, reports.Load(), err)
 	}
 }
 
