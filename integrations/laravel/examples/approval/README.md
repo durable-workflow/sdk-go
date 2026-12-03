@@ -1,8 +1,8 @@
 # Laravel Go approval workflow
 
 This example starts an approval in one Laravel request, sets its amount with
-a typed update, then sends a signal to approve it. Each request uses the
-returned workflow and run IDs. The application can restart between requests.
+a typed update, then sends a signal to approve it. Save the workflow and run
+IDs from the start response for the later requests.
 
 Run these commands from `integrations/laravel`. Leave the three workflow token
 variables unset to use the local development credential.
