@@ -11,6 +11,7 @@ import (
 // generating a random value. Replay uses the recorded value without calling
 // callback. An uncommitted workflow task can run the callback again. Keep it
 // free of external writes and durable workflow operations.
+// The recorded value does not advance the workflow clock.
 func SideEffect[T any](ctx Context, callback func() (T, error)) (T, error) {
 	var result T
 	if callback == nil {

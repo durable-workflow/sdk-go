@@ -106,14 +106,17 @@ type workflowReplay struct {
 	unwind              chan struct{}
 	watch               *workflowWatch
 	offline             bool
+	payloadLimits       workerPayloadLimits
+	sideEffectBytes     int
 	computingSideEffect bool
 	prefix              []workflowCommand
 }
 
 type replayOptions struct {
-	watch   *workflowWatch
-	offline bool
-	signal  *claimedSignal
+	watch         *workflowWatch
+	offline       bool
+	signal        *claimedSignal
+	payloadLimits workerPayloadLimits
 }
 
 func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch) (replayResult, bool) {
@@ -128,7 +131,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 	r := workflowReplay{
 		steps: steps, now: start,
 		yielded: make(chan *workflowCommand), unwind: make(chan struct{}),
-		watch: options.watch, offline: options.offline,
+		watch: options.watch, offline: options.offline, payloadLimits: options.payloadLimits,
 	}
 	defer r.watch.stop()
 	done := make(chan replayResult, 1)
