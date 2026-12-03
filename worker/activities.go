@@ -26,6 +26,10 @@ type activityClaim struct {
 	Type         string          `json:"activity_type"`
 	PayloadCodec string          `json:"payload_codec"`
 	Arguments    json.RawMessage `json:"arguments"`
+	Deadlines    struct {
+		StartToClose    time.Time `json:"start_to_close"`
+		ScheduleToClose time.Time `json:"schedule_to_close"`
+	} `json:"deadlines"`
 }
 
 type avroEnvelope struct {
@@ -75,27 +79,33 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	if err := pollContext.Err(); err != nil {
 		return true, err
 	}
+	if !time.Now().Before(claim.LeaseExpires) {
+		return true, errors.Join(context.DeadlineExceeded, ErrActivityWorkerLost)
+	}
 
 	handler, registered := r.activities[claim.Type]
-	executionContext, endExecution := context.WithDeadline(taskContext, claim.LeaseExpires)
+	executionContext, endExecution := claim.executionContext(taskContext, r.renewActivity)
 	defer endExecution()
 	activityContext, cancelActivity := context.WithCancelCause(executionContext)
 	defer cancelActivity(nil)
 	if err := activityContext.Err(); err != nil {
-		return true, err
+		return true, errors.Join(err, context.Cause(activityContext))
 	}
 	var result []byte
 	var failed error
+	leaseExpires := claim.LeaseExpires
 	if registered {
-		var stopObservation func() activityStop
-		if r.observeActivity {
-			stopObservation = r.beginActivityObservation(activityContext, claim, cancelActivity)
+		var stopObservation func() activityLifetime
+		if r.observeActivity || r.renewActivity {
+			stopObservation = r.watchActivity(activityContext, claim, cancelActivity)
 		}
 		var stopped bool
 		result, failed, stopped = waitForActivityCallback(activityContext, handler, claim, abandon)
 		var observed activityStop
 		if stopObservation != nil {
-			observed = stopObservation()
+			watch := stopObservation()
+			leaseExpires = watch.leaseExpires
+			observed = watch.stop
 		}
 		if !stopped {
 			r.activityRetired = true
@@ -115,8 +125,12 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 			Type: "ActivityNotRegistered", Message: "The activity type is not registered", NonRetryable: true,
 		}
 	}
+	var timeout *ActivityTimeoutError
+	if errors.As(context.Cause(activityContext), &timeout) {
+		return true, timeout
+	}
 
-	reportDeadline := claim.LeaseExpires
+	reportDeadline := leaseExpires
 	if budget := time.Now().Add(5 * time.Second); budget.Before(reportDeadline) {
 		reportDeadline = budget
 	}

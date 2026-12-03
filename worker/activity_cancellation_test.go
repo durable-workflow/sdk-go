@@ -165,10 +165,17 @@ func TestActivityObservationPreservesServerHeartbeatTimeout(t *testing.T) {
 
 func writeObservableActivityClaim(t *testing.T, w http.ResponseWriter) {
 	t.Helper()
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"task": activityClaimFixture(t, time.Now().Add(time.Minute)),
+	})
+}
+
+func activityClaimFixture(t *testing.T, expires time.Time) map[string]any {
+	t.Helper()
 	argument := encodeHistoryValue(t, []any{input{Value: "sample"}})
-	_ = json.NewEncoder(w).Encode(map[string]any{"task": map[string]any{
+	return map[string]any{
 		"task_id": "task-1", "activity_attempt_id": "attempt-1", "lease_owner": "owner",
-		"lease_expires_at": time.Now().Add(time.Minute), "activity_type": "example.echo",
+		"lease_expires_at": expires, "activity_type": "example.echo",
 		"payload_codec": "avro", "arguments": avroEnvelope{Codec: "avro", Blob: argument},
-	}})
+	}
 }

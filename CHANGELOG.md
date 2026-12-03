@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Go workers can register and release a fenced incarnation using Native worker protocol 1.20.
 - Registered Go workers can execute a remote activity and record its fenced outcome.
 - Go activity contexts observe server cancellation, and workers acknowledge a stopped callback under its original claim.
+- Go workers renew an activity lease when the Server advertises support and retain the attempt's fixed execution deadline.
 - Registered Go workers can cold-replay sequential timers and remote activities.
 - Offline replay checks Native history exports using the live worker's command matcher.
 - Workflows can continue as new with a fresh typed input on the same queue.

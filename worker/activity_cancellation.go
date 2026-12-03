@@ -56,39 +56,6 @@ type activityStatus struct {
 	} `json:"cancellation_acknowledgement"`
 }
 
-func (r *Registration) beginActivityObservation(ctx context.Context, claim *activityClaim, stopCallback context.CancelCauseFunc) func() activityStop {
-	ctx, cancelObserver := context.WithCancel(ctx)
-	result := make(chan activityStop, 1)
-	go func() {
-		stop := r.observeActivityUntilStop(ctx, claim)
-		if stop.cause != nil {
-			stopCallback(stop.cause)
-		}
-		result <- stop
-	}()
-	return func() activityStop {
-		cancelObserver()
-		return <-result
-	}
-}
-
-func (r *Registration) observeActivityUntilStop(ctx context.Context, claim *activityClaim) activityStop {
-	ticker := time.NewTicker(250 * time.Millisecond)
-	defer ticker.Stop()
-	for ctx.Err() == nil {
-		stop := r.observeActivityOnce(ctx, claim)
-		if stop.cause != nil {
-			return stop
-		}
-		select {
-		case <-ctx.Done():
-			return activityStop{}
-		case <-ticker.C:
-		}
-	}
-	return activityStop{}
-}
-
 func (r *Registration) observeActivityOnce(ctx context.Context, claim *activityClaim) activityStop {
 	const operation = "observe activity"
 	request, cancel := context.WithTimeout(ctx, time.Second)
@@ -121,17 +88,27 @@ func (r *Registration) observeActivityOnce(ctx context.Context, claim *activityC
 		}
 		return stop
 	}
-	switch status.Reason {
+	return activityStop{cause: activityStopCause(status.Reason)}
+}
+
+func activityStopCause(reason string) error {
+	switch reason {
+	case "activity_cancelled", "run_cancelled", "task_cancelled", "run_terminated":
+		return ErrActivityCancelled
 	case "start_to_close_timeout":
-		return activityStop{cause: &ActivityTimeoutError{Kind: "start_to_close"}}
+		return &ActivityTimeoutError{Kind: "start_to_close"}
 	case "schedule_to_close_timeout":
-		return activityStop{cause: &ActivityTimeoutError{Kind: "schedule_to_close"}}
+		return &ActivityTimeoutError{Kind: "schedule_to_close"}
 	case "schedule_to_start_timeout":
-		return activityStop{cause: &ActivityTimeoutError{Kind: "schedule_to_start"}}
+		return &ActivityTimeoutError{Kind: "schedule_to_start"}
 	case "heartbeat_timeout":
-		return activityStop{cause: &ActivityTimeoutError{Kind: "heartbeat"}}
+		return &ActivityTimeoutError{Kind: "heartbeat"}
+	case "run_timeout":
+		return &ActivityTimeoutError{Kind: "run"}
+	case "execution_timeout":
+		return &ActivityTimeoutError{Kind: "execution"}
 	default:
-		return activityStop{cause: fmt.Errorf("%w: %s", ErrActivityWorkerLost, status.Reason)}
+		return fmt.Errorf("%w: %s", ErrActivityWorkerLost, reason)
 	}
 }
 
