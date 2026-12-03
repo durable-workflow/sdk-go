@@ -72,12 +72,14 @@ func start[Out any](ctx context.Context, c *Client, name string, options StartOp
 	if c == nil || c.http == nil {
 		return nil, errors.New("start workflow requires a configured client")
 	}
+	name = names.TrimWire(name)
 	if !names.Valid(name) {
 		return nil, errors.New("workflow type must be a UTF-8 wire name of 1 to 255 bytes")
 	}
 	if !workflowIDPattern.MatchString(options.WorkflowID) {
 		return nil, errors.New("workflow ID must use 1 to 128 ASCII letters, digits, or ._:-")
 	}
+	options.TaskQueue = names.TrimWire(options.TaskQueue)
 	if !names.Valid(options.TaskQueue) {
 		return nil, errors.New("task queue must be a UTF-8 name of 1 to 255 bytes")
 	}
