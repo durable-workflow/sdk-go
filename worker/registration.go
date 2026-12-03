@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/durable-workflow/sdk-go/internal/names"
 	"github.com/durable-workflow/sdk-go/internal/transport"
+	"github.com/durable-workflow/sdk-go/metrics"
 	"github.com/durable-workflow/sdk-go/workflow"
 )
 
@@ -47,6 +49,8 @@ type RegistrationConfig struct {
 	// callbacks before cancellation. Zero defaults to 20 seconds.
 	ShutdownTimeout time.Duration
 	Logger          *slog.Logger
+	// Metrics receives shared SDK observations. Nil disables them.
+	Metrics metrics.Recorder
 }
 
 // Registration holds the Server's fence for one worker incarnation.
@@ -60,6 +64,8 @@ type Registration struct {
 	queries         map[string]map[string]registeredHandler[workflow.ReadOnlyContext]
 	updates         map[string]map[string]registeredHandler[workflow.Context]
 	serveUpdates    bool
+	metrics         metrics.Recorder
+	readyAge        bool
 	payloadLimits   workerPayloadLimits
 	observeActivity bool
 	renewActivity   bool
@@ -110,6 +116,8 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		Token:      config.Token,
 		HTTPClient: config.HTTPClient,
 		Logger:     logger,
+		Metrics:    config.Metrics,
+		Plane:      "worker",
 	})
 	if err != nil {
 		return nil, err
@@ -119,11 +127,12 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		WorkerProtocol struct {
 			Version            string `json:"version"`
 			ServerCapabilities struct {
-				QueryTasks                  bool `json:"query_tasks"`
-				WorkflowUpdates             bool `json:"workflow_updates"`
-				CooperativeCancellation     bool `json:"cooperative_cancellation"`
-				CancellationAcknowledgement bool `json:"activity_cancellation_acknowledgement"`
-				ActivityLeaseRenewal        bool `json:"activity_lease_renewal"`
+				QueryTasks                  bool            `json:"query_tasks"`
+				WorkflowUpdates             bool            `json:"workflow_updates"`
+				ClaimedTaskReadyAge         json.RawMessage `json:"claimed_task_ready_age"`
+				CooperativeCancellation     bool            `json:"cooperative_cancellation"`
+				CancellationAcknowledgement bool            `json:"activity_cancellation_acknowledgement"`
+				ActivityLeaseRenewal        bool            `json:"activity_lease_renewal"`
 				FencedDeregistration        struct {
 					Supported bool `json:"supported"`
 				} `json:"worker_deregistration_fencing"`
@@ -218,6 +227,8 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		queries:         declaration.QueryHandlers,
 		updates:         declaration.UpdateHandlers,
 		serveUpdates:    serveUpdates,
+		metrics:         config.Metrics,
+		readyAge:        string(ad.ServerCapabilities.ClaimedTaskReadyAge) == "true",
 		payloadLimits:   discovery.Limits,
 		observeActivity: cooperativeActivity,
 		renewActivity:   activitySlots > 0 && ad.ServerCapabilities.ActivityLeaseRenewal,
