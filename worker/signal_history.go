@@ -104,7 +104,7 @@ func (r *workflowReplay) awaitSignal(name string, destination any, source workfl
 	}
 	if step.signal.name != name {
 		r.fault = shapeMismatch(r.cursor+1, "signal "+name, "signal "+step.signal.name,
-			"signal_wait_name_mismatch", "workflow changed the signal name", source)
+			"signal_wait_identity_mismatch", "workflow changed the signal name", source)
 		return r.fault
 	}
 	if step.resolved.IsZero() {

@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,6 +15,51 @@ import (
 	"github.com/durable-workflow/sdk-go/avro"
 	"github.com/durable-workflow/sdk-go/workflow"
 )
+
+func TestRunOneWorkflowReportsSignalWaitIdentityMismatch(t *testing.T) {
+	claim := newWorkflowClaimFixture(t)
+	claim.Events = append(claim.Events, historyEvent{
+		Sequence: 3, Kind: "SignalWaitOpened", Recorded: claim.Clock.Start,
+		Payload: json.RawMessage(`{"sequence":1,"signal_name":"approved","signal_wait_id":"wait-1"}`),
+	})
+	claim.LastSequence = 3
+	var reports atomic.Int32
+	registration := newWorkflowTaskHTTPWorker(t, func(ctx workflow.Context, _ durableworkflow.Unit) (string, error) {
+		_, err := workflow.AwaitSignal(ctx, durableworkflow.Signal[durableworkflow.Unit]("confirmed"))
+		return "", err
+	}, func(w http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case workflowTaskPath + "/poll":
+			writeWorkflowClaimFixture(w, claim)
+		case workflowFixturePath + "/fail":
+			reports.Add(1)
+			var report struct {
+				workflowFence
+				Failure struct {
+					Type    string `json:"type"`
+					Message string `json:"message"`
+					Reason  string `json:"reason"`
+				} `json:"failure"`
+			}
+			err := json.NewDecoder(request.Body).Decode(&report)
+			if err != nil || report.workflowFence != claim.workflowFence ||
+				report.Failure.Type != "GoWorkflowTaskFailure" ||
+				report.Failure.Message != "Go workflow command does not match history" ||
+				report.Failure.Reason != "signal_wait_identity_mismatch" {
+				t.Errorf("unexpected signal identity report: %+v, %v", report, err)
+			}
+			_, _ = io.WriteString(w, `{"recorded":true}`)
+		default:
+			t.Errorf("unexpected workflow request %s", request.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	worked, err := registration.RunOneWorkflow(t.Context())
+	var mismatch *ShapeMismatch
+	if !worked || reports.Load() != 1 || !errors.As(err, &mismatch) || mismatch.Reason != "signal_wait_identity_mismatch" {
+		t.Fatalf("signal wait mismatch worked=%t reports=%d err=%v", worked, reports.Load(), err)
+	}
+}
 
 func TestWorkflowSignalNeedsTheClaimOrItsAppliedHistory(t *testing.T) {
 	type signalInput struct{ Value int64 }

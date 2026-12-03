@@ -122,6 +122,8 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context) (
 		return true, errors.Join(replay.err, r.failWorkflowTask(reportContext, path, claim, replay.err))
 	}
 	if replay.command == nil && len(replay.prefix) == 0 {
+		// The workflow reached an unresolved durable wait. Acknowledge that
+		// it needs more history so the Server can release the claim.
 		return true, r.reportWorkflowTaskFailure(reportContext, path, claim, workflowTaskFailure{
 			Type: "WorkflowTaskWaitingForHistory", Message: "Workflow task waiting for scheduled history.",
 		})
