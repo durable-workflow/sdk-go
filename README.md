@@ -100,8 +100,9 @@ records the test evidence and the conditions for leaving preview.
   wire name through a typed reference, `Ref[In, Out]`, with one input struct
   and one result.
 - A per-worker registry accepts closures and instantiated generic functions
-  through named references. It rejects empty wire names before polling and
-  reports both registration sites for a duplicate name or alias collision.
+  through named references. It requires a struct input, a non-nil handler and
+  UTF-8 wire names and aliases of 1 to 255 bytes. It reports both registration
+  sites for a duplicate name or alias collision before polling.
 - Names are never derived from Go function symbols, and definition identity is
   never a binary hash.
 
