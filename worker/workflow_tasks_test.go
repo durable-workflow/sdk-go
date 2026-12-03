@@ -429,7 +429,7 @@ func writeWorkflowClaimFixture(w http.ResponseWriter, claim workflowClaim) {
 	}{Task: claim})
 }
 
-func newWorkflowTaskHTTPWorker(t *testing.T, callback func(workflow.Context, durableworkflow.Unit) (string, error), serve http.HandlerFunc) *Registration {
+func newWorkflowTaskHTTPWorker[Out any](t *testing.T, callback func(workflow.Context, durableworkflow.Unit) (Out, error), serve http.HandlerFunc) *Registration {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.Header.Get(protocolHeader) != protocolVersion {

@@ -20,6 +20,9 @@ var errWorkflowSuspended = errors.New("workflow suspended at a durable operation
 // ShapeMismatch reports a workflow's divergence from recorded history.
 type ShapeMismatch struct {
 	Sequence int
+	// HistorySequence identifies the record for a command-kind mismatch. Zero
+	// means the mismatch has no recorded event position in this diagnostic.
+	HistorySequence int
 	// Expected describes the command or result authored by the workflow.
 	Expected string
 	Recorded string
@@ -37,6 +40,51 @@ type ShapeMismatch struct {
 func (err *ShapeMismatch) Error() string {
 	return fmt.Sprintf("shape_mismatch at command %d (%s:%d), expected %s, recorded %s. %s",
 		err.Sequence, filepath.Base(err.File), err.Line, err.Expected, err.Recorded, err.detail)
+}
+
+// ShapeMismatchReport is a command-kind divergence in the cross-release replay
+// conformance format. Recorded and Replayed use worker protocol command names.
+type ShapeMismatchReport struct {
+	Type            string `json:"type"`
+	HistorySequence int    `json:"history_sequence"`
+	Recorded        string `json:"recorded"`
+	Replayed        string `json:"replayed"`
+}
+
+// ConformanceReport returns a portable report for a command-kind mismatch
+// with a known history position. Both live and offline replay can produce it.
+// Other mismatches, such as a change to an existing command's arguments, return false.
+func (err *ShapeMismatch) ConformanceReport() (ShapeMismatchReport, bool) {
+	if err == nil || err.HistorySequence < 1 || err.Reason != "recorded_command_mismatch" {
+		return ShapeMismatchReport{}, false
+	}
+	recorded, replayed := replayCommandName(err.Recorded), replayCommandName(err.Expected)
+	if recorded == "" || replayed == "" || recorded == replayed {
+		return ShapeMismatchReport{}, false
+	}
+	return ShapeMismatchReport{
+		Type: "workflow_history_shape_mismatch", HistorySequence: err.HistorySequence,
+		Recorded: recorded, Replayed: replayed,
+	}, true
+}
+
+func replayCommandName(kind string) string {
+	switch kind {
+	case "activity":
+		return "schedule_activity"
+	case "timer":
+		return "start_timer"
+	case "signal":
+		return "open_signal_wait"
+	case "condition wait":
+		return "open_condition_wait"
+	case "side effect":
+		return "record_side_effect"
+	case "continue_as_new":
+		return "continue_as_new"
+	default:
+		return ""
+	}
 }
 
 func shapeMismatch(sequence int, expected, recorded, reason, detail string, source workflowcontext.Source) *ShapeMismatch {
@@ -319,9 +367,11 @@ func (r *workflowReplay) continueAsNew(arguments string, source workflowcontext.
 }
 
 func (r *workflowReplay) wrongCommand(authored, recorded string, source workflowcontext.Source) error {
-	r.fault = shapeMismatch(r.cursor+1, authored, recorded, "recorded_command_mismatch",
+	fault := shapeMismatch(r.cursor+1, authored, recorded, "recorded_command_mismatch",
 		fmt.Sprintf("workflow authored %s but history has %s", authored, recorded), source)
-	return r.fault
+	fault.HistorySequence = r.steps[r.cursor].openedAt
+	r.fault = fault
+	return fault
 }
 
 func (step replayStep) kind() string {

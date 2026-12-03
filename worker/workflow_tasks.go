@@ -280,6 +280,7 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 	if errors.As(fault, &mismatch) {
 		failure.Reason = mismatch.Reason
 		failure.Message = "Go workflow command does not match history"
+		failure.Sequence = mismatch.HistorySequence
 	}
 	var entryFailure *handlerInputError
 	if errors.As(fault, &entryFailure) {
