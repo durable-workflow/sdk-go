@@ -3,12 +3,24 @@ package worker
 import (
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/durable-workflow/sdk-go/avro"
 	"github.com/durable-workflow/sdk-go/internal/workflowcontext"
 	"github.com/durable-workflow/sdk-go/worker/internal/failure"
 )
+
+const updateHandlerUnavailableReason = "update_handler_unavailable"
+
+type updateHandlerUnavailable struct {
+	name     string
+	sequence int
+}
+
+func (err *updateHandlerUnavailable) Error() string {
+	return fmt.Sprintf("workflow update handler %q is unavailable at history sequence %d", err.name, err.sequence)
+}
 
 type updateCommand struct {
 	UpdateID       string `json:"update_id,omitempty"`
@@ -96,6 +108,12 @@ func (r *workflowReplay) applyRecordedUpdates() error {
 		return nil
 	}
 	for _, recorded := range r.steps[r.cursor].updates {
+		handler, registered := r.updateHandlers[recorded.accepted.Name]
+		if !registered {
+			r.fault = &updateHandlerUnavailable{name: recorded.accepted.Name, sequence: recorded.accepted.sequence}
+			return r.fault
+		}
+		source := workflowcontext.Source{File: handler.site.File, Line: handler.site.Line}
 		// The original completion already passed admission. A later worker's
 		// response budget cannot change successful recorded outcomes.
 		outcome, decodeFault := r.applyWorkflowUpdate(recorded.accepted, 0)
@@ -104,7 +122,8 @@ func (r *workflowReplay) applyRecordedUpdates() error {
 			return r.fault
 		}
 		if outcome.Result == nil {
-			r.fault = errors.New("recorded workflow update did not complete during replay")
+			r.fault = shapeMismatch(r.cursor+1, "failed update", "successful update", "recorded_command_detail_mismatch",
+				"workflow update no longer reproduces its recorded success", source)
 			return r.fault
 		}
 		matches, err := sameUpdateResult(recorded.result, outcome.Result)
@@ -114,8 +133,6 @@ func (r *workflowReplay) applyRecordedUpdates() error {
 			}
 			return r.fault
 		}
-		handler := r.updateHandlers[recorded.accepted.Name]
-		source := workflowcontext.Source{File: handler.site.File, Line: handler.site.Line}
 		if !matches {
 			r.fault = shapeMismatch(r.cursor+1, "update outcome", "recorded update outcome",
 				"recorded_command_detail_mismatch", "workflow update did not reproduce its recorded result", source)

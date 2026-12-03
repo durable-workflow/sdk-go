@@ -130,13 +130,31 @@ func TestWorkflowUpdateInheritsValuesAndReplaysBeforeTimerResolution(t *testing.
 	if err := decodeTestResult(completed.command.Result.Blob, &result); err != nil || result != want {
 		t.Fatalf("replay did not reconstruct the update: %+v, %v", result, err)
 	}
-	options.updateHandlers["record"] = bindHandler(RegistrationSite{}, func(_ workflow.Context, _ value) (value, error) {
-		return value{Number: 7}, nil
-	})
-	changed, abandoned := runWorkflowReplay(t.Context(), history, start, input, wf, options)
-	var mismatch *ShapeMismatch
-	if abandoned || changed.command != nil || !errors.As(changed.err, &mismatch) || mismatch.Reason != "recorded_command_detail_mismatch" {
-		t.Fatalf("a changed update outcome did not stop replay: %+v", changed)
+	for _, tc := range []struct {
+		name    string
+		handler registeredHandler[workflow.Context]
+	}{
+		{name: "different result", handler: bindHandler(RegistrationSite{}, func(workflow.Context, value) (value, error) {
+			return value{Number: 7}, nil
+		})},
+		{name: "handler error", handler: bindHandler(RegistrationSite{}, func(workflow.Context, value) (value, error) {
+			return value{}, errors.New("fixture handler error")
+		})},
+		{name: "panic", handler: bindHandler(RegistrationSite{}, func(workflow.Context, value) (value, error) {
+			panic("fixture panic")
+		})},
+		{name: "encoding failure", handler: bindHandler(RegistrationSite{}, func(workflow.Context, value) (chan int, error) {
+			return make(chan int), nil
+		})},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			options.updateHandlers["record"] = tc.handler
+			changed, abandoned := runWorkflowReplay(t.Context(), history, start, input, wf, options)
+			var mismatch *ShapeMismatch
+			if abandoned || changed.command != nil || !errors.As(changed.err, &mismatch) || mismatch.Reason != "recorded_command_detail_mismatch" {
+				t.Fatalf("a changed update outcome did not stop replay: %+v", changed)
+			}
+		})
 	}
 }
 
@@ -308,14 +326,18 @@ func TestRecordedWorkflowUpdateDecodeFailureKeepsTheRunRecoverable(t *testing.T)
 		case workflowTaskPath + "/poll":
 			writeWorkflowClaimFixture(w, claim)
 		case workflowFixturePath + "/fail":
-			faults.Add(1)
+			reportNumber := faults.Add(1)
 			var report struct {
 				workflowFence
 				Failure workflowTaskFailure `json:"failure"`
 			}
+			kind, reason, message := "GoWorkflowPayloadDecodeFailure", "payload_type_mismatch", "Go workflow history payload could not be decoded"
+			if reportNumber == 2 {
+				kind, reason, message = "GoWorkflowUpdateHandlerUnavailable", updateHandlerUnavailableReason, "Go workflow update handler is not registered"
+			}
 			if err := json.NewDecoder(request.Body).Decode(&report); err != nil || report.workflowFence != claim.workflowFence ||
-				report.Failure.Type != "GoWorkflowPayloadDecodeFailure" || report.Failure.Reason != "payload_type_mismatch" ||
-				report.Failure.Sequence != admission.Sequence || report.Failure.Message != "Go workflow history payload could not be decoded" {
+				report.Failure.Type != kind || report.Failure.Reason != reason ||
+				report.Failure.Sequence != admission.Sequence || report.Failure.Message != message {
 				t.Errorf("recorded argument failure did not release the original fenced task: %+v, %v", report, err)
 			}
 			_, _ = io.WriteString(w, `{"recorded":true}`)
@@ -334,6 +356,12 @@ func TestRecordedWorkflowUpdateDecodeFailureKeepsTheRunRecoverable(t *testing.T)
 	var decodeFault *workflowHistoryDecodeError
 	if !worked || !errors.As(err, &decodeFault) || decodeFault.sequence != admission.Sequence || faults.Load() != 1 {
 		t.Fatalf("recorded update worked=%t faults=%d error=%v", worked, faults.Load(), err)
+	}
+	registration.updates = nil
+	worked, err = registration.RunOneWorkflow(t.Context())
+	var unavailable *updateHandlerUnavailable
+	if !worked || !errors.As(err, &unavailable) || unavailable.sequence != admission.Sequence || faults.Load() != 2 {
+		t.Fatalf("worker missing the historical handler worked=%t faults=%d error=%v", worked, faults.Load(), err)
 	}
 }
 

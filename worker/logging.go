@@ -101,6 +101,7 @@ func classifyFailure(err error) (code, reason string, status int) {
 		app       *durableworkflow.ApplicationError
 		request   *transport.Error
 		query     *queryFailure
+		update    *updateHandlerUnavailable
 	)
 	switch {
 	case err == nil:
@@ -127,6 +128,8 @@ func classifyFailure(err error) (code, reason string, status int) {
 		return "shape_mismatch", mismatch.Reason, 0
 	case errors.As(err, &history):
 		return "decode_failure", history.reason, 0
+	case errors.As(err, &update):
+		return updateHandlerUnavailableReason, "", 0
 	case errors.As(err, &input):
 		return "decode_failure", avroCode(input), 0
 	case errors.As(err, &output):

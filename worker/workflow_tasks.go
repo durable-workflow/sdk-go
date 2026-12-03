@@ -284,6 +284,13 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 		failure.Reason = decodeFailure.reason
 		failure.Sequence = decodeFailure.sequence
 	}
+	var unavailable *updateHandlerUnavailable
+	if errors.As(fault, &unavailable) {
+		failure.Type = "GoWorkflowUpdateHandlerUnavailable"
+		failure.Message = "Go workflow update handler is not registered"
+		failure.Reason = updateHandlerUnavailableReason
+		failure.Sequence = unavailable.sequence
+	}
 	var panicFailure *workflowPanicError
 	if errors.As(fault, &panicFailure) {
 		failure.Message = "Go workflow handler panicked"
