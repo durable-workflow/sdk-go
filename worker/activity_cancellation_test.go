@@ -93,7 +93,7 @@ func testActivityCancellationAcknowledgement(t *testing.T, retire bool) {
 		abandon := make(chan struct{})
 		finished := make(chan error, 1)
 		go func() {
-			worked, err := registration.runOneActivity(ctx, ctx, abandon)
+			worked, err := registration.runOneActivity(ctx, ctx, abandon, nil)
 			if !worked {
 				t.Error("activity was never claimed")
 			}

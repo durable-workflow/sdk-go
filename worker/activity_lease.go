@@ -31,11 +31,11 @@ func (claim *activityClaim) executionContext(ctx context.Context, renewableLease
 	return context.WithCancel(ctx)
 }
 
-func (r *Registration) watchActivity(ctx context.Context, claim *activityClaim, stopCallback context.CancelCauseFunc) func() activityLifetime {
+func (r *Registration) watchActivity(ctx context.Context, claim *activityClaim, stopCallback context.CancelCauseFunc, heartbeats <-chan activityHeartbeatRequest) func() activityLifetime {
 	ctx, cancel := context.WithCancel(ctx)
 	result := make(chan activityLifetime, 1)
 	go func() {
-		lifetime := r.watchActivityUntilStop(ctx, claim)
+		lifetime := r.watchActivityUntilStop(ctx, claim, heartbeats)
 		if lifetime.stop.cause != nil {
 			stopCallback(lifetime.stop.cause)
 		}
@@ -47,7 +47,7 @@ func (r *Registration) watchActivity(ctx context.Context, claim *activityClaim, 
 	}
 }
 
-func (r *Registration) watchActivityUntilStop(ctx context.Context, claim *activityClaim) activityLifetime {
+func (r *Registration) watchActivityUntilStop(ctx context.Context, claim *activityClaim, heartbeats <-chan activityHeartbeatRequest) activityLifetime {
 	lifetime := activityLifetime{leaseExpires: claim.LeaseExpires}
 	var observations, renewals <-chan time.Time
 	if r.observeActivity {
@@ -68,6 +68,17 @@ func (r *Registration) watchActivityUntilStop(ctx context.Context, claim *activi
 			return lifetime
 		case <-observations:
 			lifetime.stop = r.observeActivityBefore(ctx, claim, lifetime.leaseExpires)
+		case heartbeat := <-heartbeats:
+			expires, stop, err := r.sendActivityHeartbeat(ctx, claim, lifetime.leaseExpires, heartbeat)
+			if stop.cause != nil {
+				lifetime.stop = stop
+				return lifetime
+			}
+			if !expires.IsZero() {
+				lifetime.leaseExpires = expires
+				renewal.Reset(max(time.Until(expires)/2, time.Millisecond))
+			}
+			heartbeat.result <- err
 		case <-renewals:
 			remaining := time.Until(lifetime.leaseExpires)
 			if remaining <= 0 {

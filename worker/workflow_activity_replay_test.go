@@ -32,9 +32,11 @@ func TestWorkflowReplaysActivityBeforeTimer(t *testing.T) {
 		{Sequence: 2, Kind: "WorkflowStarted"},
 		historyActivity(3, "ActivityScheduled", start, `{"activity":{"arguments":{"codec":"avro","blob":"`+args+`"}}}`),
 		historyActivity(4, "ActivityStarted", start, `{"activity_attempt_id":"attempt-1"}`),
-		historyActivity(5, "ActivityCompleted", completed, `{"activity_attempt_id":"attempt-1","result":{"codec":"avro","blob":"`+result+`"}}`),
-		timerEvent(6, "TimerScheduled", 2, "timer-2", 1, completed),
-		timerEvent(7, "TimerFired", 2, "timer-2", 1, fired),
+		historyActivity(5, "ActivityHeartbeatRecorded", start.Add(500*time.Millisecond),
+			`{"activity_attempt_id":"attempt-1","progress":{"current":0,"total":8}}`),
+		historyActivity(6, "ActivityCompleted", completed, `{"activity_attempt_id":"attempt-1","result":{"codec":"avro","blob":"`+result+`"}}`),
+		timerEvent(7, "TimerScheduled", 2, "timer-2", 1, completed),
+		timerEvent(8, "TimerFired", 2, "timer-2", 1, fired),
 	}
 	ref := durableworkflow.Activity[input, map[string]string]("echo")
 	workflowInput, err := avro.Marshal(durableworkflow.Unit{})
@@ -78,15 +80,15 @@ func TestWorkflowReplaysActivityBeforeTimer(t *testing.T) {
 		scheduled.command.Arguments == nil || scheduled.command.Arguments.Blob != args {
 		t.Fatalf("activity schedule = %+v", scheduled)
 	}
-	pending := replay(4, original, false)
+	pending := replay(5, original, false)
 	if pending.err != nil || pending.command != nil {
 		t.Fatalf("pending activity emitted a command: %+v", pending)
 	}
-	timer := replay(5, original, false)
+	timer := replay(6, original, false)
 	if timer.err != nil || timer.command == nil || timer.command.Type != "start_timer" || timer.command.Sequence != 2 {
 		t.Fatalf("timer after activity = %+v", timer)
 	}
-	terminal := replay(7, original, false)
+	terminal := replay(8, original, false)
 	if terminal.err != nil || terminal.command == nil || terminal.command.Type != "complete_workflow" || terminal.command.Result == nil {
 		t.Fatalf("workflow completion = %+v", terminal)
 	}
@@ -103,11 +105,15 @@ func TestWorkflowReplaysActivityBeforeTimer(t *testing.T) {
 		{value: map[string]string{"1": "changed"}, reason: "activity_identity_mismatch"},
 		{value: original, timerFirst: true, reason: "recorded_command_mismatch"},
 	} {
-		got := replay(7, candidate.value, candidate.timerFirst)
+		got := replay(8, candidate.value, candidate.timerFirst)
 		var refusal *ShapeMismatch
 		if got.command != nil || !errors.As(got.err, &refusal) || refusal.Reason != candidate.reason {
 			t.Fatalf("expected %s with no command, got %+v", candidate.reason, got)
 		}
+	}
+	history[4] = historyActivity(5, "ActivityHeartbeatRecorded", start, `{"activity_attempt_id":"other-attempt"}`)
+	if got := replay(5, original, false); got.err == nil || got.command != nil {
+		t.Fatalf("progress on another attempt should be refused, got %+v", got)
 	}
 }
 

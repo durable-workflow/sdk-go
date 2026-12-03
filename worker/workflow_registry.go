@@ -124,7 +124,8 @@ func RegisterSignal[WI, WO, In any](registry *Registry, target durableworkflow.W
 		func(entry *registeredWorkflow) map[string]registeredHandler[workflow.Context] { return entry.signals })
 }
 
-// RegisterQuery binds a query to a registered workflow's read-only context.
+// RegisterQuery binds a query to a registered workflow. Its read-only context
+// exposes the frozen history clock.
 func RegisterQuery[WI, WO, In, Out any](registry *Registry, target durableworkflow.WorkflowRef[WI, WO], ref durableworkflow.QueryRef[In, Out], handler func(workflow.ReadOnlyContext, In) (Out, error)) error {
 	_, file, line, _ := runtime.Caller(1)
 	return registerCommand(registry, target.Name(), ref.Name(), "query", RegistrationSite{File: file, Line: line}, handler,

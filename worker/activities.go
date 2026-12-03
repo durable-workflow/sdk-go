@@ -22,6 +22,8 @@ type activityClaim struct {
 	TaskID       string          `json:"task_id"`
 	AttemptID    string          `json:"activity_attempt_id"`
 	LeaseOwner   string          `json:"lease_owner"`
+	RunID        string          `json:"run_id"`
+	WorkflowType string          `json:"workflow_type"`
 	LeaseExpires time.Time       `json:"lease_expires_at"`
 	Type         string          `json:"activity_type"`
 	PayloadCodec string          `json:"payload_codec"`
@@ -32,6 +34,8 @@ type activityClaim struct {
 	} `json:"deadlines"`
 }
 
+var errActivityLeaseExpiredBeforeReport = errors.New("activity lease expired before reporting")
+
 type avroEnvelope struct {
 	Codec string `json:"codec"`
 	Blob  string `json:"blob"`
@@ -40,10 +44,12 @@ type avroEnvelope struct {
 // RunOneActivity polls for one activity and records its result. It returns
 // false when the poll is empty.
 func (r *Registration) RunOneActivity(ctx context.Context) (bool, error) {
-	return r.runOneActivity(ctx, ctx, nil)
+	return r.runOneActivity(ctx, ctx, nil, nil)
 }
 
-func (r *Registration) runOneActivity(pollContext, taskContext context.Context, abandon <-chan struct{}) (bool, error) {
+// runOneActivity records the claim in task, when task is non-nil, so the
+// poll loop can log the task's identity without its error text.
+func (r *Registration) runOneActivity(pollContext, taskContext context.Context, abandon <-chan struct{}, task *claimedTask) (bool, error) {
 	if r == nil || r.http == nil {
 		return false, errors.New("worker is not registered")
 	}
@@ -73,6 +79,9 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	if claim == nil {
 		return false, nil
 	}
+	if task != nil {
+		task.activity = claim
+	}
 	if claim.TaskID == "" || claim.AttemptID == "" || claim.LeaseOwner != r.workerID || claim.LeaseExpires.IsZero() {
 		return true, &transport.Error{Operation: "poll activity", Endpoint: r.http.Endpoint(), Code: "invalid_activity_claim"}
 	}
@@ -95,9 +104,18 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	var failed error
 	leaseExpires := claim.LeaseExpires
 	if registered {
+		activityContext = withActivityLogger(activityContext, r.logger, claim)
+		var heartbeats chan activityHeartbeatRequest
+		if r.renewActivity {
+			heartbeats = make(chan activityHeartbeatRequest)
+			activityContext = context.WithValue(activityContext, activityHeartbeatKey{}, activityHeartbeats{
+				activity: activityContext, fence: claim.fence(), requests: heartbeats,
+				maxBytes: r.payloadLimits.payload(),
+			})
+		}
 		var stopObservation func() activityLifetime
 		if r.observeActivity || r.renewActivity {
-			stopObservation = r.watchActivity(activityContext, claim, cancelActivity)
+			stopObservation = r.watchActivity(activityContext, claim, cancelActivity, heartbeats)
 		}
 		var stopped bool
 		result, failed, stopped = waitForActivityCallback(activityContext, handler, claim, abandon)
@@ -109,9 +127,10 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 		}
 		if !stopped {
 			r.activityRetired = true
+			attrs := []any{"activity_type", claim.Type, "task_id", claim.TaskID, "worker_id", r.workerID,
+				"retired_activity_slots", 1}
 			r.logger.WarnContext(taskContext, "Retired Go activity execution slot",
-				"activity_type", claim.Type, "task_id", claim.TaskID, "worker_id", r.workerID,
-				"retired_activity_slots", 1, "cause", context.Cause(activityContext))
+				append(attrs, failureAttrs(context.Cause(activityContext))...)...)
 			return true, errActivitySlotRetired
 		}
 		if observed.requestID != "" {
@@ -137,7 +156,7 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	reportContext, reportCancel := context.WithDeadline(context.WithoutCancel(taskContext), reportDeadline)
 	defer reportCancel()
 	if err := reportContext.Err(); err != nil {
-		return true, fmt.Errorf("activity lease expired before reporting: %w", errors.Join(err, failed))
+		return true, fmt.Errorf("%w: %w", errActivityLeaseExpiredBeforeReport, errors.Join(err, failed))
 	}
 	if failed != nil {
 		return true, r.failActivity(reportContext, claim, failed, activityContext.Err() != nil)

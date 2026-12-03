@@ -65,7 +65,7 @@ func collectWorkflowSteps(history []historyEvent, receipt *claimedSignal) ([]rep
 				return nil, err
 			}
 			steps = append(steps, step)
-		case "TimerFired", "ActivityStarted", "ActivityCompleted":
+		case "TimerFired", "ActivityStarted", "ActivityHeartbeatRecorded", "ActivityCompleted":
 			if len(steps) == 0 || payload.Index != len(steps) {
 				return nil, errors.New("workflow event has no matching schedule")
 			}
@@ -163,7 +163,12 @@ func (step *replayStep) record(event historyEvent, payload stepEvent) error {
 		return nil
 	}
 	if payload.AttemptID != activity.attempt {
-		return errors.New("invalid activity completion")
+		return errors.New("activity event refers to a different attempt")
+	}
+	if kind == "ActivityHeartbeatRecorded" {
+		// Progress belongs to the current attempt. It neither resolves the
+		// activity nor advances the workflow's replay clock.
+		return nil
 	}
 	if payload.Result.Codec != "avro" {
 		return &workflowHistoryDecodeError{event: kind, sequence: event.Sequence, cause: errors.New("activity completion requires the Avro codec")}

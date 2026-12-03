@@ -15,7 +15,8 @@ type value struct {
 	parent    *value
 }
 
-// ReadOnlyContext contains replayed observations and workflow-scoped values.
+// ReadOnlyContext contains the clock and values of its source context.
+// Query handlers observe the frozen history clock with a fresh context.
 type ReadOnlyContext struct {
 	now    time.Time
 	clock  func() time.Time
