@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"reflect"
 	"sync/atomic"
 	"testing"
@@ -148,5 +149,43 @@ func TestWorkflowSignalNeedsTheClaimOrItsAppliedHistory(t *testing.T) {
 	claim.ID = "unrelated-signal"
 	if bad := replay(history[:4], claim); bad.err == nil || bad.command != nil {
 		t.Fatalf("mismatched claim advanced the workflow: %+v", bad)
+	}
+}
+
+func TestRecordedSignalDecodeFaultIdentifiesOriginalReceipt(t *testing.T) {
+	data, err := os.ReadFile("../testdata/replay-regressions/recorded-signal-decode-receipt.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		History  []historyEvent
+		Expected struct {
+			Event      string
+			Sequence   int
+			Reason     string
+			CodecError avro.Code `json:"codec_error"`
+		}
+	}
+	if err := json.Unmarshal(data, &fixture); err != nil || len(fixture.History) != 6 {
+		t.Fatalf("invalid recorded signal fixture: %v", err)
+	}
+	type incompatibleInput struct {
+		Zero int64  `json:"0"`
+		One  string `json:"1"`
+	}
+	ref := durableworkflow.Signal[incompatibleInput]("input")
+	handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (incompatibleInput, error) {
+		return workflow.AwaitSignal(ctx, ref)
+	})
+	input, err := avro.Marshal(durableworkflow.Unit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, abandoned := runWorkflowReplay(t.Context(), fixture.History, fixture.History[1].Recorded, input, handler, replayOptions{offline: true})
+	var fault *workflowHistoryDecodeError
+	if abandoned || result.command != nil || !errors.As(result.err, &fault) ||
+		fault.event != fixture.Expected.Event || fault.sequence != fixture.Expected.Sequence || fault.reason != fixture.Expected.Reason ||
+		!errors.Is(result.err, &avro.Error{Code: fixture.Expected.CodecError}) {
+		t.Fatalf("recorded signal mismatch returned %v, command=%+v, abandoned=%t", result.err, result.command, abandoned)
 	}
 }
