@@ -2,11 +2,8 @@ package avro
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"math"
 	"math/big"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -24,22 +21,7 @@ func mustValueOf(t *testing.T, v any) Value {
 
 func checkMappingRegression(t *testing.T, name string, input any) {
 	t.Helper()
-	var fixture struct {
-		Framing struct {
-			WireBase64 string `json:"wire_base64"`
-		} `json:"framing"`
-		FailurePolicy struct {
-			Error Code `json:"error"`
-		} `json:"failure_policy"`
-	}
-	path := filepath.Join("..", "testdata", "codec-regressions", name+".json")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(data, &fixture); err != nil {
-		t.Fatal(err)
-	}
+	fixture := readCodecRegression(t, name)
 	frame, err := Marshal(input)
 	if fixture.FailurePolicy.Error != "" {
 		requireCode(t, err, fixture.FailurePolicy.Error)

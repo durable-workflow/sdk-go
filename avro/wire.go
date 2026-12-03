@@ -189,32 +189,55 @@ func (d *decoder) length() (int, error) {
 	return int(n), nil
 }
 
-// blockCount reads an array or map block header. A negative count is
-// followed by the block's byte size, as the Avro specification allows.
-func (d *decoder) blockCount() (int, error) {
+type collectionBlock struct {
+	decoder
+	count int
+	sized bool
+}
+
+// readBlock reads an array or map block header. A negative count bounds the
+// block decoder to the declared bytes, including for nested values.
+func (d *decoder) readBlock() (collectionBlock, error) {
 	n, err := d.long()
 	if err != nil {
-		return 0, err
+		return collectionBlock{}, err
 	}
-	if n < 0 {
+	end := len(d.data)
+	sized := n < 0
+	if sized {
 		if n == math.MinInt64 {
-			return 0, framingError("invalid Avro block count")
+			return collectionBlock{}, framingError("invalid Avro block count")
 		}
 		n = -n
 		size, err := d.long()
 		if err != nil {
-			return 0, err
+			return collectionBlock{}, err
 		}
 		if size < 0 {
-			return 0, framingError("negative Avro block size %d", size)
+			return collectionBlock{}, framingError("negative Avro block size %d", size)
 		}
+		if size > int64(d.remaining()) {
+			return collectionBlock{}, errTruncated
+		}
+		end = d.pos + int(size)
 	}
-	// Every item occupies at least one byte, so a count beyond the input is
-	// truncated and must not drive an allocation.
-	if n > int64(d.remaining()) {
-		return 0, errTruncated
+	// Every item occupies at least one byte.
+	if n > int64(end-d.pos) {
+		return collectionBlock{}, errTruncated
 	}
-	return int(n), nil
+	return collectionBlock{
+		decoder: decoder{data: d.data[:end], pos: d.pos},
+		count:   int(n),
+		sized:   sized,
+	}, nil
+}
+
+func (d *decoder) finishBlock(block collectionBlock) error {
+	if block.sized && block.remaining() != 0 {
+		return framingError("Avro block has %d unconsumed bytes", block.remaining())
+	}
+	d.pos = block.pos
+	return nil
 }
 
 func (d *decoder) value(depth int) (Value, error) {
@@ -293,19 +316,22 @@ func (d *decoder) array(depth int) (Value, error) {
 	}
 	items := []Value{}
 	for {
-		n, err := d.blockCount()
+		block, err := d.readBlock()
 		if err != nil {
 			return Value{}, err
 		}
-		if n == 0 {
+		if block.count == 0 {
 			return Value{kind: KindArray, items: items}, nil
 		}
-		for range n {
-			item, err := d.value(depth + 1)
+		for range block.count {
+			item, err := block.value(depth + 1)
 			if err != nil {
 				return Value{}, err
 			}
 			items = append(items, item)
+		}
+		if err := d.finishBlock(block); err != nil {
+			return Value{}, err
 		}
 	}
 }
@@ -317,19 +343,19 @@ func (d *decoder) mapValue(depth int) (Value, error) {
 	entries := []Entry{}
 	index := map[string]int{}
 	for {
-		n, err := d.blockCount()
+		block, err := d.readBlock()
 		if err != nil {
 			return Value{}, err
 		}
-		if n == 0 {
+		if block.count == 0 {
 			return mapFromEntries(entries), nil
 		}
-		for range n {
-			key, err := d.text()
+		for range block.count {
+			key, err := block.text()
 			if err != nil {
 				return Value{}, err
 			}
-			item, err := d.value(depth + 1)
+			item, err := block.value(depth + 1)
 			if err != nil {
 				return Value{}, err
 			}
@@ -341,6 +367,9 @@ func (d *decoder) mapValue(depth int) (Value, error) {
 			}
 			index[key] = len(entries)
 			entries = append(entries, Entry{Key: key, Value: item})
+		}
+		if err := d.finishBlock(block); err != nil {
+			return Value{}, err
 		}
 	}
 }

@@ -1,0 +1,34 @@
+{
+  "$schema": "https://raw.githubusercontent.com/durable-workflow/.github/main/regression-corpus/evidence-schema.json",
+  "fixture_schema": "durable-workflow.codec-regression/v1",
+  "id": "avro-map-block-oversized",
+  "protocol": {
+    "codec": "avro",
+    "schema": "durable_workflow.protocol.Value",
+    "version": "1",
+    "fingerprint": "e2a33dff55802237"
+  },
+  "bindings": [
+    "go"
+  ],
+  "value": {
+    "type": "map",
+    "declared_block_bytes": 4,
+    "entries": [
+      {
+        "key": "k",
+        "value": {
+          "type": "null"
+        }
+      }
+    ]
+  },
+  "framing": {
+    "encoding": "avro-single-object",
+    "wire_base64": "wwHioz3/VYAiNw4BCAJrAAA="
+  },
+  "failure_policy": {
+    "operation": "decode_reject",
+    "error": "invalid_payload_framing"
+  }
+}

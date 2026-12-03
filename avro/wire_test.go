@@ -3,8 +3,11 @@ package avro
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -22,6 +25,29 @@ func requireCode(t *testing.T, err error, code Code) {
 	}
 }
 
+type codecRegression struct {
+	Framing struct {
+		WireBase64 string `json:"wire_base64"`
+	} `json:"framing"`
+	FailurePolicy struct {
+		Error Code `json:"error"`
+	} `json:"failure_policy"`
+}
+
+func readCodecRegression(t *testing.T, name string) codecRegression {
+	t.Helper()
+	path := filepath.Join("..", "testdata", "codec-regressions", name+".json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture codecRegression
+	if err := json.Unmarshal(data, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	return fixture
+}
+
 func TestDecodeAcceptsNegativeBlockCounts(t *testing.T) {
 	// An array block of -2 items with its byte size, then the end marker.
 	got, err := DecodeValue(frame(0x0c, 0x03, 0x08, 0x04, 0x02, 0x04, 0x04, 0x00))
@@ -31,13 +57,33 @@ func TestDecodeAcceptsNegativeBlockCounts(t *testing.T) {
 	if want := Array(Long(1), Long(2)); !got.Equal(want) {
 		t.Fatalf("decoded %#v", got)
 	}
-	// A map split across two blocks.
-	got, err = DecodeValue(frame(0x0e, 0x02, 0x02, 'b', 0x00, 0x01, 0x04, 0x02, 'a', 0x02, 0x01, 0x00))
+	// A map split across a sized block and a block without a size.
+	got, err = DecodeValue(frame(0x0e, 0x01, 0x06, 0x02, 'b', 0x00, 0x02, 0x02, 'a', 0x02, 0x01, 0x00))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := Map(map[string]Value{"a": Bool(true), "b": Null()}); !got.Equal(want) {
 		t.Fatalf("decoded %#v", got)
+	}
+	// Nested sized arrays each consume their own terminator.
+	got, err = DecodeValue(frame(0x0c, 0x01, 0x0a, 0x0c, 0x01, 0x02, 0x00, 0x00, 0x00))
+	if err != nil || !got.Equal(Array(Array(Null()))) {
+		t.Fatalf("nested sized blocks: got %#v, error %v", got, err)
+	}
+}
+
+func TestDecodeRefusesInvalidBlockSize(t *testing.T) {
+	for _, name := range []string{
+		"avro-array-block-undersized",
+		"avro-array-block-oversized",
+		"avro-map-block-undersized",
+		"avro-map-block-oversized",
+	} {
+		t.Run(name, func(t *testing.T) {
+			fixture := readCodecRegression(t, name)
+			_, err := DecodeBlob(fixture.Framing.WireBase64)
+			requireCode(t, err, fixture.FailurePolicy.Error)
+		})
 	}
 }
 
@@ -60,6 +106,8 @@ func TestDecodeRefusesMalformedDatums(t *testing.T) {
 		"bytes length past end":   frame(0x08, 0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f),
 		"array count past end":    frame(0x0c, 0xfe, 0xff, 0xff, 0xff, 0x0f),
 		"array min block count":   frame(0x0c, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01),
+		"array size past end":     frame(0x0c, 0x01, 0x14, 0x00, 0x00),
+		"map size past end":       frame(0x0e, 0x01, 0x14, 0x02, 'k', 0x00, 0x00),
 		"negative block size":     frame(0x0c, 0x01, 0x01, 0x00, 0x00),
 		"truncated block size":    frame(0x0c, 0x01),
 		"invalid utf-8 map key":   frame(0x0e, 0x02, 0x02, 0xff, 0x00, 0x00),

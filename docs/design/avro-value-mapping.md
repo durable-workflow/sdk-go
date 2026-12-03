@@ -40,8 +40,8 @@ and check that `SchemaJSON` equals the published schema file.
   fingerprint (`payload_envelope_unsupported`).
 - Booleans must be the byte 0 or 1. Longs must fit in 64 bits. Doubles must be
   finite. Strings and map keys must be valid UTF-8.
-- Negative block counts, followed by a block byte size, are accepted, as the
-  Avro specification allows.
+- Negative block counts carry a byte size. The decoder bounds reads to that
+  size and requires the listed items to consume it exactly.
 - A repeated map key keeps its last value, as the Python and Rust readers do.
 - Declared lengths and block counts are checked against the remaining input
   before anything is allocated.
