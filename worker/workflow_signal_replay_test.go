@@ -207,10 +207,25 @@ func decodeRecoveryCodecError(err error) string {
 	return ""
 }
 
-func TestDecodeRecoveryKeepsUnsupportedMappingDistinct(t *testing.T) {
-	_, err := avro.ValueOf(make(chan int))
-	if !errors.Is(err, &avro.Error{Code: avro.CodeUnsupportedValueType}) || decodeRecoveryCodecError(err) != "" {
-		t.Fatalf("unsupported mapping unexpectedly normalized as a value kind mismatch: %v", err)
+func TestDecodeRecoveryKeepsOtherCodecErrorsDistinct(t *testing.T) {
+	_, unsupported := avro.ValueOf(make(chan int))
+	for _, test := range []struct {
+		name string
+		err  error
+		code avro.Code
+	}{
+		{name: "unsupported mapping", err: unsupported, code: avro.CodeUnsupportedValueType},
+		{name: "integer overflow", err: avro.Long(128).Decode(new(int8)), code: avro.CodeIntegerOverflow},
+		{name: "array length", err: avro.Array(avro.String("one")).Decode(new([2]string)), code: avro.CodeUnsupportedValueType},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if !errors.Is(test.err, &avro.Error{Code: test.code}) {
+				t.Fatalf("expected native codec error %s, got %v", test.code, test.err)
+			}
+			if got := decodeRecoveryCodecError(test.err); got != "" {
+				t.Fatalf("normalized %v as %q, want no value-kind classification", test.err, got)
+			}
+		})
 	}
 }
 
