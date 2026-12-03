@@ -1,0 +1,66 @@
+{
+  "fixture_schema": "durable-workflow.go-compiled-identity/v1",
+  "workflow_type": "fixture.invoice",
+  "definitions": {
+    "original": {"revision": "invoice.v1", "expected_wire": "revision:v1:invoice.v1"},
+    "equivalent_rebuild": {"revision": "invoice.v1", "expected_wire": "revision:v1:invoice.v1"},
+    "changed_replay_contract": {"revision": "invoice.v2", "expected_wire": "revision:v1:invoice.v2"}
+  },
+  "routing": {
+    "matching_worker_live": "original",
+    "matching_worker_absent": "eligible_entry_validating_replacement",
+    "disagreeing_start_cohort": "no_definition_pin",
+    "imported_start_identity": "revision:v1:invoice.v1"
+  },
+  "waits": {
+    "root_loop_first": {
+      "branch": [],
+      "ordinal": 0,
+      "key": "invoice.ready",
+      "predicate_revision": "revision:v1:ready.v1"
+    },
+    "root_loop_second": {
+      "branch": [],
+      "ordinal": 1,
+      "key": "invoice.ready",
+      "predicate_revision": "revision:v1:ready.v1"
+    },
+    "parallel_left": {
+      "branch": [{"group_ordinal": 0, "child_position": 0}],
+      "ordinal": 0,
+      "key": "invoice.ready",
+      "predicate_revision": "revision:v1:ready.v1"
+    },
+    "parallel_right": {
+      "branch": [{"group_ordinal": 0, "child_position": 1}],
+      "ordinal": 0,
+      "key": "invoice.ready",
+      "predicate_revision": "revision:v1:ready.v1"
+    },
+    "changed_key": {
+      "branch": [],
+      "ordinal": 0,
+      "key": "invoice.approved",
+      "predicate_revision": "revision:v1:ready.v1"
+    },
+    "changed_predicate": {
+      "branch": [],
+      "ordinal": 0,
+      "key": "invoice.ready",
+      "predicate_revision": "revision:v1:ready.v2"
+    }
+  },
+  "comparisons": [
+    {"recorded": "root_loop_first", "candidate": "root_loop_second", "same_occurrence": false},
+    {"recorded": "parallel_left", "candidate": "parallel_right", "same_occurrence": false},
+    {"recorded": "root_loop_first", "candidate": "changed_key", "same_occurrence": true, "replay": "shape_mismatch"},
+    {"recorded": "root_loop_first", "candidate": "changed_predicate", "same_occurrence": true, "replay": "shape_mismatch"}
+  ],
+  "false_wake": {
+    "wait": "root_loop_first",
+    "original_timeout_ms": 10000,
+    "elapsed_ms": 3000,
+    "reopen_remaining_timeout_ms": 7000,
+    "same_occurrence": true
+  }
+}

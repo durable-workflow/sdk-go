@@ -3,6 +3,10 @@ package worker
 import (
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -10,6 +14,85 @@ import (
 	"github.com/durable-workflow/sdk-go/avro"
 	"github.com/durable-workflow/sdk-go/workflow"
 )
+
+func TestRunOneWorkflowBoundsTheSideEffectAndItsCompletion(t *testing.T) {
+	const value = "fixture go"
+	for _, tc := range []struct {
+		name      string
+		limits    workerPayloadLimits
+		refusedAt string
+	}{
+		{name: "one byte below the payload limit", limits: workerPayloadLimits{PayloadBytes: 33, CompletionBytes: 1024}},
+		{name: "side-effect value exceeds the payload limit", limits: workerPayloadLimits{PayloadBytes: 31, CompletionBytes: 1024}, refusedAt: "side-effect value"},
+		{name: "completion exceeds the body limit", limits: workerPayloadLimits{PayloadBytes: 33, CompletionBytes: 100}, refusedAt: "workflow task completion"},
+		{name: "completion falls back to the advertised payload limit", limits: workerPayloadLimits{PayloadBytes: 100}, refusedAt: "workflow task completion"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			claim := newWorkflowClaimFixture(t)
+			var completions, failures atomic.Int32
+			registration := newWorkflowTaskHTTPWorker(t, func(ctx workflow.Context, _ durableworkflow.Unit) (string, error) {
+				_, err := workflow.SideEffect(ctx, func() (string, error) { return value, nil })
+				if err != nil {
+					return "", err
+				}
+				return "", workflow.Sleep(ctx, time.Second)
+			}, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case workflowTaskPath + "/poll":
+					writeWorkflowClaimFixture(w, claim)
+				case workflowFixturePath + "/complete":
+					completions.Add(1)
+					var body struct {
+						workflowFence
+						Commands []workflowCommand `json:"commands"`
+					}
+					err := json.NewDecoder(r.Body).Decode(&body)
+					if err != nil || body.workflowFence != claim.workflowFence || len(body.Commands) != 2 ||
+						body.Commands[0].Type != "record_side_effect" || body.Commands[0].Result == nil ||
+						len(body.Commands[0].Result.Blob) != 32 || body.Commands[1].Type != "start_timer" {
+						t.Errorf("unexpected side-effect completion: %+v, %v", body, err)
+					}
+					_, _ = io.WriteString(w, `{"task_id":"task-1","run_id":"run-1","workflow_task_attempt":2,"recorded":true,"outcome":"completed"}`)
+				case workflowFixturePath + "/fail":
+					failures.Add(1)
+					var body struct {
+						workflowFence
+						Failure struct {
+							Type    string `json:"type"`
+							Message string `json:"message"`
+							Reason  string `json:"reason"`
+							Stack   string `json:"stack_trace"`
+						} `json:"failure"`
+					}
+					err := json.NewDecoder(r.Body).Decode(&body)
+					if err != nil || body.workflowFence != claim.workflowFence ||
+						body.Failure.Type != "GoWorkflowTaskFailure" || body.Failure.Reason != "payload_too_large" ||
+						body.Failure.Message != "Go workflow payload exceeds the Server limit" ||
+						!strings.Contains(body.Failure.Stack, tc.refusedAt+" is ") {
+						t.Errorf("unexpected side-effect fault: %+v, %v", body, err)
+					}
+					_, _ = io.WriteString(w, `{"recorded":true}`)
+				default:
+					t.Errorf("unexpected request %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			})
+			registration.payloadLimits = tc.limits
+			worked, err := registration.RunOneWorkflow(t.Context())
+			if tc.refusedAt == "" {
+				if !worked || err != nil || completions.Load() != 1 || failures.Load() != 0 {
+					t.Fatalf("accepted side effect: worked=%t completions=%d failures=%d error=%v", worked, completions.Load(), failures.Load(), err)
+				}
+				return
+			}
+			var oversized *workflowPayloadTooLarge
+			if !worked || !errors.As(err, &oversized) || oversized.part != tc.refusedAt ||
+				completions.Load() != 0 || failures.Load() != 1 {
+				t.Fatalf("refused side effect: worked=%t completions=%d failures=%d error=%v", worked, completions.Load(), failures.Load(), err)
+			}
+		})
+	}
+}
 
 func TestSideEffectRecordsOnceAndDoesNotRunDuringReplay(t *testing.T) {
 	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)

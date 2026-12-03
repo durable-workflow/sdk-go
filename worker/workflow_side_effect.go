@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 
@@ -61,8 +62,8 @@ func (r *workflowReplay) sideEffect(callback func() (avro.Value, error), destina
 
 func (r *workflowReplay) recordSideEffect(callback func() (avro.Value, error), destination any) error {
 	r.computingSideEffect = true
+	defer func() { r.computingSideEffect = false }()
 	value, err := callback()
-	r.computingSideEffect = false
 	if r.fault != nil {
 		return r.fault
 	}
@@ -71,11 +72,21 @@ func (r *workflowReplay) recordSideEffect(callback func() (avro.Value, error), d
 		return r.fault
 	}
 	defer r.watch.pause()()
-	blob, err := avro.EncodeBlob(value)
+	frame, err := avro.EncodeValue(value)
 	if err != nil {
 		r.fault = fmt.Errorf("encode side effect: %w", err)
 		return r.fault
 	}
+	size := base64.StdEncoding.EncodedLen(len(frame))
+	if limit := r.payloadLimits.payload(); size > limit {
+		r.fault = &workflowPayloadTooLarge{part: "side-effect value", bytes: size, limit: limit}
+		return r.fault
+	}
+	if limit := r.payloadLimits.completion(); size > limit-r.sideEffectBytes {
+		r.fault = &workflowPayloadTooLarge{part: "side-effect values", bytes: r.sideEffectBytes + size, limit: limit}
+		return r.fault
+	}
+	blob := base64.StdEncoding.EncodeToString(frame)
 	if err := value.Decode(destination); err != nil {
 		r.fault = fmt.Errorf("decode side effect: %w", err)
 		return r.fault
@@ -84,5 +95,6 @@ func (r *workflowReplay) recordSideEffect(callback func() (avro.Value, error), d
 	r.prefix = append(r.prefix, workflowCommand{
 		Type: "record_side_effect", Result: &avroEnvelope{Codec: "avro", Blob: blob},
 	})
+	r.sideEffectBytes += size
 	return nil
 }

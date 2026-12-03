@@ -58,7 +58,9 @@ type Registration struct {
 	activities      map[string]registeredHandler[context.Context]
 	workflows       map[string]registeredHandler[workflow.Context]
 	queries         map[string]map[string]registeredHandler[workflow.ReadOnlyContext]
+	payloadLimits   workerPayloadLimits
 	observeActivity bool
+	renewActivity   bool
 	activitySlot    chan struct{}
 	workflowSlot    chan struct{}
 	querySlot       chan struct{}
@@ -110,12 +112,14 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		return nil, err
 	}
 	var discovery struct {
+		Limits         workerPayloadLimits `json:"limits"`
 		WorkerProtocol struct {
 			Version            string `json:"version"`
 			ServerCapabilities struct {
 				QueryTasks                  bool `json:"query_tasks"`
 				CooperativeCancellation     bool `json:"cooperative_cancellation"`
 				CancellationAcknowledgement bool `json:"activity_cancellation_acknowledgement"`
+				ActivityLeaseRenewal        bool `json:"activity_lease_renewal"`
 				FencedDeregistration        struct {
 					Supported bool `json:"supported"`
 				} `json:"worker_deregistration_fencing"`
@@ -149,25 +153,27 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	cooperativeActivity := activitySlots > 0 && workflowSlots == 0 && ad.ServerCapabilities.CooperativeCancellation &&
 		ad.ServerCapabilities.CancellationAcknowledgement
 	request := struct {
-		WorkerID            string                           `json:"worker_id"`
-		TaskQueue           string                           `json:"task_queue"`
-		Runtime             string                           `json:"runtime"`
-		Capabilities        []string                         `json:"capabilities,omitempty"`
-		SupportedWorkflows  []string                         `json:"supported_workflow_types"`
-		SupportedActivities []string                         `json:"supported_activity_types"`
-		WorkflowSlots       int                              `json:"max_concurrent_workflow_tasks"`
-		ActivitySlots       int                              `json:"max_concurrent_activity_tasks"`
-		WorkflowCommands    map[string]commandContract       `json:"workflow_command_contracts,omitempty"`
-		CapabilityManifest  map[string]capabilityDeclaration `json:"capability_manifest"`
+		WorkerID               string                           `json:"worker_id"`
+		TaskQueue              string                           `json:"task_queue"`
+		Runtime                string                           `json:"runtime"`
+		Capabilities           []string                         `json:"capabilities,omitempty"`
+		SupportedWorkflows     []string                         `json:"supported_workflow_types"`
+		SupportedActivities    []string                         `json:"supported_activity_types"`
+		DefinitionFingerprints map[string]string                `json:"workflow_definition_fingerprints,omitempty"`
+		WorkflowSlots          int                              `json:"max_concurrent_workflow_tasks"`
+		ActivitySlots          int                              `json:"max_concurrent_activity_tasks"`
+		WorkflowCommands       map[string]commandContract       `json:"workflow_command_contracts,omitempty"`
+		CapabilityManifest     map[string]capabilityDeclaration `json:"capability_manifest"`
 	}{
-		WorkerID:            config.WorkerID,
-		TaskQueue:           config.TaskQueue,
-		Runtime:             "go",
-		SupportedWorkflows:  declaration.Workflows,
-		SupportedActivities: declaration.Activities,
-		WorkflowSlots:       workflowSlots,
-		ActivitySlots:       activitySlots,
-		WorkflowCommands:    declaration.Commands,
+		WorkerID:               config.WorkerID,
+		TaskQueue:              config.TaskQueue,
+		Runtime:                "go",
+		SupportedWorkflows:     declaration.Workflows,
+		SupportedActivities:    declaration.Activities,
+		DefinitionFingerprints: declaration.DefinitionFingerprints,
+		WorkflowSlots:          workflowSlots,
+		ActivitySlots:          activitySlots,
+		WorkflowCommands:       declaration.Commands,
 		CapabilityManifest: map[string]capabilityDeclaration{
 			"local_activities": {MinimumProtocolVersion: "1.18"},
 			"worker_sessions":  {MinimumProtocolVersion: "1.18"},
@@ -176,6 +182,9 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	}
 	if len(declaration.QueryHandlers) > 0 {
 		request.Capabilities = append(request.Capabilities, "query_tasks")
+	}
+	if len(declaration.DefinitionFingerprints) != 0 {
+		request.Capabilities = append(request.Capabilities, "workflow_entry_arguments_validation")
 	}
 	if cooperativeActivity {
 		request.Capabilities = append(request.Capabilities, "cooperative_cancellation")
@@ -199,7 +208,9 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		http: httpClient, workerID: response.WorkerID, taskQueue: response.TaskQueue, token: response.Token,
 		activities: declaration.ActivityHandlers, workflows: declaration.WorkflowHandlers,
 		queries:         declaration.QueryHandlers,
+		payloadLimits:   discovery.Limits,
 		observeActivity: cooperativeActivity,
+		renewActivity:   activitySlots > 0 && ad.ServerCapabilities.ActivityLeaseRenewal,
 		activitySlot:    make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1),
 		querySlot:    make(chan struct{}, 1),
 		warningAfter: warningAfter, logger: logger,
