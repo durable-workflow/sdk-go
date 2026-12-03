@@ -220,20 +220,27 @@ type workflowTaskFailure struct {
 }
 
 func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim *workflowClaim, fault error) error {
-	failure := workflowTaskFailure{Type: "GoWorkflowTaskFailure", Message: fault.Error()}
+	// Keep the protocol's type and message independent of application data.
+	// The original fault remains available in diagnostics and to the caller.
+	failure := workflowTaskFailure{
+		Type: "GoWorkflowTaskFailure", Message: "Go workflow task failed", StackTrace: fault.Error(),
+	}
 	var mismatch *ShapeMismatch
 	if errors.As(fault, &mismatch) {
 		failure.Reason = mismatch.Reason
+		failure.Message = "Go workflow command does not match history"
 	}
 	var decodeFailure *workflowHistoryDecodeError
 	if errors.As(fault, &decodeFailure) {
 		failure.Type = "GoWorkflowPayloadDecodeFailure"
+		failure.Message = "Go workflow history payload could not be decoded"
 		failure.Reason = decodeFailure.reason
 		failure.Sequence = decodeFailure.sequence
 	}
 	var panicFailure *workflowPanicError
 	if errors.As(fault, &panicFailure) {
-		failure.StackTrace = panicFailure.stack
+		failure.Message = "Go workflow handler panicked"
+		failure.StackTrace += "\n" + panicFailure.stack
 	}
 	return r.reportWorkflowTaskFailure(ctx, path, claim, failure)
 }
