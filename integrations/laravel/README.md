@@ -26,6 +26,12 @@ The `durable.Register` function accepts `*worker.Registry` and returns an error.
 In a request or a Laravel command, `dwlaravel.Client(ctx)` returns the scoped
 control-plane client.
 
+Use `dwlaravel.Start(ctx, ref, input)` to start on the package's configured
+queue. It returns both workflow and run IDs. Save those IDs if a later
+request will send a signal or update. Bind them to that request's client
+with `client.SelectRun[Result](sdk, workflowID, runID)` to address the same run.
+See the [approval example](examples/approval) for the full request flow.
+
 For local development, start `dw server:start-dev` on the default loopback
 address. With `APP_ENV=local`, the integration can use its development
 credential when all credential settings are empty. Start the worker from your
