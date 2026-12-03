@@ -22,6 +22,8 @@ type activityClaim struct {
 	TaskID       string          `json:"task_id"`
 	AttemptID    string          `json:"activity_attempt_id"`
 	LeaseOwner   string          `json:"lease_owner"`
+	RunID        string          `json:"run_id"`
+	WorkflowType string          `json:"workflow_type"`
 	LeaseExpires time.Time       `json:"lease_expires_at"`
 	Type         string          `json:"activity_type"`
 	PayloadCodec string          `json:"payload_codec"`
@@ -95,6 +97,7 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	var failed error
 	leaseExpires := claim.LeaseExpires
 	if registered {
+		activityContext = withActivityLogger(activityContext, r.logger, claim)
 		var stopObservation func() activityLifetime
 		if r.observeActivity || r.renewActivity {
 			stopObservation = r.watchActivity(activityContext, claim, cancelActivity)

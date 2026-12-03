@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // Config configures an HTTP client for one endpoint and namespace.
@@ -19,6 +21,7 @@ type Config struct {
 	Namespace  string
 	Token      string
 	HTTPClient *http.Client
+	Logger     *slog.Logger
 }
 
 // HTTP sends requests for one namespace.
@@ -27,6 +30,7 @@ type HTTP struct {
 	namespace string
 	token     string
 	http      *http.Client
+	logger    *slog.Logger
 }
 
 // New constructs a client without sending a request. Endpoint is the Server
@@ -56,6 +60,7 @@ func New(config Config) (*HTTP, error) {
 		namespace: config.Namespace,
 		token:     config.Token,
 		http:      config.HTTPClient,
+		logger:    config.Logger,
 	}, nil
 }
 
@@ -103,7 +108,16 @@ func (c *HTTP) WrapError(operation, code string, cause error) *Error {
 }
 
 // Request sends a JSON request. The caller selects the protocol header and version.
-func (c *HTTP) Request(ctx context.Context, operation, method, path, header, version string, body, output any) error {
+func (c *HTTP) Request(ctx context.Context, operation, method, path, header, version string, body, output any) (err error) {
+	var status int
+	if c.logger != nil && c.logger.Enabled(ctx, slog.LevelDebug) {
+		start := time.Now()
+		defer func() {
+			c.logger.DebugContext(ctx, "Durable Workflow HTTP request",
+				"operation", operation, "method", method, "status", status,
+				"duration", time.Since(start), "failed", err != nil)
+		}()
+	}
 	var input *bytes.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
@@ -134,6 +148,7 @@ func (c *HTTP) Request(ctx context.Context, operation, method, path, header, ver
 	if err != nil {
 		return &Error{Operation: operation, Endpoint: c.endpoint, Code: "request_failed", cause: err}
 	}
+	status = response.StatusCode
 	defer response.Body.Close()
 	return c.decodeResponse(operation, response, output)
 }
