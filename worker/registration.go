@@ -63,8 +63,10 @@ type Registration struct {
 	activities      map[string]registeredHandler[context.Context]
 	workflows       map[string]registeredHandler[workflow.Context]
 	queries         map[string]map[string]registeredHandler[workflow.ReadOnlyContext]
+	signals         map[string]map[string]registeredHandler[workflow.Context]
 	updates         map[string]map[string]registeredHandler[workflow.Context]
 	serveUpdates    bool
+	anchorWaits     bool
 	metrics         metrics.Recorder
 	readyAge        bool
 	payloadLimits   workerPayloadLimits
@@ -130,6 +132,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 			ServerCapabilities struct {
 				QueryTasks                  bool            `json:"query_tasks"`
 				WorkflowUpdates             bool            `json:"workflow_updates"`
+				ConditionDeadline           bool            `json:"condition_wait_occurrence_deadline"`
 				ClaimedTaskReadyAge         json.RawMessage `json:"claimed_task_ready_age"`
 				CooperativeCancellation     bool            `json:"cooperative_cancellation"`
 				CancellationAcknowledgement bool            `json:"activity_cancellation_acknowledgement"`
@@ -226,8 +229,10 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		http: httpClient, workerID: response.WorkerID, taskQueue: response.TaskQueue, token: response.Token,
 		activities: declaration.ActivityHandlers, workflows: declaration.WorkflowHandlers,
 		queries:         declaration.QueryHandlers,
+		signals:         declaration.SignalHandlers,
 		updates:         declaration.UpdateHandlers,
 		serveUpdates:    serveUpdates,
+		anchorWaits:     ad.ServerCapabilities.ConditionDeadline,
 		metrics:         config.Metrics,
 		readyAge:        string(ad.ServerCapabilities.ClaimedTaskReadyAge) == "true",
 		payloadLimits:   discovery.Limits,

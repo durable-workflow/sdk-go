@@ -64,6 +64,7 @@ type historyEvent struct {
 
 type workflowCommand struct {
 	updateCommand
+	conditionFields
 	Type         string        `json:"type"`
 	Sequence     int           `json:"sequence,omitempty"`
 	DelaySeconds int64         `json:"delay_seconds,omitempty"`
@@ -84,6 +85,7 @@ type replayStep struct {
 	activity   *activityStep
 	sideEffect *sideEffectStep
 	signal     *signalStep
+	condition  *conditionStep
 }
 
 type activityStep struct {
@@ -114,20 +116,26 @@ type workflowReplay struct {
 	payloadLimits       workerPayloadLimits
 	sideEffectBytes     int
 	computingSideEffect bool
+	evaluatingCondition bool
+	nextCondition       uint64
+	anchorConditions    bool
 	prefix              []workflowCommand
 	updateHandlers      map[string]registeredHandler[workflow.Context]
+	signalHandlers      map[string]registeredHandler[workflow.Context]
 	claimedUpdate       *acceptedWorkflowUpdate
 	updateContext       workflowcontext.ReadOnlyContext
 }
 
 type replayOptions struct {
-	watch          *workflowWatch
-	offline        bool
-	signal         *claimedSignal
-	payloadLimits  workerPayloadLimits
-	updateHandlers map[string]registeredHandler[workflow.Context]
-	updateID       string
-	runID          string
+	watch            *workflowWatch
+	offline          bool
+	signal           *claimedSignal
+	payloadLimits    workerPayloadLimits
+	updateHandlers   map[string]registeredHandler[workflow.Context]
+	signalHandlers   map[string]registeredHandler[workflow.Context]
+	anchorConditions bool
+	updateID         string
+	runID            string
 }
 
 func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch) (replayResult, bool) {
@@ -148,6 +156,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		yielded: make(chan *workflowCommand), unwind: make(chan struct{}),
 		watch: options.watch, offline: options.offline, payloadLimits: options.payloadLimits,
 		updateHandlers: options.updateHandlers, claimedUpdate: update,
+		signalHandlers: options.signalHandlers, anchorConditions: options.anchorConditions,
 	}
 	defer r.watch.stop()
 	done := make(chan replayResult, 1)
@@ -195,6 +204,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 
 func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow.Context]) replayResult {
 	ctx := workflowcontext.WithRuntime(func() time.Time { return r.now }, r.sleep, r.callActivity, r.continueAsNew, r.sideEffect, r.awaitSignal, r.watch.pause)
+	ctx = workflowcontext.WithConditionRuntime(ctx, r.awaitCondition)
 	if len(r.updateHandlers) != 0 || r.claimedUpdate != nil {
 		ctx = workflowcontext.ObserveOperations(ctx, func(view workflowcontext.ReadOnlyContext) { r.updateContext = view })
 	}
@@ -285,6 +295,9 @@ func (r *workflowReplay) canRun() error {
 	if r.computingSideEffect && r.fault == nil {
 		r.fault = errors.New("side effect callbacks cannot issue workflow commands")
 	}
+	if r.evaluatingCondition && r.fault == nil {
+		r.fault = errors.New("condition predicates cannot issue workflow commands")
+	}
 	return r.fault
 }
 
@@ -320,6 +333,9 @@ func (step replayStep) kind() string {
 	}
 	if step.signal != nil {
 		return "signal"
+	}
+	if step.condition != nil {
+		return "condition wait"
 	}
 	return "timer"
 }

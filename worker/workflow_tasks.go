@@ -57,7 +57,7 @@ type workflowClaim struct {
 
 // RunOneWorkflow polls for one workflow task and cold-replays its history.
 // This prototype supports sequential durable timers, remote activities, side
-// effects, signal waits, and continuation.
+// effects, signal and condition waits, and continuation.
 func (r *Registration) RunOneWorkflow(ctx context.Context) (bool, error) {
 	return r.runOneWorkflow(ctx, ctx, nil)
 }
@@ -184,6 +184,7 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 	options := replayOptions{
 		watch: watch, payloadLimits: r.payloadLimits,
 		updateHandlers: r.updates[claim.Type], updateID: claim.UpdateID, runID: claim.RunID,
+		signalHandlers: r.signals[claim.Type], anchorConditions: r.anchorWaits,
 	}
 	if claim.ResumeKind == "workflow_signal" {
 		signal := claim.claimedSignal
@@ -309,6 +310,14 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 	if errors.As(fault, &oversized) {
 		failure.Message = "Go workflow payload exceeds the Server limit"
 		failure.Reason = "payload_too_large"
+	}
+	var signalFault *conditionSignalFault
+	if errors.As(fault, &signalFault) {
+		failure.Type = "GoWorkflowSignalHandlerFailure"
+		failure.Message = signalFault.message
+		failure.Reason = signalFault.reason
+		failure.Sequence = signalFault.sequence
+		failure.StackTrace = boundedHandlerText(fault.Error(), 4096)
 	}
 	return r.reportWorkflowTaskFailure(ctx, path, claim, failure)
 }
