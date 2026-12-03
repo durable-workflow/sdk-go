@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -13,14 +14,35 @@ import (
 )
 
 func TestActivityCancellationAcknowledgesOnlyAfterTheCallbackReturns(t *testing.T) {
+	t.Run("stopped callback", func(t *testing.T) { testActivityCancellationAcknowledgement(t, false) })
+	t.Run("retired callback", func(t *testing.T) { testActivityCancellationAcknowledgement(t, true) })
+}
+
+func testActivityCancellationAcknowledgement(t *testing.T, retire bool) {
+	t.Helper()
 	var returned atomic.Bool
 	var acknowledgements atomic.Int32
 	started := make(chan struct{})
+	cancelled := make(chan struct{})
+	release := make(chan struct{})
+	exited := make(chan struct{})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
 	handler := bindHandler(RegistrationSite{}, func(ctx context.Context, _ input) (string, error) {
+		defer close(exited)
 		close(started)
 		<-ctx.Done()
 		if !errors.Is(context.Cause(ctx), ErrActivityCancelled) {
 			t.Errorf("callback cause = %v", context.Cause(ctx))
+		}
+		close(cancelled)
+		if retire {
+			<-release
 		}
 		returned.Store(true)
 		return "no longer publishable", nil
@@ -64,8 +86,46 @@ func TestActivityCancellationAcknowledgesOnlyAfterTheCallbackReturns(t *testing.
 	defer server.Close()
 	registration := activityTestRegistration(t, server, handler)
 	registration.observeActivity = true
+	registration.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
+	if retire {
+		abandon := make(chan struct{})
+		finished := make(chan error, 1)
+		go func() {
+			worked, err := registration.runOneActivity(ctx, ctx, abandon)
+			if !worked {
+				t.Error("activity was never claimed")
+			}
+			finished <- err
+		}()
+		select {
+		case <-cancelled:
+			close(abandon)
+		case <-ctx.Done():
+			t.Fatal("the callback did not observe canonical cancellation")
+		}
+		select {
+		case err := <-finished:
+			if !errors.Is(err, errActivitySlotRetired) || returned.Load() || acknowledgements.Load() != 0 {
+				t.Fatalf("retirement = %v, returned=%t, acknowledgements=%d", err, returned.Load(), acknowledgements.Load())
+			}
+		case <-ctx.Done():
+			t.Fatal("the cancelled callback did not retire")
+		}
+		select {
+		case <-exited:
+			t.Fatal("callback exited before fixture release")
+		default:
+		}
+		close(release)
+		select {
+		case <-exited:
+		case <-ctx.Done():
+			t.Fatal("the retired callback did not exit after release")
+		}
+		return
+	}
 	if worked, err := registration.RunOneActivity(ctx); !worked || err != nil || acknowledgements.Load() != 1 {
 		t.Fatalf("worked=%t, err=%v, acknowledgements=%d", worked, err, acknowledgements.Load())
 	}

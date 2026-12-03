@@ -1,4 +1,12 @@
 // Package worker registers handlers for Durable Workflow tasks.
+//
+// For SIGTERM, pass a context from signal.NotifyContext to Worker.Run.
+// Alternatively, call Worker.Stop with a context that bounds the wait.
+// Shutdown stops polling and gives active callbacks the configured grace
+// period before cancelling them. The default 20-second grace leaves time
+// for callback cleanup and fenced reporting within a 30-second process
+// grace period. A callback that still runs after cancellation loses its
+// local slot and the Server recovers the attempt when its lease expires.
 package worker
 
 import (
