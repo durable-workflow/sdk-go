@@ -34,13 +34,20 @@ type avroEnvelope struct {
 }
 
 // RunOneActivity polls for one activity and records its result. It returns
-// false when the poll is empty. The registration serializes work and shutdown.
+// false when the poll is empty.
 func (r *Registration) RunOneActivity(ctx context.Context) (bool, error) {
-	if err := r.enter(ctx); err != nil {
+	return r.runOneActivity(ctx, ctx, nil)
+}
+
+func (r *Registration) runOneActivity(pollContext, taskContext context.Context, abandon <-chan struct{}) (bool, error) {
+	if r == nil || r.http == nil {
+		return false, errors.New("worker is not registered")
+	}
+	if err := enterSlot(pollContext, r.activitySlot); err != nil {
 		return false, err
 	}
-	defer r.leave()
-	if r.closing {
+	defer func() { <-r.activitySlot }()
+	if r.closing.Load() {
 		return false, errors.New("worker registration is closing")
 	}
 	if len(r.activities) == 0 {
@@ -55,7 +62,7 @@ func (r *Registration) RunOneActivity(ctx context.Context) (bool, error) {
 	var response struct {
 		Task *activityClaim `json:"task"`
 	}
-	if err := r.http.Request(ctx, "poll activity", http.MethodPost, "/api/worker/activity-tasks/poll", protocolHeader, protocolVersion, poll, &response); err != nil {
+	if err := r.http.Request(pollContext, "poll activity", http.MethodPost, "/api/worker/activity-tasks/poll", protocolHeader, protocolVersion, poll, &response); err != nil {
 		return false, err
 	}
 	claim := response.Task
@@ -65,9 +72,12 @@ func (r *Registration) RunOneActivity(ctx context.Context) (bool, error) {
 	if claim.TaskID == "" || claim.AttemptID == "" || claim.LeaseOwner != r.workerID || claim.LeaseExpires.IsZero() {
 		return true, &transport.Error{Operation: "poll activity", Endpoint: r.http.Endpoint(), Code: "invalid_activity_claim"}
 	}
+	if err := pollContext.Err(); err != nil {
+		return true, err
+	}
 
 	handler, registered := r.activities[claim.Type]
-	activityContext, cancel := context.WithDeadline(ctx, claim.LeaseExpires)
+	activityContext, cancel := context.WithDeadline(taskContext, claim.LeaseExpires)
 	defer cancel()
 	if err := activityContext.Err(); err != nil {
 		return true, err
@@ -75,7 +85,15 @@ func (r *Registration) RunOneActivity(ctx context.Context) (bool, error) {
 	var result []byte
 	var failed error
 	if registered {
-		result, failed = invokeActivity(activityContext, handler, claim)
+		var stopped bool
+		result, failed, stopped = waitForActivityCallback(activityContext, handler, claim, abandon)
+		if !stopped {
+			r.activityRetired = true
+			r.logger.WarnContext(taskContext, "Retired Go activity execution slot",
+				"activity_type", claim.Type, "task_id", claim.TaskID, "worker_id", r.workerID,
+				"retired_activity_slots", 1, "cause", context.Cause(activityContext))
+			return true, errActivitySlotRetired
+		}
 	} else {
 		failed = &durableworkflow.ApplicationError{
 			Type: "ActivityNotRegistered", Message: "The activity type is not registered", NonRetryable: true,
@@ -86,7 +104,7 @@ func (r *Registration) RunOneActivity(ctx context.Context) (bool, error) {
 	if budget := time.Now().Add(5 * time.Second); budget.Before(reportDeadline) {
 		reportDeadline = budget
 	}
-	reportContext, reportCancel := context.WithDeadline(context.WithoutCancel(ctx), reportDeadline)
+	reportContext, reportCancel := context.WithDeadline(context.WithoutCancel(taskContext), reportDeadline)
 	defer reportCancel()
 	if err := reportContext.Err(); err != nil {
 		return true, fmt.Errorf("activity lease expired before reporting: %w", errors.Join(err, failed))
@@ -103,6 +121,33 @@ func (r *Registration) RunOneActivity(ctx context.Context) (bool, error) {
 		Result: avroEnvelope{Codec: "avro", Blob: base64.StdEncoding.EncodeToString(result)},
 	}
 	return true, r.recordActivity(reportContext, claim, "complete", "completed", request)
+}
+
+func waitForActivityCallback(ctx context.Context, handler registeredHandler[context.Context], claim *activityClaim, abandon <-chan struct{}) ([]byte, error, bool) {
+	if abandon == nil {
+		result, err := invokeActivity(ctx, handler, claim)
+		return result, err, true
+	}
+	type outcome struct {
+		result []byte
+		err    error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		result, err := invokeActivity(ctx, handler, claim)
+		done <- outcome{result: result, err: err}
+	}()
+	select {
+	case selected := <-done:
+		return selected.result, selected.err, true
+	case <-abandon:
+		select {
+		case selected := <-done:
+			return selected.result, selected.err, true
+		default:
+			return nil, nil, false
+		}
+	}
 }
 
 func invokeActivity(ctx context.Context, handler registeredHandler[context.Context], claim *activityClaim) (result []byte, err error) {

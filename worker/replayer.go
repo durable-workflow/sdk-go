@@ -182,7 +182,7 @@ func replayExport(ctx context.Context, registry *Registry, export []byte) error 
 	if !bundle.Complete || bundle.Redaction == nil || bundle.Redaction.Applied || bundle.Workflow.Status != "completed" {
 		return errors.New("workflow replay requires a complete, unredacted successful history export")
 	}
-	if len(bundle.Events) < 3 || bundle.Workflow.Last != len(bundle.Events) {
+	if len(bundle.Events) < 2 || bundle.Workflow.Last != len(bundle.Events) {
 		return errors.New("workflow history export is incomplete")
 	}
 	terminal := bundle.Events[len(bundle.Events)-1]
@@ -232,9 +232,12 @@ func replayExport(ctx context.Context, registry *Registry, export []byte) error 
 		event.Kind = event.Type
 		history = append(history, event.historyEvent)
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	execution, cancel := replayExecutionContext(ctx)
 	defer cancel()
-	replayed, _ := replayWorkflow(execution, history, bundle.Workflow.StartedAt, input, handler)
+	replayed, _ := replayWorkflow(execution, history, bundle.Workflow.StartedAt, input, handler, nil)
 	if replayed.err != nil {
 		return replayed.err
 	}

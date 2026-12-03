@@ -1,0 +1,221 @@
+package worker
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/durable-workflow/sdk-go/internal/transport"
+)
+
+// ErrWorkerShutdown is the cancellation cause delivered to activity handlers
+// when their worker stops.
+var ErrWorkerShutdown = errors.New("worker shutdown")
+
+var errActivitySlotRetired = errors.New("shutdown retired an activity slot with a running callback")
+
+const (
+	defaultShutdownTimeout = 20 * time.Second
+	activityStopGrace      = 500 * time.Millisecond
+	workerDeregisterBudget = 4 * time.Second
+)
+
+// Worker runs one workflow slot and one activity slot on a registered queue.
+type Worker struct {
+	registry *Registry
+	config   RegistrationConfig
+
+	mu       sync.Mutex
+	done     chan struct{}
+	stop     context.CancelCauseFunc
+	started  bool
+	stopped  bool
+	drainErr error
+}
+
+// New constructs a worker. Run takes the registry snapshot and registers it.
+func New(registry *Registry, config RegistrationConfig) *Worker {
+	return &Worker{registry: registry, config: config, done: make(chan struct{})}
+}
+
+// Run serves the queue until stopped or ctx ends. It waits for in-flight
+// reporting before deregistering the worker. A worker can be run once.
+func (w *Worker) Run(ctx context.Context) error {
+	pollContext, stop, err := w.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer stop(ErrWorkerShutdown)
+	var drainError error
+	defer func() {
+		w.mu.Lock()
+		w.drainErr = drainError
+		close(w.done)
+		w.mu.Unlock()
+	}()
+
+	if err := pollContext.Err(); err != nil {
+		return ctx.Err()
+	}
+	// Receive the incarnation fence even if Stop races with registration.
+	startContext, cancelStart := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	registration, err := Register(startContext, w.registry, w.config)
+	cancelStart()
+	if err != nil {
+		return err
+	}
+	shutdownTimeout := w.config.ShutdownTimeout
+	if shutdownTimeout == 0 {
+		shutdownTimeout = defaultShutdownTimeout
+	}
+	pollFailure := serve(pollContext, stop, registration, shutdownTimeout)
+	if registration.activityRetired {
+		// The original callback may still have side effects. Leave the
+		// claim until lease expiry, which fences any replacement attempt.
+		drainError = errActivitySlotRetired
+		return errors.Join(pollFailure, ctx.Err(), drainError)
+	}
+	closeContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), workerDeregisterBudget)
+	defer cancel()
+	drainError = registration.Deregister(closeContext)
+	return errors.Join(pollFailure, ctx.Err(), drainError)
+}
+
+func (w *Worker) begin(ctx context.Context) (context.Context, context.CancelCauseFunc, error) {
+	if w == nil {
+		return nil, nil, errors.New("worker requires a registry")
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.registry == nil || w.done == nil {
+		return nil, nil, errors.New("worker requires a registry")
+	}
+	if w.started || w.stopped {
+		return nil, nil, errors.New("worker has already been started or stopped")
+	}
+	if w.config.ShutdownTimeout < 0 {
+		return nil, nil, errors.New("worker shutdown timeout cannot be negative")
+	}
+	pollContext, stop := context.WithCancelCause(ctx)
+	w.stop = stop
+	w.started = true
+	return pollContext, stop, nil
+}
+
+// Stop stops new polls and waits for in-flight reports and deregistration.
+// The worker's configured shutdown timeout governs callback cancellation.
+// A later Stop may continue waiting after an earlier caller's deadline.
+func (w *Worker) Stop(ctx context.Context) error {
+	if w == nil {
+		return errors.New("worker requires a registry")
+	}
+	w.mu.Lock()
+	if !w.started {
+		w.stopped = true
+		w.mu.Unlock()
+		return nil
+	}
+	w.stop(ErrWorkerShutdown)
+	done := w.done
+	w.mu.Unlock()
+
+	select {
+	case <-done:
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return w.drainErr
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, shutdownTimeout time.Duration) error {
+	taskContext, cancelTasks := context.WithCancelCause(context.WithoutCancel(ctx))
+	defer cancelTasks(ErrWorkerShutdown)
+	finished := make(chan struct{})
+	drainDone := make(chan struct{})
+	abandonActivity := make(chan struct{})
+	stopDrain := context.AfterFunc(ctx, func() {
+		defer close(drainDone)
+		advanceWorkerDrain(finished, shutdownTimeout, cancelTasks, abandonActivity)
+	})
+	defer func() {
+		close(finished)
+		if !stopDrain() {
+			<-drainDone
+		}
+	}()
+
+	results := make(chan error, 2)
+	pollers := 0
+	if len(r.workflows) > 0 {
+		pollers++
+		go func() { results <- r.poll(ctx, taskContext, r.runOneWorkflow) }()
+	}
+	if len(r.activities) > 0 {
+		pollers++
+		runActivity := func(pollContext, taskContext context.Context) (bool, error) {
+			return r.runOneActivity(pollContext, taskContext, abandonActivity)
+		}
+		go func() { results <- r.poll(ctx, taskContext, runActivity) }()
+	}
+	if pollers == 0 {
+		return errors.New("worker has no workflow or activity handlers")
+	}
+
+	var failure error
+	for range pollers {
+		if err := <-results; err != nil {
+			failure = errors.Join(failure, err)
+			stop(err)
+		}
+	}
+	if failure == nil && ctx.Err() == nil {
+		return errWorkflowSlotRetired
+	}
+	return failure
+}
+
+func advanceWorkerDrain(finished <-chan struct{}, grace time.Duration, cancelTasks context.CancelCauseFunc, abandonActivity chan<- struct{}) {
+	timer := time.NewTimer(grace)
+	defer timer.Stop()
+	select {
+	case <-finished:
+		return
+	case <-timer.C:
+		cancelTasks(ErrWorkerShutdown)
+	}
+	timer.Reset(activityStopGrace)
+	select {
+	case <-finished:
+	case <-timer.C:
+		close(abandonActivity)
+	}
+}
+
+func (r *Registration) poll(pollContext, taskContext context.Context, runOne func(context.Context, context.Context) (bool, error)) error {
+	for pollContext.Err() == nil {
+		worked, err := runOne(pollContext, taskContext)
+		if err == nil {
+			continue
+		}
+		if pollContext.Err() != nil || errors.Is(err, errWorkflowSlotRetired) {
+			return nil
+		}
+		if worked {
+			r.logger.WarnContext(pollContext, "Go worker task failed", "worker_id", r.workerID, "cause", err)
+			continue
+		}
+		var request *transport.Error
+		if !errors.As(err, &request) || (request.StatusCode != 0 && request.StatusCode != http.StatusTooManyRequests && request.StatusCode < http.StatusInternalServerError) {
+			return err
+		}
+		select {
+		case <-time.After(250 * time.Millisecond):
+		case <-pollContext.Done():
+		}
+	}
+	return nil
+}

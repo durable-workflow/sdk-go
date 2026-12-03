@@ -22,9 +22,11 @@ type ReadOnlyContext struct {
 
 // Context is the writable context assigned to an executing workflow or handler.
 type Context struct {
-	view     ReadOnlyContext
-	sleep    func(time.Duration, Source) error
-	activity func(string, string, any, Source) error
+	view         ReadOnlyContext
+	sleep        func(time.Duration, Source) error
+	activity     func(string, string, any, Source) error
+	continuation func(string, Source) error
+	pause        func() func()
 }
 
 // Source identifies the workflow call that authored a durable command.
@@ -45,8 +47,19 @@ func New(now time.Time) Context {
 }
 
 // WithRuntime provides the observations and yield point owned by a replay.
-func WithRuntime(clock func() time.Time, sleep func(time.Duration, Source) error, activity func(string, string, any, Source) error) Context {
-	return Context{view: ReadOnlyContext{clock: clock}, sleep: sleep, activity: activity}
+func WithRuntime(clock func() time.Time, sleep func(time.Duration, Source) error, activity func(string, string, any, Source) error, continuation func(string, Source) error, pause func() func()) Context {
+	return Context{
+		view: ReadOnlyContext{clock: clock}, sleep: sleep, activity: activity,
+		continuation: continuation, pause: pause,
+	}
+}
+
+// Pause pauses workflow diagnostics while an SDK operation runs.
+func Pause(ctx Context) func() {
+	if ctx.pause == nil {
+		return func() {}
+	}
+	return ctx.pause()
 }
 
 // CallActivity dispatches a prepared Avro argument list and decodes the result.
@@ -55,6 +68,14 @@ func CallActivity(ctx Context, name, arguments string, destination any, source S
 		return errors.New("workflow activities require an executing workflow")
 	}
 	return ctx.activity(name, arguments, destination, source)
+}
+
+// ContinueAsNew closes the executing run with prepared successor arguments.
+func ContinueAsNew(ctx Context, arguments string, source Source) error {
+	if ctx.continuation == nil {
+		return errors.New("continue-as-new requires an executing workflow")
+	}
+	return ctx.continuation(arguments, source)
 }
 
 // Sleep calls the replay-owned yield point.

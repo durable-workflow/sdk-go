@@ -99,9 +99,10 @@ type workflowReplay struct {
 	suspended bool
 	yielded   chan *workflowCommand
 	unwind    chan struct{}
+	watch     *workflowWatch
 }
 
-func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context]) (replayResult, bool) {
+func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch) (replayResult, bool) {
 	steps, err := collectWorkflowSteps(history)
 	if err != nil {
 		return replayResult{err: err}, false
@@ -109,7 +110,9 @@ func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time
 	r := workflowReplay{
 		steps: steps, now: start,
 		yielded: make(chan *workflowCommand), unwind: make(chan struct{}),
+		watch: watch,
 	}
+	defer watch.stop()
 	done := make(chan replayResult, 1)
 	go func() {
 		result := replayResult{err: errors.New("workflow coroutine ended without returning")}
@@ -152,8 +155,8 @@ func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time
 }
 
 func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow.Context]) replayResult {
-	ctx := workflowcontext.WithRuntime(func() time.Time { return r.now }, r.sleep, r.callActivity)
-	result, err := handler.call(ctx, input)
+	ctx := workflowcontext.WithRuntime(func() time.Time { return r.now }, r.sleep, r.callActivity, r.continueAsNew, r.watch.pause)
+	result, err := handler.execute(ctx, input, r.watch.run)
 	if r.fault != nil || r.suspended {
 		return replayResult{}
 	}
@@ -235,6 +238,19 @@ func (r *workflowReplay) canRun() error {
 		return errWorkflowSuspended
 	}
 	return r.fault
+}
+
+func (r *workflowReplay) continueAsNew(arguments string, source workflowcontext.Source) error {
+	if err := r.canRun(); err != nil {
+		return err
+	}
+	if r.cursor != len(r.steps) {
+		return r.wrongCommand("continue_as_new", r.steps[r.cursor].kind(), source)
+	}
+	return r.yield(&workflowCommand{
+		Type: "continue_as_new", Sequence: r.cursor + 1,
+		Arguments: &avroEnvelope{Codec: "avro", Blob: arguments}, source: source,
+	})
 }
 
 func (r *workflowReplay) wrongCommand(authored, recorded string, source workflowcontext.Source) error {

@@ -58,7 +58,7 @@ func TestWorkflowReplaysTwoTimersAndJoinsAtEachYield(t *testing.T) {
 		{events: 6, wantType: "complete_workflow"},
 	}
 	for i, tc := range cases {
-		result, abandoned := replayWorkflow(ctx, history[:tc.events], start, input, handler)
+		result, abandoned := replayWorkflow(ctx, history[:tc.events], start, input, handler, nil)
 		if result.err != nil || abandoned || entries != i+1 || cleanups != entries {
 			t.Fatalf("replay %d = %+v, abandoned=%t, entries=%d, cleanups=%d", i, result, abandoned, entries, cleanups)
 		}
@@ -109,7 +109,7 @@ func TestWorkflowReplayRefusesChangedTimerOrderAndRecoversPanic(t *testing.T) {
 			handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (string, error) {
 				return "must not complete", tc.handle(ctx)
 			})
-			result, abandoned := replayWorkflow(context.Background(), tc.history, start, input, handler)
+			result, abandoned := replayWorkflow(context.Background(), tc.history, start, input, handler, nil)
 			if abandoned || result.command != nil || result.err == nil || !strings.Contains(result.err.Error(), tc.want) {
 				t.Fatalf("replay result = %+v, abandoned=%t, want %q", result, abandoned, tc.want)
 			}
@@ -137,7 +137,7 @@ func TestWorkflowYieldPreservesItsCommandDuringUnwinding(t *testing.T) {
 				defer func() { cleaned = true }()
 				return "", tc.unwind(workflow.Sleep(ctx, time.Second))
 			})
-			result, abandoned := replayWorkflow(t.Context(), history, time.Now(), input, handler)
+			result, abandoned := replayWorkflow(t.Context(), history, time.Now(), input, handler, nil)
 			if abandoned || result.err != nil || result.command == nil || result.command.Type != "start_timer" || !cleaned {
 				t.Fatalf("yield produced %+v and abandoned=%t with cleanup=%t", result, abandoned, cleaned)
 			}
@@ -148,7 +148,7 @@ func TestWorkflowYieldPreservesItsCommandDuringUnwinding(t *testing.T) {
 		_ = workflow.Sleep(ctx, -time.Second)
 		panic("after a replay fault")
 	})
-	result, abandoned := replayWorkflow(t.Context(), history, time.Now(), input, handler)
+	result, abandoned := replayWorkflow(t.Context(), history, time.Now(), input, handler, nil)
 	if abandoned || result.command != nil || result.err == nil || !strings.Contains(result.err.Error(), "positive whole-second") {
 		t.Fatalf("recorded fault was replaced by the panic: %+v, abandoned=%t", result, abandoned)
 	}
@@ -158,7 +158,7 @@ func TestWorkflowReplayRetiresAnUnresponsiveSlot(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 	stopped := make(chan struct{})
-	handler := registeredHandler[workflow.Context]{call: func(workflow.Context, []byte) ([]byte, error) {
+	handler := registeredHandler[workflow.Context]{execute: func(workflow.Context, []byte, func(func())) ([]byte, error) {
 		close(started)
 		defer close(stopped)
 		<-release
@@ -171,7 +171,7 @@ func TestWorkflowReplayRetiresAnUnresponsiveSlot(t *testing.T) {
 		cancel()
 	}()
 	history := []historyEvent{{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"}}
-	result, abandoned := replayWorkflow(ctx, history, time.Now(), nil, handler)
+	result, abandoned := replayWorkflow(ctx, history, time.Now(), nil, handler, nil)
 	close(release)
 	<-stopped
 	if !abandoned || !errors.Is(result.err, context.Canceled) || result.command != nil {
