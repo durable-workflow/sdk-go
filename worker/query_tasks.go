@@ -143,7 +143,7 @@ func (r *Registration) executeQuery(ctx context.Context, task *queryClaim) ([]by
 	if err != nil {
 		return nil, queryInputFailure(err), false
 	}
-	workflowArgs, err := decodeSingleArgument(task.Codec, task.WorkflowArguments)
+	workflowArgs, err := decodeHandlerArgument(task.Codec, task.WorkflowArguments, workflowHandler.unitInput)
 	if err != nil {
 		return nil, queryReplayFailure(err), false
 	}

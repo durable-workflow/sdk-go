@@ -23,6 +23,7 @@ type registeredWorkflow struct {
 }
 
 // RegisterWorkflow binds a workflow type and its optional aliases to a handler.
+// A workflow with a durableworkflow.Unit input also accepts an empty Avro argument list.
 func RegisterWorkflow[In, Out any](
 	registry *Registry,
 	ref durableworkflow.WorkflowRef[In, Out],

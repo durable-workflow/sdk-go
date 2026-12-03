@@ -21,7 +21,7 @@ import (
 
 const workflowFixturePath = "/api/worker/workflow-tasks/task-1"
 
-func TestRunOneWorkflowReadsLiteralNativeClaim(t *testing.T) {
+func TestRunOneWorkflowReadsLiteralNativeClaimWithNoArguments(t *testing.T) {
 	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 	leaseExpiry := time.Now().Add(time.Minute).Format(time.RFC3339Nano)
 	var completions atomic.Int32
@@ -33,7 +33,7 @@ func TestRunOneWorkflowReadsLiteralNativeClaim(t *testing.T) {
 			_, _ = fmt.Fprintf(w, `{"poll_status":"leased","task":{
 				"task_id":"task-1","task_kind":"workflow","run_id":"run-1","workflow_type":"fixture.workflow",
 				"lease_owner":"owner","workflow_task_attempt":2,"lease_expires_at":%q,
-				"payload_codec":"avro","arguments":{"codec":"avro","blob":"wwHioz3/VYAiNwwCDgAA"},
+				"payload_codec":"avro","arguments":{"codec":"avro","blob":"wwHioz3/VYAiNwwA"},
 				"last_history_sequence":2,"history_events":[
 					{"sequence":1,"event_type":"StartAccepted"},{"sequence":2,"event_type":"WorkflowStarted"}
 				],"next_history_page_token":null,
