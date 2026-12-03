@@ -54,6 +54,8 @@ func StartDevServer(t testing.TB) *DevServer {
 	token := rand.Text()
 	dataDir := filepath.Join(t.TempDir(), "native")
 	cmd := devServerCommand(binary, dataDir, token)
+	stderr := &startupStderr{credentials: []string{token, os.Getenv("DW_AUTH_TOKEN")}}
+	cmd.Stderr = stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatalf("capture dw startup address: %v", err)
@@ -91,13 +93,13 @@ func StartDevServer(t testing.TB) *DevServer {
 	case endpoint := <-announced:
 		server := &DevServer{endpoint: endpoint, token: token, client: client}
 		if err := server.waitUntilReady(ctx, done); err != nil {
-			t.Fatalf("Durable Workflow dev server at %s: %v", endpoint, err)
+			t.Fatalf("Durable Workflow dev server at %s: %v%s", endpoint, err, stderr.suffix())
 		}
 		return server
 	case <-done:
-		t.Fatalf("dw %s exited before announcing a loopback endpoint (%v)", cliVersion, waitErr)
+		t.Fatalf("dw %s exited before announcing a loopback endpoint (%v)%s", cliVersion, waitErr, stderr.suffix())
 	case <-ctx.Done():
-		t.Fatalf("wait for dw %s loopback endpoint: %v", cliVersion, ctx.Err())
+		t.Fatalf("wait for dw %s loopback endpoint: %v%s", cliVersion, ctx.Err(), stderr.suffix())
 	}
 	return nil
 }

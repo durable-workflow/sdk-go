@@ -35,6 +35,32 @@ func TestDevServerCommandSuppliesCredentialOnStdin(t *testing.T) {
 	}
 }
 
+func TestStartupStderrReportsCompleteRecentLinesWithCredentialsRedacted(t *testing.T) {
+	const generated = "generated-fixture-value"
+	const inherited = "inherited-fixture-value"
+	stderr := &startupStderr{credentials: []string{generated, inherited}}
+	_, _ = stderr.Write([]byte(strings.Repeat("earlier diagnostic\n", maxStartupStderr)))
+	_, _ = stderr.Write([]byte("bind failed with generated-"))
+	_, _ = stderr.Write([]byte("fixture-value and " + inherited + "\n"))
+	_, _ = stderr.Write([]byte("incomplete fragment generated-"))
+	if len(stderr.tail) > maxStartupStderr {
+		t.Fatal("startup diagnostics exceeded the stderr bound")
+	}
+	note := stderr.suffix()
+	if !strings.Contains(note, "bind failed with [redacted] and [redacted]") ||
+		strings.Contains(note, generated) || strings.Contains(note, inherited) || strings.Contains(note, "incomplete fragment") {
+		t.Fatal("startup diagnostic lost the final complete error or exposed a credential")
+	}
+
+	stderr = &startupStderr{credentials: []string{generated}}
+	last := "\nlast failure\n"
+	line := strings.Repeat("x", maxStartupStderr-len(last)-len(generated)/2) + generated + last
+	_, _ = stderr.Write([]byte(line))
+	if note := stderr.suffix(); note != ` (dw stderr tail "last failure")` {
+		t.Fatal("a line with a truncated credential was exposed")
+	}
+}
+
 func TestPinnedAssetIsVerifiedBeforeCaching(t *testing.T) {
 	directory := t.TempDir()
 	asset := cliAsset{"dw-test", 3, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}
