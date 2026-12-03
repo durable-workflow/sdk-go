@@ -157,7 +157,7 @@ func (h *UpdateHandle[Out]) Result(ctx context.Context) (_ Out, err error) {
 		return zero, errors.New("read update requires an admitted update handle")
 	}
 	if h.completed != nil {
-		return h.decodeResult(operation, h.completed)
+		return h.decodeResult(ctx, operation, h.completed)
 	}
 	defer func() {
 		if cause := ctx.Err(); cause != nil && errors.Is(err, cause) {
@@ -191,7 +191,7 @@ func (h *UpdateHandle[Out]) Result(ctx context.Context) (_ Out, err error) {
 			return zero, err
 		}
 		if output != nil {
-			return h.decodeResult(operation, output)
+			return h.decodeResult(ctx, operation, output)
 		}
 		select {
 		case <-ctx.Done():
@@ -201,10 +201,10 @@ func (h *UpdateHandle[Out]) Result(ctx context.Context) (_ Out, err error) {
 	}
 }
 
-func (h *UpdateHandle[Out]) decodeResult(operation string, output *payloadEnvelope) (Out, error) {
+func (h *UpdateHandle[Out]) decodeResult(ctx context.Context, operation string, output *payloadEnvelope) (Out, error) {
 	var result Out
 	handle := Handle[Out]{client: h.client}
-	err := handle.decodeOutput(operation, "", output, &result)
+	err := handle.decodeOutput(ctx, operation, "", output, &result)
 	return result, err
 }
 
