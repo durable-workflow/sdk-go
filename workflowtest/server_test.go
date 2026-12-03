@@ -20,6 +20,8 @@ import (
 
 func TestDevServerCommandSuppliesCredentialOnStdin(t *testing.T) {
 	const fixture = "fixture-dev-credential"
+	t.Setenv("DW_AUTH_TOKEN", "parent-sdk-fixture")
+	t.Setenv("DURABLE_WORKFLOW_AUTH_TOKEN", "parent-cli-fixture")
 	cmd := devServerCommand("dw", t.TempDir(), fixture)
 	if !slices.Contains(cmd.Args, "--token-file=-") {
 		t.Fatal("dw command did not select standard input")
@@ -29,9 +31,45 @@ func TestDevServerCommandSuppliesCredentialOnStdin(t *testing.T) {
 			t.Fatal("dw command placed its credential in the arguments")
 		}
 	}
+	for _, entry := range cmd.Env {
+		if strings.HasPrefix(entry, "DW_AUTH_TOKEN=") || strings.HasPrefix(entry, "DURABLE_WORKFLOW_AUTH_TOKEN=") {
+			t.Fatal("dw command inherited a client credential")
+		}
+	}
+	if cmd.WaitDelay != stopTimeout {
+		t.Fatal("dw command must bound output copying during shutdown")
+	}
 	body, err := io.ReadAll(cmd.Stdin)
 	if err != nil || string(body) != fixture+"\n" {
 		t.Fatal("dw command did not supply its credential on standard input")
+	}
+}
+
+func TestStartupStderrReportsCompleteRecentLinesWithCredentialsRedacted(t *testing.T) {
+	const generated = "generated-fixture-value"
+	const inherited = "inherited-fixture-value"
+	const cli = "cli-fixture-value"
+	stderr := &startupStderr{credentials: []string{generated, inherited, cli}}
+	_, _ = stderr.Write([]byte(strings.Repeat("earlier diagnostic\n", maxStartupStderr)))
+	_, _ = stderr.Write([]byte("bind failed with generated-"))
+	_, _ = stderr.Write([]byte("fixture-value and " + inherited + " and " + cli + "\n"))
+	_, _ = stderr.Write([]byte("incomplete fragment generated-"))
+	if len(stderr.tail) > maxStartupStderr {
+		t.Fatal("startup diagnostics exceeded the stderr bound")
+	}
+	note := stderr.suffix()
+	if !strings.Contains(note, "bind failed with [redacted] and [redacted] and [redacted]") ||
+		strings.Contains(note, generated) || strings.Contains(note, inherited) || strings.Contains(note, cli) ||
+		strings.Contains(note, "incomplete fragment") {
+		t.Fatal("startup diagnostic lost the final complete error or exposed a credential")
+	}
+
+	stderr = &startupStderr{credentials: []string{generated}}
+	last := "\nlast failure\n"
+	line := strings.Repeat("x", maxStartupStderr-len(last)-len(generated)/2) + generated + last
+	_, _ = stderr.Write([]byte(line))
+	if note := stderr.suffix(); note != ` (dw stderr tail "last failure")` {
+		t.Fatal("a line with a truncated credential was exposed")
 	}
 }
 
