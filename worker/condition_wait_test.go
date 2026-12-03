@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
+	"net/http"
 	"os"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -66,11 +69,22 @@ func TestReplayPublishedNativeConditionExport(t *testing.T) {
 	type adjustment struct{ Ready bool }
 	ref := durableworkflow.Workflow[durableworkflow.Unit, bool]("fixture.condition")
 	var registry Registry
+	var reads []time.Time
 	if err := RegisterWorkflow(&registry, ref, func(ctx workflow.Context, _ durableworkflow.Unit) (bool, error) {
 		state := false
 		ctx = workflow.WithValue(ctx, stateKey{}, &state)
-		return workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "fixture.ready", Revision: "r1", Timeout: 10 * time.Second},
-			func() bool { return state })
+		reads = append(reads, ctx.Now())
+		evaluations := 0
+		ready, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "fixture.ready", Revision: "r1", Timeout: 10 * time.Second},
+			func() bool {
+				evaluations++
+				if evaluations == 2 {
+					reads = append(reads, ctx.Now())
+				}
+				return state
+			})
+		reads = append(reads, ctx.Now())
+		return ready, err
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -82,6 +96,10 @@ func TestReplayPublishedNativeConditionExport(t *testing.T) {
 	}
 	if err := ReplayExport(t.Context(), &registry, data); err != nil {
 		t.Fatal(err)
+	}
+	entry := time.Date(2026, 12, 3, 9, 25, 31, 116000000, time.UTC)
+	if want := []time.Time{entry, entry, entry}; !reflect.DeepEqual(reads, want) {
+		t.Fatalf("replay clock before the wait, on false wake, and after satisfaction = %v, want %v", reads, want)
 	}
 }
 
@@ -130,6 +148,12 @@ func TestCompiledConditionLiveReplayKeepsOccurrenceAndRemainingBudget(t *testing
 		t.Fatalf("initial condition produced %+v", original)
 	}
 	history, record := conditionFixtureOpen(t, startHistory, original.command, start, deadline, "wait-1", "timer-1")
+	firing := maps.Clone(record)
+	firing["timer_kind"], firing["delay_seconds"] = "condition_timeout", original.command.Timeout
+	fired := replay(appendConditionFixtureEvent(t, history, "TimerFired", deadline, firing), makeHandler(options), nil)
+	if fired.err != nil || fired.command == nil || fired.command.Type != "complete_workflow" || !fired.clock.Equal(deadline) {
+		t.Fatalf("condition timer firing did not advance the replay clock: %+v", fired)
+	}
 	for _, comparison := range fixture.Comparisons {
 		if comparison.Replay != "shape_mismatch" {
 			continue
@@ -188,6 +212,86 @@ func TestCompiledConditionLiveReplayKeepsOccurrenceAndRemainingBudget(t *testing
 	if iteration.err != nil || iteration.command == nil || iteration.command.Type != "open_condition_wait" ||
 		iteration.command.Occurrence != conditionOccurrence(next.Branch, next.Ordinal) || iteration.command.Sequence != 3 {
 		t.Fatalf("next loop pass did not allocate a distinct logical occurrence: %+v", iteration)
+	}
+}
+
+func TestConditionSignalHandlerFaultUsesFencedTypedReport(t *testing.T) {
+	for _, test := range []struct {
+		name, mode, reason, message string
+		recorded                    bool
+	}{
+		{name: "missing on live claim", mode: "missing", reason: "signal_handler_unavailable",
+			message: "Go workflow signal handler is not registered"},
+		{name: "missing on history", recorded: true, mode: "missing", reason: "signal_handler_unavailable",
+			message: "Go workflow signal handler is not registered"},
+		{name: "first handler error", mode: "error", reason: "signal_handler_failed", message: "Go workflow signal handler failed"},
+		{name: "recorded handler error", recorded: true, mode: "error", reason: "recorded_command_detail_mismatch",
+			message: "Go workflow signal handler no longer reproduces the recorded application"},
+		{name: "recorded handler panic", recorded: true, mode: "panic", reason: "recorded_command_detail_mismatch",
+			message: "Go workflow signal handler no longer reproduces the recorded application"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			claim := newWorkflowClaimFixture(t)
+			start := claim.Clock.Start
+			timeout := int64(10)
+			command := &workflowCommand{Sequence: 1, conditionFields: conditionFields{
+				Key: "ready", Revision: "revision:v1:r1", Occurrence: "go:condition:v1:0", Timeout: &timeout,
+			}}
+			history, record := conditionFixtureOpen(t, claim.Events, command, start, start.Add(10*time.Second), "first", "timer")
+			wake := start.Add(time.Second)
+			history, signal := conditionFixtureReceive(t, history, wake, true, "input-1")
+			if test.recorded {
+				history = conditionFixtureApply(t, history, wake, true, record, signal)
+			} else {
+				signal.ResumeKind = "workflow_signal"
+				claim.claimedSignal = *signal
+			}
+			claim.Events, claim.LastSequence = history, len(history)
+			var reports atomic.Int32
+			registration := newWorkflowTaskHTTPWorker(t, func(ctx workflow.Context, _ durableworkflow.Unit) (string, error) {
+				_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "ready", Revision: "r1", Timeout: 10 * time.Second},
+					func() bool { return false })
+				return "", err
+			}, func(w http.ResponseWriter, request *http.Request) {
+				switch request.URL.Path {
+				case workflowTaskPath + "/poll":
+					writeWorkflowClaimFixture(w, claim)
+				case workflowFixturePath + "/fail":
+					reports.Add(1)
+					var report struct {
+						workflowFence
+						Failure workflowTaskFailure `json:"failure"`
+					}
+					err := json.NewDecoder(request.Body).Decode(&report)
+					if err != nil || report.workflowFence != claim.workflowFence || report.Failure.Sequence != 5 ||
+						report.Failure.Reason != test.reason || report.Failure.Message != test.message ||
+						report.Failure.Type != "GoWorkflowSignalHandlerFailure" ||
+						(test.mode != "missing" && !strings.Contains(report.Failure.StackTrace, "InvalidArgument")) {
+						t.Errorf("unexpected condition signal report: %+v, %v", report, err)
+					}
+					_, _ = io.WriteString(w, `{"recorded":true}`)
+				default:
+					t.Errorf("unexpected condition task path %s", request.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			})
+			if test.mode != "missing" {
+				signalHandler := bindHandler(RegistrationSite{}, func(workflow.Context, bool) (durableworkflow.Unit, error) {
+					if test.mode == "panic" {
+						panic("InvalidArgument fixture detail")
+					}
+					return durableworkflow.Unit{}, errors.New("InvalidArgument fixture detail")
+				})
+				registration.signals = map[string]map[string]registeredHandler[workflow.Context]{
+					claim.Type: {signal.Name: signalHandler},
+				}
+			}
+			worked, err := registration.RunOneWorkflow(t.Context())
+			var fault *conditionSignalFault
+			if !worked || reports.Load() != 1 || !errors.As(err, &fault) || fault.reason != test.reason {
+				t.Fatalf("condition task worked=%t and reported %d times, error=%v", worked, reports.Load(), err)
+			}
+		})
 	}
 }
 

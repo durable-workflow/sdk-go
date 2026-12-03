@@ -11,6 +11,7 @@ type conditionSignal struct {
 	receipt  signalPayload
 	at       time.Time
 	sequence int
+	applied  bool
 }
 
 type conditionStep struct {
@@ -24,6 +25,9 @@ type conditionStep struct {
 }
 
 func newConditionStep(payload stepEvent) (replayStep, error) {
+	if payload.ConditionClockPolicy != "" {
+		return replayStep{}, errors.New("marked condition wait resolution clock is unsupported")
+	}
 	if payload.ConditionID == "" || payload.Key == "" || payload.Revision == "" ||
 		payload.Timeout != nil && *payload.Timeout < 0 {
 		return replayStep{}, errors.New("invalid recorded condition wait")
@@ -100,6 +104,7 @@ func (step *replayStep) recordConditionSignal(event historyEvent, payload stepEv
 			return errors.New("applied condition signal differs from its receipt")
 		}
 		wait.signal = input
+		input.applied = true
 		delete(pending, payload.SignalID)
 	case "ConditionWaitSatisfied":
 		if wait.signal == nil || payload.ConditionID != step.id || payload.ConditionSignalID != wait.signal.receipt.SignalID ||

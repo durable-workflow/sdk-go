@@ -2,6 +2,7 @@ package worker
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -129,18 +130,23 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 		if deadline.IsZero() {
 			deadline = recorded.deadline
 		}
-		if err := r.advance(step.resolved); err != nil {
-			return false, err
-		}
 		if recorded.fired {
+			if err := r.advance(step.resolved); err != nil {
+				return false, err
+			}
 			satisfied := r.evaluateCondition(predicate)
 			return satisfied, r.fault
+		}
+		// Unmarked signal wakes retain the previous replay clock. Receipt
+		// time accounts only for the remaining timeout on a reopen.
+		if err := r.advance(r.now); err != nil {
+			return false, err
 		}
 		if err := r.applyConditionSignal(recorded.signal, view); err != nil {
 			r.fault = err
 			return false, err
 		}
-		fields.Timeout = remainingConditionTime(deadline, r.now, options.Timeout)
+		fields.Timeout = remainingConditionTime(deadline, recorded.signal.at, options.Timeout)
 		first = false
 	}
 }
@@ -196,17 +202,27 @@ func (r *workflowReplay) applyConditionSignal(signal *conditionSignal, view work
 	}
 	handler, ok := r.signalHandlers[signal.receipt.SignalName]
 	if !ok {
-		return errors.New("condition signal handler is unavailable")
+		return &conditionSignalFault{reason: "signal_handler_unavailable", sequence: signal.sequence,
+			message: "Go workflow signal handler is not registered"}
 	}
 	input, err := singleSignalInput(signal.receipt.Arguments)
 	if err == nil {
 		var frame []byte
 		frame, err = avro.Marshal(input)
 		if err == nil {
-			_, err = handler.execute(workflowcontext.HandlerContext(view), frame, r.watch.run)
+			err = r.executeConditionSignal(handler, view, frame)
 			var inputError *handlerInputError
 			if !errors.As(err, &inputError) {
-				return err
+				if err == nil {
+					return nil
+				}
+				fault := &conditionSignalFault{reason: "signal_handler_failed", message: "Go workflow signal handler failed",
+					sequence: signal.sequence, cause: err}
+				if signal.applied {
+					fault.reason = "recorded_command_detail_mismatch"
+					fault.message = "Go workflow signal handler no longer reproduces the recorded application"
+				}
+				return fault
 			}
 		}
 	}
@@ -214,3 +230,28 @@ func (r *workflowReplay) applyConditionSignal(signal *conditionSignal, view work
 		event: "SignalReceived", sequence: signal.sequence, reason: "payload_type_mismatch", cause: err,
 	}
 }
+
+func (r *workflowReplay) executeConditionSignal(handler registeredHandler[workflowcontext.Context], view workflowcontext.ReadOnlyContext, frame []byte) (err error) {
+	defer func() {
+		if cause := recover(); cause != nil {
+			err = fmt.Errorf("workflow signal handler panicked: %v", cause)
+		}
+	}()
+	_, err = handler.execute(workflowcontext.HandlerContext(view), frame, r.watch.run)
+	return err
+}
+
+type conditionSignalFault struct {
+	reason, message string
+	sequence        int
+	cause           error
+}
+
+func (err *conditionSignalFault) Error() string {
+	if err.cause == nil {
+		return err.message
+	}
+	return fmt.Sprintf("%s: %v", err.message, err.cause)
+}
+
+func (err *conditionSignalFault) Unwrap() error { return err.cause }

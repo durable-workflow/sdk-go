@@ -12,18 +12,19 @@ import (
 type stepEvent struct {
 	signalPayload
 	conditionFields
-	ConditionID       string       `json:"condition_wait_id"`
-	ConditionSignalID string       `json:"workflow_signal_id"`
-	TimerKind         string       `json:"timer_kind"`
-	FireAt            time.Time    `json:"fire_at"`
-	Index             int          `json:"sequence"`
-	TimerID           string       `json:"timer_id"`
-	Delay             int64        `json:"delay_seconds"`
-	ActivityID        string       `json:"activity_execution_id"`
-	Activity          string       `json:"activity_type"`
-	AttemptID         string       `json:"activity_attempt_id"`
-	Result            avroEnvelope `json:"result"`
-	Execution         struct {
+	ConditionID          string       `json:"condition_wait_id"`
+	ConditionClockPolicy string       `json:"condition_wait_resolution_clock_policy"`
+	ConditionSignalID    string       `json:"workflow_signal_id"`
+	TimerKind            string       `json:"timer_kind"`
+	FireAt               time.Time    `json:"fire_at"`
+	Index                int          `json:"sequence"`
+	TimerID              string       `json:"timer_id"`
+	Delay                int64        `json:"delay_seconds"`
+	ActivityID           string       `json:"activity_execution_id"`
+	Activity             string       `json:"activity_type"`
+	AttemptID            string       `json:"activity_attempt_id"`
+	Result               avroEnvelope `json:"result"`
+	Execution            struct {
 		Arguments avroEnvelope `json:"arguments"`
 	} `json:"activity"`
 }

@@ -22,6 +22,8 @@ type ConditionOptions struct {
 // runtime suspend execution. The boolean is false if the timeout expires while
 // the predicate remains false.
 // Predicate must be deterministic and read only workflow state.
+// Native history shows a false wake as ConditionWaitSatisfied followed by a
+// physical reopen of the same logical occurrence.
 func AwaitCondition(ctx Context, options ConditionOptions, predicate func() bool) (bool, error) {
 	return workflowcontext.AwaitCondition(ctx, workflowcontext.Condition(options), predicate, workflowcontext.Caller())
 }

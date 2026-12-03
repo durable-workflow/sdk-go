@@ -311,6 +311,14 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 		failure.Message = "Go workflow payload exceeds the Server limit"
 		failure.Reason = "payload_too_large"
 	}
+	var signalFault *conditionSignalFault
+	if errors.As(fault, &signalFault) {
+		failure.Type = "GoWorkflowSignalHandlerFailure"
+		failure.Message = signalFault.message
+		failure.Reason = signalFault.reason
+		failure.Sequence = signalFault.sequence
+		failure.StackTrace = boundedHandlerText(fault.Error(), 4096)
+	}
 	return r.reportWorkflowTaskFailure(ctx, path, claim, failure)
 }
 
