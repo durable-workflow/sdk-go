@@ -97,6 +97,9 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context) (
 		claim.LeaseOwner != r.workerID || claim.LeaseExpires.IsZero() {
 		return true, &transport.Error{Operation: "poll workflow", Endpoint: r.http.Endpoint(), Code: "invalid_workflow_claim"}
 	}
+	if err := pollContext.Err(); err != nil {
+		return true, err
+	}
 
 	taskContext, cancel := context.WithDeadline(taskParent, claim.LeaseExpires)
 	defer cancel()
@@ -109,6 +112,9 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context) (
 		r.logger.WarnContext(taskParent, "Retired Go workflow execution slot",
 			"workflow_type", claim.Type, "run_id", claim.RunID, "worker_id", r.workerID,
 			"retired_workflow_slots", 1, "cause", replay.err)
+		if errors.Is(context.Cause(taskParent), ErrWorkerShutdown) {
+			return true, replay.err
+		}
 	}
 	reportDeadline := claim.LeaseExpires
 	if budget := time.Now().Add(5 * time.Second); budget.Before(reportDeadline) {
@@ -220,20 +226,27 @@ type workflowTaskFailure struct {
 }
 
 func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim *workflowClaim, fault error) error {
-	failure := workflowTaskFailure{Type: "GoWorkflowTaskFailure", Message: fault.Error()}
+	// Keep the protocol's type and message independent of application data.
+	// The original fault remains available in diagnostics and to the caller.
+	failure := workflowTaskFailure{
+		Type: "GoWorkflowTaskFailure", Message: "Go workflow task failed", StackTrace: fault.Error(),
+	}
 	var mismatch *ShapeMismatch
 	if errors.As(fault, &mismatch) {
-		failure.Reason = mismatch.reason
+		failure.Reason = mismatch.Reason
+		failure.Message = "Go workflow command does not match history"
 	}
 	var decodeFailure *workflowHistoryDecodeError
 	if errors.As(fault, &decodeFailure) {
 		failure.Type = "GoWorkflowPayloadDecodeFailure"
+		failure.Message = "Go workflow history payload could not be decoded"
 		failure.Reason = decodeFailure.reason
 		failure.Sequence = decodeFailure.sequence
 	}
 	var panicFailure *workflowPanicError
 	if errors.As(fault, &panicFailure) {
-		failure.StackTrace = panicFailure.stack
+		failure.Message = "Go workflow handler panicked"
+		failure.StackTrace += "\n" + panicFailure.stack
 	}
 	return r.reportWorkflowTaskFailure(ctx, path, claim, failure)
 }

@@ -14,6 +14,14 @@ import (
 // when their worker stops.
 var ErrWorkerShutdown = errors.New("worker shutdown")
 
+var errActivitySlotRetired = errors.New("shutdown retired an activity slot with a running callback")
+
+const (
+	defaultShutdownTimeout = 20 * time.Second
+	activityStopGrace      = 500 * time.Millisecond
+	workerDeregisterBudget = 4 * time.Second
+)
+
 // Worker runs one slot per registered workflow, activity, and query task family.
 type Worker struct {
 	registry *Registry
@@ -40,10 +48,10 @@ func (w *Worker) Run(ctx context.Context) error {
 		return err
 	}
 	defer stop(ErrWorkerShutdown)
-	var deregistration error
+	var drainError error
 	defer func() {
 		w.mu.Lock()
-		w.drainErr = deregistration
+		w.drainErr = drainError
 		close(w.done)
 		w.mu.Unlock()
 	}()
@@ -58,11 +66,21 @@ func (w *Worker) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	pollFailure := serve(pollContext, stop, registration)
-	closeContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	shutdownTimeout := w.config.ShutdownTimeout
+	if shutdownTimeout == 0 {
+		shutdownTimeout = defaultShutdownTimeout
+	}
+	pollFailure := serve(pollContext, stop, registration, shutdownTimeout)
+	if registration.activityRetired {
+		// The original callback may still have side effects. Leave the
+		// claim until lease expiry, which fences any replacement attempt.
+		drainError = errActivitySlotRetired
+		return errors.Join(pollFailure, ctx.Err(), drainError)
+	}
+	closeContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), workerDeregisterBudget)
 	defer cancel()
-	deregistration = registration.Deregister(closeContext)
-	return errors.Join(pollFailure, ctx.Err(), deregistration)
+	drainError = registration.Deregister(closeContext)
+	return errors.Join(pollFailure, ctx.Err(), drainError)
 }
 
 func (w *Worker) begin(ctx context.Context) (context.Context, context.CancelCauseFunc, error) {
@@ -77,6 +95,9 @@ func (w *Worker) begin(ctx context.Context) (context.Context, context.CancelCaus
 	if w.started || w.stopped {
 		return nil, nil, errors.New("worker has already been started or stopped")
 	}
+	if w.config.ShutdownTimeout < 0 {
+		return nil, nil, errors.New("worker shutdown timeout cannot be negative")
+	}
 	pollContext, stop := context.WithCancelCause(ctx)
 	w.stop = stop
 	w.started = true
@@ -84,6 +105,7 @@ func (w *Worker) begin(ctx context.Context) (context.Context, context.CancelCaus
 }
 
 // Stop stops new polls and waits for in-flight reports and deregistration.
+// The worker's configured shutdown timeout governs callback cancellation.
 // A later Stop may continue waiting after an earlier caller's deadline.
 func (w *Worker) Stop(ctx context.Context) error {
 	if w == nil {
@@ -109,26 +131,39 @@ func (w *Worker) Stop(ctx context.Context) error {
 	}
 }
 
-func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration) error {
-	activityContext, cancelActivities := context.WithCancelCause(context.WithoutCancel(ctx))
-	defer cancelActivities(ErrWorkerShutdown)
-	stopActivities := context.AfterFunc(ctx, func() { cancelActivities(ErrWorkerShutdown) })
-	defer stopActivities()
+func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, shutdownTimeout time.Duration) error {
+	taskContext, cancelTasks := context.WithCancelCause(context.WithoutCancel(ctx))
+	defer cancelTasks(ErrWorkerShutdown)
+	finished := make(chan struct{})
+	drainDone := make(chan struct{})
+	abandonActivity := make(chan struct{})
+	stopDrain := context.AfterFunc(ctx, func() {
+		defer close(drainDone)
+		advanceWorkerDrain(finished, shutdownTimeout, cancelTasks, abandonActivity)
+	})
+	defer func() {
+		close(finished)
+		if !stopDrain() {
+			<-drainDone
+		}
+	}()
 
 	results := make(chan error, 3)
 	pollers := 0
 	if len(r.workflows) > 0 {
 		pollers++
-		workflowContext := context.WithoutCancel(ctx)
-		go func() { results <- r.poll(ctx, workflowContext, r.runOneWorkflow) }()
+		go func() { results <- r.poll(ctx, taskContext, r.runOneWorkflow) }()
 	}
 	if len(r.activities) > 0 {
 		pollers++
-		go func() { results <- r.poll(ctx, activityContext, r.runOneActivity) }()
+		runActivity := func(pollContext, taskContext context.Context) (bool, error) {
+			return r.runOneActivity(pollContext, taskContext, abandonActivity)
+		}
+		go func() { results <- r.poll(ctx, taskContext, runActivity) }()
 	}
 	if len(r.queries) > 0 {
 		pollers++
-		go func() { results <- r.poll(ctx, ctx, r.runOneQuery) }()
+		go func() { results <- r.poll(ctx, taskContext, r.runOneQuery) }()
 	}
 	if pollers == 0 {
 		return errors.New("worker has no workflow or activity handlers")
@@ -145,6 +180,23 @@ func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration) e
 		return errors.New("worker has no remaining task slots")
 	}
 	return failure
+}
+
+func advanceWorkerDrain(finished <-chan struct{}, grace time.Duration, cancelTasks context.CancelCauseFunc, abandonActivity chan<- struct{}) {
+	timer := time.NewTimer(grace)
+	defer timer.Stop()
+	select {
+	case <-finished:
+		return
+	case <-timer.C:
+		cancelTasks(ErrWorkerShutdown)
+	}
+	timer.Reset(activityStopGrace)
+	select {
+	case <-finished:
+	case <-timer.C:
+		close(abandonActivity)
+	}
 }
 
 func (r *Registration) poll(pollContext, taskContext context.Context, runOne func(context.Context, context.Context) (bool, error)) error {

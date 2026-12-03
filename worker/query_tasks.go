@@ -78,6 +78,9 @@ func (r *Registration) runOneQuery(pollContext, taskParent context.Context) (boo
 	if task.ID == "" || task.Run == "" || task.Attempt < 1 || task.LeaseOwner != r.workerID || task.Deadline.IsZero() || task.Lease.IsZero() {
 		return true, &transport.Error{Operation: "poll query", Endpoint: r.http.Endpoint(), Code: "invalid_query_claim"}
 	}
+	if err := pollContext.Err(); err != nil {
+		return true, err
+	}
 	deadline := task.Deadline
 	if task.Lease.Before(deadline) {
 		deadline = task.Lease

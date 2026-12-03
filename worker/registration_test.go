@@ -36,7 +36,8 @@ func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/cluster/info":
 			_, _ = io.WriteString(w, `{"worker_protocol":{
 				"version":"1.23",
-				"server_capabilities":{"query_tasks":true,"worker_deregistration_fencing":{"supported":true},"unrelated":{"version":1}}
+				"server_capabilities":{"query_tasks":true,"worker_deregistration_fencing":{"supported":true},"unrelated":{"version":1},
+					"cooperative_cancellation":true,"activity_cancellation_acknowledgement":true}
 			}}`)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/worker/register":
 			var declaration struct {
@@ -64,6 +65,9 @@ func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 			}
 			if declaration.WorkSlots == nil || *declaration.WorkSlots != 1 || declaration.ActSlots == nil || *declaration.ActSlots != 1 {
 				t.Error("registration did not declare one slot for each supported task family")
+			}
+			if slices.Contains(declaration.Features, "cooperative_cancellation") {
+				t.Error("mixed registration advertised cancellation before workflow-side support")
 			}
 			for _, name := range declaration.Workflows {
 				commands := declaration.Commands[name]
@@ -116,6 +120,50 @@ func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 	}
 	if shutdownRequests.Load() != 2 {
 		t.Fatalf("deregistration requests = %d, want 2", shutdownRequests.Load())
+	}
+}
+
+func TestActivityOnlyWorkerNegotiatesCooperativeCancellation(t *testing.T) {
+	for _, acknowledge := range []bool{true, false} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/cluster/info":
+				_ = json.NewEncoder(w).Encode(map[string]any{"worker_protocol": map[string]any{
+					"version": "1.20", "server_capabilities": map[string]any{
+						"worker_deregistration_fencing":         map[string]bool{"supported": true},
+						"cooperative_cancellation":              true,
+						"activity_cancellation_acknowledgement": acknowledge,
+					},
+				}})
+			case "/api/worker/register":
+				var request struct {
+					Capabilities []string `json:"capabilities"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&request); err != nil ||
+					slices.Contains(request.Capabilities, "cooperative_cancellation") != acknowledge {
+					t.Error("activity worker ignored the discovered acknowledgement capability")
+				}
+				w.WriteHeader(http.StatusCreated)
+				_ = json.NewEncoder(w).Encode(workerReceipt())
+			default:
+				t.Errorf("unexpected request %s", r.URL.Path)
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		t.Cleanup(server.Close)
+		var registry Registry
+		if err := RegisterActivity(&registry, durableworkflow.Activity[input, string]("billing.charge"), alpha.Run); err != nil {
+			t.Fatal(err)
+		}
+		registration, err := Register(t.Context(), &registry, RegistrationConfig{
+			Endpoint: server.URL, WorkerID: "fixture-worker", TaskQueue: "queue",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if registration.observeActivity != acknowledge {
+			t.Fatalf("activity registration acknowledgement availability = %t, want %t", registration.observeActivity, acknowledge)
+		}
 	}
 }
 

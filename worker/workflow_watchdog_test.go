@@ -32,6 +32,11 @@ func TestWatchdogWarnsWithoutFailingHealthyTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	release := make(chan struct{})
+	unrelated := make(chan struct{})
+	unrelatedStarted := make(chan struct{})
+	go unrelatedWatchdogCallback(unrelatedStarted, unrelated)
+	defer close(unrelated)
+	<-unrelatedStarted
 	finishedCodec := make(chan struct{})
 	t.Cleanup(func() {
 		for _, boundary := range []chan struct{}{finishedCodec, release} {
@@ -74,6 +79,9 @@ func TestWatchdogWarnsWithoutFailingHealthyTask(t *testing.T) {
 				t.Fatalf("warning is missing %q: %s", part, warning)
 			}
 		}
+		if strings.Contains(warning, "unrelatedWatchdogCallback") {
+			t.Fatalf("warning included another goroutine: %s", warning)
+		}
 	case <-ctx.Done():
 		t.Fatal("watchdog did not report the slow callback")
 	}
@@ -91,6 +99,11 @@ func TestWatchdogWarnsWithoutFailingHealthyTask(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("healthy workflow did not finish")
 	}
+}
+
+func unrelatedWatchdogCallback(started chan<- struct{}, release <-chan struct{}) {
+	close(started)
+	<-release
 }
 
 func TestDisabledWatchDoesNotSuppressLeaseDeadline(t *testing.T) {

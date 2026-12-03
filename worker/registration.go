@@ -43,7 +43,10 @@ type RegistrationConfig struct {
 	WorkflowWarningAfter time.Duration
 	// WorkflowDebugger suppresses slow-code warnings. Lease deadlines still apply.
 	WorkflowDebugger bool
-	Logger           *slog.Logger
+	// ShutdownTimeout is the managed worker's grace period for in-flight
+	// callbacks before cancellation. Zero defaults to 20 seconds.
+	ShutdownTimeout time.Duration
+	Logger          *slog.Logger
 }
 
 // Registration holds the Server's fence for one worker incarnation.
@@ -55,10 +58,12 @@ type Registration struct {
 	activities      map[string]registeredHandler[context.Context]
 	workflows       map[string]registeredHandler[workflow.Context]
 	queries         map[string]map[string]registeredHandler[workflow.ReadOnlyContext]
+	observeActivity bool
 	activitySlot    chan struct{}
 	workflowSlot    chan struct{}
 	querySlot       chan struct{}
 	closing         atomic.Bool
+	activityRetired bool
 	workflowRetired bool
 	queryRetired    bool
 	warningAfter    time.Duration
@@ -108,8 +113,10 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		WorkerProtocol struct {
 			Version            string `json:"version"`
 			ServerCapabilities struct {
-				QueryTasks           bool `json:"query_tasks"`
-				FencedDeregistration struct {
+				QueryTasks                  bool `json:"query_tasks"`
+				CooperativeCancellation     bool `json:"cooperative_cancellation"`
+				CancellationAcknowledgement bool `json:"activity_cancellation_acknowledgement"`
+				FencedDeregistration        struct {
 					Supported bool `json:"supported"`
 				} `json:"worker_deregistration_fencing"`
 			} `json:"server_capabilities"`
@@ -137,6 +144,10 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	if len(declaration.Workflows) != 0 {
 		workflowSlots = 1
 	}
+	// The capability covers the entire registration. Advertise it only when
+	// every served task family can handle cancellation.
+	cooperativeActivity := activitySlots > 0 && workflowSlots == 0 && ad.ServerCapabilities.CooperativeCancellation &&
+		ad.ServerCapabilities.CancellationAcknowledgement
 	request := struct {
 		WorkerID            string                           `json:"worker_id"`
 		TaskQueue           string                           `json:"task_queue"`
@@ -164,7 +175,10 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		},
 	}
 	if len(declaration.QueryHandlers) > 0 {
-		request.Capabilities = []string{"query_tasks"}
+		request.Capabilities = append(request.Capabilities, "query_tasks")
+	}
+	if cooperativeActivity {
+		request.Capabilities = append(request.Capabilities, "cooperative_cancellation")
 	}
 	var response struct {
 		Registered bool   `json:"registered"`
@@ -184,8 +198,9 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	return &Registration{
 		http: httpClient, workerID: response.WorkerID, taskQueue: response.TaskQueue, token: response.Token,
 		activities: declaration.ActivityHandlers, workflows: declaration.WorkflowHandlers,
-		queries:      declaration.QueryHandlers,
-		activitySlot: make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1),
+		queries:         declaration.QueryHandlers,
+		observeActivity: cooperativeActivity,
+		activitySlot:    make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1),
 		querySlot:    make(chan struct{}, 1),
 		warningAfter: warningAfter, logger: logger,
 	}, nil
