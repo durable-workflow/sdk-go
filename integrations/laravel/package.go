@@ -63,6 +63,7 @@ func (p *integration) Register(app *laravel.Registrar) error {
 	app.Services(&runtimeClient{client: control, taskQueue: cfg.TaskQueue, blocked: blocked, localCredential: localCredential})
 	app.Commands(&workCommand{
 		cfg: cfg, registry: p.registry, blocked: blocked, localCredential: localCredential,
+		shutdownTimeout: app.Config().Server.ShutdownTimeout,
 	})
 	return nil
 }
@@ -74,7 +75,7 @@ func (p *integration) registry() (*worker.Registry, error) {
 			return nil, fmt.Errorf("register Durable Workflow handlers: %w", err)
 		}
 	}
-	if _, err := registry.ActivityTypes(); err != nil {
+	if _, err := registry.HandlerTypes(); err != nil {
 		return nil, fmt.Errorf("register Durable Workflow handlers: %w", err)
 	}
 	return &registry, nil
