@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Package `workflow` supplies replay-safe contexts with read-only query observations.
 - Package `client` starts typed or named workflows and reads a selected run's result.
 - The client can submit a typed update to a selected run and read its result using the retained update ID.
+- A sequential Go worker can handle a typed update at a durable wait and reconstruct the recorded application during cold replay.
 - The client and worker can share a structured logger for request diagnostics. Activity callbacks can add their task identity to logs.
 - Worker task-failure logs carry the task identity and a typed failure code instead of the error text, which can quote payload values.
 - A selected-run handle can request cooperative cancellation and return its admission receipt.

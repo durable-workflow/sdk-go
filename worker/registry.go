@@ -16,7 +16,9 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/durable-workflow/sdk-go"
 	"github.com/durable-workflow/sdk-go/avro"
@@ -70,6 +72,17 @@ type handlerOutputError struct{ cause error }
 
 func (err *handlerOutputError) Error() string { return err.cause.Error() }
 func (err *handlerOutputError) Unwrap() error { return err.cause }
+
+func boundedHandlerText(text string, limit int) string {
+	var result strings.Builder
+	for _, char := range text {
+		if result.Len()+utf8.RuneLen(char) > limit {
+			break
+		}
+		result.WriteRune(char)
+	}
+	return result.String()
+}
 
 func bindHandler[C, In, Out any](site RegistrationSite, handler func(C, In) (Out, error)) registeredHandler[C] {
 	return registeredHandler[C]{site: site, execute: func(ctx C, frame []byte, run func(func())) ([]byte, error) {

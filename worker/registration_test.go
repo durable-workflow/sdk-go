@@ -76,6 +76,11 @@ func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 					!slices.Equal(commands.Updates, []string{"address"}) {
 					t.Errorf("unexpected %s commands: %+v", name, commands)
 				}
+				if commands.UpdateValidators == nil || len(commands.UpdateValidators) != 0 ||
+					len(commands.UpdateContracts) != 1 || commands.UpdateContracts[0].Name != "address" ||
+					!slices.Equal(commands.UpdateContracts[0].Parameters, []updateParameter{{Name: "input", Type: "array", Required: true}}) {
+					t.Errorf("workflow %s update parameter contract = %+v", name, commands.UpdateContracts)
+				}
 			}
 			for _, name := range []string{"local_activities", "sticky_execution", "worker_sessions"} {
 				if got := declaration.Affinities[name]; got.Supported || got.MinimumProtocolVersion != "1.18" {
