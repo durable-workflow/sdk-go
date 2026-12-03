@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -208,7 +209,7 @@ func TestRunOneWorkflowRetiresBlockedClaims(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			claim := newWorkflowClaimFixture(t)
-			var polls, failures, deregistrations atomic.Int32
+			var polls, activityPolls, failures, deregistrations atomic.Int32
 			entered, release, exited := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			defer close(release)
 			worker := newWorkflowTaskHTTPWorker(t, func(workflow.Context, durableworkflow.Unit) (string, error) {
@@ -224,6 +225,9 @@ func TestRunOneWorkflowRetiresBlockedClaims(t *testing.T) {
 						claim.LeaseExpires = time.Now().Add(700 * time.Millisecond)
 					}
 					writeWorkflowClaimFixture(w, claim)
+				case "/api/worker/activity-tasks/poll":
+					activityPolls.Add(1)
+					_, _ = io.WriteString(w, `{"task":null}`)
 				case workflowFixturePath + "/fail":
 					failures.Add(1)
 					checkWorkflowFailureFixture(t, r.Body, claim.workflowFence, tc.want.Error(), false)
@@ -236,6 +240,12 @@ func TestRunOneWorkflowRetiresBlockedClaims(t *testing.T) {
 					w.WriteHeader(http.StatusNotFound)
 				}
 			})
+			worker.activities = map[string]registeredHandler[context.Context]{
+				"fixture.activity": bindHandler(RegistrationSite{}, func(context.Context, durableworkflow.Unit) (string, error) {
+					t.Error("the activity poll returned no task")
+					return "", nil
+				}),
+			}
 			ceiling, stop := context.WithTimeout(t.Context(), 5*time.Second)
 			defer stop()
 			ctx, cancel := context.WithCancel(ceiling)
@@ -264,10 +274,11 @@ func TestRunOneWorkflowRetiresBlockedClaims(t *testing.T) {
 			case <-ceiling.Done():
 				t.Fatal("workflow slot did not retire")
 			}
-			for _, runOne := range []func(context.Context) (bool, error){worker.RunOneWorkflow, worker.RunOneActivity} {
-				if worked, err := runOne(ceiling); worked || err == nil || !strings.Contains(err.Error(), "closing") {
-					t.Fatalf("retired worker accepted another task, worked=%v err=%v", worked, err)
-				}
+			if worked, err := worker.RunOneWorkflow(ceiling); worked || !errors.Is(err, errWorkflowSlotRetired) {
+				t.Fatalf("retired workflow slot accepted another task, worked=%v err=%v", worked, err)
+			}
+			if worked, err := worker.RunOneActivity(ceiling); worked || err != nil || activityPolls.Load() != 1 {
+				t.Fatalf("activity slot did not poll independently, worked=%v err=%v polls=%d", worked, err, activityPolls.Load())
 			}
 			if err := worker.Deregister(ceiling); err != nil || deregistrations.Load() != 1 || polls.Load() != 1 {
 				t.Fatalf("deregistration err=%v requests=%d polls=%d", err, deregistrations.Load(), polls.Load())
@@ -363,7 +374,9 @@ func newWorkflowTaskHTTPWorker(t *testing.T, callback func(workflow.Context, dur
 		t.Fatal(err)
 	}
 	return &Registration{
-		http: client, workerID: "owner", taskQueue: "queue", token: fixtureFence, operation: make(chan struct{}, 1),
+		http: client, workerID: "owner", taskQueue: "queue", token: fixtureFence,
+		activitySlot: make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1),
+		logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
 		workflows: map[string]registeredHandler[workflow.Context]{"fixture.workflow": bindHandler(RegistrationSite{}, callback)},
 	}
 }

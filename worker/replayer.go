@@ -232,9 +232,12 @@ func replayExport(ctx context.Context, registry *Registry, export []byte) error 
 		event.Kind = event.Type
 		history = append(history, event.historyEvent)
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	execution, cancel := replayExecutionContext(ctx)
 	defer cancel()
-	replayed, _ := replayWorkflow(execution, history, bundle.Workflow.StartedAt, input, handler)
+	replayed, _ := replayWorkflow(execution, history, bundle.Workflow.StartedAt, input, handler, nil)
 	if replayed.err != nil {
 		return replayed.err
 	}
