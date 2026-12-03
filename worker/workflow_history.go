@@ -38,9 +38,7 @@ type stepEvent struct {
 	Exception            struct {
 		Details json.RawMessage `json:"details"`
 	} `json:"exception"`
-	Execution struct {
-		Arguments avroEnvelope `json:"arguments"`
-	} `json:"activity"`
+	Execution activitySchedule `json:"activity"`
 }
 
 type workflowHistoryDecodeError struct {
@@ -109,7 +107,7 @@ func collectWorkflowSteps(history []historyEvent, receipt *claimedSignal) ([]rep
 				step.resolvedAt = event.Sequence
 			}
 			steps = append(steps, step)
-		case "TimerFired", "ActivityStarted", "ActivityHeartbeatRecorded", "ActivityRetryScheduled", "ActivityCompleted", "ActivityFailed":
+		case "TimerFired", "ActivityStarted", "ActivityHeartbeatRecorded", "ActivityRetryScheduled", "ActivityCompleted", "ActivityFailed", "ActivityTimedOut":
 			if len(steps) == 0 || payload.Index != len(steps) {
 				return nil, errors.New("workflow event has no matching schedule")
 			}
@@ -216,7 +214,7 @@ func recordedStep(event historyEvent, payload stepEvent) (replayStep, error) {
 		return replayStep{}, errors.New("invalid activity schedule")
 	}
 	return replayStep{
-		id: payload.ActivityID, activity: &activityStep{name: payload.Activity, args: args.Blob},
+		id: payload.ActivityID, activity: &activityStep{name: payload.Activity, args: args.Blob, schedule: payload.Execution},
 	}, nil
 }
 
@@ -243,11 +241,19 @@ func (step *replayStep) record(event historyEvent, payload stepEvent) error {
 		activity.attempt = payload.AttemptID
 		return nil
 	}
-	if kind == "ActivityRetryScheduled" && payload.AttemptID == "" && activity.attempt == "" && payload.TimeoutKind == "schedule_to_start" {
-		return nil
-	}
-	if payload.AttemptID == "" || payload.AttemptID != activity.attempt {
+	// A queue or whole-activity deadline can run out before the next claim.
+	// Native can still refer to the attempt that preceded the pending retry.
+	pendingTimeout := activity.attempt == "" &&
+		(payload.AttemptID == "" || payload.AttemptID == activity.previousAttempt) &&
+		(payload.TimeoutKind == "schedule_to_start" || payload.TimeoutKind == "schedule_to_close")
+	waitedInQueue := pendingTimeout && (kind == "ActivityTimedOut" ||
+		(kind == "ActivityRetryScheduled" && payload.TimeoutKind == "schedule_to_start"))
+	currentAttempt := payload.AttemptID != "" && payload.AttemptID == activity.attempt
+	if !currentAttempt && !waitedInQueue {
 		return errors.New("activity event refers to a different attempt")
+	}
+	if kind == "ActivityTimedOut" && !validActivityTimeout(payload.TimeoutKind) {
+		return errors.New("activity timeout is missing its recorded deadline kind")
 	}
 	switch kind {
 	case "ActivityHeartbeatRecorded":
@@ -255,10 +261,12 @@ func (step *replayStep) record(event historyEvent, payload stepEvent) error {
 		// activity nor advances the workflow's replay clock.
 		return nil
 	case "ActivityRetryScheduled":
-		activity.previousAttempt = activity.attempt
-		activity.attempt = ""
+		if activity.attempt != "" {
+			activity.previousAttempt = activity.attempt
+			activity.attempt = ""
+		}
 		return nil
-	case "ActivityFailed":
+	case "ActivityFailed", "ActivityTimedOut":
 		failure, err := recordedActivityFailure(event, payload)
 		if err != nil {
 			return err
@@ -306,7 +314,7 @@ func recordedActivityFailure(event historyEvent, payload stepEvent) (*dw.Activit
 	}
 	return &dw.ActivityError{
 		ActivityType: payload.Activity, ActivityExecutionID: payload.ActivityID,
-		AttemptID: payload.AttemptID, FailureID: payload.FailureID,
+		AttemptID: payload.AttemptID, FailureID: payload.FailureID, TimeoutKind: payload.TimeoutKind,
 		Cause: &dw.ApplicationError{
 			Type: kind, Message: payload.Message, NonRetryable: payload.NonRetryable, Details: details,
 		},

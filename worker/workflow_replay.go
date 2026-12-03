@@ -114,6 +114,7 @@ type historyEvent struct {
 type workflowCommand struct {
 	updateCommand
 	conditionFields
+	workflowcontext.ActivityOptions
 	Type         string        `json:"type"`
 	Sequence     int           `json:"sequence,omitempty"`
 	DelaySeconds int64         `json:"delay_seconds,omitempty"`
@@ -140,6 +141,7 @@ type replayStep struct {
 type activityStep struct {
 	name            string
 	args            string
+	schedule        activitySchedule
 	attempt         string
 	previousAttempt string
 	result          avro.Value
@@ -307,14 +309,14 @@ func (r *workflowReplay) sleep(duration time.Duration, source workflowcontext.So
 	return r.advance(step.resolved)
 }
 
-func (r *workflowReplay) callActivity(name, arguments string, destination any, source workflowcontext.Source) error {
+func (r *workflowReplay) callActivity(name, arguments string, options workflowcontext.ActivityOptions, destination any, source workflowcontext.Source) error {
 	if err := r.canRun(); err != nil {
 		return err
 	}
 	if r.cursor == len(r.steps) {
 		return r.yield(&workflowCommand{
 			Type: "schedule_activity", Sequence: r.nextSequence(), ActivityType: name,
-			Arguments: &avroEnvelope{Codec: "avro", Blob: arguments}, source: source,
+			Arguments: &avroEnvelope{Codec: "avro", Blob: arguments}, ActivityOptions: options, source: source,
 		})
 	}
 	step := r.steps[r.cursor]
@@ -322,9 +324,9 @@ func (r *workflowReplay) callActivity(name, arguments string, destination any, s
 		return r.wrongCommand("activity", step.kind(), source)
 	}
 	activity := step.activity
-	if activity.name != name || activity.args != arguments {
+	if activity.name != name || activity.args != arguments || !activity.schedule.matches(options) {
 		r.fault = shapeMismatch(r.cursor+1, "activity", "activity", "activity_identity_mismatch",
-			"workflow changed the activity type or arguments", source)
+			"workflow changed the activity type, arguments, or options", source)
 		return r.fault
 	}
 	if step.resolved.IsZero() {

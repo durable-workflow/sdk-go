@@ -8,7 +8,9 @@ type ActivityError struct {
 	ActivityExecutionID string
 	AttemptID           string
 	FailureID           string
-	Cause               *ApplicationError
+	// TimeoutKind is the recorded deadline kind for a terminal timeout.
+	TimeoutKind string
+	Cause       *ApplicationError
 }
 
 func (*ActivityError) Error() string { return "workflow activity failed" }
