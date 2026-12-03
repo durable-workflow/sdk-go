@@ -133,7 +133,7 @@ func RegisterActivity[In, Out any](
 	}
 	_, file, line, _ := runtime.Caller(1)
 	site := RegistrationSite{File: file, Line: line}
-	name := ref.Name()
+	name := names.TrimWire(ref.Name())
 
 	registry.mu.Lock()
 	defer registry.mu.Unlock()
@@ -142,7 +142,7 @@ func RegisterActivity[In, Out any](
 		return registry.reject(err)
 	}
 
-	names := append([]string{name}, aliases...)
+	names := registrationNames(name, aliases)
 	if err := checkNames("activity", names, site, func(candidate string) (RegistrationSite, bool) {
 		entry, ok := registry.activities[candidate]
 		return entry.site, ok
@@ -168,6 +168,14 @@ func checkHandler[In any](kind, name string, site RegistrationSite, present bool
 		return &RegistrationError{Kind: kind, Name: name, Site: site, reason: "handler is nil"}
 	}
 	return nil
+}
+
+func registrationNames(name string, aliases []string) []string {
+	candidates := append([]string{name}, aliases...)
+	for i := 1; i < len(candidates); i++ {
+		candidates[i] = names.TrimWire(candidates[i])
+	}
+	return candidates
 }
 
 func checkNames(kind string, candidates []string, site RegistrationSite, existing func(string) (RegistrationSite, bool)) *RegistrationError {
