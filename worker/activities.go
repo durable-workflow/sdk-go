@@ -77,22 +77,38 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	}
 
 	handler, registered := r.activities[claim.Type]
-	activityContext, cancel := context.WithDeadline(taskContext, claim.LeaseExpires)
-	defer cancel()
+	executionContext, endExecution := context.WithDeadline(taskContext, claim.LeaseExpires)
+	defer endExecution()
+	activityContext, cancelActivity := context.WithCancelCause(executionContext)
+	defer cancelActivity(nil)
 	if err := activityContext.Err(); err != nil {
 		return true, err
 	}
 	var result []byte
 	var failed error
 	if registered {
+		var stopObservation func() activityStop
+		if r.observeActivity {
+			stopObservation = r.beginActivityObservation(activityContext, claim, cancelActivity)
+		}
 		var stopped bool
 		result, failed, stopped = waitForActivityCallback(activityContext, handler, claim, abandon)
+		var observed activityStop
+		if stopObservation != nil {
+			observed = stopObservation()
+		}
 		if !stopped {
 			r.activityRetired = true
 			r.logger.WarnContext(taskContext, "Retired Go activity execution slot",
 				"activity_type", claim.Type, "task_id", claim.TaskID, "worker_id", r.workerID,
 				"retired_activity_slots", 1, "cause", context.Cause(activityContext))
 			return true, errActivitySlotRetired
+		}
+		if observed.requestID != "" {
+			return true, r.acknowledgeActivityStop(taskContext, claim, observed.requestID)
+		}
+		if observed.cause != nil {
+			return true, observed.cause
 		}
 	} else {
 		failed = &durableworkflow.ApplicationError{
