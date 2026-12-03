@@ -24,4 +24,4 @@ Windows amd64.
 
 Run `go test -race ./...` from this directory. The tests use local fixtures.
 Run `DW_TEST_DEV_SERVER=1 go test -race ./...` to include a live check of the
-pinned binary.
+pinned binary with the published Go SDK preview `v0.1.0`.

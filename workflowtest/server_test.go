@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"go.durable-workflow.com/sdk/client"
 )
 
 func TestDevServerCommandSuppliesCredentialOnStdin(t *testing.T) {
@@ -196,9 +198,22 @@ func TestPublishedDevServer(t *testing.T) {
 	if first.Endpoint() == second.Endpoint() || first.Token() == second.Token() {
 		t.Fatal("dev servers shared an endpoint or credential")
 	}
-	_, err := first.ExportHistory(t.Context(), "missing-workflow", "missing-run")
+	sdk, err := client.New(client.Config{Endpoint: first.Endpoint(), Token: first.Token()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle, err := sdk.StartNamed(t.Context(), "fixture.dev-server", client.StartOptions{
+		WorkflowID: "test-dev-server", TaskQueue: "test-dev-server",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.ExportHistory(t.Context(), handle.WorkflowID, handle.RunID); err != nil {
+		t.Fatalf("export the selected run from its Server: %v", err)
+	}
+	_, err = second.ExportHistory(t.Context(), handle.WorkflowID, handle.RunID)
 	if err == nil || !strings.Contains(err.Error(), "HTTP 404") {
-		t.Fatalf("missing selected run = %v", err)
+		t.Fatalf("export the selected run from another Server = %v, want HTTP 404", err)
 	}
 }
 

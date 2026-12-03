@@ -24,6 +24,4 @@ Run `go test -race ./...` in this module to verify instrument registration
 and context propagation. See the
 [OpenTelemetry Go instrumentation guide](https://opentelemetry.io/docs/languages/go/instrumentation/).
 
-The adapter uses the core checkout during prerelease development. Before
-tagging `otel/v0.1.0`, require the published core `v0.1.0` and remove the local
-module replacement.
+The adapter depends on the published Go SDK preview `v0.1.0`.
