@@ -124,7 +124,8 @@ func RegisterSignal[WI, WO, In any](registry *Registry, target durableworkflow.W
 		func(entry *registeredWorkflow) map[string]registeredHandler[workflow.Context] { return entry.signals })
 }
 
-// RegisterQuery binds a query to a registered workflow's read-only context.
+// RegisterQuery binds a query to a registered workflow. Its read-only context
+// exposes the frozen history clock.
 func RegisterQuery[WI, WO, In, Out any](registry *Registry, target durableworkflow.WorkflowRef[WI, WO], ref durableworkflow.QueryRef[In, Out], handler func(workflow.ReadOnlyContext, In) (Out, error)) error {
 	_, file, line, _ := runtime.Caller(1)
 	return registerCommand(registry, target.Name(), ref.Name(), "query", RegistrationSite{File: file, Line: line}, handler,
@@ -186,6 +187,7 @@ type registryDeclaration struct {
 	Commands               map[string]commandContract
 	ActivityHandlers       map[string]registeredHandler[context.Context]
 	WorkflowHandlers       map[string]registeredHandler[workflow.Context]
+	QueryHandlers          map[string]map[string]registeredHandler[workflow.ReadOnlyContext]
 	DefinitionFingerprints map[string]string
 }
 
@@ -205,10 +207,14 @@ func (registry *Registry) declaration() (registryDeclaration, error) {
 		Commands:               make(map[string]commandContract, len(registry.workflows)),
 		ActivityHandlers:       maps.Clone(registry.activities),
 		WorkflowHandlers:       make(map[string]registeredHandler[workflow.Context], len(registry.workflows)),
+		QueryHandlers:          make(map[string]map[string]registeredHandler[workflow.ReadOnlyContext]),
 		DefinitionFingerprints: make(map[string]string),
 	}
 	for name, entry := range registry.workflows {
 		declaration.WorkflowHandlers[name] = entry.main
+		if len(entry.queries) > 0 {
+			declaration.QueryHandlers[name] = maps.Clone(entry.queries)
+		}
 		if entry.fingerprint != "" {
 			declaration.DefinitionFingerprints[name] = entry.fingerprint
 		}

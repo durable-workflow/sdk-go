@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Workflows can continue as new with a fresh typed input on the same queue.
 - Workflows can record the result of a side effect and reuse it during replay.
 - Clients can signal a selected run. Workflows can wait for typed signal input.
+- Clients can query a selected run. Workers serve typed queries against frozen history.
 - Package `workflow` supplies replay-safe contexts with read-only query observations.
 - Package `client` starts typed or named workflows and reads a selected run's result.
 - The client and worker can share a structured logger for request diagnostics. Activity callbacks can add their task identity to logs.

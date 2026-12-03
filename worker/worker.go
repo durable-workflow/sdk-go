@@ -22,7 +22,7 @@ const (
 	workerDeregisterBudget = 4 * time.Second
 )
 
-// Worker runs one workflow slot and one activity slot on a registered queue.
+// Worker runs one slot per registered workflow, activity, and query task family.
 type Worker struct {
 	registry *Registry
 	config   RegistrationConfig
@@ -148,7 +148,7 @@ func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, s
 		}
 	}()
 
-	results := make(chan error, 2)
+	results := make(chan error, 3)
 	pollers := 0
 	if len(r.workflows) > 0 {
 		pollers++
@@ -160,6 +160,10 @@ func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, s
 			return r.runOneActivity(pollContext, taskContext, abandonActivity, task)
 		}
 		go func() { results <- r.poll(ctx, taskContext, runActivity) }()
+	}
+	if len(r.queries) > 0 {
+		pollers++
+		go func() { results <- r.poll(ctx, taskContext, r.runOneQuery) }()
 	}
 	if pollers == 0 {
 		return errors.New("worker has no workflow or activity handlers")
@@ -173,7 +177,7 @@ func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, s
 		}
 	}
 	if failure == nil && ctx.Err() == nil {
-		return errWorkflowSlotRetired
+		return errors.New("worker has no remaining task slots")
 	}
 	return failure
 }
@@ -202,7 +206,7 @@ func (r *Registration) poll(pollContext, taskContext context.Context, runOne fun
 		if err == nil {
 			continue
 		}
-		if pollContext.Err() != nil || errors.Is(err, errWorkflowSlotRetired) {
+		if pollContext.Err() != nil || errors.Is(err, errWorkflowSlotRetired) || errors.Is(err, errQuerySlotRetired) {
 			return nil
 		}
 		if worked {
