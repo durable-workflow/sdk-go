@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Workflows can catch terminal activity failures from recorded history, including their portable application error and decoded details.
 - Workers accept a 0–60 second per-poll timeout and can report confirmed registration with the advertised handler names.
 - `client.SelectRun` reconnects a typed handle using a saved workflow ID and run ID.
 - Module `go.durable-workflow.com/sdk` as a pre-release prototype,

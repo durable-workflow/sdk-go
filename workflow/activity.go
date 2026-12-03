@@ -12,6 +12,7 @@ import (
 // CallActivity schedules one remote activity and waits for its result. Input
 // must be a struct. Return a suspension error promptly so the worker can join
 // the coroutine at the task boundary.
+// A terminal failure recorded by the Server returns a *durableworkflow.ActivityError.
 func CallActivity[In, Out any](ctx Context, ref durableworkflow.ActivityRef[In, Out], input In) (Out, error) {
 	defer workflowcontext.Pause(ctx)()
 	var out Out
