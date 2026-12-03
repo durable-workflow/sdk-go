@@ -156,8 +156,8 @@ func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, s
 	}
 	if len(r.activities) > 0 {
 		pollers++
-		runActivity := func(pollContext, taskContext context.Context) (bool, error) {
-			return r.runOneActivity(pollContext, taskContext, abandonActivity)
+		runActivity := func(pollContext, taskContext context.Context, task *claimedTask) (bool, error) {
+			return r.runOneActivity(pollContext, taskContext, abandonActivity, task)
 		}
 		go func() { results <- r.poll(ctx, taskContext, runActivity) }()
 	}
@@ -195,9 +195,10 @@ func advanceWorkerDrain(finished <-chan struct{}, grace time.Duration, cancelTas
 	}
 }
 
-func (r *Registration) poll(pollContext, taskContext context.Context, runOne func(context.Context, context.Context) (bool, error)) error {
+func (r *Registration) poll(pollContext, taskContext context.Context, runOne func(context.Context, context.Context, *claimedTask) (bool, error)) error {
 	for pollContext.Err() == nil {
-		worked, err := runOne(pollContext, taskContext)
+		var task claimedTask
+		worked, err := runOne(pollContext, taskContext, &task)
 		if err == nil {
 			continue
 		}
@@ -205,7 +206,10 @@ func (r *Registration) poll(pollContext, taskContext context.Context, runOne fun
 			return nil
 		}
 		if worked {
-			r.logger.WarnContext(pollContext, "Go worker task failed", "worker_id", r.workerID, "cause", err)
+			// The error can quote callback or decoder text, including payload
+			// values, so the record carries only identifiers and a typed code.
+			attrs := append([]any{"worker_id", r.workerID}, task.attrs()...)
+			r.logger.WarnContext(pollContext, "Go worker task failed", append(attrs, failureAttrs(err)...)...)
 			continue
 		}
 		var request *transport.Error
