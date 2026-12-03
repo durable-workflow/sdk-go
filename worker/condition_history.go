@@ -2,6 +2,7 @@ package worker
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/durable-workflow/sdk-go/avro"
@@ -12,6 +13,20 @@ type conditionSignal struct {
 	at       time.Time
 	sequence int
 	applied  bool
+}
+
+const unsupportedConditionClockReason = "condition_wait_resolution_clock_unsupported"
+
+// UnsupportedConditionClockError identifies an opening that requires a
+// condition resolution clock this worker cannot replay.
+type UnsupportedConditionClockError struct {
+	// Sequence is the run history position of the condition opening.
+	Sequence int
+}
+
+// Error returns a diagnostic about the replay requirement.
+func (err *UnsupportedConditionClockError) Error() string {
+	return fmt.Sprintf("unsupported workflow condition resolution clock at history sequence %d", err.Sequence)
 }
 
 type conditionStep struct {
@@ -25,9 +40,6 @@ type conditionStep struct {
 }
 
 func newConditionStep(payload stepEvent) (replayStep, error) {
-	if payload.ConditionClockPolicy != "" {
-		return replayStep{}, errors.New("marked condition wait resolution clock is unsupported")
-	}
 	if payload.ConditionID == "" || payload.Key == "" || payload.Revision == "" ||
 		payload.Timeout != nil && *payload.Timeout < 0 {
 		return replayStep{}, errors.New("invalid recorded condition wait")

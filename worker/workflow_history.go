@@ -172,6 +172,9 @@ func workflowStartLength(history []historyEvent) (int, error) {
 func recordedStep(event historyEvent, payload stepEvent) (replayStep, error) {
 	kind := event.Kind
 	if kind == "ConditionWaitOpened" {
+		if payload.ConditionClockPolicy != "" {
+			return replayStep{}, &UnsupportedConditionClockError{Sequence: event.Sequence}
+		}
 		return newConditionStep(payload)
 	}
 	if kind == "SignalWaitOpened" {
