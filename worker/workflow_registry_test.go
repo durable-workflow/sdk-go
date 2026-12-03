@@ -24,18 +24,18 @@ func registerInvoiceWorkflow(t *testing.T, registry *Registry) durableworkflow.W
 		t.Fatal(err)
 	}
 
-	approve := durableworkflow.Signal[input]("approve")
+	approve := durableworkflow.Signal[input](" approve\u00a0")
 	if err := RegisterSignal(registry, ref, approve, func(workflow.Context, input) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	status := durableworkflow.Query[input, string]("status")
+	status := durableworkflow.Query[input, string]("\u200bstatus ")
 	if err := RegisterQuery(registry, ref, status, func(ctx workflow.ReadOnlyContext, in input) (string, error) {
 		tag, _ := ctx.Value(fixtureContextKey{}).(string)
 		return tag + in.Value, nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	address := durableworkflow.Update[input, string]("address")
+	address := durableworkflow.Update[input, string](" address\u00a0")
 	if err := RegisterUpdate(registry, ref, address, main); err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestRegistryNormalizesActivityAndWorkflowTypes(t *testing.T) {
 	}, "billing.activity-alias\u200b"); err != nil {
 		t.Fatal(err)
 	}
-	if err := RegisterUpdate(&registry, ref, durableworkflow.Update[input, string]("address"), handler); err != nil {
+	if err := RegisterUpdate(&registry, ref, durableworkflow.Update[input, string](" address\u200b"), handler); err != nil {
 		t.Fatal(err)
 	}
 	got, err := registry.HandlerTypes()
@@ -147,10 +147,10 @@ func TestRegistryRefusesBlankWorkflowAndCommandNamesWithWhitespace(t *testing.T)
 	}
 	var registry Registry
 	ref := registerInvoiceWorkflow(t, &registry)
-	bad := durableworkflow.Update[input, string](" address")
+	bad := durableworkflow.Update[input, string]("\u00a0 ")
 	var refused *RegistrationError
 	err := RegisterUpdate(&registry, ref, bad, handler)
-	if !errors.As(err, &refused) || refused.Kind != "update" || refused.reason != "command name has surrounding whitespace" {
+	if !errors.As(err, &refused) || refused.Kind != "update" || refused.reason != "an explicit UTF-8 wire name of 1 to 255 bytes is required" {
 		t.Fatalf("unexpected command-name refusal: %v", err)
 	}
 }

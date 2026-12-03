@@ -100,7 +100,8 @@ func StartUpdate[In, Out, RunOut any](ctx context.Context, h *Handle[RunOut], re
 	if h == nil || h.client == nil || h.client.http == nil || !workflowIDPattern.MatchString(h.WorkflowID) || h.RunID == "" {
 		return nil, errors.New("start update requires a selected workflow run")
 	}
-	if !names.Valid(ref.Name()) {
+	name := names.TrimWire(ref.Name())
+	if !names.Valid(name) {
 		return nil, errors.New("update name must be a valid UTF-8 wire name")
 	}
 	requestID := options.RequestID
@@ -121,7 +122,7 @@ func StartUpdate[In, Out, RunOut any](ctx context.Context, h *Handle[RunOut], re
 		Input     payloadEnvelope `json:"input"`
 	}{RequestID: requestID, Input: payload}
 	path := "/api/workflows/" + url.PathEscape(h.WorkflowID) + "/runs/" + url.PathEscape(h.RunID) +
-		"/update/" + url.PathEscape(ref.Name())
+		"/update/" + url.PathEscape(name)
 	var receipt updateReceipt
 	if err := h.client.requestUpdate(ctx, operation, http.MethodPost, path, body, &receipt); err != nil {
 		return nil, &UpdateRequestError{RequestID: requestID, cause: err}
@@ -131,7 +132,7 @@ func StartUpdate[In, Out, RunOut any](ctx context.Context, h *Handle[RunOut], re
 		target = receipt.RunID
 	}
 	if receipt.WorkflowID != h.WorkflowID || target != h.RunID || receipt.RunID == "" ||
-		receipt.UpdateID == "" || receipt.Name != ref.Name() ||
+		receipt.UpdateID == "" || receipt.Name != name ||
 		(receipt.RequestID != "" && receipt.RequestID != requestID) {
 		return nil, &UpdateRequestError{RequestID: requestID, cause: &Error{
 			Operation: operation, Endpoint: h.client.http.Endpoint(), Code: "invalid_update_receipt",

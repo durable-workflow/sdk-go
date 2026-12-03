@@ -41,6 +41,7 @@ func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 			}}`)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/worker/register":
 			var declaration struct {
+				WorkerID   string                           `json:"worker_id"`
 				Runtime    string                           `json:"runtime"`
 				Queue      string                           `json:"task_queue"`
 				Names      []string                         `json:"supported_activity_types"`
@@ -54,7 +55,7 @@ func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&declaration); err != nil {
 				t.Error("worker sent an invalid registration body")
 			}
-			if declaration.Runtime != "go" || declaration.Queue != "billing-worker" || !slices.Equal(declaration.Names, []string{"billing.charge", "billing.legacy"}) {
+			if declaration.WorkerID != "go-probe" || declaration.Runtime != "go" || declaration.Queue != "billing-worker" || !slices.Equal(declaration.Names, []string{"billing.charge", "billing.legacy"}) {
 				t.Errorf("worker declared unexpected activity settings: %+v", declaration)
 			}
 			if !slices.Equal(declaration.Workflows, []string{"billing.invoice", "billing.invoice.legacy"}) {
@@ -113,7 +114,7 @@ func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	registration, err := Register(ctx, &registry, RegistrationConfig{
-		Endpoint: server.URL, Namespace: "billing", WorkerID: "go-probe", TaskQueue: "billing-worker",
+		Endpoint: server.URL, Namespace: "billing", WorkerID: "\u200bgo-probe ", TaskQueue: "billing-worker",
 	})
 	if err != nil || registration.WorkerID() != "go-probe" {
 		t.Fatalf("register worker: %v", err)
@@ -504,6 +505,7 @@ func TestInvalidWorkerConfigDoesNotContactServer(t *testing.T) {
 		{strings.Repeat("w", 256), "queue"},
 		{"worker", strings.Repeat("q", 256)},
 		{string([]byte{255}), "queue"},
+		{"\u00a0 ", "queue"},
 		{"worker", ""},
 	} {
 		_, err := Register(t.Context(), &Registry{}, RegistrationConfig{
