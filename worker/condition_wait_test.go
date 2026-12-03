@@ -181,7 +181,7 @@ func TestCompiledConditionLiveReplayKeepsOccurrenceAndRemainingBudget(t *testing
 		resumed.command.Budget == nil || *resumed.command.Budget != *original.command.Budget {
 		t.Fatalf("false wake produced %+v", resumed)
 	}
-	applied := conditionFixtureApply(t, received, wake, false, record, claim)
+	applied := conditionFixtureApply(t, received, wake, false, record, claim, true)
 	cold := replay(applied, makeHandler(options), nil)
 	if cold.err != nil || !reflect.DeepEqual(cold.command, resumed.command) {
 		t.Fatalf("cold replay produced %+v, want %+v", cold, resumed)
@@ -190,7 +190,7 @@ func TestCompiledConditionLiveReplayKeepsOccurrenceAndRemainingBudget(t *testing
 	secondWake := wake.Add(time.Second)
 	received, claim = conditionFixtureReceive(t, reopened, secondWake, true, "input-2")
 	live := replay(received, makeHandler(options), claim)
-	completed := conditionFixtureApply(t, received, secondWake, true, replacement, claim)
+	completed := conditionFixtureApply(t, received, secondWake, true, replacement, claim, true)
 	offline := replay(completed, makeHandler(options), nil)
 	if live.err != nil || offline.err != nil || live.command == nil || live.command.Type != "complete_workflow" ||
 		!reflect.DeepEqual(live.command, offline.command) {
@@ -218,7 +218,7 @@ func TestCompiledConditionLiveReplayKeepsOccurrenceAndRemainingBudget(t *testing
 func TestConditionSignalHandlerFaultUsesFencedTypedReport(t *testing.T) {
 	for _, test := range []struct {
 		name, mode, reason, message string
-		recorded                    bool
+		recorded, uncontracted      bool
 	}{
 		{name: "missing on live claim", mode: "missing", reason: "signal_handler_unavailable",
 			message: "Go workflow signal handler is not registered"},
@@ -229,6 +229,10 @@ func TestConditionSignalHandlerFaultUsesFencedTypedReport(t *testing.T) {
 			message: "Go workflow signal handler no longer reproduces the recorded application"},
 		{name: "recorded handler panic", recorded: true, mode: "panic", reason: "recorded_command_detail_mismatch",
 			message: "Go workflow signal handler no longer reproduces the recorded application"},
+		{name: "missing after uncontracted wake", recorded: true, uncontracted: true, mode: "missing",
+			reason: "signal_handler_unavailable", message: "Go workflow signal handler is not registered"},
+		{name: "handler error after uncontracted wake", recorded: true, uncontracted: true, mode: "error",
+			reason: "recorded_command_detail_mismatch", message: "Go workflow signal handler no longer reproduces the recorded application"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			claim := newWorkflowClaimFixture(t)
@@ -241,7 +245,7 @@ func TestConditionSignalHandlerFaultUsesFencedTypedReport(t *testing.T) {
 			wake := start.Add(time.Second)
 			history, signal := conditionFixtureReceive(t, history, wake, true, "input-1")
 			if test.recorded {
-				history = conditionFixtureApply(t, history, wake, true, record, signal)
+				history = conditionFixtureApply(t, history, wake, true, record, signal, !test.uncontracted)
 			} else {
 				signal.ResumeKind = "workflow_signal"
 				claim.claimedSignal = *signal
@@ -295,6 +299,53 @@ func TestConditionSignalHandlerFaultUsesFencedTypedReport(t *testing.T) {
 	}
 }
 
+func TestUncontractedConditionSignalReplayCorpus(t *testing.T) {
+	data, err := os.ReadFile("../testdata/replay-regressions/uncontracted-condition-signal.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		History  []historyEvent
+		Expected struct {
+			Command string
+			Result  bool
+		}
+	}
+	if err := json.Unmarshal(data, &fixture); err != nil || len(fixture.History) != 6 {
+		t.Fatalf("invalid uncontracted condition fixture: %v", err)
+	}
+	type stateKey struct{}
+	handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (bool, error) {
+		var ready bool
+		ctx = workflow.WithValue(ctx, stateKey{}, &ready)
+		return workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "fixture.ready", Revision: "r1"}, func() bool { return ready })
+	})
+	signalHandler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, message struct{ Ready bool }) (durableworkflow.Unit, error) {
+		*ctx.Value(stateKey{}).(*bool) = message.Ready
+		return durableworkflow.Unit{}, nil
+	})
+	input, err := avro.Marshal(durableworkflow.Unit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := fixture.History[1].Recorded
+	t.Run("recorded satisfaction", func(t *testing.T) {
+		result, abandoned := runWorkflowReplay(t.Context(), fixture.History, start, input, handler, replayOptions{
+			offline: true, signalHandlers: map[string]registeredHandler[workflow.Context]{"adjust": signalHandler},
+		})
+		if abandoned || result.err != nil || result.command == nil || result.command.Type != fixture.Expected.Command ||
+			result.command.Result == nil || result.command.Result.Blob != encodeHistoryValue(t, fixture.Expected.Result) {
+			t.Fatalf("uncontracted condition replay produced command=%+v, abandoned=%t, error=%v", result.command, abandoned, result.err)
+		}
+	})
+	t.Run("cursor alone", func(t *testing.T) {
+		result, abandoned := runWorkflowReplay(t.Context(), fixture.History[:5], start, input, handler, replayOptions{offline: true})
+		if abandoned || result.err != nil || result.command != nil {
+			t.Fatalf("cursor-only history should keep waiting with no signal handler: %+v, abandoned=%t, error=%v", result.command, abandoned, result.err)
+		}
+	})
+}
+
 func TestRecordedConditionClockProducesTypedFencedRefusal(t *testing.T) {
 	t.Run("marked opening", func(t *testing.T) {
 		claim := newWorkflowClaimFixture(t)
@@ -317,7 +368,7 @@ func TestRecordedConditionClockProducesTypedFencedRefusal(t *testing.T) {
 		wait["condition_wait_resolution_clock"] = map[string]string{
 			"schema": "durable-workflow.condition-wait-resolution-clock/v1", "resolved_at": "2026-12-02T12:00:01.123456Z",
 		}
-		claim.Events = conditionFixtureApply(t, history, start.Add(2*time.Second), true, wait, signal)
+		claim.Events = conditionFixtureApply(t, history, start.Add(2*time.Second), true, wait, signal, true)
 		// This wait is untimed. The fixture helper also appends a timer cancellation.
 		claim.Events = claim.Events[:len(claim.Events)-1]
 		assertConditionClockRefusal(t, claim, 7)
@@ -397,15 +448,17 @@ func conditionFixtureReceive(t *testing.T, events []historyEvent, at time.Time, 
 	return received, claim
 }
 
-func conditionFixtureApply(t *testing.T, events []historyEvent, at time.Time, value bool, record map[string]any, claim *claimedSignal) []historyEvent {
+func conditionFixtureApply(t *testing.T, events []historyEvent, at time.Time, value bool, record map[string]any, claim *claimedSignal, explicitApplication bool) []historyEvent {
 	t.Helper()
 	events = appendConditionFixtureEvent(t, events, "MessageCursorAdvanced", at, map[string]any{
 		"stream_key": "instance:instance-1", "previous_position": 0, "new_position": 1,
 	})
-	events = appendConditionFixtureEvent(t, events, "SignalApplied", at, map[string]any{
-		"signal_id": claim.ID, "signal_name": claim.Name, "workflow_command_id": claim.Command,
-		"value": avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, value)},
-	})
+	if explicitApplication {
+		events = appendConditionFixtureEvent(t, events, "SignalApplied", at, map[string]any{
+			"signal_id": claim.ID, "signal_name": claim.Name, "workflow_command_id": claim.Command,
+			"value": avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, value)},
+		})
+	}
 	satisfied := maps.Clone(record)
 	satisfied["workflow_signal_id"], satisfied["signal_name"] = claim.ID, claim.Name
 	events = appendConditionFixtureEvent(t, events, "ConditionWaitSatisfied", at, satisfied)

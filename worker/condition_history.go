@@ -119,13 +119,22 @@ func (step *replayStep) recordConditionSignal(event historyEvent, payload stepEv
 		input.applied = true
 		delete(pending, payload.SignalID)
 	case "ConditionWaitSatisfied":
-		if wait.signal == nil || payload.ConditionID != step.id || payload.ConditionSignalID != wait.signal.receipt.SignalID ||
-			payload.SignalName != wait.signal.receipt.SignalName || payload.Occurrence != wait.Occurrence ||
-			payload.Key != wait.Key || payload.Revision != wait.Revision || payload.TimerID != wait.timerID ||
+		input := wait.signal
+		if input == nil {
+			// Native can consume a signal through a condition wait without
+			// writing SignalApplied when the run has no captured signal contract.
+			input = pending[payload.ConditionSignalID]
+		}
+		if input == nil || payload.ConditionID != step.id || payload.ConditionSignalID != input.receipt.SignalID ||
+			payload.SignalName != input.receipt.SignalName || wait.stream != "instance:"+input.receipt.WorkflowID ||
+			payload.Occurrence != wait.Occurrence || payload.Key != wait.Key || payload.Revision != wait.Revision || payload.TimerID != wait.timerID ||
 			!sameConditionSeconds(payload.Timeout, wait.Timeout) {
 			return errors.New("condition satisfaction differs from its open wait or applied signal")
 		}
-		step.resolved, step.resolvedAt = wait.signal.at, event.Sequence
+		wait.signal = input
+		input.applied = true
+		delete(pending, input.receipt.SignalID)
+		step.resolved, step.resolvedAt = input.at, event.Sequence
 	}
 	return nil
 }
