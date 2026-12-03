@@ -1,0 +1,95 @@
+// Package dwlaravel registers Durable Workflow clients and workers in Laravel Go.
+package dwlaravel
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+
+	"go.durable-workflow.com/sdk/client"
+	"go.durable-workflow.com/sdk/worker"
+	laravel "go.laravel.com"
+	laravelconfig "go.laravel.com/config"
+)
+
+var errTestRuntime = errors.New("Durable Workflow runtime access in APP_ENV=testing requires AllowRuntimeInTests and a test Server")
+
+type integration struct {
+	register  func(*worker.Registry) error
+	configure []func(*Config)
+}
+
+type runtimeClient struct {
+	client          *client.Client
+	blocked         bool
+	localCredential bool
+	localNotice     sync.Once
+}
+
+// New creates a Laravel package. Register binds workflows and activities to a
+// fresh SDK registry. Optional configuration functions run after environment
+// defaults have been read.
+func New(register func(*worker.Registry) error, configure ...func(*Config)) laravel.Package {
+	return &integration{register: register, configure: configure}
+}
+
+func (p *integration) Register(app *laravel.Registrar) error {
+	cfg := readConfig(app.Env())
+	if err := app.Env().Err(); err != nil {
+		return err
+	}
+	for _, configure := range p.configure {
+		configure(&cfg)
+	}
+	if err := cfg.validate(); err != nil {
+		return err
+	}
+	if _, err := p.registry(); err != nil {
+		return err
+	}
+	environment := app.Config().App.Env
+	cfg, localCredential := cfg.withLocalCredential(environment)
+	control, err := client.New(client.Config{
+		Endpoint: cfg.RuntimeURL, Namespace: cfg.Namespace,
+		Token: credential(cfg.ClientToken, cfg.Token), HTTPClient: cfg.httpClient(),
+	})
+	if err != nil {
+		return fmt.Errorf("configure Durable Workflow client: %w", err)
+	}
+	blocked := environment == laravelconfig.Testing && !cfg.AllowRuntimeInTests
+	app.Services(&runtimeClient{client: control, blocked: blocked, localCredential: localCredential})
+	app.Commands(&workCommand{
+		cfg: cfg, registry: p.registry, blocked: blocked, localCredential: localCredential,
+	})
+	return nil
+}
+
+func (p *integration) registry() (*worker.Registry, error) {
+	var registry worker.Registry
+	if p.register != nil {
+		if err := p.register(&registry); err != nil {
+			return nil, fmt.Errorf("register Durable Workflow handlers: %w", err)
+		}
+	}
+	if _, err := registry.ActivityTypes(); err != nil {
+		return nil, fmt.Errorf("register Durable Workflow handlers: %w", err)
+	}
+	return &registry, nil
+}
+
+// Client returns the control-plane client associated with a Laravel request or
+// command. The context must belong to an application that registered New.
+func Client(ctx context.Context) (*client.Client, error) {
+	service := laravel.ServicesOf[*runtimeClient](ctx)
+	if service.blocked {
+		return nil, errTestRuntime
+	}
+	if service.localCredential {
+		service.localNotice.Do(func() {
+			slog.InfoContext(ctx, "Using the Durable Workflow local development credential")
+		})
+	}
+	return service.client, nil
+}
