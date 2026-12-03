@@ -56,7 +56,7 @@ func collectWorkflowSteps(history []historyEvent, receipt *claimedSignal) ([]rep
 			return nil, errors.New("invalid workflow history payload")
 		}
 		switch event.Kind {
-		case "UpdateAccepted", "UpdateApplied", "UpdateCompleted":
+		case "UpdateAccepted", "UpdateApplied", "UpdateCompleted", "UpdateRejected":
 			// The update projection handles outcomes independently of authored
 			// workflow commands.
 			continue

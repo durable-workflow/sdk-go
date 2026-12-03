@@ -135,8 +135,10 @@ func RegisterQuery[WI, WO, In, Out any](registry *Registry, target durableworkfl
 }
 
 // RegisterUpdate binds a synchronous update to a registered workflow.
-// The handler inherits the workflow clock and values at the recorded wait.
-// Durable operations belong to the workflow itself.
+// The handler runs at a recorded durable wait and inherits the workflow's clock
+// and values. Use those workflow-scoped values for state changes. A handler
+// cannot issue durable operations. An error leaves no recorded application,
+// so the next replay discards any in-memory changes from that attempt.
 func RegisterUpdate[WI, WO, In, Out any](registry *Registry, target durableworkflow.WorkflowRef[WI, WO], ref durableworkflow.UpdateRef[In, Out], handler func(workflow.Context, In) (Out, error)) error {
 	_, file, line, _ := runtime.Caller(1)
 	return registerCommand(registry, target.Name(), ref.Name(), "update", RegistrationSite{File: file, Line: line}, handler,

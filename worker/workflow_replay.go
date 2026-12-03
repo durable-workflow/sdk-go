@@ -346,7 +346,9 @@ func (r *workflowReplay) yield(command *workflowCommand) error {
 			r.fault = errors.New("workflow update requires a recorded open durable wait")
 			return r.fault
 		}
-		command = r.applyWorkflowUpdate(*r.claimedUpdate, r.payloadLimits.payload())
+		// The input belongs to the caller. Refuse this update on the
+		// original fence while allowing the workflow to continue.
+		command, _ = r.applyWorkflowUpdate(*r.claimedUpdate, r.payloadLimits.payload())
 	}
 	r.suspended = true
 	select {

@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/durable-workflow/sdk-go"
 	"github.com/durable-workflow/sdk-go/avro"
@@ -153,13 +154,24 @@ func TestRunOneWorkflowReportsOneFencedUpdateOutcome(t *testing.T) {
 			"workflow_command_id":"command-1","update_id":"update-1","update_name":"record",
 			"arguments":{"codec":"avro","blob":"` + encodeHistoryValue(t, []any{input{Value: expected}}) + `"}}`)})
 	claim.LastSequence = 4
-	var reports atomic.Int32
+	var reports, refusals atomic.Int32
 	registration := newWorkflowTaskHTTPWorker(t, func(ctx workflow.Context, _ durableworkflow.Unit) (string, error) {
 		return "", workflow.Sleep(ctx, time.Second)
 	}, func(w http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
 		case workflowTaskPath + "/poll":
 			writeWorkflowClaimFixture(w, claim)
+		case workflowFixturePath + "/fail":
+			refusals.Add(1)
+			var body struct {
+				workflowFence
+				Failure workflowTaskFailure `json:"failure"`
+			}
+			if err := json.NewDecoder(request.Body).Decode(&body); err != nil || body.workflowFence != claim.workflowFence ||
+				body.Failure.Type != "GoWorkflowTaskFailure" {
+				t.Errorf("unnegotiated update produced an invalid fenced task report: %+v, %v", body, err)
+			}
+			_, _ = io.WriteString(w, `{"recorded":true}`)
 		case workflowFixturePath + "/complete":
 			report := reports.Add(1)
 			var response struct {
@@ -188,10 +200,14 @@ func TestRunOneWorkflowReportsOneFencedUpdateOutcome(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 		}
 	})
-	registration.serveUpdates = true
 	registration.updates = map[string]map[string]registeredHandler[workflow.Context]{claim.Type: {
 		"record": bindHandler(RegistrationSite{}, func(_ workflow.Context, got input) (input, error) { return got, nil }),
 	}}
+	if worked, err := registration.RunOneWorkflow(t.Context()); !worked || err == nil ||
+		err.Error() != "workflow update delivery requires Server negotiation" || reports.Load() != 0 || refusals.Load() != 1 {
+		t.Fatalf("unnegotiated update worked=%t reports=%d refusals=%d err=%v", worked, reports.Load(), refusals.Load(), err)
+	}
+	registration.serveUpdates = true
 	if worked, err := registration.RunOneWorkflow(t.Context()); !worked || err != nil || reports.Load() != 1 {
 		t.Fatalf("update claim worked=%t reports=%d err=%v", worked, reports.Load(), err)
 	}
@@ -203,4 +219,199 @@ func TestRunOneWorkflowReportsOneFencedUpdateOutcome(t *testing.T) {
 	if worked, err := registration.RunOneWorkflow(t.Context()); !worked || err != nil || reports.Load() != 2 {
 		t.Fatalf("oversized update claim worked=%t reports=%d err=%v", worked, reports.Load(), err)
 	}
+}
+
+func TestClaimedWorkflowUpdateFailureOutcomes(t *testing.T) {
+	type input struct{ Value int64 }
+	type narrowInput struct{ Value int8 }
+	const private = "fixture callback diagnostics"
+	wrap := func(fn func(workflow.Context, input) (string, error)) registeredHandler[workflow.Context] {
+		return bindHandler(RegistrationSite{}, fn)
+	}
+	for _, tc := range []struct {
+		name    string
+		handler registeredHandler[workflow.Context]
+		limit   int
+		class   string
+		message string
+		reason  string
+	}{
+		{name: "unknown", class: "GoUnknownUpdate", message: "Go update handler is not registered"},
+		{name: "input shape", class: "GoUpdateDecodeFailure", message: "Go update arguments could not be decoded",
+			reason: "update_argument_decode_failed", handler: bindHandler(RegistrationSite{},
+				func(workflow.Context, narrowInput) (string, error) { return "unexpected invocation", nil })},
+		{name: "result encoding", class: "GoUpdateEncodeFailure", message: "Go update result could not be encoded",
+			handler: bindHandler(RegistrationSite{}, func(workflow.Context, input) (chan int, error) { return make(chan int), nil })},
+		{name: "panic", class: "GoUpdateHandlerFailure", message: "Go update handler panicked",
+			handler: wrap(func(workflow.Context, input) (string, error) { panic(private) })},
+		{name: "ordinary error", class: "GoUpdateHandlerFailure", message: "Go update handler failed",
+			handler: wrap(func(workflow.Context, input) (string, error) { return "", errors.New(private) })},
+		{name: "durable operation", class: "GoUpdateHandlerFailure", message: "Go update handler failed",
+			handler: wrap(func(ctx workflow.Context, _ input) (string, error) { return "", workflow.Sleep(ctx, time.Second) })},
+		{name: "payload size", class: "GoUpdateResultTooLarge", message: "Go update result exceeds the Server limit", limit: 4,
+			handler: wrap(func(workflow.Context, input) (string, error) { return "longer result", nil })},
+		{name: "classified error", class: "InvoiceRejected", message: strings.Repeat("é", 2048),
+			handler: wrap(func(workflow.Context, input) (string, error) {
+				return "", &durableworkflow.ApplicationError{
+					Type: "InvoiceRejected", Message: strings.Repeat("é", 2049), NonRetryable: true,
+				}
+			})},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			claim := newWorkflowClaimFixture(t)
+			start := claim.Clock.Start
+			history := append(claim.Events,
+				timerEvent(3, "TimerScheduled", 1, "timer-1", 1, start),
+				updateAdmissionFixture(t, input{Value: 300}))
+			wf := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (string, error) {
+				return "", workflow.Sleep(ctx, time.Second)
+			})
+			handlers := make(map[string]registeredHandler[workflow.Context])
+			if tc.handler.execute != nil {
+				handlers["record"] = tc.handler
+			}
+			r, abandoned := runWorkflowReplay(t.Context(), history, start,
+				workflowUpdateTestInput(t), wf, replayOptions{
+					runID: "run-1", updateID: "update-1", updateHandlers: handlers,
+					payloadLimits: workerPayloadLimits{PayloadBytes: tc.limit},
+				})
+			if abandoned || r.err != nil || r.command == nil || r.command.Type != "fail_update" ||
+				r.command.UpdateID != "update-1" || r.command.ExceptionClass != tc.class ||
+				r.command.Message != tc.message || r.command.ExceptionType != tc.reason || !utf8.ValidString(r.command.Message) {
+				t.Fatalf("claimed update reported %+v, error %v", r.command, r.err)
+			}
+			if (tc.reason != "" || tc.class == "InvoiceRejected") && (r.command.NonRetryable == nil || !*r.command.NonRetryable) {
+				t.Fatal("failed update lost its non-retryable classification")
+			}
+		})
+	}
+}
+
+func TestRecordedWorkflowUpdateDecodeFailureKeepsTheRunRecoverable(t *testing.T) {
+	type narrow struct{ Value int8 }
+	claim := newWorkflowClaimFixture(t)
+	start := claim.Clock.Start
+	admission := updateAdmissionFixture(t, struct{ Value int64 }{Value: 300})
+	history := append(claim.Events,
+		timerEvent(3, "TimerScheduled", 1, "timer-1", 1, start),
+		admission,
+		historyEvent{Sequence: 5, Kind: "UpdateApplied", Payload: admission.Payload},
+		updateOutcomeFixture(t, 6, "", encodeHistoryValue(t, "original update result")),
+		timerEvent(7, "TimerFired", 1, "timer-1", 1, start.Add(time.Second)))
+	workflowHandler := func(ctx workflow.Context, _ durableworkflow.Unit) (string, error) {
+		return "run complete", workflow.Sleep(ctx, time.Second)
+	}
+	var faults atomic.Int32
+	claim.Events, claim.LastSequence = history, len(history)
+	registration := newWorkflowTaskHTTPWorker(t, workflowHandler, func(w http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case workflowTaskPath + "/poll":
+			writeWorkflowClaimFixture(w, claim)
+		case workflowFixturePath + "/fail":
+			faults.Add(1)
+			var report struct {
+				workflowFence
+				Failure workflowTaskFailure `json:"failure"`
+			}
+			if err := json.NewDecoder(request.Body).Decode(&report); err != nil || report.workflowFence != claim.workflowFence ||
+				report.Failure.Type != "GoWorkflowPayloadDecodeFailure" || report.Failure.Reason != "payload_type_mismatch" ||
+				report.Failure.Sequence != admission.Sequence || report.Failure.Message != "Go workflow history payload could not be decoded" {
+				t.Errorf("recorded argument failure did not release the original fenced task: %+v, %v", report, err)
+			}
+			_, _ = io.WriteString(w, `{"recorded":true}`)
+		default:
+			t.Errorf("recorded update fault unexpectedly sent %s", request.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	registration.updates = map[string]map[string]registeredHandler[workflow.Context]{claim.Type: {
+		"record": bindHandler(RegistrationSite{}, func(workflow.Context, narrow) (string, error) {
+			t.Error("handler ran after its argument failed to decode")
+			return "", nil
+		}),
+	}}
+	worked, err := registration.RunOneWorkflow(t.Context())
+	var decodeFault *workflowHistoryDecodeError
+	if !worked || !errors.As(err, &decodeFault) || decodeFault.sequence != admission.Sequence || faults.Load() != 1 {
+		t.Fatalf("recorded update worked=%t faults=%d error=%v", worked, faults.Load(), err)
+	}
+}
+
+func TestWorkflowUpdateDoesNotRunWithoutAClaimedWait(t *testing.T) {
+	start := newWorkflowClaimFixture(t).Clock.Start
+	admission := updateAdmissionFixture(t, durableworkflow.Unit{})
+	for _, tc := range []struct {
+		name        string
+		step        historyEvent
+		tail        []historyEvent
+		updateID    string
+		errorText   string
+		wantCommand string
+	}{
+		{name: "failed outcome is not replayed", step: timerEvent(3, "TimerScheduled", 1, "timer-1", 1, start), tail: []historyEvent{
+			updateOutcomeFixture(t, 5, "failed-update", ""), timerEvent(6, "TimerFired", 1, "timer-1", 1, start.Add(time.Second)),
+		}, wantCommand: "complete_workflow"},
+		{name: "new command would be authored", step: historyEvent{Sequence: 3, Kind: "UpdateRejected", Payload: json.RawMessage(`{}`)},
+			updateID: "update-1", errorText: "workflow update requires a recorded open durable wait"},
+		{name: "no open wait for committed application", step: historyEvent{Sequence: 3, Kind: "UpdateRejected", Payload: json.RawMessage(`{}`)},
+			tail: []historyEvent{
+				{Sequence: 5, Kind: "UpdateApplied", Payload: admission.Payload},
+				updateOutcomeFixture(t, 6, "", encodeHistoryValue(t, "previous outcome")),
+			}, errorText: "workflow update application does not belong to an open durable wait"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			claim := newWorkflowClaimFixture(t)
+			history := append(claim.Events, tc.step, admission)
+			history = append(history, tc.tail...)
+			wf := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (string, error) {
+				return "complete", workflow.Sleep(ctx, time.Second)
+			})
+			update := bindHandler(RegistrationSite{}, func(workflow.Context, durableworkflow.Unit) (string, error) {
+				t.Error("the update handler ran outside a claimed or recorded application")
+				return "", nil
+			})
+			result, abandoned := runWorkflowReplay(t.Context(), history, start, workflowUpdateTestInput(t), wf,
+				replayOptions{runID: "run-1", updateID: tc.updateID, updateHandlers: map[string]registeredHandler[workflow.Context]{"record": update}})
+			if abandoned || (tc.errorText != "" && (result.err == nil || result.err.Error() != tc.errorText || result.command != nil)) ||
+				(tc.wantCommand != "" && (result.err != nil || result.command == nil || result.command.Type != tc.wantCommand)) {
+				t.Fatalf("unexpected replay result: %+v, abandoned=%t", result, abandoned)
+			}
+		})
+	}
+}
+
+func workflowUpdateTestInput(t *testing.T) []byte {
+	t.Helper()
+	input, err := avro.Marshal(durableworkflow.Unit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return input
+}
+
+func updateAdmissionFixture(t *testing.T, argument any) historyEvent {
+	t.Helper()
+	return historyEvent{Sequence: 4, Kind: "UpdateAccepted", Payload: json.RawMessage(`{"workflow_run_id":"run-1",
+		"workflow_command_id":"command-1","update_id":"update-1","update_name":"record",
+		"arguments":{"codec":"avro","blob":"` + encodeHistoryValue(t, []any{argument}) + `"}}`)}
+}
+
+func updateOutcomeFixture(t *testing.T, seq int, failureID, blob string) historyEvent {
+	t.Helper()
+	payload := struct {
+		ID        string        `json:"update_id"`
+		Command   string        `json:"workflow_command_id"`
+		Run       string        `json:"workflow_run_id"`
+		Name      string        `json:"update_name"`
+		FailureID string        `json:"failure_id,omitempty"`
+		Result    *avroEnvelope `json:"result,omitempty"`
+	}{ID: "update-1", Command: "command-1", Run: "run-1", Name: "record", FailureID: failureID}
+	if failureID == "" {
+		payload.Result = &avroEnvelope{Codec: "avro", Blob: blob}
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return historyEvent{Sequence: seq, Kind: "UpdateCompleted", Payload: body}
 }

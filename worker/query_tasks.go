@@ -7,9 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/durable-workflow/sdk-go/internal/transport"
 	"github.com/durable-workflow/sdk-go/internal/workflowcontext"
@@ -200,18 +198,11 @@ func queryCallbackFailure(err error) *queryFailure {
 	case errors.As(err, &output):
 		return newQueryFailure("query_rejected", "Go query result could not be encoded", err)
 	}
-	const limit = 4096
-	var message strings.Builder
-	for _, char := range err.Error() {
-		if message.Len()+utf8.RuneLen(char) > limit {
-			break
-		}
-		message.WriteRune(char)
-	}
-	if message.Len() == 0 {
+	message := boundedHandlerText(err.Error(), 4096)
+	if message == "" {
 		return newQueryFailure("query_rejected", "Go query handler failed", err)
 	}
-	return newQueryFailure("query_rejected", message.String(), err)
+	return newQueryFailure("query_rejected", message, err)
 }
 
 type queryReport struct {
