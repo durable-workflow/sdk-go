@@ -5,8 +5,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,28 +14,59 @@ import (
 )
 
 func TestMetricRouteTemplatesContainNoRequestValues(t *testing.T) {
-	for _, template := range metricRoutes {
-		t.Run(template, func(t *testing.T) {
-			for _, id := range []string{"private-id-alpha", "private/id-beta"} {
-				parts := strings.Split(template, "/")
-				for i, part := range parts {
-					if strings.HasPrefix(part, "{") {
-						parts[i] = url.PathEscape(id)
-					}
-				}
-				base := "/api" + strings.Join(parts, "/")
+	// Keep SDK request paths and contract labels literal so a production
+	// change to either spelling cannot change the expected result here.
+	routes := []struct{ path, template string }{
+		{"/api/cluster/info", "/cluster/info"},
+		{"/api/workflows", "/workflows"},
+		{"/api/workflows/order-alpha/runs/run-alpha", "/workflows/{workflow_id}/runs/{run_id}"},
+		{"/api/workflows/order-alpha/runs/run-alpha/signal/approval-alpha", "/workflows/{workflow_id}/runs/{run_id}/signal/{name}"},
+		{"/api/workflows/order-alpha/runs/run-alpha/query/status-alpha", "/workflows/{workflow_id}/runs/{run_id}/query/{name}"},
+		{"/api/workflows/order-alpha/runs/run-alpha/update/confirm-alpha", "/workflows/{workflow_id}/runs/{run_id}/update/{name}"},
+		{"/api/workflows/order-alpha/runs/run-alpha/request-cancellation", "/workflows/{workflow_id}/runs/{run_id}/request-cancellation"},
+		{"/api/workflows/order-alpha/updates/update-alpha", "/workflows/{workflow_id}/updates/{update_id}"},
+		{"/api/worker/register", "/worker/register"},
+		{"/api/worker/registrations/worker-alpha/deregister", "/worker/registrations/{worker_id}/deregister"},
+		{"/api/worker/workflow-tasks/poll", "/worker/workflow-tasks/poll"},
+		{"/api/worker/workflow-tasks/task-alpha/history", "/worker/workflow-tasks/{task_id}/history"},
+		{"/api/worker/workflow-tasks/task-alpha/complete", "/worker/workflow-tasks/{task_id}/complete"},
+		{"/api/worker/workflow-tasks/task-alpha/fail", "/worker/workflow-tasks/{task_id}/fail"},
+		{"/api/worker/query-tasks/poll", "/worker/query-tasks/poll"},
+		{"/api/worker/query-tasks/task-alpha/complete", "/worker/query-tasks/{task_id}/complete"},
+		{"/api/worker/query-tasks/task-alpha/fail", "/worker/query-tasks/{task_id}/fail"},
+		{"/api/worker/activity-tasks/poll", "/worker/activity-tasks/poll"},
+		{"/api/worker/activity-tasks/task-alpha/complete", "/worker/activity-tasks/{task_id}/complete"},
+		{"/api/worker/activity-tasks/task-alpha/fail", "/worker/activity-tasks/{task_id}/fail"},
+		{"/api/worker/activity-tasks/task-alpha/status", "/worker/activity-tasks/{task_id}/status"},
+		{"/api/worker/activity-tasks/task-alpha/acknowledge-cancellation", "/worker/activity-tasks/{task_id}/acknowledge-cancellation"},
+		{"/api/worker/activity-tasks/task-alpha/heartbeat", "/worker/activity-tasks/{task_id}/heartbeat"},
+		{"/api/worker/activity-tasks/task-alpha/renew-lease", "/worker/activity-tasks/{task_id}/renew-lease"},
+	}
+	wantTemplates := make([]string, 0, len(routes))
+	for _, route := range routes {
+		wantTemplates = append(wantTemplates, route.template)
+		t.Run(route.template, func(t *testing.T) {
+			escapedPath := strings.ReplaceAll(route.path, "-alpha", "-beta%2Fpartner")
+			for _, base := range []string{route.path, escapedPath} {
 				for _, suffix := range []string{"", "?next=fixture-query-secret", "#fixture-fragment-secret", "?next=fixture-query-secret#fragment"} {
-					if got := metricRoute(base + suffix); got != template {
-						t.Errorf("route with a variable identifier or suffix = %q, want %q", got, template)
+					if got := metricRoute(base + suffix); got != route.template {
+						t.Errorf("route with a variable identifier or suffix = %q, want %q", got, route.template)
 					}
 				}
 			}
 		})
 	}
+	slices.Sort(wantTemplates)
+	gotTemplates := slices.Clone(metricRoutes)
+	slices.Sort(gotTemplates)
+	if !slices.Equal(gotTemplates, wantTemplates) {
+		t.Errorf("metric route inventory = %q, want %q", gotTemplates, wantTemplates)
+	}
 	for _, path := range []string{
 		"/api/workflows//runs/run-1", "/api/workflows/order/runs//query/inspect",
 		"/api/worker/workflow-tasks//history", "/api/worker/registrations//deregister",
 		"/api/schedules/schedule-1", "/api/workflows/order/runs/run-1/history/export",
+		"/api/workflows/order/request-cancellation", "/api/worker/activity-tasks/task-1/renew",
 		"/api/workflows/private-operation", "/api/worker/activity-tasks/task-1/unknown",
 	} {
 		if got := metricRoute(path); got != "unknown" {
