@@ -1,0 +1,287 @@
+package worker
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"runtime/debug"
+	"time"
+
+	"github.com/durable-workflow/sdk-go/avro"
+	"github.com/durable-workflow/sdk-go/internal/workflowcontext"
+	"github.com/durable-workflow/sdk-go/workflow"
+)
+
+var errWorkflowSuspended = errors.New("workflow suspended at a durable timer")
+
+// ShapeMismatch reports a workflow's divergence from recorded history.
+type ShapeMismatch struct {
+	Sequence int
+	// Expected describes the command or result authored by the workflow.
+	Expected string
+	Recorded string
+	File     string
+	Line     int
+	// Reason is a stable code: recorded_command_mismatch,
+	// recorded_command_detail_mismatch, recorded_commands_unconsumed,
+	// timer_delay_mismatch, or activity_identity_mismatch.
+	Reason string
+	detail string
+}
+
+// Error identifies the command and Go call site without exposing payloads.
+func (err *ShapeMismatch) Error() string {
+	return fmt.Sprintf("shape_mismatch at command %d (%s:%d), expected %s, recorded %s. %s",
+		err.Sequence, filepath.Base(err.File), err.Line, err.Expected, err.Recorded, err.detail)
+}
+
+func shapeMismatch(sequence int, expected, recorded, reason, detail string, source workflowcontext.Source) *ShapeMismatch {
+	return &ShapeMismatch{
+		Sequence: sequence, Expected: expected, Recorded: recorded,
+		File: source.File, Line: source.Line, Reason: reason, detail: detail,
+	}
+}
+
+type workflowPanicError struct {
+	value any
+	stack string
+}
+
+func (err *workflowPanicError) Error() string {
+	return fmt.Sprintf("workflow handler panicked: %v", err.value)
+}
+
+type historyEvent struct {
+	Sequence int             `json:"sequence"`
+	Kind     string          `json:"event_type"`
+	Recorded time.Time       `json:"recorded_at"`
+	Payload  json.RawMessage `json:"payload"`
+}
+
+type workflowCommand struct {
+	Type         string        `json:"type"`
+	Sequence     int           `json:"sequence,omitempty"`
+	DelaySeconds int64         `json:"delay_seconds,omitempty"`
+	ActivityType string        `json:"activity_type,omitempty"`
+	Arguments    *avroEnvelope `json:"arguments,omitempty"`
+	Result       *avroEnvelope `json:"result,omitempty"`
+	source       workflowcontext.Source
+}
+
+type replayStep struct {
+	id       string
+	delay    int64
+	resolved time.Time
+	activity *activityStep
+}
+
+type activityStep struct {
+	name           string
+	args           string
+	attempt        string
+	result         avro.Value
+	resultSequence int
+}
+
+type replayResult struct {
+	command *workflowCommand
+	err     error
+}
+
+type workflowReplay struct {
+	steps     []replayStep
+	cursor    int
+	now       time.Time
+	fault     error
+	suspended bool
+	yielded   chan *workflowCommand
+	unwind    chan struct{}
+	watch     *workflowWatch
+}
+
+func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch) (replayResult, bool) {
+	steps, err := collectWorkflowSteps(history)
+	if err != nil {
+		return replayResult{err: err}, false
+	}
+	r := workflowReplay{
+		steps: steps, now: start,
+		yielded: make(chan *workflowCommand), unwind: make(chan struct{}),
+		watch: watch,
+	}
+	defer watch.stop()
+	done := make(chan replayResult, 1)
+	go func() {
+		result := replayResult{err: errors.New("workflow coroutine ended without returning")}
+		defer func() {
+			value := recover()
+			switch {
+			case r.fault != nil:
+				result = replayResult{err: r.fault}
+			case r.suspended:
+				// A durable command has already been selected. The callback's
+				// subsequent unwinding cannot replace it.
+				result = replayResult{}
+			case value != nil:
+				result = replayResult{err: &workflowPanicError{value: value, stack: string(debug.Stack())}}
+			}
+			done <- result
+		}()
+		result = r.invoke(input, handler)
+	}()
+
+	select {
+	case result := <-done:
+		close(r.unwind)
+		return result, false
+	case command := <-r.yielded:
+		close(r.unwind)
+		select {
+		case result := <-done:
+			if result.err != nil {
+				return result, false
+			}
+			return replayResult{command: command}, false
+		case <-ctx.Done():
+			return replayResult{err: ctx.Err()}, true
+		}
+	case <-ctx.Done():
+		close(r.unwind)
+		return replayResult{err: ctx.Err()}, true
+	}
+}
+
+func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow.Context]) replayResult {
+	ctx := workflowcontext.WithRuntime(func() time.Time { return r.now }, r.sleep, r.callActivity, r.continueAsNew, r.watch.pause)
+	result, err := handler.execute(ctx, input, r.watch.run)
+	if r.fault != nil || r.suspended {
+		return replayResult{}
+	}
+	if err != nil {
+		return replayResult{err: err}
+	}
+	if r.cursor != len(r.steps) {
+		site := workflowcontext.Source{File: handler.site.File, Line: handler.site.Line}
+		return replayResult{err: shapeMismatch(r.cursor+1, "completion", r.steps[r.cursor].kind(),
+			"recorded_commands_unconsumed", "workflow returned with unmatched command history", site)}
+	}
+	return replayResult{command: &workflowCommand{
+		Type: "complete_workflow", Result: &avroEnvelope{Codec: "avro", Blob: base64.StdEncoding.EncodeToString(result)},
+	}}
+}
+
+func (r *workflowReplay) sleep(duration time.Duration, source workflowcontext.Source) error {
+	if err := r.canRun(); err != nil {
+		return err
+	}
+	if duration <= 0 || duration%time.Second != 0 {
+		r.fault = errors.New("workflow timer requires a positive whole-second duration")
+		return r.fault
+	}
+	delay := int64(duration / time.Second)
+	if r.cursor == len(r.steps) {
+		return r.yield(&workflowCommand{Type: "start_timer", Sequence: r.cursor + 1, DelaySeconds: delay, source: source})
+	}
+
+	step := r.steps[r.cursor]
+	if step.activity != nil {
+		return r.wrongCommand("timer", "activity", source)
+	}
+	if step.delay != delay {
+		r.fault = shapeMismatch(r.cursor+1, fmt.Sprintf("timer with %ds delay", delay), fmt.Sprintf("timer with %ds delay", step.delay),
+			"timer_delay_mismatch", "workflow changed delay", source)
+		return r.fault
+	}
+	if step.resolved.IsZero() {
+		return r.yield(nil)
+	}
+	return r.advance(step.resolved)
+}
+
+func (r *workflowReplay) callActivity(name, arguments string, destination any, source workflowcontext.Source) error {
+	if err := r.canRun(); err != nil {
+		return err
+	}
+	if r.cursor == len(r.steps) {
+		return r.yield(&workflowCommand{
+			Type: "schedule_activity", Sequence: r.cursor + 1, ActivityType: name,
+			Arguments: &avroEnvelope{Codec: "avro", Blob: arguments}, source: source,
+		})
+	}
+	step := r.steps[r.cursor]
+	if step.activity == nil {
+		return r.wrongCommand("activity", "timer", source)
+	}
+	activity := step.activity
+	if activity.name != name || activity.args != arguments {
+		r.fault = shapeMismatch(r.cursor+1, "activity", "activity", "activity_identity_mismatch",
+			"workflow changed the activity type or arguments", source)
+		return r.fault
+	}
+	if step.resolved.IsZero() {
+		return r.yield(nil)
+	}
+	if err := activity.result.Decode(destination); err != nil {
+		r.fault = &workflowHistoryDecodeError{
+			event: "ActivityCompleted", sequence: activity.resultSequence, reason: "payload_type_mismatch", cause: err,
+		}
+		return r.fault
+	}
+	return r.advance(step.resolved)
+}
+
+func (r *workflowReplay) canRun() error {
+	if r.suspended {
+		return errWorkflowSuspended
+	}
+	return r.fault
+}
+
+func (r *workflowReplay) continueAsNew(arguments string, source workflowcontext.Source) error {
+	if err := r.canRun(); err != nil {
+		return err
+	}
+	if r.cursor != len(r.steps) {
+		return r.wrongCommand("continue_as_new", r.steps[r.cursor].kind(), source)
+	}
+	return r.yield(&workflowCommand{
+		Type: "continue_as_new", Sequence: r.cursor + 1,
+		Arguments: &avroEnvelope{Codec: "avro", Blob: arguments}, source: source,
+	})
+}
+
+func (r *workflowReplay) wrongCommand(authored, recorded string, source workflowcontext.Source) error {
+	r.fault = shapeMismatch(r.cursor+1, authored, recorded, "recorded_command_mismatch",
+		fmt.Sprintf("workflow authored %s but history has %s", authored, recorded), source)
+	return r.fault
+}
+
+func (step replayStep) kind() string {
+	if step.activity != nil {
+		return "activity"
+	}
+	return "timer"
+}
+
+func (r *workflowReplay) advance(resolved time.Time) error {
+	if resolved.Before(r.now) {
+		r.fault = errors.New("command history moved the replay clock backwards")
+		return r.fault
+	}
+	r.cursor++
+	r.now = resolved
+	return nil
+}
+
+func (r *workflowReplay) yield(command *workflowCommand) error {
+	r.suspended = true
+	select {
+	case r.yielded <- command:
+		<-r.unwind
+	case <-r.unwind:
+	}
+	return errWorkflowSuspended
+}

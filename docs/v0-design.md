@@ -47,6 +47,12 @@ task. The worker continues serving other tasks and can retire the stuck slot. A 
 bounded, counted, and logged until process restart. Debugger mode may suppress watchdog diagnostics
 while lease fencing remains in force.
 
+The development worker warns after five seconds in workflow code by default.
+Set `RegistrationConfig.WorkflowWarningAfter` to adjust the threshold, or
+`RegistrationConfig.WorkflowDebugger` to suppress warnings when using a debugger.
+An expired claim still retires its workflow slot in debugger mode. The warning
+includes the workflow, run, branch and available Go stack.
+
 Preview qualification needs separate fixtures for cooperative teardown and permanent non-yielding
 code. The non-yielding fixture proves that another task can continue and that the original run
 completes after deploying fixed workflow code. [Dispatcher and watchdog](https://github.com/durable-workflow/sdk-go/issues/4)
@@ -108,8 +114,9 @@ issue](https://github.com/durable-workflow/sdk-go/issues/6)
 ## 8. Errors, cancellation, and shutdown
 
 Transport application failures as data. Give `*ApplicationError` a stable wire type, message,
-non-retryable flag, details, and cause. Honor non-retryable across the unwrap chain and expose typed
-`errors.As` targets. Use `context.Cause` to distinguish user cancellation, attempt timeout,
+non-retryable flag, and details. The cause stays local to the Go process and remains available
+through `errors.Is` and `errors.As`. Report the innermost classified error's type, message, and details.
+Honor non-retryable if any classified layer sets it. Use `context.Cause` to distinguish user cancellation, attempt timeout,
 heartbeat timeout, shutdown, and `worker_lost`. A workflow panic becomes a recoverable task failure.
 An activity panic becomes an activity failure with stack details. Stop polling when shutdown begins,
 drain using `Stop(ctx)`, and report known outcomes on a separate budget while the worker still owns

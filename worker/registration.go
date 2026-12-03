@@ -1,0 +1,266 @@
+package worker
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/durable-workflow/sdk-go/internal/names"
+	"github.com/durable-workflow/sdk-go/internal/transport"
+	"github.com/durable-workflow/sdk-go/workflow"
+)
+
+const (
+	protocolVersion = "1.20"
+	protocolHeader  = "X-Durable-Workflow-Protocol-Version"
+)
+
+var registrationTokenPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// RegistrationConfig configures a worker incarnation on one task queue.
+type RegistrationConfig struct {
+	// Endpoint is the Server base URL before /api.
+	Endpoint string
+	// Namespace defaults to "default".
+	Namespace string
+	// Token authenticates requests to the Server.
+	Token string
+	// WorkerID is a UTF-8 name of 1 to 255 bytes. Reusing it supersedes the
+	// previous incarnation's fence in the same namespace.
+	WorkerID string
+	// TaskQueue is a UTF-8 name of 1 to 255 bytes.
+	TaskQueue string
+	// HTTPClient overrides HTTP transport and redirect handling.
+	HTTPClient *http.Client
+	// WorkflowWarningAfter defaults to five seconds.
+	WorkflowWarningAfter time.Duration
+	// WorkflowDebugger suppresses slow-code warnings. Lease deadlines still apply.
+	WorkflowDebugger bool
+	// ShutdownTimeout is the managed worker's grace period for in-flight
+	// callbacks before cancellation. Zero defaults to 20 seconds.
+	ShutdownTimeout time.Duration
+	Logger          *slog.Logger
+}
+
+// Registration holds the Server's fence for one worker incarnation.
+type Registration struct {
+	http            *transport.HTTP
+	workerID        string
+	taskQueue       string
+	token           string
+	activities      map[string]registeredHandler[context.Context]
+	workflows       map[string]registeredHandler[workflow.Context]
+	observeActivity bool
+	renewActivity   bool
+	activitySlot    chan struct{}
+	workflowSlot    chan struct{}
+	closing         atomic.Bool
+	activityRetired bool
+	workflowRetired bool
+	warningAfter    time.Duration
+	logger          *slog.Logger
+}
+
+type capabilityDeclaration struct {
+	Supported              bool   `json:"supported"`
+	MinimumProtocolVersion string `json:"minimum_protocol_version"`
+}
+
+// Register sends the workflow and activity registry to the Server under protocol 1.20.
+func Register(ctx context.Context, registry *Registry, config RegistrationConfig) (*Registration, error) {
+	const operation = "register worker"
+	declaration, err := registry.declaration()
+	if err != nil {
+		return nil, err
+	}
+	if !names.Valid(config.WorkerID) || !names.Valid(config.TaskQueue) {
+		return nil, errors.New("worker ID and task queue must be UTF-8 names of 1 to 255 bytes")
+	}
+	if config.WorkflowWarningAfter < 0 {
+		return nil, errors.New("workflow warning threshold cannot be negative")
+	}
+	warningAfter := config.WorkflowWarningAfter
+	if warningAfter == 0 {
+		warningAfter = 5 * time.Second
+	}
+	if config.WorkflowDebugger {
+		warningAfter = 0
+	}
+	logger := config.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	httpClient, err := transport.New(transport.Config{
+		Endpoint:   config.Endpoint,
+		Namespace:  config.Namespace,
+		Token:      config.Token,
+		HTTPClient: config.HTTPClient,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var discovery struct {
+		WorkerProtocol struct {
+			Version            string `json:"version"`
+			ServerCapabilities struct {
+				CooperativeCancellation     bool `json:"cooperative_cancellation"`
+				CancellationAcknowledgement bool `json:"activity_cancellation_acknowledgement"`
+				ActivityLeaseRenewal        bool `json:"activity_lease_renewal"`
+				FencedDeregistration        struct {
+					Supported bool `json:"supported"`
+				} `json:"worker_deregistration_fencing"`
+			} `json:"server_capabilities"`
+		} `json:"worker_protocol"`
+	}
+	if err := httpClient.Request(ctx, "discover worker protocol", http.MethodGet, "/api/cluster/info", "", "", nil, &discovery); err != nil {
+		return nil, err
+	}
+	ad := discovery.WorkerProtocol
+	if !supportsWorkerProtocol(ad.Version) {
+		return nil, &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "unsupported_protocol_version"}
+	}
+	if !ad.ServerCapabilities.FencedDeregistration.Supported {
+		return nil, &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "worker_deregistration_fencing_unavailable"}
+	}
+
+	activitySlots := 0
+	if len(declaration.Activities) != 0 {
+		activitySlots = 1
+	}
+	workflowSlots := 0
+	if len(declaration.Workflows) != 0 {
+		workflowSlots = 1
+	}
+	// The capability covers the entire registration. Advertise it only when
+	// every served task family can handle cancellation.
+	cooperativeActivity := activitySlots > 0 && workflowSlots == 0 && ad.ServerCapabilities.CooperativeCancellation &&
+		ad.ServerCapabilities.CancellationAcknowledgement
+	request := struct {
+		WorkerID            string                           `json:"worker_id"`
+		TaskQueue           string                           `json:"task_queue"`
+		Runtime             string                           `json:"runtime"`
+		Capabilities        []string                         `json:"capabilities,omitempty"`
+		SupportedWorkflows  []string                         `json:"supported_workflow_types"`
+		SupportedActivities []string                         `json:"supported_activity_types"`
+		WorkflowSlots       int                              `json:"max_concurrent_workflow_tasks"`
+		ActivitySlots       int                              `json:"max_concurrent_activity_tasks"`
+		WorkflowCommands    map[string]commandContract       `json:"workflow_command_contracts,omitempty"`
+		CapabilityManifest  map[string]capabilityDeclaration `json:"capability_manifest"`
+	}{
+		WorkerID:            config.WorkerID,
+		TaskQueue:           config.TaskQueue,
+		Runtime:             "go",
+		SupportedWorkflows:  declaration.Workflows,
+		SupportedActivities: declaration.Activities,
+		WorkflowSlots:       workflowSlots,
+		ActivitySlots:       activitySlots,
+		WorkflowCommands:    declaration.Commands,
+		CapabilityManifest: map[string]capabilityDeclaration{
+			"local_activities": {MinimumProtocolVersion: "1.18"},
+			"worker_sessions":  {MinimumProtocolVersion: "1.18"},
+			"sticky_execution": {MinimumProtocolVersion: "1.18"},
+		},
+	}
+	if cooperativeActivity {
+		request.Capabilities = []string{"cooperative_cancellation"}
+	}
+	var response struct {
+		Registered bool   `json:"registered"`
+		WorkerID   string `json:"worker_id"`
+		Namespace  string `json:"namespace"`
+		TaskQueue  string `json:"task_queue"`
+		Runtime    string `json:"runtime"`
+		Token      string `json:"registration_token"`
+	}
+	if err := httpClient.Request(ctx, operation, http.MethodPost, "/api/worker/register", protocolHeader, protocolVersion, request, &response); err != nil {
+		return nil, err
+	}
+	if !response.Registered || response.WorkerID != config.WorkerID || response.TaskQueue != config.TaskQueue ||
+		!strings.EqualFold(response.Namespace, httpClient.Namespace()) || response.Runtime != "go" || !registrationTokenPattern.MatchString(response.Token) {
+		return nil, &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "invalid_registration_receipt"}
+	}
+	return &Registration{
+		http: httpClient, workerID: response.WorkerID, taskQueue: response.TaskQueue, token: response.Token,
+		activities: declaration.ActivityHandlers, workflows: declaration.WorkflowHandlers,
+		observeActivity: cooperativeActivity,
+		renewActivity:   activitySlots > 0 && ad.ServerCapabilities.ActivityLeaseRenewal,
+		activitySlot:    make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1),
+		warningAfter: warningAfter, logger: logger,
+	}, nil
+}
+
+func supportsWorkerProtocol(version string) bool {
+	majorText, minorText, found := strings.Cut(version, ".")
+	if !found {
+		return false
+	}
+	major, majorErr := strconv.ParseUint(majorText, 10, 32)
+	minor, minorErr := strconv.ParseUint(minorText, 10, 32)
+	return majorErr == nil && minorErr == nil && major == 1 && minor >= 20
+}
+
+// WorkerID returns the registered worker identity.
+func (r *Registration) WorkerID() string {
+	if r == nil {
+		return ""
+	}
+	return r.workerID
+}
+
+// Deregister releases this incarnation's leases. Retrying uses the same fence.
+func (r *Registration) Deregister(ctx context.Context) error {
+	const operation = "deregister worker"
+	if r == nil || r.http == nil || r.workflowSlot == nil || r.activitySlot == nil {
+		return errors.New("worker is not registered")
+	}
+	r.closing.Store(true)
+	if err := enterSlot(ctx, r.workflowSlot); err != nil {
+		return err
+	}
+	defer func() { <-r.workflowSlot }()
+	if err := enterSlot(ctx, r.activitySlot); err != nil {
+		return err
+	}
+	defer func() { <-r.activitySlot }()
+	path := "/api/worker/registrations/" + url.PathEscape(r.workerID) + "/deregister"
+	body := struct {
+		Token string `json:"registration_token"`
+	}{Token: r.token}
+	var response struct {
+		WorkerID  string `json:"worker_id"`
+		Outcome   string `json:"outcome"`
+		Token     string `json:"registration_token"`
+		Recovered *int   `json:"recovered_workflow_task_count"`
+	}
+	if err := r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, protocolVersion, body, &response); err != nil {
+		return err
+	}
+	if response.WorkerID != r.workerID || response.Outcome != "deregistered" || response.Token != r.token ||
+		response.Recovered == nil || *response.Recovered < 0 {
+		return &transport.Error{Operation: operation, Endpoint: r.http.Endpoint(), Code: "invalid_deregistration_receipt"}
+	}
+	return nil
+}
+
+func enterSlot(ctx context.Context, slot chan struct{}) error {
+	if slot == nil {
+		return errors.New("worker is not registered")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case slot <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
