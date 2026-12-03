@@ -18,7 +18,7 @@ func (limits workerPayloadLimits) completion() int {
 	if limits.CompletionBytes > 0 {
 		return limits.CompletionBytes
 	}
-	return 32 << 20
+	return limits.payload()
 }
 
 type workflowPayloadTooLarge struct {
