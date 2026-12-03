@@ -20,10 +20,10 @@ import (
 	"syscall"
 	"time"
 
-	dw "github.com/durable-workflow/sdk-go"
-	"github.com/durable-workflow/sdk-go/client"
-	"github.com/durable-workflow/sdk-go/worker"
-	"github.com/durable-workflow/sdk-go/workflow"
+	dw "go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/client"
+	"go.durable-workflow.com/sdk/worker"
+	"go.durable-workflow.com/sdk/workflow"
 )
 
 const completedValue = "drained activity"

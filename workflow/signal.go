@@ -4,9 +4,9 @@ import (
 	"errors"
 	"reflect"
 
-	"github.com/durable-workflow/sdk-go"
-	"github.com/durable-workflow/sdk-go/internal/names"
-	"github.com/durable-workflow/sdk-go/internal/workflowcontext"
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/internal/names"
+	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
 // AwaitSignal waits for the next input of the given signal. Return any error

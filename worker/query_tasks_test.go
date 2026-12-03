@@ -15,9 +15,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/durable-workflow/sdk-go"
-	"github.com/durable-workflow/sdk-go/internal/transport"
-	"github.com/durable-workflow/sdk-go/workflow"
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/internal/transport"
+	"go.durable-workflow.com/sdk/workflow"
 )
 
 func TestQueryReadsTheClockAtItsHistoryCut(t *testing.T) {

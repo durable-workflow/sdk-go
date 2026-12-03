@@ -1,3 +1,3 @@
-module github.com/durable-workflow/sdk-go
+module go.durable-workflow.com/sdk
 
 go 1.26

@@ -13,10 +13,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/durable-workflow/sdk-go/internal/names"
-	"github.com/durable-workflow/sdk-go/internal/transport"
-	"github.com/durable-workflow/sdk-go/metrics"
-	"github.com/durable-workflow/sdk-go/workflow"
+	"go.durable-workflow.com/sdk/internal/names"
+	"go.durable-workflow.com/sdk/internal/transport"
+	"go.durable-workflow.com/sdk/metrics"
+	"go.durable-workflow.com/sdk/workflow"
 )
 
 const (

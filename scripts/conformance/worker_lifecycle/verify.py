@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 
-MODULE = "github.com/durable-workflow/sdk-go"
+MODULE = "go.durable-workflow.com/sdk"
 CONTRACT_COMMIT = "fe82fd46f1c8b10652d28a1e067d2f2a67995631"
 VERIFIER = Path("conformance/lifecycle/check_receipts.py")
 CONTRACT_FILES = {

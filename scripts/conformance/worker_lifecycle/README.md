@@ -1,7 +1,7 @@
 # Go worker lifecycle evidence
 
 Use Go 1.26 or 1.27 and Python 3.11 or newer. The verifier downloads the
-exact SDK module into a fresh cache using the public Go proxy and checksum
+exact `go.durable-workflow.com/sdk` module into a fresh cache using the public Go proxy and checksum
 database. It reports the authenticated Go module sum and the SHA-256 of the
 downloaded module ZIP. The test receipt carries that identity in `sdk`.
 Build the scenario in a separate module that requires the exact SDK version.

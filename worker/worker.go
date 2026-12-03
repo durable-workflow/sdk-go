@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/durable-workflow/sdk-go/internal/transport"
+	"go.durable-workflow.com/sdk/internal/transport"
 )
 
 // ErrWorkerShutdown is the cancellation cause delivered to activity handlers

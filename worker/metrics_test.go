@@ -18,10 +18,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/durable-workflow/sdk-go"
-	"github.com/durable-workflow/sdk-go/client"
-	"github.com/durable-workflow/sdk-go/metrics"
-	"github.com/durable-workflow/sdk-go/workflow"
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/client"
+	"go.durable-workflow.com/sdk/metrics"
+	"go.durable-workflow.com/sdk/workflow"
 )
 
 type metricSample struct {

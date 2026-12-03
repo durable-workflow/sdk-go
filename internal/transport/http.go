@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/durable-workflow/sdk-go/metrics"
+	"go.durable-workflow.com/sdk/metrics"
 )
 
 // Config configures an HTTP client for one endpoint and namespace.

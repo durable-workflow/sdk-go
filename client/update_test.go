@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/durable-workflow/sdk-go"
-	"github.com/durable-workflow/sdk-go/avro"
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
 )
 
 func TestSelectedRunUpdateReadsTheOutcomeWithoutResubmitting(t *testing.T) {

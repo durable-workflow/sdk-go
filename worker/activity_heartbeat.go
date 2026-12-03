@@ -10,7 +10,7 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/durable-workflow/sdk-go/internal/transport"
+	"go.durable-workflow.com/sdk/internal/transport"
 )
 
 // ActivityProgress is optional progress to record for the current activity

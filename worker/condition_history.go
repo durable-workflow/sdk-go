@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/durable-workflow/sdk-go/avro"
+	"go.durable-workflow.com/sdk/avro"
 )
 
 type conditionSignal struct {
