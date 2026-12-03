@@ -150,7 +150,9 @@ func (r *Registration) executeQuery(ctx context.Context, task *queryClaim) ([]by
 	if err := ctx.Err(); err != nil {
 		return nil, queryReplayFailure(err), false
 	}
-	replay, abandoned := runWorkflowReplay(ctx, prefix, task.Clock.Start, workflowArgs, workflowHandler, replayOptions{offline: true})
+	replay, abandoned := runWorkflowReplay(ctx, prefix, task.Clock.Start, workflowArgs, workflowHandler, replayOptions{
+		offline: true, updateHandlers: r.updates[task.Workflow], runID: task.Run,
+	})
 	if replay.err != nil {
 		return nil, queryReplayFailure(replay.err), abandoned
 	}

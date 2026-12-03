@@ -134,7 +134,9 @@ func RegisterQuery[WI, WO, In, Out any](registry *Registry, target durableworkfl
 		})
 }
 
-// RegisterUpdate binds an update to a registered workflow.
+// RegisterUpdate binds a synchronous update to a registered workflow.
+// The handler inherits the workflow clock and values at the recorded wait.
+// Durable operations belong to the workflow itself.
 func RegisterUpdate[WI, WO, In, Out any](registry *Registry, target durableworkflow.WorkflowRef[WI, WO], ref durableworkflow.UpdateRef[In, Out], handler func(workflow.Context, In) (Out, error)) error {
 	_, file, line, _ := runtime.Caller(1)
 	return registerCommand(registry, target.Name(), ref.Name(), "update", RegistrationSite{File: file, Line: line}, handler,
@@ -176,9 +178,22 @@ func registerCommand[C, In, Out any](
 }
 
 type commandContract struct {
-	Signals []string `json:"signals"`
-	Queries []string `json:"queries"`
-	Updates []string `json:"updates"`
+	Signals          []string         `json:"signals"`
+	Queries          []string         `json:"queries"`
+	Updates          []string         `json:"updates"`
+	UpdateContracts  []updateContract `json:"update_contracts,omitempty"`
+	UpdateValidators []string         `json:"update_validators"`
+}
+
+type updateContract struct {
+	Name       string            `json:"name"`
+	Parameters []updateParameter `json:"parameters"`
+}
+
+type updateParameter struct {
+	Name     string `json:"name"`
+	Type     string `json:"type"`
+	Required bool   `json:"required"`
 }
 
 type registryDeclaration struct {
@@ -188,6 +203,7 @@ type registryDeclaration struct {
 	ActivityHandlers       map[string]registeredHandler[context.Context]
 	WorkflowHandlers       map[string]registeredHandler[workflow.Context]
 	QueryHandlers          map[string]map[string]registeredHandler[workflow.ReadOnlyContext]
+	UpdateHandlers         map[string]map[string]registeredHandler[workflow.Context]
 	DefinitionFingerprints map[string]string
 }
 
@@ -208,6 +224,7 @@ func (registry *Registry) declaration() (registryDeclaration, error) {
 		ActivityHandlers:       maps.Clone(registry.activities),
 		WorkflowHandlers:       make(map[string]registeredHandler[workflow.Context], len(registry.workflows)),
 		QueryHandlers:          make(map[string]map[string]registeredHandler[workflow.ReadOnlyContext]),
+		UpdateHandlers:         make(map[string]map[string]registeredHandler[workflow.Context]),
 		DefinitionFingerprints: make(map[string]string),
 	}
 	for name, entry := range registry.workflows {
@@ -215,14 +232,26 @@ func (registry *Registry) declaration() (registryDeclaration, error) {
 		if len(entry.queries) > 0 {
 			declaration.QueryHandlers[name] = maps.Clone(entry.queries)
 		}
+		if len(entry.updates) > 0 {
+			declaration.UpdateHandlers[name] = maps.Clone(entry.updates)
+		}
 		if entry.fingerprint != "" {
 			declaration.DefinitionFingerprints[name] = entry.fingerprint
 		}
-		declaration.Commands[name] = commandContract{
-			Signals: sortedNames(entry.signals),
-			Queries: sortedNames(entry.queries),
-			Updates: sortedNames(entry.updates),
+		commands := commandContract{
+			Signals:          sortedNames(entry.signals),
+			Queries:          sortedNames(entry.queries),
+			Updates:          sortedNames(entry.updates),
+			UpdateValidators: []string{},
 		}
+		for _, update := range commands.Updates {
+			// The Server's array contract admits the Avro map used for the
+			// single Go struct. The worker validates the struct fields.
+			commands.UpdateContracts = append(commands.UpdateContracts, updateContract{
+				Name: update, Parameters: []updateParameter{{Name: "input", Type: "array", Required: true}},
+			})
+		}
+		declaration.Commands[name] = commands
 	}
 	return declaration, nil
 }
