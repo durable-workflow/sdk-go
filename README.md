@@ -99,9 +99,9 @@ records the test evidence and the conditions for leaving preview.
 - Every workflow, activity, signal, query and update is bound to an explicit
   wire name through a typed reference, `Ref[In, Out]`, with one input struct
   and one result.
-- Registration goes through a per-worker registry. Duplicates, alias
-  collisions, unnamed closures and generic functions are refused with an error
-  that names both registration sites, before the worker polls.
+- A per-worker registry accepts closures and instantiated generic functions
+  through named references. It rejects empty wire names before polling and
+  reports both registration sites for a duplicate name or alias collision.
 - Names are never derived from Go function symbols, and definition identity is
   never a binary hash.
 
