@@ -237,7 +237,7 @@ func replayExport(ctx context.Context, registry *Registry, export []byte) error 
 	}
 	execution, cancel := replayExecutionContext(ctx)
 	defer cancel()
-	replayed, _ := runWorkflowReplay(execution, history, bundle.Workflow.StartedAt, input, handler, nil, workflowReplayOptions{offline: true})
+	replayed, _ := runWorkflowReplay(execution, history, bundle.Workflow.StartedAt, input, handler, replayOptions{offline: true})
 	if replayed.err != nil {
 		return replayed.err
 	}
