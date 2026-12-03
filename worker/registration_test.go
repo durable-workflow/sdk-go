@@ -34,7 +34,7 @@ func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/cluster/info":
-			_, _ = io.WriteString(w, `{"worker_protocol":{
+			_, _ = io.WriteString(w, `{"limits":{"max_payload_bytes":2048,"max_workflow_task_completion_bytes":8192},"worker_protocol":{
 				"version":"1.23",
 				"server_capabilities":{"worker_deregistration_fencing":{"supported":true},"unrelated":{"version":1},
 					"cooperative_cancellation":true,"activity_cancellation_acknowledgement":true}
@@ -109,6 +109,9 @@ func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 	})
 	if err != nil || registration.WorkerID() != "go-probe" {
 		t.Fatalf("register worker: %v", err)
+	}
+	if registration.payloadLimits.payload() != 2048 || registration.payloadLimits.completion() != 8192 {
+		t.Errorf("registration did not retain advertised payload limits: %+v", registration.payloadLimits)
 	}
 	for range 2 {
 		if err := registration.Deregister(ctx); err != nil {

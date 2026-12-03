@@ -57,6 +57,7 @@ type Registration struct {
 	token           string
 	activities      map[string]registeredHandler[context.Context]
 	workflows       map[string]registeredHandler[workflow.Context]
+	payloadLimits   workerPayloadLimits
 	observeActivity bool
 	renewActivity   bool
 	activitySlot    chan struct{}
@@ -109,6 +110,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		return nil, err
 	}
 	var discovery struct {
+		Limits         workerPayloadLimits `json:"limits"`
 		WorkerProtocol struct {
 			Version            string `json:"version"`
 			ServerCapabilities struct {
@@ -191,6 +193,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	return &Registration{
 		http: httpClient, workerID: response.WorkerID, taskQueue: response.TaskQueue, token: response.Token,
 		activities: declaration.ActivityHandlers, workflows: declaration.WorkflowHandlers,
+		payloadLimits:   discovery.Limits,
 		observeActivity: cooperativeActivity,
 		renewActivity:   activitySlots > 0 && ad.ServerCapabilities.ActivityLeaseRenewal,
 		activitySlot:    make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1),
