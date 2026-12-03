@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
 	"time"
@@ -30,8 +31,23 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	if err := run(ctx); err != nil {
-		log.Print(err)
+		printFailure(err)
 		os.Exit(1)
+	}
+}
+
+func printFailure(err error) {
+	log.Print(err)
+	var request *client.Error
+	if !errors.As(err, &request) {
+		return
+	}
+	switch {
+	case request.StatusCode == 0 && request.Code == "request_failed":
+		log.Printf("Check that dw server:start-dev is running at %s, or set DW_ENDPOINT to its listening address. Connection error: %v",
+			request.Endpoint, errors.Unwrap(request))
+	case request.StatusCode == http.StatusUnauthorized:
+		log.Print("Set DW_AUTH_TOKEN to the contents of the dev server's token file.")
 	}
 }
 
@@ -43,6 +59,9 @@ func run(parent context.Context) (err error) {
 		endpoint = "http://127.0.0.1:8080"
 	}
 	token := os.Getenv("DW_AUTH_TOKEN")
+	if token == "" {
+		log.Print("DW_AUTH_TOKEN is empty. The dev server expects the token from its token file.")
+	}
 	queue := "first-workflow-" + rand.Text()
 
 	sdk, err := client.New(client.Config{Endpoint: endpoint, Token: token})

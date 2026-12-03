@@ -16,23 +16,30 @@ The module path is `github.com/durable-workflow/sdk-go`.
 
 ## Run your first workflow
 
-Use Go 1.26 or 1.27 and install [Durable Workflow CLI 2.15.0](https://github.com/durable-workflow/cli/releases/tag/2.15.0).
-In a Bash terminal, start the development server with a private token file.
+Use Go 1.26 or 1.27 and [Durable Workflow CLI 2.15.0](https://github.com/durable-workflow/cli/releases/tag/2.15.0).
+On Linux x86-64, download and verify the CLI in one command.
+
+```sh
+curl -fsSLo dw https://github.com/durable-workflow/cli/releases/download/2.15.0/dw-linux-x86_64 && printf '%s  dw\n' 25429832996332d2e9cf15be084cc15156ab8afca878bbdeb33eb6197d77f221 | sha256sum -c - && chmod +x dw
+```
+
+In a Bash terminal, start the development server with a private token file
+and let it choose a free loopback port.
 
 ```sh
 workdir=$(mktemp -d)
 printf '%s\n' "$workdir"
 (umask 077; openssl rand -hex 24 > "$workdir/token")
-dw server:start-dev --host=127.0.0.1 --port=8080 --db=sqlite \
+./dw server:start-dev --host=127.0.0.1 --port=0 --db=sqlite \
   --data-dir="$workdir/data" --token-file="$workdir/token"
 ```
 
 From this checkout in a second terminal, run the sample. Substitute the path
-printed in the first terminal for `/path/to/workdir`. Set `DW_ENDPOINT` if you used
-a different address or port.
+printed in the first terminal for `/path/to/workdir`. Set `DW_ENDPOINT` to
+the listening address shown by the server.
 
 ```sh
-DW_AUTH_TOKEN="$(cat /path/to/workdir/token)" go run ./examples/firstworkflow
+DW_ENDPOINT="http://127.0.0.1:PORT" DW_AUTH_TOKEN="$(cat /path/to/workdir/token)" go run ./examples/firstworkflow
 ```
 
 The program registers a Go worker, starts a selected run, completes its
@@ -42,12 +49,15 @@ Ctrl+C when finished.
 
 To use the sample from a separate module, copy
 [`examples/firstworkflow/main.go`](examples/firstworkflow/main.go)
-into an empty directory and install this pre-release SDK at a pinned commit.
+into an empty directory. The SDK has no tagged release yet. Use this interim
+pseudo-version until the first `v0` tag is published, then install with
+`go get github.com/durable-workflow/sdk-go@latest`.
+[Preview installation plan](https://github.com/durable-workflow/sdk-go/issues/8#issuecomment-7371914385)
 
 ```sh
 go mod init hello-workflow
 go get github.com/durable-workflow/sdk-go@v0.0.0-20261203075553-d697bfce4879
-DW_AUTH_TOKEN="$(cat /path/to/workdir/token)" go run .
+DW_ENDPOINT="http://127.0.0.1:PORT" DW_AUTH_TOKEN="$(cat /path/to/workdir/token)" go run .
 ```
 
 ## Documentation
