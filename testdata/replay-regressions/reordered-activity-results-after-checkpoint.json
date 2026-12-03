@@ -1,0 +1,29 @@
+{
+  "$schema": "https://raw.githubusercontent.com/durable-workflow/.github/main/regression-corpus/evidence-schema.json",
+  "fixture_schema": "durable-workflow.replay-regression/v1",
+  "id": "reordered-activity-results-after-checkpoint",
+  "protocol_version": "1.20",
+  "bindings": [
+    "go"
+  ],
+  "workflow": {
+    "type": "fixture.ordered"
+  },
+  "expected_failure": {
+    "type": "workflow_history_shape_mismatch",
+    "exception": "ShapeMismatch"
+  },
+  "history": [
+    {"sequence": 1, "type": "StartAccepted", "recorded_at": "2026-12-03T13:50:20.896000Z"},
+    {"sequence": 2, "type": "WorkflowStarted", "recorded_at": "2026-12-03T13:50:20.898000Z"},
+    {"sequence": 3, "type": "ActivityScheduled", "recorded_at": "2026-12-03T13:50:20.954000Z", "payload": {"sequence": 1, "activity_type": "fixture.first", "activity_execution_id": "activity-1", "activity": {"arguments": {"codec": "avro", "blob": "wwHioz3/VYAiNwwCDgAA"}}}},
+    {"sequence": 4, "type": "ActivityStarted", "recorded_at": "2026-12-03T13:50:20.967000Z", "payload": {"sequence": 1, "activity_type": "fixture.first", "activity_execution_id": "activity-1", "activity_attempt_id": "attempt-1"}},
+    {"sequence": 5, "type": "ActivityCompleted", "recorded_at": "2026-12-03T13:50:20.975000Z", "payload": {"sequence": 1, "activity_type": "fixture.first", "activity_execution_id": "activity-1", "activity_attempt_id": "attempt-1", "result": {"codec": "avro", "blob": "wwHioz3/VYAiNwIA"}}},
+    {"sequence": 6, "type": "ActivityScheduled", "recorded_at": "2026-12-03T13:50:21.016000Z", "payload": {"sequence": 2, "activity_type": "fixture.second", "activity_execution_id": "activity-2", "activity": {"arguments": {"codec": "avro", "blob": "wwHioz3/VYAiNwwCDgAA"}}}},
+    {"sequence": 7, "type": "ActivityStarted", "recorded_at": "2026-12-03T13:50:21.026000Z", "payload": {"sequence": 2, "activity_type": "fixture.second", "activity_execution_id": "activity-2", "activity_attempt_id": "attempt-2"}},
+    {"sequence": 8, "type": "ActivityCompleted", "recorded_at": "2026-12-03T13:50:21.039000Z", "payload": {"sequence": 2, "activity_type": "fixture.second", "activity_execution_id": "activity-2", "activity_attempt_id": "attempt-2", "result": {"codec": "avro", "blob": "wwHioz3/VYAiNwIB"}}},
+    {"sequence": 9, "type": "TimerScheduled", "recorded_at": "2026-12-03T13:50:21.127000Z", "payload": {"sequence": 3, "timer_id": "timer-3", "delay_seconds": 1}},
+    {"sequence": 10, "type": "TimerFired", "recorded_at": "2026-12-03T13:50:22.237000Z", "payload": {"sequence": 3, "timer_id": "timer-3", "delay_seconds": 1}},
+    {"sequence": 11, "type": "WorkflowCompleted", "recorded_at": "2026-12-03T13:50:22.554000Z", "payload": {"output": {"codec": "avro", "blob": "wwHioz3/VYAiNwIB"}}}
+  ]
+}

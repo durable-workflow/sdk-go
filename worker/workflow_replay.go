@@ -20,6 +20,9 @@ var errWorkflowSuspended = errors.New("workflow suspended at a durable operation
 // ShapeMismatch reports a workflow's divergence from recorded history.
 type ShapeMismatch struct {
 	Sequence int
+	// HistorySequence identifies the record for a command-kind mismatch. Zero
+	// means the mismatch has no recorded event position in this diagnostic.
+	HistorySequence int
 	// Expected describes the command or result authored by the workflow.
 	Expected string
 	Recorded string
@@ -319,9 +322,11 @@ func (r *workflowReplay) continueAsNew(arguments string, source workflowcontext.
 }
 
 func (r *workflowReplay) wrongCommand(authored, recorded string, source workflowcontext.Source) error {
-	r.fault = shapeMismatch(r.cursor+1, authored, recorded, "recorded_command_mismatch",
+	fault := shapeMismatch(r.cursor+1, authored, recorded, "recorded_command_mismatch",
 		fmt.Sprintf("workflow authored %s but history has %s", authored, recorded), source)
-	return r.fault
+	fault.HistorySequence = r.steps[r.cursor].openedAt
+	r.fault = fault
+	return fault
 }
 
 func (step replayStep) kind() string {
