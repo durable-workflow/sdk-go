@@ -1,5 +1,5 @@
-// Command failure-envelope is the Go activity producer for the cross-SDK
-// failure envelope conformance matrix.
+// Command failure-envelope runs the Go worker and client roles for the shared
+// failure envelope matrix.
 package main
 
 import (
@@ -29,8 +29,11 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
-	if len(args) != 3 || args[0] != "worker" || args[1] != "activity" || args[2] == "" {
-		return errors.New("usage: failure-envelope worker activity <queue>")
+	if len(args) == 4 && args[0] == "run" {
+		return startObserver(ctx, args[1], args[2], args[3])
+	}
+	if len(args) != 3 || args[0] != "worker" || (args[1] != "activity" && args[1] != "workflow") || args[2] == "" {
+		return errors.New("usage: failure-envelope worker activity|workflow <queue> or run <workflow_queue> <activity_queue> <workflow_id>")
 	}
 	endpoint := os.Getenv("DW_REPLAY_ENDPOINT")
 	if endpoint == "" {
@@ -41,7 +44,13 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	var registry worker.Registry
-	if err := worker.RegisterActivity(&registry, activity, failWithClassifiedError); err != nil {
+	switch args[1] {
+	case "activity":
+		err = worker.RegisterActivity(&registry, activity, failWithClassifiedError)
+	case "workflow":
+		err = worker.RegisterWorkflow(&registry, observer, observeFailure)
+	}
+	if err != nil {
 		return err
 	}
 	runner := worker.New(&registry, worker.RegistrationConfig{
