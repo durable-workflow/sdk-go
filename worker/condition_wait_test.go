@@ -1,0 +1,256 @@
+package worker
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/durable-workflow/sdk-go"
+	"github.com/durable-workflow/sdk-go/avro"
+	"github.com/durable-workflow/sdk-go/workflow"
+)
+
+type compiledConditionFixture struct {
+	Waits map[string]struct {
+		Branch   []conditionBranch `json:"branch"`
+		Ordinal  uint64            `json:"ordinal"`
+		Key      string            `json:"key"`
+		Revision string            `json:"predicate_revision"`
+	} `json:"waits"`
+	Comparisons []struct {
+		Recorded       string `json:"recorded"`
+		Candidate      string `json:"candidate"`
+		SameOccurrence bool   `json:"same_occurrence"`
+		Replay         string `json:"replay"`
+	} `json:"comparisons"`
+	FalseWake struct {
+		Wait              string `json:"wait"`
+		OriginalTimeoutMS int64  `json:"original_timeout_ms"`
+		ElapsedMS         int64  `json:"elapsed_ms"`
+		RemainingMS       int64  `json:"reopen_remaining_timeout_ms"`
+		SameOccurrence    bool   `json:"same_occurrence"`
+	} `json:"false_wake"`
+}
+
+func TestCompiledConditionOccurrencesDependOnLogicalBranchAndOrdinal(t *testing.T) {
+	fixture := loadCompiledConditionFixture(t)
+	for _, pair := range fixture.Comparisons {
+		t.Run(pair.Recorded+" to "+pair.Candidate, func(t *testing.T) {
+			recorded := fixture.Waits[pair.Recorded]
+			candidate := fixture.Waits[pair.Candidate]
+			original := conditionOccurrence(recorded.Branch, recorded.Ordinal)
+			changed := conditionOccurrence(candidate.Branch, candidate.Ordinal)
+			if (original == changed) != pair.SameOccurrence {
+				t.Fatalf("occurrence IDs %q and %q, same expected %t", original, changed, pair.SameOccurrence)
+			}
+		})
+	}
+}
+
+func TestReplayPublishedNativeConditionExport(t *testing.T) {
+	data, err := os.ReadFile("testdata/native-3.33.2-condition-export.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprintf("%x", sha256.Sum256(data)); got != "d54aecd6861f98a37e5f36201f18ded4772625d2f2b4e5395e28eb31b16c7e04" {
+		t.Fatalf("published Native condition export changed: %s", got)
+	}
+	type stateKey struct{}
+	type adjustment struct{ Ready bool }
+	ref := durableworkflow.Workflow[durableworkflow.Unit, bool]("fixture.condition")
+	var registry Registry
+	if err := RegisterWorkflow(&registry, ref, func(ctx workflow.Context, _ durableworkflow.Unit) (bool, error) {
+		state := false
+		ctx = workflow.WithValue(ctx, stateKey{}, &state)
+		return workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "fixture.ready", Revision: "r1", Timeout: 10 * time.Second},
+			func() bool { return state })
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := RegisterSignal(&registry, ref, durableworkflow.Signal[adjustment]("adjust"), func(ctx workflow.Context, message adjustment) error {
+		*ctx.Value(stateKey{}).(*bool) = message.Ready
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReplayExport(t.Context(), &registry, data); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCompiledConditionLiveReplayKeepsOccurrenceAndRemainingBudget(t *testing.T) {
+	fixture := loadCompiledConditionFixture(t)
+	wait := fixture.Waits[fixture.FalseWake.Wait]
+	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	timeout := time.Duration(fixture.FalseWake.OriginalTimeoutMS) * time.Millisecond
+	wake := start.Add(time.Duration(fixture.FalseWake.ElapsedMS) * time.Millisecond)
+	deadline := start.Add(timeout)
+	options := workflow.ConditionOptions{Key: wait.Key, Revision: strings.TrimPrefix(wait.Revision, "revision:v1:"), Timeout: timeout}
+	arg, err := avro.Marshal(durableworkflow.Unit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type stateKey struct{}
+	key := stateKey{}
+	makeHandler := func(conditions workflow.ConditionOptions) registeredHandler[workflow.Context] {
+		return bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (bool, error) {
+			var state bool
+			ctx = workflow.WithValue(ctx, key, &state)
+			return workflow.AwaitCondition(ctx, conditions, func() bool { return state })
+		})
+	}
+	registeredSignal := bindHandler(RegistrationSite{}, func(ctx workflow.Context, value bool) (durableworkflow.Unit, error) {
+		state := ctx.Value(key).(*bool)
+		*state = value
+		return durableworkflow.Unit{}, nil
+	})
+	startHistory := []historyEvent{{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"}}
+	replay := func(history []historyEvent, handler registeredHandler[workflow.Context], claim *claimedSignal) replayResult {
+		t.Helper()
+		result, abandoned := runWorkflowReplay(t.Context(), history, start, arg, handler, replayOptions{
+			anchorConditions: true, signal: claim, offline: claim == nil,
+			signalHandlers: map[string]registeredHandler[workflow.Context]{"adjust": registeredSignal},
+		})
+		if abandoned {
+			t.Fatal("condition fixture abandoned its coroutine")
+		}
+		return result
+	}
+	original := replay(startHistory, makeHandler(options), nil)
+	if original.err != nil || original.command == nil || original.command.Type != "open_condition_wait" ||
+		original.command.Occurrence != conditionOccurrence(wait.Branch, wait.Ordinal) || original.command.Policy != "occurrence" ||
+		original.command.Budget == nil || *original.command.Budget != int64(timeout/time.Second) {
+		t.Fatalf("initial condition produced %+v", original)
+	}
+	history, record := conditionFixtureOpen(t, startHistory, original.command, start, deadline, "wait-1", "timer-1")
+	for _, comparison := range fixture.Comparisons {
+		if comparison.Replay != "shape_mismatch" {
+			continue
+		}
+		t.Run(comparison.Candidate, func(t *testing.T) {
+			candidate := fixture.Waits[comparison.Candidate]
+			changed := workflow.ConditionOptions{Key: candidate.Key,
+				Revision: strings.TrimPrefix(candidate.Revision, "revision:v1:"), Timeout: timeout}
+			result := replay(history, makeHandler(changed), nil)
+			var mismatch *ShapeMismatch
+			if result.command != nil || !errors.As(result.err, &mismatch) || mismatch.Sequence != 1 ||
+				(mismatch.Reason != "condition_wait_key_mismatch" && mismatch.Reason != "condition_wait_definition_history_mismatch") {
+				t.Fatalf("changed authored identity produced %+v", result)
+			}
+		})
+	}
+	received, claim := conditionFixtureReceive(t, history, wake, false, "input-1")
+	if untreated := replay(received, makeHandler(options), nil); untreated.err != nil || untreated.command != nil {
+		t.Fatalf("unapplied input changed predicate: %+v", untreated)
+	}
+	resumed := replay(received, makeHandler(options), claim)
+	if resumed.err != nil || resumed.command == nil || resumed.command.Type != "open_condition_wait" ||
+		(resumed.command.Occurrence == original.command.Occurrence) != fixture.FalseWake.SameOccurrence ||
+		resumed.command.Sequence != 2 || resumed.command.Timeout == nil || *resumed.command.Timeout*1000 != fixture.FalseWake.RemainingMS ||
+		resumed.command.Budget == nil || *resumed.command.Budget != *original.command.Budget {
+		t.Fatalf("false wake produced %+v", resumed)
+	}
+	applied := conditionFixtureApply(t, received, wake, false, record, claim)
+	cold := replay(applied, makeHandler(options), nil)
+	if cold.err != nil || !reflect.DeepEqual(cold.command, resumed.command) {
+		t.Fatalf("cold replay produced %+v, want %+v", cold, resumed)
+	}
+	reopened, replacement := conditionFixtureOpen(t, applied, resumed.command, wake, deadline, "wait-2", "timer-2")
+	secondWake := wake.Add(time.Second)
+	received, claim = conditionFixtureReceive(t, reopened, secondWake, true, "input-2")
+	live := replay(received, makeHandler(options), claim)
+	completed := conditionFixtureApply(t, received, secondWake, true, replacement, claim)
+	offline := replay(completed, makeHandler(options), nil)
+	if live.err != nil || offline.err != nil || live.command == nil || live.command.Type != "complete_workflow" ||
+		!reflect.DeepEqual(live.command, offline.command) {
+		t.Fatalf("applied true wake diverged: live %+v, offline %+v", live, offline)
+	}
+	loop := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (bool, error) {
+		var state bool
+		ctx = workflow.WithValue(ctx, key, &state)
+		for range 2 {
+			state = false
+			if ok, err := workflow.AwaitCondition(ctx, options, func() bool { return state }); err != nil || !ok {
+				return ok, err
+			}
+		}
+		return true, nil
+	})
+	iteration := replay(completed, loop, nil)
+	next := fixture.Waits["root_loop_second"]
+	if iteration.err != nil || iteration.command == nil || iteration.command.Type != "open_condition_wait" ||
+		iteration.command.Occurrence != conditionOccurrence(next.Branch, next.Ordinal) || iteration.command.Sequence != 3 {
+		t.Fatalf("next loop pass did not allocate a distinct logical occurrence: %+v", iteration)
+	}
+}
+
+func loadCompiledConditionFixture(t *testing.T) compiledConditionFixture {
+	t.Helper()
+	data, err := os.ReadFile("../testdata/compiled-identity/definition-and-condition-v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture compiledConditionFixture
+	if err := json.Unmarshal(data, &fixture); err != nil || len(fixture.Comparisons) != 4 || fixture.FalseWake.Wait == "" {
+		t.Fatalf("invalid compiled condition fixture: %v", err)
+	}
+	return fixture
+}
+
+func conditionFixtureOpen(t *testing.T, events []historyEvent, command *workflowCommand, now, deadline time.Time, waitID, timerID string) ([]historyEvent, map[string]any) {
+	t.Helper()
+	record := map[string]any{
+		"sequence": command.Sequence, "condition_wait_id": waitID, "condition_key": command.Key,
+		"condition_definition_fingerprint": command.Revision, "condition_wait_occurrence_id": command.Occurrence,
+		"timeout_seconds": command.Timeout, "deadline_policy": command.Policy, "condition_wait_timeout_budget_seconds": command.Budget,
+	}
+	events = appendConditionFixtureEvent(t, events, "ConditionWaitOpened", now, record)
+	record["timer_id"] = timerID
+	timer := maps.Clone(record)
+	timer["timer_kind"], timer["delay_seconds"], timer["fire_at"] = "condition_timeout", command.Timeout, deadline
+	return appendConditionFixtureEvent(t, events, "TimerScheduled", now, timer), record
+}
+
+func conditionFixtureReceive(t *testing.T, events []historyEvent, at time.Time, value bool, id string) ([]historyEvent, *claimedSignal) {
+	t.Helper()
+	args := avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, []any{value})}
+	claim := &claimedSignal{Run: "run-1", Name: "adjust", ID: id, Command: id + "-command", Arguments: args}
+	received := appendConditionFixtureEvent(t, events, "SignalReceived", at, map[string]any{
+		"signal_id": claim.ID, "signal_name": claim.Name, "workflow_command_id": claim.Command,
+		"workflow_run_id": claim.Run, "workflow_instance_id": "instance-1", "arguments": args,
+	})
+	return received, claim
+}
+
+func conditionFixtureApply(t *testing.T, events []historyEvent, at time.Time, value bool, record map[string]any, claim *claimedSignal) []historyEvent {
+	t.Helper()
+	events = appendConditionFixtureEvent(t, events, "MessageCursorAdvanced", at, map[string]any{
+		"stream_key": "instance:instance-1", "previous_position": 0, "new_position": 1,
+	})
+	events = appendConditionFixtureEvent(t, events, "SignalApplied", at, map[string]any{
+		"signal_id": claim.ID, "signal_name": claim.Name, "workflow_command_id": claim.Command,
+		"value": avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, value)},
+	})
+	satisfied := maps.Clone(record)
+	satisfied["workflow_signal_id"], satisfied["signal_name"] = claim.ID, claim.Name
+	events = appendConditionFixtureEvent(t, events, "ConditionWaitSatisfied", at, satisfied)
+	cancelled := maps.Clone(record)
+	cancelled["timer_kind"] = "condition_timeout"
+	return appendConditionFixtureEvent(t, events, "TimerCancelled", at, cancelled)
+}
+
+func appendConditionFixtureEvent(t *testing.T, events []historyEvent, kind string, at time.Time, value map[string]any) []historyEvent {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return append(events, historyEvent{Sequence: len(events) + 1, Kind: kind, Recorded: at, Payload: data})
+}

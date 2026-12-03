@@ -111,7 +111,9 @@ func registerWorkflow[In, Out any](
 	return nil
 }
 
-// RegisterSignal binds a signal to a registered workflow.
+// RegisterSignal binds a signal to a registered workflow. An AwaitCondition
+// applies the handler synchronously with workflow-scoped values. The handler
+// cannot issue durable operations. AwaitSignal binds its own input directly.
 func RegisterSignal[WI, WO, In any](registry *Registry, target durableworkflow.WorkflowRef[WI, WO], ref durableworkflow.SignalRef[In], handler func(workflow.Context, In) error) error {
 	_, file, line, _ := runtime.Caller(1)
 	var callback func(workflow.Context, In) (durableworkflow.Unit, error)
@@ -205,6 +207,7 @@ type registryDeclaration struct {
 	ActivityHandlers       map[string]registeredHandler[context.Context]
 	WorkflowHandlers       map[string]registeredHandler[workflow.Context]
 	QueryHandlers          map[string]map[string]registeredHandler[workflow.ReadOnlyContext]
+	SignalHandlers         map[string]map[string]registeredHandler[workflow.Context]
 	UpdateHandlers         map[string]map[string]registeredHandler[workflow.Context]
 	DefinitionFingerprints map[string]string
 }
@@ -226,11 +229,15 @@ func (registry *Registry) declaration() (registryDeclaration, error) {
 		ActivityHandlers:       maps.Clone(registry.activities),
 		WorkflowHandlers:       make(map[string]registeredHandler[workflow.Context], len(registry.workflows)),
 		QueryHandlers:          make(map[string]map[string]registeredHandler[workflow.ReadOnlyContext]),
+		SignalHandlers:         make(map[string]map[string]registeredHandler[workflow.Context]),
 		UpdateHandlers:         make(map[string]map[string]registeredHandler[workflow.Context]),
 		DefinitionFingerprints: make(map[string]string),
 	}
 	for name, entry := range registry.workflows {
 		declaration.WorkflowHandlers[name] = entry.main
+		if len(entry.signals) > 0 {
+			declaration.SignalHandlers[name] = maps.Clone(entry.signals)
+		}
 		if len(entry.queries) > 0 {
 			declaration.QueryHandlers[name] = maps.Clone(entry.queries)
 		}

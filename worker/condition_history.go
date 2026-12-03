@@ -1,0 +1,126 @@
+package worker
+
+import (
+	"errors"
+	"time"
+
+	"github.com/durable-workflow/sdk-go/avro"
+)
+
+type conditionSignal struct {
+	receipt  signalPayload
+	at       time.Time
+	sequence int
+}
+
+type conditionStep struct {
+	conditionFields
+	timerID   string
+	deadline  time.Time
+	cancelled bool
+	fired     bool
+	stream    string
+	signal    *conditionSignal
+}
+
+func newConditionStep(payload stepEvent) (replayStep, error) {
+	if payload.ConditionID == "" || payload.Key == "" || payload.Revision == "" ||
+		payload.Timeout != nil && *payload.Timeout < 0 {
+		return replayStep{}, errors.New("invalid recorded condition wait")
+	}
+	if payload.Policy != "" && (payload.Policy != "occurrence" || payload.Occurrence == "" || payload.Budget == nil || payload.Timeout == nil || *payload.Budget < *payload.Timeout) ||
+		payload.Policy == "" && payload.Budget != nil {
+		return replayStep{}, errors.New("invalid recorded condition deadline policy")
+	}
+	return replayStep{id: payload.ConditionID, condition: &conditionStep{conditionFields: payload.conditionFields}}, nil
+}
+
+func (step *replayStep) recordConditionTimer(event historyEvent, payload stepEvent) error {
+	wait := step.condition
+	if wait == nil || payload.ConditionID != step.id || payload.TimerID == "" ||
+		payload.Occurrence != wait.Occurrence || payload.Key != wait.Key || payload.Revision != wait.Revision {
+		return errors.New("condition timer does not identify its open wait")
+	}
+	switch event.Kind {
+	case "TimerScheduled":
+		if wait.timerID != "" || wait.Timeout == nil || payload.Delay != *wait.Timeout || payload.FireAt.IsZero() || !step.resolved.IsZero() {
+			return errors.New("condition timer schedule differs from its open wait")
+		}
+		wait.timerID, wait.deadline = payload.TimerID, payload.FireAt
+	case "TimerFired":
+		if wait.timerID != payload.TimerID || wait.Timeout == nil || *wait.Timeout != payload.Delay ||
+			!step.resolved.IsZero() || event.Recorded.IsZero() {
+			return errors.New("condition timer firing differs from its schedule")
+		}
+		wait.fired = true
+		step.resolved, step.resolvedAt = event.Recorded, event.Sequence
+	case "TimerCancelled":
+		if wait.timerID != payload.TimerID || step.resolved.IsZero() || wait.fired || wait.cancelled {
+			return errors.New("condition timer cancellation differs from its schedule")
+		}
+		wait.cancelled = true
+	default:
+		return errors.New("unsupported condition timer history event")
+	}
+	return nil
+}
+
+func (step *replayStep) recordConditionSignal(event historyEvent, payload stepEvent, pending map[string]*conditionSignal) error {
+	wait := step.condition
+	if !step.resolved.IsZero() {
+		return errors.New("signal event follows a resolved condition wait")
+	}
+	switch event.Kind {
+	case "SignalReceived":
+		if payload.SignalID == "" || payload.SignalName == "" || payload.CommandID == "" ||
+			payload.RunID == "" || payload.WorkflowID == "" || event.Recorded.IsZero() || pending[payload.SignalID] != nil {
+			return errors.New("invalid signal receipt for a condition wait")
+		}
+		pending[payload.SignalID] = &conditionSignal{receipt: payload.signalPayload, at: event.Recorded, sequence: event.Sequence}
+	case "MessageCursorAdvanced":
+		if wait.stream != "" || payload.Stream == "" || payload.Previous == nil || payload.Position <= *payload.Previous {
+			return errors.New("invalid input cursor for a condition wait")
+		}
+		wait.stream = payload.Stream
+	case "SignalApplied":
+		input := pending[payload.SignalID]
+		if wait.signal != nil || input == nil || wait.stream != "instance:"+input.receipt.WorkflowID || payload.SignalName != input.receipt.SignalName ||
+			payload.CommandID != input.receipt.CommandID || payload.Value.Codec != "avro" {
+			return errors.New("applied condition signal does not match its receipt")
+		}
+		received, err := singleSignalInput(input.receipt.Arguments)
+		if err != nil {
+			return &workflowHistoryDecodeError{event: "SignalReceived", sequence: input.sequence, reason: "payload_type_mismatch", cause: err}
+		}
+		applied, err := avro.DecodeBlob(payload.Value.Blob)
+		if err != nil {
+			return &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence, reason: "payload_type_mismatch", cause: err}
+		}
+		if !applied.Equal(received) {
+			return errors.New("applied condition signal differs from its receipt")
+		}
+		wait.signal = input
+		delete(pending, payload.SignalID)
+	case "ConditionWaitSatisfied":
+		if wait.signal == nil || payload.ConditionID != step.id || payload.ConditionSignalID != wait.signal.receipt.SignalID ||
+			payload.SignalName != wait.signal.receipt.SignalName || payload.Occurrence != wait.Occurrence ||
+			payload.Key != wait.Key || payload.Revision != wait.Revision || payload.TimerID != wait.timerID ||
+			!sameConditionSeconds(payload.Timeout, wait.Timeout) {
+			return errors.New("condition satisfaction differs from its open wait or applied signal")
+		}
+		step.resolved, step.resolvedAt = wait.signal.at, event.Sequence
+	}
+	return nil
+}
+
+func (step *replayStep) acceptConditionSignal(claim *claimedSignal, pending map[string]*conditionSignal) error {
+	input := pending[claim.ID]
+	wait := step.condition
+	if input == nil || wait.signal != nil || !step.resolved.IsZero() || input.receipt.RunID != claim.Run ||
+		input.receipt.SignalName != claim.Name || input.receipt.CommandID != claim.Command || input.receipt.Arguments != claim.Arguments {
+		return errors.New("condition signal claim does not match a pending receipt")
+	}
+	wait.signal = input
+	step.resolved, step.resolvedAt = input.at, input.sequence
+	return nil
+}

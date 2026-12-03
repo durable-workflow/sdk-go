@@ -51,27 +51,29 @@ type RegistrationConfig struct {
 
 // Registration holds the Server's fence for one worker incarnation.
 type Registration struct {
-	http            *transport.HTTP
-	workerID        string
-	taskQueue       string
-	token           string
-	activities      map[string]registeredHandler[context.Context]
-	workflows       map[string]registeredHandler[workflow.Context]
-	queries         map[string]map[string]registeredHandler[workflow.ReadOnlyContext]
-	updates         map[string]map[string]registeredHandler[workflow.Context]
-	serveUpdates    bool
-	payloadLimits   workerPayloadLimits
-	observeActivity bool
-	renewActivity   bool
-	activitySlot    chan struct{}
-	workflowSlot    chan struct{}
-	querySlot       chan struct{}
-	closing         atomic.Bool
-	activityRetired bool
-	workflowRetired bool
-	queryRetired    bool
-	warningAfter    time.Duration
-	logger          *slog.Logger
+	http             *transport.HTTP
+	workerID         string
+	taskQueue        string
+	token            string
+	activities       map[string]registeredHandler[context.Context]
+	workflows        map[string]registeredHandler[workflow.Context]
+	queries          map[string]map[string]registeredHandler[workflow.ReadOnlyContext]
+	signals          map[string]map[string]registeredHandler[workflow.Context]
+	updates          map[string]map[string]registeredHandler[workflow.Context]
+	serveUpdates     bool
+	anchorConditions bool
+	payloadLimits    workerPayloadLimits
+	observeActivity  bool
+	renewActivity    bool
+	activitySlot     chan struct{}
+	workflowSlot     chan struct{}
+	querySlot        chan struct{}
+	closing          atomic.Bool
+	activityRetired  bool
+	workflowRetired  bool
+	queryRetired     bool
+	warningAfter     time.Duration
+	logger           *slog.Logger
 }
 
 type capabilityDeclaration struct {
@@ -121,6 +123,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 			ServerCapabilities struct {
 				QueryTasks                  bool `json:"query_tasks"`
 				WorkflowUpdates             bool `json:"workflow_updates"`
+				ConditionOccurrenceDeadline bool `json:"condition_wait_occurrence_deadline"`
 				CooperativeCancellation     bool `json:"cooperative_cancellation"`
 				CancellationAcknowledgement bool `json:"activity_cancellation_acknowledgement"`
 				ActivityLeaseRenewal        bool `json:"activity_lease_renewal"`
@@ -215,13 +218,15 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	return &Registration{
 		http: httpClient, workerID: response.WorkerID, taskQueue: response.TaskQueue, token: response.Token,
 		activities: declaration.ActivityHandlers, workflows: declaration.WorkflowHandlers,
-		queries:         declaration.QueryHandlers,
-		updates:         declaration.UpdateHandlers,
-		serveUpdates:    serveUpdates,
-		payloadLimits:   discovery.Limits,
-		observeActivity: cooperativeActivity,
-		renewActivity:   activitySlots > 0 && ad.ServerCapabilities.ActivityLeaseRenewal,
-		activitySlot:    make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1),
+		queries:          declaration.QueryHandlers,
+		signals:          declaration.SignalHandlers,
+		updates:          declaration.UpdateHandlers,
+		serveUpdates:     serveUpdates,
+		anchorConditions: ad.ServerCapabilities.ConditionOccurrenceDeadline,
+		payloadLimits:    discovery.Limits,
+		observeActivity:  cooperativeActivity,
+		renewActivity:    activitySlots > 0 && ad.ServerCapabilities.ActivityLeaseRenewal,
+		activitySlot:     make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1),
 		querySlot:    make(chan struct{}, 1),
 		warningAfter: warningAfter, logger: logger,
 	}, nil

@@ -4,20 +4,26 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/durable-workflow/sdk-go/avro"
 )
 
 type stepEvent struct {
 	signalPayload
-	Index      int          `json:"sequence"`
-	TimerID    string       `json:"timer_id"`
-	Delay      int64        `json:"delay_seconds"`
-	ActivityID string       `json:"activity_execution_id"`
-	Activity   string       `json:"activity_type"`
-	AttemptID  string       `json:"activity_attempt_id"`
-	Result     avroEnvelope `json:"result"`
-	Execution  struct {
+	conditionFields
+	ConditionID       string       `json:"condition_wait_id"`
+	ConditionSignalID string       `json:"workflow_signal_id"`
+	TimerKind         string       `json:"timer_kind"`
+	FireAt            time.Time    `json:"fire_at"`
+	Index             int          `json:"sequence"`
+	TimerID           string       `json:"timer_id"`
+	Delay             int64        `json:"delay_seconds"`
+	ActivityID        string       `json:"activity_execution_id"`
+	Activity          string       `json:"activity_type"`
+	AttemptID         string       `json:"activity_attempt_id"`
+	Result            avroEnvelope `json:"result"`
+	Execution         struct {
 		Arguments avroEnvelope `json:"arguments"`
 	} `json:"activity"`
 }
@@ -44,6 +50,7 @@ func collectWorkflowSteps(history []historyEvent, receipt *claimedSignal) ([]rep
 		return nil, err
 	}
 	var steps []replayStep
+	conditionSignals := make(map[string]*conditionSignal)
 	for i, event := range history {
 		if event.Sequence != i+1 {
 			return nil, errors.New("workflow history sequence is incomplete or reordered")
@@ -55,12 +62,21 @@ func collectWorkflowSteps(history []historyEvent, receipt *claimedSignal) ([]rep
 		if err := json.Unmarshal(event.Payload, &payload); err != nil {
 			return nil, errors.New("invalid workflow history payload")
 		}
+		if payload.TimerKind == "condition_timeout" {
+			if len(steps) == 0 || payload.Index != len(steps) {
+				return nil, errors.New("condition timer event has no matching wait sequence")
+			}
+			if err := steps[len(steps)-1].recordConditionTimer(event, payload); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		switch event.Kind {
 		case "UpdateAccepted", "UpdateApplied", "UpdateCompleted", "UpdateRejected":
 			// The update projection handles outcomes independently of authored
 			// workflow commands.
 			continue
-		case "TimerScheduled", "ActivityScheduled", "SideEffectRecorded", "SignalWaitOpened":
+		case "TimerScheduled", "ActivityScheduled", "SideEffectRecorded", "SignalWaitOpened", "ConditionWaitOpened":
 			if payload.Index != len(steps)+1 || (len(steps) > 0 && steps[len(steps)-1].resolved.IsZero()) {
 				return nil, errors.New("commands are outside sequential replay order")
 			}
@@ -83,14 +99,27 @@ func collectWorkflowSteps(history []historyEvent, receipt *claimedSignal) ([]rep
 			if !steps[len(steps)-1].resolved.IsZero() {
 				steps[len(steps)-1].resolvedAt = event.Sequence
 			}
-		case "SignalReceived", "MessageCursorAdvanced", "SignalApplied":
+		case "SignalReceived", "MessageCursorAdvanced", "SignalApplied", "ConditionWaitSatisfied":
 			if event.Kind == "MessageCursorAdvanced" && history[i-1].Kind == "UpdateCompleted" {
 				continue
 			}
 			if len(steps) == 0 {
 				return nil, errors.New("signal event does not have an open wait")
 			}
-			if err := steps[len(steps)-1].recordSignal(event, payload); err != nil {
+			step := &steps[len(steps)-1]
+			if step.condition != nil {
+				if event.Kind == "ConditionWaitSatisfied" && payload.Index != len(steps) {
+					return nil, errors.New("condition satisfaction has no matching wait sequence")
+				}
+				if err := step.recordConditionSignal(event, payload, conditionSignals); err != nil {
+					return nil, err
+				}
+				continue
+			}
+			if event.Kind == "ConditionWaitSatisfied" {
+				return nil, errors.New("condition satisfaction has no matching wait")
+			}
+			if err := step.recordSignal(event, payload); err != nil {
 				return nil, err
 			}
 			if !steps[len(steps)-1].resolved.IsZero() {
@@ -100,11 +129,19 @@ func collectWorkflowSteps(history []historyEvent, receipt *claimedSignal) ([]rep
 			return nil, fmt.Errorf("workflow history event %q is unsupported by sequential replay", event.Kind)
 		}
 	}
+	for _, step := range steps {
+		if step.condition != nil && step.condition.Timeout != nil && step.condition.timerID == "" {
+			return nil, errors.New("recorded timed condition is missing its timer schedule")
+		}
+	}
 	if receipt != nil {
 		if len(steps) == 0 {
 			return nil, errors.New("signal claim does not have an open wait")
 		}
 		step := &steps[len(steps)-1]
+		if step.condition != nil {
+			return steps, step.acceptConditionSignal(receipt, conditionSignals)
+		}
 		if err := step.acceptClaimedSignal(receipt); err != nil {
 			return nil, err
 		}
@@ -133,6 +170,9 @@ func workflowStartLength(history []historyEvent) (int, error) {
 
 func recordedStep(event historyEvent, payload stepEvent) (replayStep, error) {
 	kind := event.Kind
+	if kind == "ConditionWaitOpened" {
+		return newConditionStep(payload)
+	}
 	if kind == "SignalWaitOpened" {
 		if payload.WaitID == "" || payload.SignalName == "" {
 			return replayStep{}, errors.New("invalid recorded signal wait")

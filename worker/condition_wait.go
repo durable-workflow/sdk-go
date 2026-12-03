@@ -1,0 +1,216 @@
+package worker
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/durable-workflow/sdk-go/avro"
+	"github.com/durable-workflow/sdk-go/internal/workflowcontext"
+)
+
+type conditionBranch struct {
+	Group uint64 `json:"group_ordinal"`
+	Child uint64 `json:"child_position"`
+}
+
+func conditionOccurrence(branch []conditionBranch, ordinal uint64) string {
+	var id strings.Builder
+	id.WriteString("go:condition:v1:")
+	for _, member := range branch {
+		id.WriteString(strconv.FormatUint(member.Group, 10))
+		id.WriteByte('.')
+		id.WriteString(strconv.FormatUint(member.Child, 10))
+		id.WriteByte('/')
+	}
+	id.WriteString(strconv.FormatUint(ordinal, 10))
+	return id.String()
+}
+
+type conditionFields struct {
+	Key        string `json:"condition_key,omitempty"`
+	Revision   string `json:"condition_definition_fingerprint,omitempty"`
+	Occurrence string `json:"condition_wait_occurrence_id,omitempty"`
+	Timeout    *int64 `json:"timeout_seconds,omitempty"`
+	Policy     string `json:"deadline_policy,omitempty"`
+	Budget     *int64 `json:"condition_wait_timeout_budget_seconds,omitempty"`
+}
+
+func makeCondition(options workflowcontext.Condition, occurrence string) (conditionFields, error) {
+	if options.Key == "" || strings.TrimSpace(options.Key) != options.Key || !utf8.ValidString(options.Key) ||
+		utf8.RuneCountInString(options.Key) > 191 || strings.ContainsRune(options.Key, 0) {
+		return conditionFields{}, errors.New("condition key must be 1 to 191 UTF-8 characters without surrounding whitespace or NUL")
+	}
+	if !workflowRevisionPattern.MatchString(options.Revision) {
+		return conditionFields{}, errors.New("condition requires a valid authored predicate revision")
+	}
+	if options.Timeout < 0 || options.Timeout%time.Second != 0 {
+		return conditionFields{}, errors.New("condition timeout must be a non-negative whole-second duration")
+	}
+	condition := conditionFields{Key: options.Key, Revision: "revision:v1:" + options.Revision, Occurrence: occurrence}
+	if options.Timeout > 0 {
+		seconds := int64(options.Timeout / time.Second)
+		condition.Timeout = &seconds
+	}
+	return condition, nil
+}
+
+func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predicate func() bool, view workflowcontext.ReadOnlyContext, source workflowcontext.Source) (bool, error) {
+	if err := r.canRun(); err != nil {
+		return false, err
+	}
+	fields, err := makeCondition(options, conditionOccurrence(nil, r.nextCondition))
+	if predicate == nil {
+		err = errors.New("condition requires a predicate")
+	}
+	if err != nil {
+		r.fault = err
+		return false, err
+	}
+	r.nextCondition++
+	var deadline time.Time
+	first := true
+	for {
+		var recorded *conditionStep
+		if r.cursor < len(r.steps) {
+			recorded = r.steps[r.cursor].condition
+		}
+		if first && recorded != nil && (recorded.Occurrence == fields.Occurrence || recorded.Occurrence == "") {
+			// A replay selects its recorded policy. Negotiation only controls
+			// new occurrences.
+			fields.Policy, fields.Budget = recorded.Policy, recorded.Budget
+			fields.Occurrence = recorded.Occurrence
+		}
+		continues := recorded != nil && recorded.Occurrence == fields.Occurrence && (first || fields.Occurrence != "")
+		if continues {
+			if err := r.matchCondition(fields, *recorded, options.Timeout, source); err != nil {
+				return false, err
+			}
+		}
+		satisfied := r.evaluateCondition(predicate)
+		if r.fault != nil {
+			return false, r.fault
+		}
+		if satisfied {
+			if continues {
+				return false, r.conditionMismatch("condition_wait_predicate_mismatch", "predicate resolved before a recorded condition open", source)
+			}
+			return true, nil
+		}
+		if r.cursor == len(r.steps) {
+			if first && r.anchorConditions && fields.Timeout != nil {
+				fields.Policy, fields.Budget = "occurrence", fields.Timeout
+			}
+			if fields.Policy == "occurrence" && !r.anchorConditions && !r.offline {
+				r.fault = errors.New("condition reopen requires the Server's occurrence deadline support")
+				return false, r.fault
+			}
+			return false, r.yield(&workflowCommand{
+				Type: "open_condition_wait", Sequence: r.nextSequence(), conditionFields: fields, source: source,
+			})
+		}
+		if recorded == nil {
+			return false, r.wrongCommand("condition wait", r.steps[r.cursor].kind(), source)
+		}
+		if recorded.Occurrence != fields.Occurrence {
+			return false, r.conditionMismatch("condition_wait_occurrence_history_mismatch", "recorded condition belongs to another logical wait", source)
+		}
+		if !continues {
+			if err := r.matchCondition(fields, *recorded, options.Timeout, source); err != nil {
+				return false, err
+			}
+		}
+		step := r.steps[r.cursor]
+		if step.resolved.IsZero() {
+			return false, r.yield(nil)
+		}
+		if deadline.IsZero() {
+			deadline = recorded.deadline
+		}
+		if err := r.advance(step.resolved); err != nil {
+			return false, err
+		}
+		if recorded.fired {
+			satisfied := r.evaluateCondition(predicate)
+			return satisfied, r.fault
+		}
+		if err := r.applyConditionSignal(recorded.signal, view); err != nil {
+			r.fault = err
+			return false, err
+		}
+		fields.Timeout = remainingConditionTime(deadline, r.now, options.Timeout)
+		first = false
+	}
+}
+
+func (r *workflowReplay) evaluateCondition(predicate func() bool) bool {
+	r.evaluatingCondition = true
+	defer func() { r.evaluatingCondition = false }()
+	return predicate()
+}
+
+func (r *workflowReplay) matchCondition(authored conditionFields, recorded conditionStep, original time.Duration, source workflowcontext.Source) error {
+	switch {
+	case authored.Occurrence != recorded.Occurrence:
+		return r.conditionMismatch("condition_wait_occurrence_history_mismatch", "recorded condition belongs to another logical wait", source)
+	case authored.Key != recorded.Key:
+		return r.conditionMismatch("condition_wait_key_mismatch", "workflow changed the recorded condition key", source)
+	case authored.Revision != recorded.Revision:
+		return r.conditionMismatch("condition_wait_definition_history_mismatch", "workflow changed the recorded predicate revision", source)
+	case !sameConditionSeconds(authored.Timeout, recorded.Timeout), authored.Policy != recorded.Policy,
+		!sameConditionSeconds(authored.Budget, recorded.Budget), recorded.Budget != nil && *recorded.Budget != int64(original/time.Second):
+		return r.conditionMismatch("condition_wait_timeout_delay_mismatch", "workflow changed the recorded condition timeout", source)
+	}
+	return nil
+}
+
+func sameConditionSeconds(left, right *int64) bool {
+	if left == nil || right == nil {
+		return left == right
+	}
+	return *left == *right
+}
+
+func remainingConditionTime(deadline, now time.Time, budget time.Duration) *int64 {
+	if deadline.IsZero() {
+		return nil
+	}
+	remaining := min(max(deadline.Sub(now), 0), budget)
+	seconds := int64(remaining / time.Second)
+	if remaining%time.Second != 0 {
+		seconds++
+	}
+	return &seconds
+}
+
+func (r *workflowReplay) conditionMismatch(reason, detail string, source workflowcontext.Source) error {
+	r.fault = shapeMismatch(r.cursor+1, "condition wait", "condition wait", reason, detail, source)
+	return r.fault
+}
+
+func (r *workflowReplay) applyConditionSignal(signal *conditionSignal, view workflowcontext.ReadOnlyContext) error {
+	if signal == nil {
+		return errors.New("condition wake is missing its signal")
+	}
+	handler, ok := r.signalHandlers[signal.receipt.SignalName]
+	if !ok {
+		return errors.New("condition signal handler is unavailable")
+	}
+	input, err := singleSignalInput(signal.receipt.Arguments)
+	if err == nil {
+		var frame []byte
+		frame, err = avro.Marshal(input)
+		if err == nil {
+			_, err = handler.execute(workflowcontext.HandlerContext(view), frame, r.watch.run)
+			var inputError *handlerInputError
+			if !errors.As(err, &inputError) {
+				return err
+			}
+		}
+	}
+	return &workflowHistoryDecodeError{
+		event: "SignalReceived", sequence: signal.sequence, reason: "payload_type_mismatch", cause: err,
+	}
+}
