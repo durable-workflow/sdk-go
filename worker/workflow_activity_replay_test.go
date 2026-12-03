@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -135,7 +137,10 @@ func TestWorkflowActivityResultDecodeFaultRemainsRecoverable(t *testing.T) {
 		!errors.Is(refused.err, &avro.Error{Code: avro.CodeUnsupportedValueType}) {
 		t.Fatalf("incompatible result type produced command=%+v fault=%v abandoned=%t", refused.command, refused.err, abandoned)
 	}
-	assertRecoverablePayloadFault(t, refused.err)
+	const authoredDiagnostic = "FixtureAuthoredDiagnostic"
+	wireFault := *fault
+	wireFault.cause = fmt.Errorf("%s: %w", authoredDiagnostic, fault.cause)
+	assertRecoverablePayloadFault(t, &wireFault, authoredDiagnostic)
 	correctRef := durableworkflow.Activity[durableworkflow.Unit, string]("echo")
 	correct := bindHandler(RegistrationSite{}, func(ctx workflow.Context, unit durableworkflow.Unit) (string, error) {
 		return workflow.CallActivity(ctx, correctRef, unit)
@@ -147,20 +152,24 @@ func TestWorkflowActivityResultDecodeFaultRemainsRecoverable(t *testing.T) {
 	}
 }
 
-func assertRecoverablePayloadFault(t *testing.T, fault error) {
+func assertRecoverablePayloadFault(t *testing.T, fault error, diagnostic string) {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			workflowFence
 			Failure struct {
-				Type     string `json:"type"`
-				Reason   string `json:"reason"`
-				Sequence int    `json:"sequence"`
+				Type       string `json:"type"`
+				Message    string `json:"message"`
+				Reason     string `json:"reason"`
+				Sequence   int    `json:"sequence"`
+				StackTrace string `json:"stack_trace"`
 			} `json:"failure"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || r.Method != http.MethodPost ||
 			r.URL.Path != "/api/worker/workflow-tasks/task-1/fail" || body.LeaseOwner != "owner" || body.Attempt != 2 ||
-			body.Failure.Type != "GoWorkflowPayloadDecodeFailure" || body.Failure.Reason != "payload_type_mismatch" || body.Failure.Sequence != 5 {
+			body.Failure.Type != "GoWorkflowPayloadDecodeFailure" || body.Failure.Reason != "payload_type_mismatch" || body.Failure.Sequence != 5 ||
+			body.Failure.Message != "Go workflow history payload could not be decoded" ||
+			!strings.Contains(body.Failure.StackTrace, diagnostic) {
 			t.Errorf("unexpected payload task failure %s %s %+v, decode error %v", r.Method, r.URL.Path, body, err)
 		}
 		_, _ = io.WriteString(w, `{"recorded":true}`)
