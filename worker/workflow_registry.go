@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"regexp"
 	"runtime"
 	"strings"
 
@@ -11,11 +12,14 @@ import (
 	"github.com/durable-workflow/sdk-go/workflow"
 )
 
+var workflowRevisionPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+
 type registeredWorkflow struct {
-	main    registeredHandler[workflow.Context]
-	signals map[string]registeredHandler[workflow.Context]
-	queries map[string]registeredHandler[workflow.ReadOnlyContext]
-	updates map[string]registeredHandler[workflow.Context]
+	main        registeredHandler[workflow.Context]
+	fingerprint string
+	signals     map[string]registeredHandler[workflow.Context]
+	queries     map[string]registeredHandler[workflow.ReadOnlyContext]
+	updates     map[string]registeredHandler[workflow.Context]
 }
 
 // RegisterWorkflow binds a workflow type and its optional aliases to a handler.
@@ -25,17 +29,53 @@ func RegisterWorkflow[In, Out any](
 	handler func(workflow.Context, In) (Out, error),
 	aliases ...string,
 ) error {
+	_, file, line, _ := runtime.Caller(1)
+	return registerWorkflow(registry, ref, handler, aliases, nil, RegistrationSite{File: file, Line: line})
+}
+
+// RegisterWorkflowWithRevision binds a workflow and its aliases to an
+// authored replay revision. Keep the revision when an equivalent build moves
+// or recompiles the workflow. Use a new revision after an intentional change
+// to the definition's replay contract.
+// A revision is 1 to 128 ASCII letters, digits, dots, underscores, or hyphens.
+// Its first character must be a letter or digit.
+func RegisterWorkflowWithRevision[In, Out any](
+	registry *Registry,
+	ref durableworkflow.WorkflowRef[In, Out],
+	revision string,
+	handler func(workflow.Context, In) (Out, error),
+	aliases ...string,
+) error {
+	_, file, line, _ := runtime.Caller(1)
+	return registerWorkflow(registry, ref, handler, aliases, &revision, RegistrationSite{File: file, Line: line})
+}
+
+func registerWorkflow[In, Out any](
+	registry *Registry,
+	ref durableworkflow.WorkflowRef[In, Out],
+	handler func(workflow.Context, In) (Out, error),
+	aliases []string,
+	revision *string,
+	site RegistrationSite,
+) error {
 	if registry == nil {
 		return errors.New("register workflow requires a registry")
 	}
-	_, file, line, _ := runtime.Caller(1)
-	site := RegistrationSite{File: file, Line: line}
 	registry.mu.Lock()
 	defer registry.mu.Unlock()
 
 	name := ref.Name()
 	if err := checkHandler[In]("workflow", name, site, handler != nil); err != nil {
 		return registry.reject(err)
+	}
+	var fingerprint string
+	if revision != nil {
+		if !workflowRevisionPattern.MatchString(*revision) {
+			return registry.reject(&RegistrationError{
+				Kind: "workflow", Name: name, Site: site, reason: "workflow revision must start with an ASCII letter or digit and contain 1 to 128 ASCII letters, digits, dots, underscores, or hyphens",
+			})
+		}
+		fingerprint = "revision:v1:" + *revision
 	}
 	names := append([]string{name}, aliases...)
 	for _, candidate := range names {
@@ -56,10 +96,11 @@ func RegisterWorkflow[In, Out any](
 	}
 
 	entry := &registeredWorkflow{
-		main:    bindHandler(site, handler),
-		signals: make(map[string]registeredHandler[workflow.Context]),
-		queries: make(map[string]registeredHandler[workflow.ReadOnlyContext]),
-		updates: make(map[string]registeredHandler[workflow.Context]),
+		main:        bindHandler(site, handler),
+		fingerprint: fingerprint,
+		signals:     make(map[string]registeredHandler[workflow.Context]),
+		queries:     make(map[string]registeredHandler[workflow.ReadOnlyContext]),
+		updates:     make(map[string]registeredHandler[workflow.Context]),
 	}
 	if registry.workflows == nil {
 		registry.workflows = make(map[string]*registeredWorkflow)
@@ -140,11 +181,12 @@ type commandContract struct {
 }
 
 type registryDeclaration struct {
-	Activities       []string
-	Workflows        []string
-	Commands         map[string]commandContract
-	ActivityHandlers map[string]registeredHandler[context.Context]
-	WorkflowHandlers map[string]registeredHandler[workflow.Context]
+	Activities             []string
+	Workflows              []string
+	Commands               map[string]commandContract
+	ActivityHandlers       map[string]registeredHandler[context.Context]
+	WorkflowHandlers       map[string]registeredHandler[workflow.Context]
+	DefinitionFingerprints map[string]string
 }
 
 func (registry *Registry) declaration() (registryDeclaration, error) {
@@ -158,14 +200,18 @@ func (registry *Registry) declaration() (registryDeclaration, error) {
 		return registryDeclaration{}, registry.firstError
 	}
 	declaration := registryDeclaration{
-		Activities:       sortedNames(registry.activities),
-		Workflows:        sortedNames(registry.workflows),
-		Commands:         make(map[string]commandContract, len(registry.workflows)),
-		ActivityHandlers: maps.Clone(registry.activities),
-		WorkflowHandlers: make(map[string]registeredHandler[workflow.Context], len(registry.workflows)),
+		Activities:             sortedNames(registry.activities),
+		Workflows:              sortedNames(registry.workflows),
+		Commands:               make(map[string]commandContract, len(registry.workflows)),
+		ActivityHandlers:       maps.Clone(registry.activities),
+		WorkflowHandlers:       make(map[string]registeredHandler[workflow.Context], len(registry.workflows)),
+		DefinitionFingerprints: make(map[string]string),
 	}
 	for name, entry := range registry.workflows {
 		declaration.WorkflowHandlers[name] = entry.main
+		if entry.fingerprint != "" {
+			declaration.DefinitionFingerprints[name] = entry.fingerprint
+		}
 		declaration.Commands[name] = commandContract{
 			Signals: sortedNames(entry.signals),
 			Queries: sortedNames(entry.queries),

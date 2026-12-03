@@ -35,7 +35,7 @@ func recordedPatchMarker(event historyEvent, marker *workflowPatchMarker) (repla
 	if marker == nil || marker.ChangeID == "" || event.Recorded.IsZero() {
 		return replayStep{}, errors.New("invalid staged workflow patch history")
 	}
-	return replayStep{resolved: event.Recorded, patch: marker}, nil
+	return replayStep{resolved: event.Recorded, patch: marker, historySeq: event.Sequence}, nil
 }
 
 // stagedPatch makes a decision in the logical turn selected by the caller.
@@ -52,8 +52,10 @@ func (r *workflowReplay) stagedPatch(changeID string, turn workflowTaskTurn, sta
 		return active, nil
 	}
 	if r.cursor < len(r.steps) {
-		marker := r.steps[r.cursor].patch
-		if marker != nil && marker.ChangeID == changeID {
+		step := r.steps[r.cursor]
+		marker := step.patch
+		if marker != nil && marker.ChangeID == changeID &&
+			(turn.HistoryEnd == nil || step.historySeq <= *turn.HistoryEnd) {
 			return r.applyRecordedPatch(marker, source)
 		}
 	}

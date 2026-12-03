@@ -28,6 +28,7 @@ type workflowHistoryPage struct {
 type workflowClaim struct {
 	workflowFence
 	workflowHistoryPage
+	claimedSignal
 	TaskID       string          `json:"task_id"`
 	Kind         string          `json:"task_kind"`
 	RunID        string          `json:"run_id"`
@@ -47,12 +48,14 @@ type workflowClaim struct {
 
 // RunOneWorkflow polls for one workflow task and cold-replays its history.
 // This prototype supports sequential durable timers, remote activities, side
-// effects and continuation.
+// effects, signal waits, and continuation.
 func (r *Registration) RunOneWorkflow(ctx context.Context) (bool, error) {
-	return r.runOneWorkflow(ctx, ctx)
+	return r.runOneWorkflow(ctx, ctx, nil)
 }
 
-func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context) (bool, error) {
+// runOneWorkflow records the claim in task, when task is non-nil, so the
+// poll loop can log the task's identity without its error text.
+func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, task *claimedTask) (bool, error) {
 	if r == nil || r.http == nil {
 		return false, errors.New("worker is not registered")
 	}
@@ -85,6 +88,9 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context) (
 	if claim == nil {
 		return false, nil
 	}
+	if task != nil {
+		task.workflow = claim
+	}
 	if claim.TaskID == "" || claim.Kind != "workflow" || claim.RunID == "" || claim.Attempt < 1 ||
 		claim.LeaseOwner != r.workerID || claim.LeaseExpires.IsZero() {
 		return true, &transport.Error{Operation: "poll workflow", Endpoint: r.http.Endpoint(), Code: "invalid_workflow_claim"}
@@ -101,9 +107,10 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context) (
 		// The user callback may still be running. No further workflow tasks
 		// can use this slot while activity polling and deregistration continue.
 		r.workflowRetired = true
+		attrs := []any{"workflow_type", claim.Type, "run_id", claim.RunID, "worker_id", r.workerID,
+			"retired_workflow_slots", 1}
 		r.logger.WarnContext(taskParent, "Retired Go workflow execution slot",
-			"workflow_type", claim.Type, "run_id", claim.RunID, "worker_id", r.workerID,
-			"retired_workflow_slots", 1, "cause", replay.err)
+			append(attrs, failureAttrs(replay.err)...)...)
 		if errors.Is(context.Cause(taskParent), ErrWorkerShutdown) {
 			return true, replay.err
 		}
@@ -119,6 +126,13 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context) (
 	}
 	if replay.err != nil {
 		return true, errors.Join(replay.err, r.failWorkflowTask(reportContext, path, claim, replay.err))
+	}
+	if replay.command == nil && len(replay.prefix) == 0 {
+		// The workflow reached an unresolved durable wait. Acknowledge that
+		// it needs more history so the Server can release the claim.
+		return true, r.reportWorkflowTaskFailure(reportContext, path, claim, workflowTaskFailure{
+			Type: "WorkflowTaskWaitingForHistory", Message: "Workflow task waiting for scheduled history.",
+		})
 	}
 	return true, r.completeWorkflowTask(reportContext, path, claim, replay)
 }
@@ -148,7 +162,13 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 		return replayResult{err: err}, false
 	}
 	watch := newWorkflowWatch(ctx, r.logger, r.warningAfter, claim.Type, claim.RunID)
-	return runWorkflowReplay(ctx, history, clock.Start, input, handler, watch, workflowReplayOptions{payloadLimits: r.payloadLimits})
+	options := replayOptions{watch: watch, payloadLimits: r.payloadLimits}
+	if claim.ResumeKind == "workflow_signal" {
+		signal := claim.claimedSignal
+		signal.Run = claim.RunID
+		options.signal = &signal
+	}
+	return runWorkflowReplay(ctx, history, clock.Start, input, handler, options)
 }
 
 func (r *Registration) loadWorkflowHistory(ctx context.Context, path string, claim *workflowClaim) ([]historyEvent, error) {
@@ -211,23 +231,30 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 	return nil
 }
 
+type workflowTaskFailure struct {
+	Type       string `json:"type"`
+	Message    string `json:"message"`
+	Reason     string `json:"reason,omitempty"`
+	Sequence   int    `json:"sequence,omitempty"`
+	StackTrace string `json:"stack_trace,omitempty"`
+}
+
 func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim *workflowClaim, fault error) error {
-	type taskFailure struct {
-		Type       string `json:"type"`
-		Message    string `json:"message"`
-		Reason     string `json:"reason,omitempty"`
-		Sequence   int    `json:"sequence,omitempty"`
-		StackTrace string `json:"stack_trace,omitempty"`
-	}
 	// Keep the protocol's type and message independent of application data.
 	// The original fault remains available in diagnostics and to the caller.
-	failure := taskFailure{
+	failure := workflowTaskFailure{
 		Type: "GoWorkflowTaskFailure", Message: "Go workflow task failed", StackTrace: fault.Error(),
 	}
 	var mismatch *ShapeMismatch
 	if errors.As(fault, &mismatch) {
 		failure.Reason = mismatch.Reason
 		failure.Message = "Go workflow command does not match history"
+	}
+	var entryFailure *handlerInputError
+	if errors.As(fault, &entryFailure) {
+		failure.Type = "GoWorkflowPayloadDecodeFailure"
+		failure.Message = "Go workflow entry arguments could not be decoded"
+		failure.Reason = "payload_type_mismatch"
 	}
 	var decodeFailure *workflowHistoryDecodeError
 	if errors.As(fault, &decodeFailure) {
@@ -246,9 +273,13 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 		failure.Message = "Go workflow payload exceeds the Server limit"
 		failure.Reason = "payload_too_large"
 	}
+	return r.reportWorkflowTaskFailure(ctx, path, claim, failure)
+}
+
+func (r *Registration) reportWorkflowTaskFailure(ctx context.Context, path string, claim *workflowClaim, failure workflowTaskFailure) error {
 	request := struct {
 		workflowFence
-		Failure taskFailure `json:"failure"`
+		Failure workflowTaskFailure `json:"failure"`
 	}{
 		workflowFence: claim.workflowFence,
 		Failure:       failure,

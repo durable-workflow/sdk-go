@@ -55,6 +55,14 @@ func TestStagedPatchRetainsTheUnmarkedHistoricalTail(t *testing.T) {
 	if active, err = fresh.stagedPatch(fixture.ChangeID, fixture.Current, stagedPatchActive, source); err != nil || !active || len(fresh.prefix) != 1 {
 		t.Fatal("a repeated active decision must reuse the first marker")
 	}
+	future, err := recordedPatchMarker(historyEvent{Sequence: next.HistoryStart + 1, Recorded: start}, &marker.workflowPatchMarker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cold := workflowReplay{steps: []replayStep{future}}
+	if active, err := cold.stagedPatch(fixture.ChangeID, historical, stagedPatchActive, source); err != nil || active || cold.cursor != 0 {
+		t.Fatalf("historical turn consumed a future marker: active=%t cursor=%d err=%v", active, cold.cursor, err)
+	}
 }
 
 func TestStagedPatchHandlesAnInactiveClaimAndRecordedVersion(t *testing.T) {
@@ -75,7 +83,7 @@ func TestStagedPatchHandlesAnInactiveClaimAndRecordedVersion(t *testing.T) {
 		{Sequence: 3, Kind: "VersionMarkerRecorded", Recorded: start,
 			Payload: json.RawMessage(`{"sequence":1,"change_id":"invoice-retry-order","version":-1,"min_supported":-1,"max_supported":1}`)},
 	}
-	steps, err := collectWorkflowSteps(history)
+	steps, err := collectWorkflowSteps(history, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

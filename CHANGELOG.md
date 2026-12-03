@@ -18,16 +18,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed references name workflows, activities, signals, queries, and updates.
 - Package `worker` registers typed activities and refuses conflicting names or aliases.
 - Package `worker` registers typed workflows and their signal, query, and update handlers.
+- A workflow registration can include an authored replay revision that stays stable across equivalent builds.
 - Go workers can register and release a fenced incarnation using Native worker protocol 1.20.
 - Registered Go workers can execute a remote activity and record its fenced outcome.
 - Go activity contexts observe server cancellation, and workers acknowledge a stopped callback under its original claim.
 - Go workers renew an activity lease when the Server advertises support and retain the attempt's fixed execution deadline.
+- Activity callbacks can report progress through a fenced heartbeat and observe the Server's stop response.
 - Registered Go workers can cold-replay sequential timers and remote activities.
 - Offline replay checks Native history exports using the live worker's command matcher.
 - Workflows can continue as new with a fresh typed input on the same queue.
 - Workflows can record the result of a side effect and reuse it during replay.
+- Clients can signal a selected run. Workflows can wait for typed signal input.
 - Package `workflow` supplies replay-safe contexts with read-only query observations.
 - Package `client` starts typed or named workflows and reads a selected run's result.
+- The client and worker can share a structured logger for request diagnostics. Activity callbacks can add their task identity to logs.
+- Worker task-failure logs carry the task identity and a typed failure code instead of the error text, which can quote payload values.
 - A selected-run handle can request cooperative cancellation and return its admission receipt.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
