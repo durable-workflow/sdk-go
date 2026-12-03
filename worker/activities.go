@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/durable-workflow/sdk-go"
-	"github.com/durable-workflow/sdk-go/avro"
-	"github.com/durable-workflow/sdk-go/internal/transport"
-	"github.com/durable-workflow/sdk-go/worker/internal/failure"
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/transport"
+	"go.durable-workflow.com/sdk/worker/internal/failure"
 )
 
 type activityClaim struct {

@@ -12,7 +12,7 @@
 > [Python](https://github.com/durable-workflow/sdk-python) and
 > [Rust](https://github.com/durable-workflow/sdk-rust).
 
-The module path is `github.com/durable-workflow/sdk-go`.
+The module path is `go.durable-workflow.com/sdk`.
 
 ## Run your first workflow
 
@@ -49,14 +49,15 @@ Ctrl+C when finished.
 
 To use the sample from a separate module, copy
 [`examples/firstworkflow/main.go`](examples/firstworkflow/main.go)
-into an empty directory. The SDK has no tagged release yet. Use this interim
-pseudo-version until the first `v0` tag is published, then install with
-`go get github.com/durable-workflow/sdk-go@latest`.
+into an empty directory. Use a local SDK checkout until the first preview tag
+is published. The preview will be installable with
+`go get go.durable-workflow.com/sdk@latest`.
 [Preview installation plan](https://github.com/durable-workflow/sdk-go/issues/8#issuecomment-7371914385)
 
 ```sh
 go mod init hello-workflow
-go get github.com/durable-workflow/sdk-go@v0.0.0-20261203075553-d697bfce4879
+go mod edit -require=go.durable-workflow.com/sdk@v0.0.0
+go mod edit -replace=go.durable-workflow.com/sdk=/path/to/sdk-go
 DW_ENDPOINT="http://127.0.0.1:PORT" DW_AUTH_TOKEN="$(cat /path/to/workdir/token)" go run .
 ```
 

@@ -11,8 +11,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/durable-workflow/sdk-go"
-	"github.com/durable-workflow/sdk-go/internal/names"
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/internal/names"
 )
 
 // UpdateOptions configures admission of a workflow update.

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/durable-workflow/sdk-go"
+	"go.durable-workflow.com/sdk"
 )
 
 func TestApplicationErrorPreservesLocalCause(t *testing.T) {

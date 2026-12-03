@@ -163,7 +163,7 @@ server](https://github.com/durable-workflow/cli/issues/160)
 
 ## 12. Packaging and publishing
 
-Keep the root module at `github.com/durable-workflow/sdk-go` with a standard-library and in-module
+Keep the root module at `go.durable-workflow.com/sdk` with a standard-library and in-module
 dependency budget. Support the two active Go major releases with a `go` directive for the older one.
 Keep the client independent of worker packages, checked through `go list -deps`. Put test helpers,
 the analyzer, and OpenTelemetry in separate modules. Favor concrete client and handle types, with

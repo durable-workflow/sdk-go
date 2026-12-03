@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/durable-workflow/sdk-go/internal/transport"
-	"github.com/durable-workflow/sdk-go/metrics"
+	"go.durable-workflow.com/sdk/internal/transport"
+	"go.durable-workflow.com/sdk/metrics"
 )
 
 func (r *Registration) recordPoll(ctx context.Context, kind string, start time.Time, delivered bool, err error) {

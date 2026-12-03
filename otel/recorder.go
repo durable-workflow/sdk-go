@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/durable-workflow/sdk-go/metrics"
+	"go.durable-workflow.com/sdk/metrics"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 )

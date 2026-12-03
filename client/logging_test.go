@@ -10,8 +10,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/durable-workflow/sdk-go"
-	"github.com/durable-workflow/sdk-go/client"
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/client"
 )
 
 func TestClientRequestLogsOnlyOperationalFields(t *testing.T) {

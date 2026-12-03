@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/durable-workflow/sdk-go"
+	"go.durable-workflow.com/sdk"
 )
 
 type invoiceInput struct {
