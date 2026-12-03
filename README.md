@@ -66,6 +66,31 @@ DW_ENDPOINT="http://127.0.0.1:PORT" DW_AUTH_TOKEN="$(cat /path/to/workdir/token)
 - [Capability matrix](https://durable-workflow.com/docs/2.0/capabilities/)
 - [Compatibility guide](https://durable-workflow.com/docs/2.0/compatibility/)
 
+### Update input and replay failures
+
+If the worker cannot decode the arguments of a newly claimed update or bind
+them to the handler's input type, it fails the update before calling the
+handler. The worker reports `update_argument_decode_failed` with a fixed
+message and the run continues. The client exposes failure information through
+`*client.UpdateFailedError`, including `FailureID` and `FailureMessage`.
+
+On Native Server 3.35.0 the caller receives a failure ID and message. The
+exception type appears in the unprotected `UpdateCompleted` history event
+only. With payload protection, Native records `ProtectedUpdateFailed` and
+returns “Protected update execution failed.” [Server #1508](https://github.com/durable-workflow/server/issues/1508)
+tracks preserving the fixed code for protected failures.
+
+When replay cannot decode or bind a committed update, the worker faults the
+workflow task with `payload_type_mismatch` and the recorded history sequence.
+A missing handler produces `update_handler_unavailable`. A compatible worker
+can resume the same run in either case. During replay of a recorded success,
+a handler error or panic, a result encoding failure or a changed result
+produces `recorded_command_detail_mismatch`, which blocks replay and requires
+repair.
+
+[Prototype qualification on Native 3.33.2](https://github.com/durable-workflow/sdk-go/pull/44#issuecomment-7372306827)
+· [Shared recovery fixture](https://github.com/durable-workflow/.github/blob/afec7cb95c7221f576f566da006c22a60ac82bdb/conformance/payloads/update-argument-decode-recovery-v1.json)
+
 ## Goals
 
 The prototype is built around these rules. Each one is proved by a test or a
