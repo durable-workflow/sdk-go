@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,6 +23,10 @@ func TestActivityHeartbeatRecordsProgressAndRefreshesTheLease(t *testing.T) {
 		formerContext = context.WithoutCancel(ctx)
 		if err := RecordActivityHeartbeat(ctx, ActivityProgress{Details: json.RawMessage(`"scalar"`)}); err == nil {
 			t.Error("heartbeat accepted scalar details")
+		}
+		escaped := strings.Repeat("\n", maxActivityHeartbeatBody/2)
+		if err := RecordActivityHeartbeat(ctx, ActivityProgress{Message: escaped}); !errors.Is(err, ErrActivityHeartbeatTooLarge) {
+			t.Errorf("oversized encoded heartbeat = %v", err)
 		}
 		current, total := 0.0, 8.0
 		progress := ActivityProgress{

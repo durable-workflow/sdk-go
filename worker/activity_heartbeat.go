@@ -12,6 +12,8 @@ import (
 	"github.com/durable-workflow/sdk-go/internal/transport"
 )
 
+const maxActivityHeartbeatBody = 2 << 20
+
 // ActivityProgress is optional progress to record for the current activity
 // attempt. Current and Total can point to zero. Details accepts a JSON object
 // or array. A zero ActivityProgress records a heartbeat with no progress fields.
@@ -26,6 +28,10 @@ type ActivityProgress struct {
 // ErrActivityHeartbeatUnavailable indicates that the supplied context carries
 // no heartbeat sender for a Server advertising activity lease renewal.
 var ErrActivityHeartbeatUnavailable = errors.New("activity heartbeat unavailable")
+
+// ErrActivityHeartbeatTooLarge indicates that an encoded heartbeat would
+// exceed the Go worker's 2 MiB request limit, including the attempt fence.
+var ErrActivityHeartbeatTooLarge = errors.New("activity heartbeat exceeds 2 MiB")
 
 type activityHeartbeatKey struct{}
 
@@ -45,21 +51,13 @@ type activityHeartbeatRequest struct {
 // Pass the context from an activity callback or a context derived from it.
 // It waits for the Server's response. A heartbeat can refresh the task lease
 // and heartbeat timeout while the attempt's execution deadline stays fixed.
+// The encoded request has a 2 MiB limit, matching the default Native limit.
 func RecordActivityHeartbeat(ctx context.Context, progress ActivityProgress) error {
 	heartbeats, ok := ctx.Value(activityHeartbeatKey{}).(activityHeartbeats)
 	if !ok {
 		return ErrActivityHeartbeatUnavailable
 	}
-	if len(progress.Details) > 0 {
-		details := bytes.TrimSpace(progress.Details)
-		if !json.Valid(details) || (details[0] != '{' && details[0] != '[') {
-			return errors.New("activity heartbeat details must be a JSON object or array")
-		}
-	}
-	body, err := json.Marshal(struct {
-		activityFence
-		ActivityProgress
-	}{activityFence: heartbeats.fence, ActivityProgress: progress})
+	body, err := encodeActivityHeartbeat(heartbeats.fence, progress)
 	if err != nil {
 		return err
 	}
@@ -79,6 +77,27 @@ func RecordActivityHeartbeat(ctx context.Context, progress ActivityProgress) err
 	case <-ctx.Done():
 		return context.Cause(ctx)
 	}
+}
+
+func encodeActivityHeartbeat(fence activityFence, progress ActivityProgress) ([]byte, error) {
+	if len(progress.Details) > maxActivityHeartbeatBody || len(progress.Message) > maxActivityHeartbeatBody ||
+		len(progress.Unit) > maxActivityHeartbeatBody {
+		return nil, ErrActivityHeartbeatTooLarge
+	}
+	if len(progress.Details) > 0 {
+		details := bytes.TrimSpace(progress.Details)
+		if !json.Valid(details) || (details[0] != '{' && details[0] != '[') {
+			return nil, errors.New("activity heartbeat details must be a JSON object or array")
+		}
+	}
+	body, err := json.Marshal(struct {
+		activityFence
+		ActivityProgress
+	}{activityFence: fence, ActivityProgress: progress})
+	if len(body) > maxActivityHeartbeatBody {
+		return nil, ErrActivityHeartbeatTooLarge
+	}
+	return body, err
 }
 
 func (r *Registration) sendActivityHeartbeat(ctx context.Context, claim *activityClaim, prior time.Time, heartbeat activityHeartbeatRequest) (time.Time, activityStop, error) {
