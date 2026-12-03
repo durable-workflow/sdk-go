@@ -154,7 +154,7 @@ func collectWorkflowSteps(history []historyEvent, receipt *claimedSignal) ([]rep
 		if err := step.acceptClaimedSignal(receipt); err != nil {
 			return nil, err
 		}
-		step.resolvedAt = step.signal.resultSequence
+		step.resolvedAt = step.signal.receiptSequence
 	}
 	return steps, nil
 }

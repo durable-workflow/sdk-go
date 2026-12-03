@@ -2,11 +2,15 @@ package worker
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"reflect"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -149,4 +153,156 @@ func TestWorkflowSignalNeedsTheClaimOrItsAppliedHistory(t *testing.T) {
 	if bad := replay(history[:4], claim); bad.err == nil || bad.command != nil {
 		t.Fatalf("mismatched claim advanced the workflow: %+v", bad)
 	}
+}
+
+type decodeRecoveryFailure struct {
+	Sequence   int
+	Reason     string
+	CodecError string `json:"codec_error"`
+}
+
+func pinnedSignalDecodeFault(t *testing.T) (string, decodeRecoveryFailure, avroEnvelope) {
+	t.Helper()
+	const expectedDigest = "14870e1ce672fe54ff26c3bb57ec6401152bdb019c1385ebc07350cc5d451852"
+	data, err := os.ReadFile("testdata/payload-decode-recovery-v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if digest := fmt.Sprintf("%x", sha256.Sum256(data)); digest != expectedDigest {
+		t.Fatalf("pinned decode corpus digest = %s, want %s", digest, expectedDigest)
+	}
+	var matrix struct {
+		Cases []struct {
+			ID            string
+			ExpectedFault struct {
+				Event   string `json:"event_type"`
+				Failure decodeRecoveryFailure
+			} `json:"expected_fault"`
+			Repair struct {
+				Payload avroEnvelope `json:"recovered_payload"`
+			}
+		}
+	}
+	if err := json.Unmarshal(data, &matrix); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range matrix.Cases {
+		if entry.ID == "signal_input" {
+			return entry.ExpectedFault.Event, entry.ExpectedFault.Failure, entry.Repair.Payload
+		}
+	}
+	t.Fatal("pinned decode corpus has no signal input case")
+	return "", decodeRecoveryFailure{}, avroEnvelope{}
+}
+
+func decodeRecoveryCodecError(err error) string {
+	var codecError *avro.Error
+	if errors.As(err, &codecError) && codecError.Code == avro.CodeUnsupportedValueType {
+		// The decoder's kind-mismatch message distinguishes this from a Go
+		// type with no Avro mapping, which uses the same native error code.
+		if kinds, ok := strings.CutPrefix(codecError.Message, "cannot decode Avro "); ok && strings.Contains(kinds, " into ") {
+			return "value_kind_mismatch"
+		}
+	}
+	return ""
+}
+
+func TestDecodeRecoveryKeepsUnsupportedMappingDistinct(t *testing.T) {
+	_, err := avro.ValueOf(make(chan int))
+	if !errors.Is(err, &avro.Error{Code: avro.CodeUnsupportedValueType}) || decodeRecoveryCodecError(err) != "" {
+		t.Fatalf("unsupported mapping unexpectedly normalized as a value kind mismatch: %v", err)
+	}
+}
+
+func TestRecordedSignalDecodeFaultIdentifiesOriginalReceipt(t *testing.T) {
+	data, err := os.ReadFile("../testdata/replay-regressions/recorded-signal-decode-receipt.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		History  []historyEvent
+		Expected struct {
+			Event string
+			decodeRecoveryFailure
+		}
+	}
+	if err := json.Unmarshal(data, &fixture); err != nil || len(fixture.History) != 6 {
+		t.Fatalf("invalid recorded signal fixture: %v", err)
+	}
+	sharedEvent, sharedFailure, sharedPayload := pinnedSignalDecodeFault(t)
+	var applied stepEvent
+	if err := json.Unmarshal(fixture.History[5].Payload, &applied); err != nil {
+		t.Fatal(err)
+	}
+	if fixture.Expected.Event != sharedEvent || fixture.Expected.decodeRecoveryFailure != sharedFailure || applied.Value != sharedPayload {
+		t.Fatal("recorded signal fixture differs from the pinned shared case")
+	}
+	type incompatibleInput struct {
+		Zero int64  `json:"0"`
+		One  string `json:"1"`
+	}
+	ref := durableworkflow.Signal[incompatibleInput]("input")
+	callback := func(ctx workflow.Context, _ durableworkflow.Unit) (incompatibleInput, error) {
+		return workflow.AwaitSignal(ctx, ref)
+	}
+	handler := bindHandler(RegistrationSite{}, callback)
+	input, err := avro.Marshal(durableworkflow.Unit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertFault := func(t *testing.T, err error) {
+		t.Helper()
+		var fault *workflowHistoryDecodeError
+		if !errors.As(err, &fault) || fault.event != sharedEvent {
+			t.Fatalf("expected a decode fault from %s, got %v", sharedEvent, err)
+		}
+		got := decodeRecoveryFailure{Sequence: fault.sequence, Reason: fault.reason, CodecError: decodeRecoveryCodecError(err)}
+		if got != sharedFailure {
+			t.Fatalf("normalized fault = %+v, want %+v (%v)", got, sharedFailure, err)
+		}
+	}
+	t.Run("offline replay", func(t *testing.T) {
+		result, abandoned := runWorkflowReplay(t.Context(), fixture.History, fixture.History[1].Recorded, input, handler, replayOptions{offline: true})
+		if abandoned || result.command != nil {
+			t.Fatalf("recorded signal mismatch produced command=%+v, abandoned=%t", result.command, abandoned)
+		}
+		assertFault(t, result.err)
+	})
+	t.Run("live workflow claim", func(t *testing.T) {
+		claim := newWorkflowClaimFixture(t)
+		claim.Events, claim.LastSequence = fixture.History[:4], 4
+		claim.Clock.Start = fixture.History[1].Recorded
+		var received signalPayload
+		if err := json.Unmarshal(claim.Events[3].Payload, &received); err != nil {
+			t.Fatal(err)
+		}
+		claim.claimedSignal = claimedSignal{ResumeKind: "workflow_signal", ID: received.SignalID,
+			Name: received.SignalName, Command: received.CommandID, Arguments: received.Arguments}
+		var reports atomic.Int32
+		registration := newWorkflowTaskHTTPWorker(t, callback, func(w http.ResponseWriter, request *http.Request) {
+			switch request.URL.Path {
+			case workflowTaskPath + "/poll":
+				writeWorkflowClaimFixture(w, claim)
+			case workflowFixturePath + "/fail":
+				reports.Add(1)
+				var report struct {
+					workflowFence
+					Failure workflowTaskFailure `json:"failure"`
+				}
+				if err := json.NewDecoder(request.Body).Decode(&report); err != nil || report.workflowFence != claim.workflowFence ||
+					report.Failure.Sequence != sharedFailure.Sequence || report.Failure.Reason != sharedFailure.Reason {
+					t.Errorf("unexpected fenced signal decode report: %+v, %v", report, err)
+				}
+				_, _ = io.WriteString(w, `{"recorded":true}`)
+			default:
+				t.Errorf("unexpected workflow route %s", request.URL.Path)
+				w.WriteHeader(http.StatusNotFound)
+			}
+		})
+		worked, err := registration.RunOneWorkflow(t.Context())
+		if !worked || reports.Load() != 1 {
+			t.Fatalf("workflow claim worked=%t, reports=%d, error=%v", worked, reports.Load(), err)
+		}
+		assertFault(t, err)
+	})
 }

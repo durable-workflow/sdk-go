@@ -57,3 +57,12 @@ The full child-failure replay and Go-produced live capture are tracked in
 [durable-workflow/.github at 3b278309](https://github.com/durable-workflow/.github/blob/3b27830994a501fff53439436ab40c8affdce6e4/sdk-metrics/contract.json).
 The SHA-256 is `081d98ec6f5f6e3812f81ddbe8d2589d75e7c6e457c580dc6631d7857594516a`.
 The client and worker tests read the exact retained bytes.
+
+## Payload decode recovery
+
+`payload-decode-recovery-v1.json` is the exact five-case baseline from
+[durable-workflow/.github at 37ad3ee6](https://github.com/durable-workflow/.github/blob/37ad3ee60b2be001adeae8cb07f0ff7c11df7a2f/conformance/payloads/payload-decode-recovery-v1.json).
+The worker test verifies SHA-256
+`14870e1ce672fe54ff26c3bb57ec6401152bdb019c1385ebc07350cc5d451852`
+before using the shared signal case. The conformance adapter maps Go's
+wrong-kind decode error to `value_kind_mismatch`.
