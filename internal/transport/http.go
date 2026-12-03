@@ -108,6 +108,8 @@ func (c *HTTP) WrapError(operation, code string, cause error) *Error {
 }
 
 // Request sends a JSON request. The caller selects the protocol header and version.
+// An output with DecodeRefusal(int, []byte) can receive a bounded JSON refusal
+// body before Request returns the transport error.
 func (c *HTTP) Request(ctx context.Context, operation, method, path, header, version string, body, output any) (err error) {
 	var status int
 	if c.logger != nil && c.logger.Enabled(ctx, slog.LevelDebug) {
@@ -193,6 +195,9 @@ func (c *HTTP) decodeResponse(operation string, response *http.Response, output 
 				failure.Code = refusal.Reason
 			case refusal.Code != "":
 				failure.Code = refusal.Code
+			}
+			if receiver, ok := output.(interface{ DecodeRefusal(int, []byte) }); ok {
+				receiver.DecodeRefusal(response.StatusCode, body)
 			}
 		} else {
 			failure.cause = err
