@@ -28,6 +28,7 @@ type activityClaim struct {
 	Type         string          `json:"activity_type"`
 	PayloadCodec string          `json:"payload_codec"`
 	Arguments    json.RawMessage `json:"arguments"`
+	ReadyAgeMS   json.RawMessage `json:"ready_age_ms"`
 	Deadlines    struct {
 		StartToClose    time.Time `json:"start_to_close"`
 		ScheduleToClose time.Time `json:"schedule_to_close"`
@@ -49,7 +50,7 @@ func (r *Registration) RunOneActivity(ctx context.Context) (bool, error) {
 
 // runOneActivity records the claim in task, when task is non-nil, so the
 // poll loop can log the task's identity without its error text.
-func (r *Registration) runOneActivity(pollContext, taskContext context.Context, abandon <-chan struct{}, task *claimedTask) (bool, error) {
+func (r *Registration) runOneActivity(pollContext, taskContext context.Context, abandon <-chan struct{}, task *claimedTask) (worked bool, err error) {
 	if r == nil || r.http == nil {
 		return false, errors.New("worker is not registered")
 	}
@@ -72,7 +73,10 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	var response struct {
 		Task *activityClaim `json:"task"`
 	}
-	if err := r.http.Request(pollContext, "poll activity", http.MethodPost, "/api/worker/activity-tasks/poll", protocolHeader, protocolVersion, poll, &response); err != nil {
+	pollStart := time.Now()
+	err = r.http.Request(pollContext, "poll activity", http.MethodPost, "/api/worker/activity-tasks/poll", protocolHeader, protocolVersion, poll, &response)
+	r.recordPoll(pollContext, "activity", pollStart, response.Task != nil, err)
+	if err != nil {
 		return false, err
 	}
 	claim := response.Task
@@ -99,6 +103,12 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	defer cancelActivity(nil)
 	if err := activityContext.Err(); err != nil {
 		return true, errors.Join(err, context.Cause(activityContext))
+	}
+	outcome := "completed"
+	if r.metrics != nil {
+		r.recordReadyAge(taskContext, "activity", claim.ReadyAgeMS)
+		taskStart := time.Now()
+		defer func() { r.recordTask(taskContext, "activity", taskStart, outcome, err) }()
 	}
 	var result []byte
 	var failed error
@@ -134,6 +144,7 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 			return true, errActivitySlotRetired
 		}
 		if observed.requestID != "" {
+			outcome = "cancelled"
 			return true, r.acknowledgeActivityStop(taskContext, claim, observed.requestID)
 		}
 		if observed.cause != nil {
@@ -159,6 +170,7 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 		return true, fmt.Errorf("%w: %w", errActivityLeaseExpiredBeforeReport, errors.Join(err, failed))
 	}
 	if failed != nil {
+		outcome = "failed"
 		return true, r.failActivity(reportContext, claim, failed, activityContext.Err() != nil)
 	}
 	request := struct {

@@ -54,11 +54,14 @@ func TestRunOneWorkflowReportsSignalWaitIdentityMismatch(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 		}
 	})
+	recorder := &metricRecorder{}
+	registration.metrics = recorder
 	worked, err := registration.RunOneWorkflow(t.Context())
 	var mismatch *ShapeMismatch
 	if !worked || reports.Load() != 1 || !errors.As(err, &mismatch) || mismatch.Reason != "signal_wait_identity_mismatch" {
 		t.Fatalf("signal wait mismatch worked=%t reports=%d err=%v", worked, reports.Load(), err)
 	}
+	assertTaskMetric(t, recorder, "workflow", "failed")
 }
 
 func TestWorkflowSignalNeedsTheClaimOrItsAppliedHistory(t *testing.T) {

@@ -1,0 +1,27 @@
+// Package metrics defines the shared Durable Workflow SDK instruments.
+package metrics
+
+import "context"
+
+const (
+	ClientRequests                   = "durable_workflow_client_requests"
+	ClientRequestDurationSeconds     = "durable_workflow_client_request_duration_seconds"
+	WorkerPolls                      = "durable_workflow_worker_polls"
+	WorkerPollDurationSeconds        = "durable_workflow_worker_poll_duration_seconds"
+	WorkerTasks                      = "durable_workflow_worker_tasks"
+	WorkerTaskDurationSeconds        = "durable_workflow_worker_task_duration_seconds"
+	WorkerTaskScheduleToStartSeconds = "durable_workflow_worker_task_schedule_to_start_seconds"
+)
+
+// Tag is a string-valued metric label from the shared SDK contract.
+type Tag struct {
+	Key   string
+	Value string
+}
+
+// Recorder receives counters and seconds histograms. Implementations must
+// support concurrent calls and should return promptly.
+type Recorder interface {
+	Increment(ctx context.Context, name string, count int64, tags ...Tag)
+	Record(ctx context.Context, name string, value float64, tags ...Tag)
+}
