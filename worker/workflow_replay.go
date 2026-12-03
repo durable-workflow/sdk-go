@@ -10,6 +10,7 @@ import (
 	"runtime/debug"
 	"time"
 
+	"go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	"go.durable-workflow.com/sdk/workflow"
@@ -137,11 +138,13 @@ type replayStep struct {
 }
 
 type activityStep struct {
-	name           string
-	args           string
-	attempt        string
-	result         avro.Value
-	resultSequence int
+	name            string
+	args            string
+	attempt         string
+	previousAttempt string
+	result          avro.Value
+	resultSequence  int
+	failure         *durableworkflow.ActivityError
 }
 
 type replayResult struct {
@@ -326,6 +329,12 @@ func (r *workflowReplay) callActivity(name, arguments string, destination any, s
 	}
 	if step.resolved.IsZero() {
 		return r.yield(nil)
+	}
+	if activity.failure != nil {
+		if err := r.advance(step.resolved); err != nil {
+			return err
+		}
+		return activity.failure
 	}
 	if err := activity.result.Decode(destination); err != nil {
 		r.fault = &workflowHistoryDecodeError{
