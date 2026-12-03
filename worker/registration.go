@@ -58,6 +58,7 @@ type Registration struct {
 	activities      map[string]registeredHandler[context.Context]
 	workflows       map[string]registeredHandler[workflow.Context]
 	observeActivity bool
+	renewActivity   bool
 	activitySlot    chan struct{}
 	workflowSlot    chan struct{}
 	closing         atomic.Bool
@@ -112,6 +113,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 			ServerCapabilities struct {
 				CooperativeCancellation     bool `json:"cooperative_cancellation"`
 				CancellationAcknowledgement bool `json:"activity_cancellation_acknowledgement"`
+				ActivityLeaseRenewal        bool `json:"activity_lease_renewal"`
 				FencedDeregistration        struct {
 					Supported bool `json:"supported"`
 				} `json:"worker_deregistration_fencing"`
@@ -189,6 +191,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		http: httpClient, workerID: response.WorkerID, taskQueue: response.TaskQueue, token: response.Token,
 		activities: declaration.ActivityHandlers, workflows: declaration.WorkflowHandlers,
 		observeActivity: cooperativeActivity,
+		renewActivity:   activitySlots > 0 && ad.ServerCapabilities.ActivityLeaseRenewal,
 		activitySlot:    make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1),
 		warningAfter: warningAfter, logger: logger,
 	}, nil
