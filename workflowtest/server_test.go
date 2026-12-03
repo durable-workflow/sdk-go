@@ -172,7 +172,7 @@ func TestPublishedDevServerRunsFirstWorkflow(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	program := filepath.Join(t.TempDir(), "firstworkflow.exe")
-	build := exec.CommandContext(ctx, "go", "build", "-o", program, "./examples/firstworkflow")
+	build := exec.CommandContext(ctx, "go", "build", "-buildvcs=false", "-o", program, "./examples/firstworkflow")
 	build.Dir = ".."
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build the first workflow: %v\n%s", err, output)
