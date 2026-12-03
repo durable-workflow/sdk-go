@@ -43,7 +43,7 @@
   <main>
     <div class="hero">
       <section class="shell hero-inner" aria-labelledby="go-title">
-        <p class="category">Go SDK</p>
+        <p class="category">Go SDK preview</p>
         <h1 id="go-title">Durable workflows in Go.</h1>
         <p class="intro">Write typed workflows and activities, run workers against Durable Workflow Server, and replay recorded histories with the same Go workflow code.</p>
         <div class="actions">
@@ -54,15 +54,14 @@
     </div>
     <div class="shell details">
       <section aria-labelledby="start-title">
-        <h2 id="start-title">Start from source</h2>
-        <p>The quickstart runs the sample against a local development Server. Use a checkout before the first preview tag.</p>
-        <pre><code>git clone https://github.com/durable-workflow/sdk-go
-cd sdk-go</code></pre>
+        <h2 id="start-title">Install the preview</h2>
+        <p>Once the first preview tag is published, add the SDK from your Go module. The quickstart also runs from a checkout.</p>
+        <pre><code>go get go.durable-workflow.com/sdk@latest</code></pre>
       </section>
       <section aria-labelledby="module-title">
-        <h2 id="module-title">Module path</h2>
-        <p><code>go.durable-workflow.com/sdk</code></p>
-        <p>Read the <a href="https://durable-workflow.com/docs/2.0/">Durable Workflow documentation</a> for runtime setup and the shared workflow model.</p>
+        <h2 id="module-title">Preview scope</h2>
+        <p>Use the SDK for development and evaluation. The API may change before v1. Source checks cover the Native quickstart and replay of selected histories.</p>
+        <p>Cross-release replay, complete decode recovery, and installed worker lifecycle coverage are still open. <a href="https://github.com/durable-workflow/sdk-go/issues/1#issuecomment-7388055739">Read the qualification plan</a>.</p>
       </section>
     </div>
   </main>

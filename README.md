@@ -4,15 +4,16 @@
 [![CI](https://github.com/durable-workflow/sdk-go/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/durable-workflow/sdk-go/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-> **Pre-release prototype.** This repository is a design prototype of a Go SDK
-> for [Durable Workflow](https://durable-workflow.com/), written against the
-> published protocol. It has no release, its API will change without notice,
-> and it must not be used in production. The first-party service-mode SDKs
-> are [PHP](https://github.com/durable-workflow/sdk-php),
-> [Python](https://github.com/durable-workflow/sdk-python) and
-> [Rust](https://github.com/durable-workflow/sdk-rust).
+> **Go SDK preview.** `v0.1.0` is the first installable preview of the Go SDK
+> for [Durable Workflow](https://durable-workflow.com/). Use it for development
+> and evaluation. The API may change before v1.
 
 The module path is `go.durable-workflow.com/sdk`.
+
+Source qualification covers the Native quickstart, typed Avro payloads, and
+live and offline replay of selected workflow histories. Cross-release replay,
+the full decode-recovery matrix, and the installed worker lifecycle matrix
+remain gates for leaving preview. [Preview qualification](https://github.com/durable-workflow/sdk-go/issues/1#issuecomment-7388055739)
 
 ## Run your first workflow
 
@@ -47,17 +48,13 @@ workflow task and prints `Hello, Durable Workflow!`. An unavailable server
 returns an error that includes its address. Stop the development server with
 Ctrl+C when finished.
 
-To use the sample from a separate module, copy
+Once the preview tag is published, copy
 [`examples/firstworkflow/main.go`](examples/firstworkflow/main.go)
-into an empty directory. Use a local SDK checkout until the first preview tag
-is published. The preview will be installable with
-`go get go.durable-workflow.com/sdk@latest`.
-[Preview installation plan](https://github.com/durable-workflow/sdk-go/issues/8#issuecomment-7371914385)
+into an empty directory to run the sample with the installed Go SDK.
 
 ```sh
 go mod init hello-workflow
-go mod edit -require=go.durable-workflow.com/sdk@v0.0.0
-go mod edit -replace=go.durable-workflow.com/sdk=/path/to/sdk-go
+go get go.durable-workflow.com/sdk@v0.1.0
 DW_ENDPOINT="http://127.0.0.1:PORT" DW_AUTH_TOKEN="$(cat /path/to/workdir/token)" go run .
 ```
 
@@ -94,8 +91,8 @@ repair.
 
 ## Goals
 
-The prototype is built around these rules. Each one is proved by a test or a
-CI check before the prototype can become a preview release.
+These rules guide the SDK. The [qualification plan](https://github.com/durable-workflow/sdk-go/issues/1)
+records the test evidence and the conditions for leaving preview.
 
 **Names and types are the contract.**
 
