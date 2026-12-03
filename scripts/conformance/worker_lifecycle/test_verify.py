@@ -116,25 +116,27 @@ class LifecycleVerifierTests(unittest.TestCase):
             ("sdk_build", BUILD | {"replace": {}}),
             ("sdk_build", None),
         )
+        corpus = Path("fixture")
         for key, value in changes:
+            receipt = json.dumps(example() | {key: value}).encode()
             with self.subTest(key=key, value=value), patch.object(
                 verify, "pinned_corpus",
             ) as pinned, self.assertRaises(ValueError):
-                receipt = json.dumps(example() | {key: value}).encode()
-                verify.check_receipt(Path("/fixture"), receipt, SDK, SOURCE, SUM, ["sigterm_drain"])
+                verify.check_receipt(corpus, receipt, SDK, SOURCE, SUM, ["sigterm_drain"])
             pinned.assert_not_called()
 
     def test_receipt_refuses_private_paths_in_any_observation(self):
-        for path in ("/home/lab1/work/worker", "/Users/test/worker", "/tmp/worker", "/root/worker",
-                     r"C:\Program Files\worker", "file://observer/test"):
+        corpus = Path("fixture")
+        synthetic_roots = ("home/lab1/work", "Users/test", "tmp", "root")
+        posix_paths = tuple(f"/{root}/worker" for root in synthetic_roots)
+        for path in (*posix_paths, r"C:\Program Files\worker", "file://observer/test"):
+            document = example()
+            document["cases"]["sigterm_drain"]["original_attempt"]["owner"] = path
+            receipt = json.dumps(document).encode()
             with self.subTest(path=path), patch.object(
                 verify, "pinned_corpus",
             ) as pinned, self.assertRaisesRegex(ValueError, "private host path"):
-                document = example()
-                document["cases"]["sigterm_drain"]["original_attempt"]["owner"] = path
-                verify.check_receipt(
-                    Path("/fixture"), json.dumps(document).encode(), SDK, SOURCE, SUM, ["sigterm_drain"],
-                )
+                verify.check_receipt(corpus, receipt, SDK, SOURCE, SUM, ["sigterm_drain"])
             pinned.assert_not_called()
 
     def test_unmodified_build_identity_reaches_the_pinned_verifier(self):
@@ -159,8 +161,9 @@ class LifecycleVerifierTests(unittest.TestCase):
         verify.check_receipt(corpus, json.dumps(document).encode(), SDK, SOURCE, SUM, ["sigterm_drain"])
         invalid = copy.deepcopy(document)
         invalid["cases"]["sigterm_drain"]["new_polls_after_drain_starts"] = 1
+        invalid_receipt = json.dumps(invalid).encode()
         with self.assertRaises(subprocess.CalledProcessError):
-            verify.check_receipt(corpus, json.dumps(invalid).encode(), SDK, SOURCE, SUM, ["sigterm_drain"])
+            verify.check_receipt(corpus, invalid_receipt, SDK, SOURCE, SUM, ["sigterm_drain"])
 
 
 if __name__ == "__main__":
