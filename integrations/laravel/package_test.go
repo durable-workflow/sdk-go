@@ -267,7 +267,7 @@ func TestLaravelWorkerCommandDrainsPublishedCoreWorkflow(t *testing.T) {
 	}
 	stopNew()
 	awaitExit(newExited)
-	startup := "namespace=default queue=default workflows=[fixture.laravel.workflow] activities=[fixture.laravel.activity] credential_role=worker"
+	startup := "namespace=default queue=default workflows=[fixture.laravel.workflow] activities=[fixture.laravel.activity] credential_role=worker."
 	if got := strings.Count(terminalOutput.String(), startup); got != 2 {
 		t.Fatalf("successful registration announcements = %d, want 2", got)
 	}

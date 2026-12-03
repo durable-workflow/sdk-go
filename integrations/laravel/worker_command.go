@@ -82,7 +82,7 @@ func (c *workCommand) Run(ctx context.Context, terminal *console.Console) error 
 		PollTimeoutSeconds: &c.pollTimeout, ShutdownTimeout: c.shutdownTimeout,
 		OnRegistered: func(names worker.HandlerTypes) {
 			if ctx.Err() == nil {
-				terminal.Infof("Registered and polling: runtime=%s namespace=%s queue=%s workflows=[%s] activities=[%s] credential_role=worker",
+				terminal.Infof("Registered and polling: runtime=%s namespace=%s queue=%s workflows=[%s] activities=[%s] credential_role=worker.",
 					endpoint.Host, c.cfg.Namespace, c.queue, strings.Join(names.Workflows, ", "), strings.Join(names.Activities, ", "))
 			}
 		},
