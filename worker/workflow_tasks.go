@@ -216,6 +216,12 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 		failure.Reason = mismatch.Reason
 		failure.Message = "Go workflow command does not match history"
 	}
+	var entryFailure *handlerInputError
+	if errors.As(fault, &entryFailure) {
+		failure.Type = "GoWorkflowPayloadDecodeFailure"
+		failure.Message = "Go workflow entry arguments could not be decoded"
+		failure.Reason = "payload_type_mismatch"
+	}
 	var decodeFailure *workflowHistoryDecodeError
 	if errors.As(fault, &decodeFailure) {
 		failure.Type = "GoWorkflowPayloadDecodeFailure"
