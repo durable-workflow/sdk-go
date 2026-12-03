@@ -35,7 +35,12 @@ func TestSharedLogicalWorkflowTurnVectors(t *testing.T) {
 	for _, vector := range fixture.Vectors {
 		t.Run(vector.ID, func(t *testing.T) {
 			seen[vector.ID] = true
-			perTurn, err := vector.groupInputs(vector.HistorySequence)
+			kinds := []string{"StartAccepted", "WorkflowStarted", "TimerScheduled", "TimerFired", "SdkBehaviorFlagsActivated", "WorkflowCompleted"}
+			switch vector.ID {
+			case "one_input_application_across_two_equal_cut_turns", "application_outcome_predates_applying_turn_start":
+				kinds[2], kinds[3], kinds[4] = "SignalReceived", "SignalApplied", "TimerScheduled"
+			}
+			perTurn, err := vector.groupInputs(turnFixtureHistory(kinds[:vector.HistorySequence]...))
 			if err != nil || len(perTurn) != len(vector.Turns) {
 				t.Fatalf("invalid turn projection: %v", err)
 			}
@@ -72,6 +77,14 @@ func TestSharedLogicalWorkflowTurnVectors(t *testing.T) {
 	}
 }
 
+func turnFixtureHistory(kinds ...string) []historyEvent {
+	history := make([]historyEvent, len(kinds))
+	for index, kind := range kinds {
+		history[index] = historyEvent{Sequence: index + 1, Kind: kind}
+	}
+	return history
+}
+
 func TestWorkflowTurnProjectionRefusesInconsistentEvidence(t *testing.T) {
 	end := 4
 	for _, tc := range []struct {
@@ -82,6 +95,7 @@ func TestWorkflowTurnProjectionRefusesInconsistentEvidence(t *testing.T) {
 		{name: "open predecessor", mutate: func(p *workflowTurnProjection) { p.Turns[0].HistoryEnd = nil }},
 		{name: "missing applying turn", mutate: func(p *workflowTurnProjection) { p.Inputs[0].TurnSequence = 3 }},
 		{name: "missing history event", mutate: func(p *workflowTurnProjection) { p.Inputs[0].HistorySequence = 6 }},
+		{name: "missing application reference", mutate: func(p *workflowTurnProjection) { p.Inputs = nil }},
 		{name: "future event for applying turn", mutate: func(p *workflowTurnProjection) {
 			p.Inputs[0] = workflowTaskTurnInput{HistorySequence: 5, TurnSequence: 1}
 		}},
@@ -96,8 +110,43 @@ func TestWorkflowTurnProjectionRefusesInconsistentEvidence(t *testing.T) {
 				Inputs: []workflowTaskTurnInput{{HistorySequence: 4, TurnSequence: 2}},
 			}
 			tc.mutate(&projection)
-			if got, err := projection.groupInputs(5); err == nil || got != nil {
+			history := turnFixtureHistory("StartAccepted", "WorkflowStarted", "SignalReceived", "SignalApplied", "UpdateApplied")
+			if tc.name != "future event for applying turn" {
+				history[4].Kind = "TimerScheduled"
+			}
+			if got, err := projection.groupInputs(history); err == nil || got != nil {
 				t.Fatalf("inconsistent evidence produced %v, error %v", got, err)
+			}
+		})
+	}
+}
+
+func TestWorkflowTurnInputMustReferenceApplicationEvidence(t *testing.T) {
+	ending := 4
+	projection := workflowTurnProjection{
+		Turns:  []workflowTaskTurn{{Sequence: 1, HistoryStart: 3, HistoryEnd: &ending}},
+		Inputs: []workflowTaskTurnInput{{HistorySequence: 4, TurnSequence: 1}},
+	}
+	for _, test := range []struct {
+		kind string
+		ok   bool
+	}{
+		{kind: "SignalApplied", ok: true},
+		{kind: "UpdateApplied", ok: true},
+		{kind: "SignalReceived"},
+		{kind: "UpdateAccepted"},
+		{kind: "TimerFired"},
+		{kind: "WorkflowStarted"},
+	} {
+		t.Run(test.kind, func(t *testing.T) {
+			history := turnFixtureHistory("StartAccepted", "WorkflowStarted", "TimerScheduled", test.kind)
+			got, err := projection.groupInputs(history)
+			if test.ok {
+				if err != nil || !reflect.DeepEqual(got, [][]int{{4}}) {
+					t.Fatalf("application evidence yielded %v, error %v", got, err)
+				}
+			} else if err == nil || got != nil {
+				t.Fatalf("in-range non-application yielded %v, error %v", got, err)
 			}
 		})
 	}

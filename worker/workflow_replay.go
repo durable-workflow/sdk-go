@@ -140,15 +140,15 @@ func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time
 }
 
 func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], options replayOptions) (replayResult, bool) {
-	if err := options.behaviorFlags.validate(); err != nil {
-		return replayResult{err: err}, false
-	}
 	steps, err := collectWorkflowSteps(history, options.signal)
 	if err != nil {
 		return replayResult{err: err}, false
 	}
 	update, err := bindWorkflowUpdates(history, steps, options.runID, options.updateID)
 	if err != nil {
+		return replayResult{err: err}, false
+	}
+	if err := options.behaviorFlags.validate(); err != nil {
 		return replayResult{err: err}, false
 	}
 	r := workflowReplay{

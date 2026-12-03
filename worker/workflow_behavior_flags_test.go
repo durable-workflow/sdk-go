@@ -65,3 +65,36 @@ func TestBehaviorFlagUsesTheLogicalTurnEvenWithTheSameCommandCursor(t *testing.T
 		t.Fatalf("an earlier turn can start at an empty history cut: %v, calls=%d", result.err, calls)
 	}
 }
+
+func TestUnsupportedBehaviorFlagDoesNotMaskInvalidHistory(t *testing.T) {
+	flags := &replayBehaviorFlags{
+		turn:        workflowTaskTurn{Sequence: 2, HistoryStart: 3},
+		activations: []behaviorFlagActivation{{id: "go.fixture.unknown", emittingTurn: 1, effectiveHistoryFrom: 3}},
+	}
+	var refusal *unsupportedBehaviorFlag
+	if err := flags.validate(); !errors.As(err, &refusal) {
+		t.Fatalf("control must have an effective unknown flag: %v", err)
+	}
+	for _, test := range []struct {
+		name, expected string
+		event          historyEvent
+	}{
+		{name: "command sequence", expected: "commands are outside sequential replay order",
+			event: historyEvent{Sequence: 3, Kind: "TimerScheduled", Payload: []byte(`{"sequence":2,"timer_id":"timer","delay_seconds":1}`)}},
+		{name: "update projection", expected: "workflow update history is missing its run or command identity",
+			event: historyEvent{Sequence: 3, Kind: "UpdateApplied", Payload: []byte(`{}`)}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			history := []historyEvent{{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"}, test.event}
+			calls := 0
+			handler := bindHandler(RegistrationSite{}, func(workflow.Context, durableworkflow.Unit) (durableworkflow.Unit, error) {
+				calls++
+				return durableworkflow.Unit{}, nil
+			})
+			result, abandoned := runWorkflowReplay(t.Context(), history, time.Time{}, nil, handler, replayOptions{behaviorFlags: flags})
+			if abandoned || calls != 0 || result.command != nil || result.err == nil || result.err.Error() != test.expected || errors.As(result.err, &refusal) {
+				t.Fatalf("invalid history must stop before capability refusal or workflow code: %v, calls=%d", result.err, calls)
+			}
+		})
+	}
+}

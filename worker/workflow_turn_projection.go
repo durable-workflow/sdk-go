@@ -15,10 +15,26 @@ type workflowTurnProjection struct {
 // groupInputs preserves every logical turn even when its cuts and command
 // cursor equal its predecessor's. Each entry contains portable history
 // references in their original order.
-func (projection workflowTurnProjection) groupInputs(historySequence int) ([][]int, error) {
-	if historySequence < 0 {
-		return nil, errors.New("invalid workflow history sequence")
+func (projection workflowTurnProjection) groupInputs(history []historyEvent) ([][]int, error) {
+	if len(projection.Turns) == 0 {
+		if len(projection.Inputs) != 0 {
+			return nil, errors.New("workflow input applications require logical turns")
+		}
+		return nil, nil
 	}
+	applications := make(map[int]struct{})
+	for index, event := range history {
+		if event.Sequence != index+1 || event.Kind == "" {
+			return nil, errors.New("logical workflow turns require complete ordered history")
+		}
+		// The Go matcher has portable application events for signals and
+		// updates. An admission or an unrelated command cannot supply proof.
+		switch event.Kind {
+		case "SignalApplied", "UpdateApplied":
+			applications[event.Sequence] = struct{}{}
+		}
+	}
+	historySequence := len(history)
 	byTurn := make([][]int, len(projection.Turns))
 	previousEnd := 0
 	for index, turn := range projection.Turns {
@@ -43,12 +59,19 @@ func (projection workflowTurnProjection) groupInputs(historySequence int) ([][]i
 			input.TurnSequence < 1 || input.TurnSequence > len(projection.Turns) {
 			return nil, errors.New("invalid workflow input application reference")
 		}
+		if _, found := applications[input.HistorySequence]; !found {
+			return nil, errors.New("workflow input reference does not name a recorded application")
+		}
 		index := input.TurnSequence - 1
 		if end := projection.Turns[index].HistoryEnd; end != nil && input.HistorySequence > *end {
 			return nil, errors.New("workflow input lies past its applying turn")
 		}
 		byTurn[index] = append(byTurn[index], input.HistorySequence)
+		delete(applications, input.HistorySequence)
 		previousInput = input.HistorySequence
+	}
+	if len(applications) != 0 {
+		return nil, errors.New("recorded workflow input application has no logical turn")
 	}
 	return byTurn, nil
 }
