@@ -25,6 +25,7 @@ func TestRunOneWorkflowBoundsTheSideEffectAndItsCompletion(t *testing.T) {
 		{name: "one byte below the payload limit", limits: workerPayloadLimits{PayloadBytes: 33, CompletionBytes: 1024}},
 		{name: "side-effect value exceeds the payload limit", limits: workerPayloadLimits{PayloadBytes: 31, CompletionBytes: 1024}, refusedAt: "side-effect value"},
 		{name: "completion exceeds the body limit", limits: workerPayloadLimits{PayloadBytes: 33, CompletionBytes: 100}, refusedAt: "workflow task completion"},
+		{name: "completion falls back to the advertised payload limit", limits: workerPayloadLimits{PayloadBytes: 100}, refusedAt: "workflow task completion"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			claim := newWorkflowClaimFixture(t)
