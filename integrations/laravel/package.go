@@ -23,6 +23,7 @@ type integration struct {
 
 type runtimeClient struct {
 	client          *client.Client
+	taskQueue       string
 	blocked         bool
 	localCredential bool
 	localNotice     sync.Once
@@ -59,7 +60,7 @@ func (p *integration) Register(app *laravel.Registrar) error {
 		return fmt.Errorf("configure Durable Workflow client: %w", err)
 	}
 	blocked := environment == laravelconfig.Testing && !cfg.AllowRuntimeInTests
-	app.Services(&runtimeClient{client: control, blocked: blocked, localCredential: localCredential})
+	app.Services(&runtimeClient{client: control, taskQueue: cfg.TaskQueue, blocked: blocked, localCredential: localCredential})
 	app.Commands(&workCommand{
 		cfg: cfg, registry: p.registry, blocked: blocked, localCredential: localCredential,
 	})
@@ -82,7 +83,10 @@ func (p *integration) registry() (*worker.Registry, error) {
 // Client returns the control-plane client associated with a Laravel request or
 // command. The context must belong to an application that registered New.
 func Client(ctx context.Context) (*client.Client, error) {
-	service := laravel.ServicesOf[*runtimeClient](ctx)
+	return laravel.ServicesOf[*runtimeClient](ctx).resolve(ctx)
+}
+
+func (service *runtimeClient) resolve(ctx context.Context) (*client.Client, error) {
 	if service.blocked {
 		return nil, errTestRuntime
 	}
