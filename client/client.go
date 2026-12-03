@@ -23,7 +23,8 @@ type Config struct {
 	HTTPClient *http.Client
 	// Logger receives request diagnostics at debug level. Nil disables them.
 	Logger *slog.Logger
-	// Metrics receives shared SDK instruments. Nil disables observations.
+	// Metrics receives shared SDK instruments. Leave the interface nil to disable observations.
+	// A typed nil still implements the recorder interface.
 	Metrics metrics.Recorder
 }
 
