@@ -16,7 +16,7 @@ import (
 func AwaitSignal[In any](ctx Context, ref durableworkflow.SignalRef[In]) (In, error) {
 	defer workflowcontext.Pause(ctx)()
 	var input In
-	name := ref.Name()
+	name := names.TrimWire(ref.Name())
 	if !names.Valid(name) || reflect.TypeFor[In]().Kind() != reflect.Struct {
 		return input, errors.New("await signal requires a valid wire name and an input struct")
 	}

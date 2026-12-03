@@ -44,6 +44,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
+### Changed
+
+- Workflow and activity types and aliases, signal, query and update names, task
+  queues and worker IDs now trim surrounding characters the same way as the
+  Server. Names that become empty are refused before sending. Workflow and
+  command registration now accept names with surrounding whitespace when the
+  trimmed name is valid.
+
 ### Fixed
 
 - Explicit worker polls reserve five seconds for the response beyond the Server's wait. A registration callback panic triggers fenced cleanup.

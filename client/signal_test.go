@@ -55,7 +55,7 @@ func TestSignalPreservesSelectedRunAndTypedInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	handle := &Handle[string]{WorkflowID: "order-42", RunID: "selected-run", client: sdk}
-	ref := dw.Signal[approval]("order.approve")
+	ref := dw.Signal[approval]("\u200border.approve ")
 	input := approval{Decision: "approved"}
 	if err := Signal(t.Context(), handle, ref, input); err != nil {
 		t.Fatal(err)
@@ -70,7 +70,7 @@ func TestSignalPreservesSelectedRunAndTypedInput(t *testing.T) {
 	if err := Signal(t.Context(), (*Handle[string])(nil), ref, input); err == nil {
 		t.Error("signal accepted an unselected run")
 	}
-	if err := Signal(t.Context(), handle, dw.Signal[approval](""), input); err == nil {
+	if err := Signal(t.Context(), handle, dw.Signal[approval]("\u00a0 "), input); err == nil {
 		t.Error("signal accepted an empty wire name")
 	}
 	if count := calls.Load(); count != 3 {
