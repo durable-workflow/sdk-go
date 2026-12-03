@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,6 +23,7 @@ func TestReorderedActivityResultFailsAtSameRecordedCommand(t *testing.T) {
 	var fixture struct {
 		Workflow struct{ Type string }
 		History  []exportedHistoryEvent
+		Expected map[string]any
 	}
 	if err := json.Unmarshal(data, &fixture); err != nil || len(fixture.History) != 11 {
 		t.Fatalf("invalid activity result reorder fixture: %v", err)
@@ -48,12 +50,23 @@ func TestReorderedActivityResultFailsAtSameRecordedCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	const decisionSequence = 6
-	assertMismatch := func(err error) {
+	assertMismatch := func(path string, err error) {
 		t.Helper()
 		var mismatch *ShapeMismatch
-		if !errors.As(err, &mismatch) || mismatch.Sequence != 2 || mismatch.HistorySequence != decisionSequence ||
-			mismatch.Reason != "recorded_command_mismatch" || mismatch.Recorded != "activity" || mismatch.Expected != "timer" {
-			t.Fatalf("expected timer at stored activity event %d, got %v", decisionSequence, err)
+		if !errors.As(err, &mismatch) || mismatch.Sequence != 2 {
+			t.Fatalf("%s should report a shape mismatch at command 2, got %v", path, err)
+		}
+		report, ok := mismatch.ConformanceReport()
+		if !ok {
+			t.Fatalf("%s did not produce a conformance report: %v", path, mismatch)
+		}
+		encoded, err := json.Marshal(report)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]any
+		if err := json.Unmarshal(encoded, &fields); err != nil || !reflect.DeepEqual(fields, fixture.Expected) {
+			t.Fatalf("%s mismatch report = %s, want %v (error=%v)", path, encoded, fixture.Expected, err)
 		}
 	}
 	claim := newWorkflowClaimFixture(t)
@@ -90,7 +103,7 @@ func TestReorderedActivityResultFailsAtSameRecordedCommand(t *testing.T) {
 	if !worked || reports.Load() != 1 {
 		t.Fatalf("worker polled=%t, sent %d fault reports, error=%v", worked, reports.Load(), err)
 	}
-	assertMismatch(err)
+	assertMismatch("live worker", err)
 
 	// The offline entry point verifies the export envelope before running the
 	// same command matcher. Preserve the original terminal payload in it.
@@ -113,5 +126,5 @@ func TestReorderedActivityResultFailsAtSameRecordedCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertMismatch(ReplayExport(t.Context(), &registry, bundle))
+	assertMismatch("offline replay", ReplayExport(t.Context(), &registry, bundle))
 }
