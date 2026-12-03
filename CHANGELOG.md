@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `client.SelectRun` reconnects a typed handle using a saved workflow ID and run ID.
 - Module `go.durable-workflow.com/sdk` as a pre-release prototype,
   supporting Go 1.26 and 1.27.
 - Package `avro`: a hand-written, standard-library Avro `Value` codec with
