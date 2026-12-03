@@ -1,13 +1,13 @@
 # Durable Workflow for Laravel Go
 
 This module connects a Laravel Go application to the service-mode Go SDK. It
-uses Laravel Go `v0.1.2` and the published Durable Workflow Go SDK `v0.1.1`.
+uses Laravel Go `v0.1.2` and the published Durable Workflow Go SDK `v0.2.0`.
 The integration requires Go 1.27.
 
 Install the preview in the Laravel application's Go module:
 
 ```sh
-go get go.durable-workflow.com/sdk/integrations/laravel@v0.1.0
+go get go.durable-workflow.com/sdk/integrations/laravel@v0.2.0
 ```
 
 Add the integration package to your application's bootstrap options, passing a
