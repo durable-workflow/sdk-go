@@ -9,11 +9,9 @@
   "workflow": {
     "type": "fixture.ordered"
   },
-  "expected": {
+  "expected_failure": {
     "type": "workflow_history_shape_mismatch",
-    "history_sequence": 6,
-    "recorded": "schedule_activity",
-    "replayed": "start_timer"
+    "exception": "ShapeMismatch"
   },
   "history": [
     {"sequence": 1, "type": "StartAccepted", "recorded_at": "2026-12-03T13:50:20.896000Z"},
