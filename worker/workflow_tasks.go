@@ -319,6 +319,13 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 		failure.Sequence = signalFault.sequence
 		failure.StackTrace = boundedHandlerText(fault.Error(), 4096)
 	}
+	var conditionClock *UnsupportedConditionClockError
+	if errors.As(fault, &conditionClock) {
+		failure.Type = "GoWorkflowConditionClockUnsupported"
+		failure.Message = "Recorded workflow condition requires a compatible resolution clock"
+		failure.Reason = unsupportedConditionClockReason
+		failure.Sequence = conditionClock.Sequence
+	}
 	return r.reportWorkflowTaskFailure(ctx, path, claim, failure)
 }
 
