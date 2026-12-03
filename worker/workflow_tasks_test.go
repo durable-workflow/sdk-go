@@ -294,6 +294,29 @@ func TestRunOneWorkflowRetiresBlockedClaims(t *testing.T) {
 	}
 }
 
+func TestRunOneWorkflowKeepsAuthoredDiagnosticOutOfFailureMessage(t *testing.T) {
+	claim := newWorkflowClaimFixture(t)
+	authoredFailure := errors.New("FixtureAuthoredDiagnostic")
+	worker := newWorkflowTaskHTTPWorker(t, func(workflow.Context, durableworkflow.Unit) (string, error) {
+		return "", authoredFailure
+	}, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case workflowTaskPath + "/poll":
+			writeWorkflowClaimFixture(w, claim)
+		case workflowFixturePath + "/fail":
+			checkWorkflowFailureFixture(t, r.Body, claim.workflowFence, authoredFailure.Error(), false)
+			_, _ = io.WriteString(w, `{"recorded":true}`)
+		default:
+			t.Errorf("unexpected workflow request %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	worked, err := worker.RunOneWorkflow(t.Context())
+	if !worked || !errors.Is(err, authoredFailure) {
+		t.Fatalf("unexpected worker result, worked=%v fault=%v", worked, err)
+	}
+}
+
 func TestRunOneWorkflowReportsPanicValueAndStack(t *testing.T) {
 	claim := newWorkflowClaimFixture(t)
 	worker := newWorkflowTaskHTTPWorker(t, func(workflow.Context, durableworkflow.Unit) (string, error) {
@@ -317,7 +340,7 @@ func TestRunOneWorkflowReportsPanicValueAndStack(t *testing.T) {
 	}
 }
 
-func checkWorkflowFailureFixture(t *testing.T, body io.Reader, fence workflowFence, message string, withStack bool) {
+func checkWorkflowFailureFixture(t *testing.T, body io.Reader, fence workflowFence, diagnostic string, withStack bool) {
 	t.Helper()
 	var received struct {
 		workflowFence
@@ -328,12 +351,14 @@ func checkWorkflowFailureFixture(t *testing.T, body io.Reader, fence workflowFen
 		} `json:"failure"`
 	}
 	err := json.NewDecoder(body).Decode(&received)
-	stackMatches := received.Failure.Stack == ""
+	message := "Go workflow task failed"
+	stackMatches := strings.Contains(received.Failure.Stack, diagnostic)
 	if withStack {
-		stackMatches = strings.Contains(received.Failure.Stack, "TestRunOneWorkflowReportsPanicValueAndStack")
+		message = "Go workflow handler panicked"
+		stackMatches = stackMatches && strings.Contains(received.Failure.Stack, "TestRunOneWorkflowReportsPanicValueAndStack")
 	}
 	if err != nil || received.workflowFence != fence || received.Failure.Type != "GoWorkflowTaskFailure" ||
-		!strings.Contains(received.Failure.Message, message) || !stackMatches {
+		received.Failure.Message != message || !stackMatches {
 		t.Errorf("unexpected workflow failure report %+v, %v", received, err)
 	}
 }
