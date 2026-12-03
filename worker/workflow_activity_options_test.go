@@ -34,7 +34,7 @@ func TestActivityOptionsOnWireAndReplay(t *testing.T) {
 		historyActivity(5, "ActivityCompleted", now.Add(time.Second),
 			`{"activity_attempt_id":"attempt-1","result":{"codec":"avro","blob":"`+result+`"}}`),
 	}
-	ref := dw.Activity[dw.Unit, string]("echo")
+	ref := dw.Activity[dw.Unit, string]("\u200becho ")
 	replay := func(events []historyEvent, options *workflow.ActivityOptions) replayResult {
 		t.Helper()
 		handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, unit dw.Unit) (string, error) {
@@ -50,12 +50,12 @@ func TestActivityOptionsOnWireAndReplay(t *testing.T) {
 		return got
 	}
 	options := workflow.ActivityOptions{
-		TaskQueue: "activity-queue", StartToCloseTimeout: 5 * time.Second,
+		TaskQueue: "activity-queue ", StartToCloseTimeout: 5 * time.Second,
 		ScheduleToStartTimeout: 6 * time.Second, ScheduleToCloseTimeout: 9 * time.Second,
 		HeartbeatTimeout: 2 * time.Second,
 		RetryPolicy: &workflow.ActivityRetryPolicy{
 			MaxAttempts: 2, Backoff: []time.Duration{0, 4 * time.Second},
-			NonRetryableErrorTypes: []string{" closed ", "duplicate", "closed"},
+			NonRetryableErrorTypes: []string{"\u00a0closed ", "duplicate", "closed"},
 		},
 	}
 	wire := func(opts *workflow.ActivityOptions) map[string]string {
@@ -163,9 +163,10 @@ func TestActivityTimeoutReplaysBeforeAndDuringAnAttempt(t *testing.T) {
 			handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, unit dw.Unit) (string, error) {
 				_, err := workflow.CallActivity(ctx, ref, unit)
 				var failure *dw.ActivityError
-				if !errors.As(err, &failure) || failure.TimeoutKind != row.kind ||
+				var application *dw.ApplicationError
+				if !errors.As(err, &failure) || errors.As(err, &application) || failure.TimeoutKind != row.kind ||
 					failure.AttemptID != row.attempt || failure.FailureID != "failure-1" ||
-					failure.Cause.Type != "ActivityTimeoutException" || !ctx.Now().Equal(timedOut) {
+					failure.Cause != nil || !ctx.Now().Equal(timedOut) {
 					return "", errors.New("recorded timeout was not delivered to workflow")
 				}
 				return failure.TimeoutKind, nil

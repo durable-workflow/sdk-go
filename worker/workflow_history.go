@@ -289,6 +289,17 @@ func (step *replayStep) record(event historyEvent, payload stepEvent) error {
 }
 
 func recordedActivityFailure(event historyEvent, payload stepEvent) (*dw.ActivityError, error) {
+	failure := &dw.ActivityError{
+		ActivityType: payload.Activity, ActivityExecutionID: payload.ActivityID,
+		AttemptID: payload.AttemptID, FailureID: payload.FailureID,
+	}
+	if payload.FailureID == "" {
+		return nil, errors.New("activity outcome is missing its recorded failure ID")
+	}
+	if event.Kind == "ActivityTimedOut" {
+		failure.TimeoutKind = payload.TimeoutKind
+		return failure, nil
+	}
 	kind := payload.ExceptionType
 	if kind == "" {
 		kind = payload.FailureReason
@@ -296,8 +307,8 @@ func recordedActivityFailure(event historyEvent, payload stepEvent) (*dw.Activit
 	if kind == "" {
 		kind = payload.ExceptionClass
 	}
-	if kind == "" || payload.FailureID == "" || payload.Message == "" {
-		return nil, errors.New("activity failure is missing its recorded identity or classification")
+	if kind == "" || payload.Message == "" {
+		return nil, errors.New("activity failure is missing its recorded classification or message")
 	}
 	var details any
 	if raw := payload.Exception.Details; len(raw) != 0 && !bytes.Equal(raw, []byte("null")) {
@@ -312,11 +323,8 @@ func recordedActivityFailure(event historyEvent, payload stepEvent) (*dw.Activit
 		}
 		details = value.Interface()
 	}
-	return &dw.ActivityError{
-		ActivityType: payload.Activity, ActivityExecutionID: payload.ActivityID,
-		AttemptID: payload.AttemptID, FailureID: payload.FailureID, TimeoutKind: payload.TimeoutKind,
-		Cause: &dw.ApplicationError{
-			Type: kind, Message: payload.Message, NonRetryable: payload.NonRetryable, Details: details,
-		},
-	}, nil
+	failure.Cause = &dw.ApplicationError{
+		Type: kind, Message: payload.Message, NonRetryable: payload.NonRetryable, Details: details,
+	}
+	return failure, nil
 }

@@ -1,8 +1,8 @@
 package durableworkflow
 
 // ActivityError is a terminal failure returned by a recorded workflow activity.
-// Cause contains the classified type, message, retry flag, and decoded details
-// from Server history.
+// Cause carries the application failure from Server history. A terminal timeout
+// sets TimeoutKind and leaves Cause nil.
 type ActivityError struct {
 	ActivityType        string
 	ActivityExecutionID string

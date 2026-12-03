@@ -108,6 +108,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	if err != nil {
 		return nil, err
 	}
+	config.TaskQueue = names.TrimWire(config.TaskQueue)
 	if !names.Valid(config.WorkerID) || !names.Valid(config.TaskQueue) {
 		return nil, errors.New("worker ID and task queue must be UTF-8 names of 1 to 255 bytes")
 	}

@@ -71,8 +71,8 @@ func TestStartAndReadSelectedRun(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	handle, err := client.Start(
-		ctx, sdk, durableworkflow.Workflow[invoiceInput, invoiceResult]("billing.invoice"),
-		client.StartOptions{WorkflowID: "invoice:42", TaskQueue: "billing-worker"},
+		ctx, sdk, durableworkflow.Workflow[invoiceInput, invoiceResult]("\u00a0billing.invoice "),
+		client.StartOptions{WorkflowID: "invoice:42", TaskQueue: "billing-worker\u200b"},
 		invoiceInput{OrderID: "42"},
 	)
 	if err != nil {

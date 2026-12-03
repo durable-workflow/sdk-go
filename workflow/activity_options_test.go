@@ -15,7 +15,7 @@ func TestInvalidActivityOptionsAreRejectedBeforeDispatch(t *testing.T) {
 		options ActivityOptions
 		message string
 	}{
-		{"whitespace queue", ActivityOptions{TaskQueue: " \t"}, "task queue"},
+		{"whitespace queue", ActivityOptions{TaskQueue: " \t\u200b"}, "task queue"},
 		{"oversized queue", ActivityOptions{TaskQueue: strings.Repeat("ö", 128)}, "task queue"},
 		{"negative deadline", ActivityOptions{StartToCloseTimeout: -time.Second}, "start-to-close timeout"},
 		{"fractional deadline", ActivityOptions{HeartbeatTimeout: time.Millisecond}, "heartbeat timeout"},
@@ -26,7 +26,7 @@ func TestInvalidActivityOptionsAreRejectedBeforeDispatch(t *testing.T) {
 		{"too many entries", ActivityOptions{RetryPolicy: &ActivityRetryPolicy{Backoff: make([]time.Duration, 1001)}}, "limited to 1000"},
 		{"negative backoff", ActivityOptions{RetryPolicy: &ActivityRetryPolicy{Backoff: []time.Duration{-time.Second}}}, "retry backoff"},
 		{"fractional backoff", ActivityOptions{RetryPolicy: &ActivityRetryPolicy{Backoff: []time.Duration{time.Millisecond}}}, "retry backoff"},
-		{"bad retry type", ActivityOptions{RetryPolicy: &ActivityRetryPolicy{NonRetryableErrorTypes: []string{" \t"}}}, "non-retryable error types"},
+		{"bad retry type", ActivityOptions{RetryPolicy: &ActivityRetryPolicy{NonRetryableErrorTypes: []string{" \t\u00a0"}}}, "non-retryable error types"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			_, err := CallActivityWithOptions(Context{}, ref, dw.Unit{}, row.options)
@@ -34,5 +34,13 @@ func TestInvalidActivityOptionsAreRejectedBeforeDispatch(t *testing.T) {
 				t.Fatalf("expected %q error, got %v", row.message, err)
 			}
 		})
+	}
+}
+
+func TestBlankActivityWireTypeIsRejectedBeforeDispatch(t *testing.T) {
+	ref := dw.Activity[dw.Unit, string]("\u200b ")
+	if _, err := CallActivity(Context{}, ref, dw.Unit{}); err == nil ||
+		!strings.Contains(err.Error(), "requires a name") {
+		t.Fatalf("blank activity type = %v", err)
 	}
 }

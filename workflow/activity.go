@@ -6,6 +6,7 @@ import (
 
 	"go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/names"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
@@ -13,7 +14,8 @@ import (
 // must be a struct. Return a suspension error promptly so the worker can join
 // the coroutine at the task boundary.
 // A terminal failure or timeout recorded by the Server returns a
-// *durableworkflow.ActivityError.
+// *durableworkflow.ActivityError. A timeout sets TimeoutKind and has no
+// application error cause.
 func CallActivity[In, Out any](ctx Context, ref durableworkflow.ActivityRef[In, Out], input In) (Out, error) {
 	defer workflowcontext.Pause(ctx)()
 	return callActivity(ctx, ref, input, workflowcontext.ActivityOptions{}, workflowcontext.Caller())
@@ -35,7 +37,8 @@ func CallActivityWithOptions[In, Out any](ctx Context, ref durableworkflow.Activ
 
 func callActivity[In, Out any](ctx Context, ref durableworkflow.ActivityRef[In, Out], input In, options workflowcontext.ActivityOptions, source workflowcontext.Source) (Out, error) {
 	var out Out
-	if ref.Name() == "" || reflect.TypeFor[In]().Kind() != reflect.Struct {
+	name := names.TrimWire(ref.Name())
+	if !names.Valid(name) || reflect.TypeFor[In]().Kind() != reflect.Struct {
 		return out, errors.New("workflow activity requires a name and one input struct")
 	}
 	args, err := avro.ValueOf([]any{input})
@@ -46,6 +49,6 @@ func callActivity[In, Out any](ctx Context, ref durableworkflow.ActivityRef[In, 
 	if err != nil {
 		return out, err
 	}
-	err = workflowcontext.CallActivity(ctx, ref.Name(), blob, options, &out, source)
+	err = workflowcontext.CallActivity(ctx, name, blob, options, &out, source)
 	return out, err
 }

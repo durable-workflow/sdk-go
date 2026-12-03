@@ -1,7 +1,9 @@
 package worker
 
 import (
+	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -107,23 +109,41 @@ func TestNilRegistryRefusesWorkflowRegistration(t *testing.T) {
 	}
 }
 
-func TestWorkflowRegistryRefusesNamesChangedByServerTrimming(t *testing.T) {
+func TestRegistryNormalizesActivityAndWorkflowTypes(t *testing.T) {
+	var registry Registry
+	ref := durableworkflow.Workflow[input, string]("\u200bbilling.invoice ")
 	handler := func(workflow.Context, input) (string, error) { return "", nil }
-	for _, names := range [][2]string{
-		{" billing.invoice", ""},
-		{"billing.invoice", "billing.alias "},
-	} {
-		var registry Registry
-		ref := durableworkflow.Workflow[input, string](names[0])
-		var aliases []string
-		if names[1] != "" {
-			aliases = append(aliases, names[1])
-		}
-		var refused *RegistrationError
-		err := RegisterWorkflow(&registry, ref, handler, aliases...)
-		if !errors.As(err, &refused) || refused.Kind != "workflow" || refused.reason != "workflow name has surrounding whitespace" {
-			t.Fatalf("unexpected workflow-name refusal: %v", err)
-		}
+	if err := RegisterWorkflow(&registry, ref, handler, "billing.workflow-alias\u00a0"); err != nil {
+		t.Fatal(err)
+	}
+	activity := durableworkflow.Activity[input, string]("\u00a0billing.echo ")
+	if err := RegisterActivity(&registry, activity, func(context.Context, input) (string, error) {
+		return "", nil
+	}, "billing.activity-alias\u200b"); err != nil {
+		t.Fatal(err)
+	}
+	if err := RegisterUpdate(&registry, ref, durableworkflow.Update[input, string]("address"), handler); err != nil {
+		t.Fatal(err)
+	}
+	got, err := registry.HandlerTypes()
+	if err != nil || !reflect.DeepEqual(got, HandlerTypes{
+		Workflows:  []string{"billing.invoice", "billing.workflow-alias"},
+		Activities: []string{"billing.activity-alias", "billing.echo"},
+	}) {
+		t.Fatalf("published handler names = %+v, %v", got, err)
+	}
+	if err := RegisterWorkflow(&registry, durableworkflow.Workflow[input, string](" billing.invoice"), handler); err == nil {
+		t.Fatal("duplicate normalized workflow name was accepted")
+	}
+}
+
+func TestRegistryRefusesBlankWorkflowAndCommandNamesWithWhitespace(t *testing.T) {
+	handler := func(workflow.Context, input) (string, error) { return "", nil }
+	var blank Registry
+	var refusal *RegistrationError
+	padded := durableworkflow.Workflow[input, string]("\u00a0\u200b ")
+	if err := RegisterWorkflow(&blank, padded, handler); !errors.As(err, &refusal) || refusal.Kind != "workflow" {
+		t.Fatalf("unexpected blank workflow name result: %v", err)
 	}
 	var registry Registry
 	ref := registerInvoiceWorkflow(t, &registry)

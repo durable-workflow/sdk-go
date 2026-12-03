@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"strings"
 	"time"
 
 	"go.durable-workflow.com/sdk/internal/names"
@@ -37,10 +36,11 @@ type ActivityRetryPolicy struct {
 }
 
 func (options ActivityOptions) prepare() (workflowcontext.ActivityOptions, error) {
-	if options.TaskQueue != "" && (!names.Valid(options.TaskQueue) || strings.TrimSpace(options.TaskQueue) == "") {
+	queue := names.TrimWire(options.TaskQueue)
+	if options.TaskQueue != "" && !names.Valid(queue) {
 		return workflowcontext.ActivityOptions{}, errors.New("activity task queue must be 1–255 bytes of UTF-8")
 	}
-	prepared := workflowcontext.ActivityOptions{TaskQueue: options.TaskQueue}
+	prepared := workflowcontext.ActivityOptions{TaskQueue: queue}
 	for _, timeout := range []struct {
 		name     string
 		duration time.Duration
@@ -88,7 +88,7 @@ func (policy ActivityRetryPolicy) prepare() (workflowcontext.ActivityRetryPolicy
 	}
 	seen := make(map[string]bool, len(policy.NonRetryableErrorTypes))
 	for _, kind := range policy.NonRetryableErrorTypes {
-		kind = strings.Trim(kind, " \t\n\r\x00\v")
+		kind = names.TrimWire(kind)
 		if !names.Valid(kind) {
 			return workflowcontext.ActivityRetryPolicy{}, errors.New("activity non-retryable error types must be 1–255 bytes of UTF-8")
 		}
