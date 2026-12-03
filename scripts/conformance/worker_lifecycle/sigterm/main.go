@@ -37,14 +37,14 @@ func main() {
 	endpoint, token := os.Getenv("DW_ENDPOINT"), os.Getenv("DW_AUTH_TOKEN")
 	var err error
 	switch {
+	case len(os.Args) == 2 && os.Args[1] == "--sdk-build-info":
+		err = writeSDKBuildInfo(os.Stdout)
 	case endpoint == "":
 		err = errors.New("DW_ENDPOINT must name a disposable Native server")
 	case len(os.Args) == 3 && os.Args[1] == "worker":
 		err = runActivityWorker(endpoint, token, os.Args[2])
 	case len(os.Args) == 1:
-		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-		defer cancel()
-		err = runCase(ctx, endpoint, token)
+		err = preflight(endpoint, token)
 	default:
 		err = errors.New("unexpected SIGTERM scenario arguments")
 	}
@@ -52,6 +52,17 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+func preflight(endpoint, token string) error {
+	fixture, err := loadFixture(os.Getenv("DW_LIFECYCLE_FIXTURE"))
+	if err != nil {
+		return err
+	}
+	exitLimit := time.Duration(fixture.SIGTERM.ExitLimitMS) * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), exitLimit+15*time.Second)
+	defer cancel()
+	return runCase(ctx, endpoint, token, exitLimit)
 }
 
 type observation struct {
@@ -132,7 +143,7 @@ func (o *observingTransport) RoundTrip(req *http.Request) (*http.Response, error
 	return response, err
 }
 
-func runCase(ctx context.Context, endpoint, token string) (err error) {
+func runCase(ctx context.Context, endpoint, token string, exitLimit time.Duration) (err error) {
 	queue := "go-lifecycle-" + rand.Text()
 	sdk, err := client.New(client.Config{Endpoint: endpoint, Token: token})
 	if err != nil {
@@ -163,7 +174,7 @@ func runCase(ctx context.Context, endpoint, token string) (err error) {
 		return err
 	}
 
-	receipt, err := observeDrain(ctx, queue)
+	receipt, err := observeDrain(ctx, queue, exitLimit)
 	if err != nil {
 		return err
 	}
@@ -197,7 +208,7 @@ func runWorkflowTask(ctx context.Context, driver *worker.Registration) error {
 	}
 }
 
-func observeDrain(ctx context.Context, queue string) (drainReceipt, error) {
+func observeDrain(ctx context.Context, queue string, exitLimit time.Duration) (drainReceipt, error) {
 	receipt := drainReceipt{Timeline: make(map[string]int64)}
 	path, err := os.Executable()
 	if err != nil {
@@ -265,7 +276,8 @@ func observeDrain(ctx context.Context, queue string) (drainReceipt, error) {
 	receipt.ExitStatus = command.ProcessState.ExitCode()
 	receipt.Polls = stopped.Polls
 	receipt.Original.Callbacks = stopped.Callbacks
-	if receipt.Polls != 0 || receipt.Original.Callbacks != 1 || receipt.Timeline["exit"]-receipt.Timeline["sigterm"] > 30_000 {
+	elapsed := receipt.Timeline["exit"] - receipt.Timeline["sigterm"]
+	if receipt.Polls != 0 || receipt.Original.Callbacks != 1 || elapsed > exitLimit.Milliseconds() {
 		return receipt, errors.New("worker did not drain within the shared lifecycle limits")
 	}
 	return receipt, nil
