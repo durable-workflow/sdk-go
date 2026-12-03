@@ -40,10 +40,10 @@ type avroEnvelope struct {
 // RunOneActivity polls for one activity and records its result. It returns
 // false when the poll is empty.
 func (r *Registration) RunOneActivity(ctx context.Context) (bool, error) {
-	return r.runOneActivity(ctx, ctx)
+	return r.runOneActivity(ctx, ctx, nil)
 }
 
-func (r *Registration) runOneActivity(pollContext, taskContext context.Context) (bool, error) {
+func (r *Registration) runOneActivity(pollContext, taskContext context.Context, abandon <-chan struct{}) (bool, error) {
 	if r == nil || r.http == nil {
 		return false, errors.New("worker is not registered")
 	}
@@ -76,6 +76,9 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context) 
 	if claim.TaskID == "" || claim.AttemptID == "" || claim.LeaseOwner != r.workerID || claim.LeaseExpires.IsZero() {
 		return true, &transport.Error{Operation: "poll activity", Endpoint: r.http.Endpoint(), Code: "invalid_activity_claim"}
 	}
+	if err := pollContext.Err(); err != nil {
+		return true, err
+	}
 	if !time.Now().Before(claim.LeaseExpires) {
 		return true, errors.Join(context.DeadlineExceeded, ErrActivityWorkerLost)
 	}
@@ -96,17 +99,26 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context) 
 		if r.observeActivity || r.renewActivity {
 			stopObservation = r.watchActivity(activityContext, claim, cancelActivity)
 		}
-		result, failed = invokeActivity(activityContext, handler, claim)
+		var stopped bool
+		result, failed, stopped = waitForActivityCallback(activityContext, handler, claim, abandon)
+		var observed activityStop
 		if stopObservation != nil {
 			watch := stopObservation()
 			leaseExpires = watch.leaseExpires
-			stop := watch.stop
-			if stop.requestID != "" {
-				return true, r.acknowledgeActivityStop(taskContext, claim, stop.requestID)
-			}
-			if stop.cause != nil {
-				return true, stop.cause
-			}
+			observed = watch.stop
+		}
+		if !stopped {
+			r.activityRetired = true
+			r.logger.WarnContext(taskContext, "Retired Go activity execution slot",
+				"activity_type", claim.Type, "task_id", claim.TaskID, "worker_id", r.workerID,
+				"retired_activity_slots", 1, "cause", context.Cause(activityContext))
+			return true, errActivitySlotRetired
+		}
+		if observed.requestID != "" {
+			return true, r.acknowledgeActivityStop(taskContext, claim, observed.requestID)
+		}
+		if observed.cause != nil {
+			return true, observed.cause
 		}
 	} else {
 		failed = &durableworkflow.ApplicationError{
@@ -139,6 +151,33 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context) 
 		Result: avroEnvelope{Codec: "avro", Blob: base64.StdEncoding.EncodeToString(result)},
 	}
 	return true, r.recordActivity(reportContext, claim, "complete", "completed", request)
+}
+
+func waitForActivityCallback(ctx context.Context, handler registeredHandler[context.Context], claim *activityClaim, abandon <-chan struct{}) ([]byte, error, bool) {
+	if abandon == nil {
+		result, err := invokeActivity(ctx, handler, claim)
+		return result, err, true
+	}
+	type outcome struct {
+		result []byte
+		err    error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		result, err := invokeActivity(ctx, handler, claim)
+		done <- outcome{result: result, err: err}
+	}()
+	select {
+	case selected := <-done:
+		return selected.result, selected.err, true
+	case <-abandon:
+		select {
+		case selected := <-done:
+			return selected.result, selected.err, true
+		default:
+			return nil, nil, false
+		}
+	}
 }
 
 func invokeActivity(ctx context.Context, handler registeredHandler[context.Context], claim *activityClaim) (result []byte, err error) {

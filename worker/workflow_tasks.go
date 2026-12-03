@@ -46,7 +46,7 @@ type workflowClaim struct {
 }
 
 // RunOneWorkflow polls for one workflow task and cold-replays its history.
-// This prototype supports sequential durable timers and remote activities.
+// This prototype supports sequential durable timers, remote activities and continuation.
 func (r *Registration) RunOneWorkflow(ctx context.Context) (bool, error) {
 	return r.runOneWorkflow(ctx, ctx)
 }
@@ -88,6 +88,9 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context) (
 		claim.LeaseOwner != r.workerID || claim.LeaseExpires.IsZero() {
 		return true, &transport.Error{Operation: "poll workflow", Endpoint: r.http.Endpoint(), Code: "invalid_workflow_claim"}
 	}
+	if err := pollContext.Err(); err != nil {
+		return true, err
+	}
 
 	taskContext, cancel := context.WithDeadline(taskParent, claim.LeaseExpires)
 	defer cancel()
@@ -100,6 +103,9 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context) (
 		r.logger.WarnContext(taskParent, "Retired Go workflow execution slot",
 			"workflow_type", claim.Type, "run_id", claim.RunID, "worker_id", r.workerID,
 			"retired_workflow_slots", 1, "cause", replay.err)
+		if errors.Is(context.Cause(taskParent), ErrWorkerShutdown) {
+			return true, replay.err
+		}
 	}
 	reportDeadline := claim.LeaseExpires
 	if budget := time.Now().Add(5 * time.Second); budget.Before(reportDeadline) {

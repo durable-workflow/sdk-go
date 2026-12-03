@@ -43,7 +43,10 @@ type RegistrationConfig struct {
 	WorkflowWarningAfter time.Duration
 	// WorkflowDebugger suppresses slow-code warnings. Lease deadlines still apply.
 	WorkflowDebugger bool
-	Logger           *slog.Logger
+	// ShutdownTimeout is the managed worker's grace period for in-flight
+	// callbacks before cancellation. Zero defaults to 20 seconds.
+	ShutdownTimeout time.Duration
+	Logger          *slog.Logger
 }
 
 // Registration holds the Server's fence for one worker incarnation.
@@ -59,6 +62,7 @@ type Registration struct {
 	activitySlot    chan struct{}
 	workflowSlot    chan struct{}
 	closing         atomic.Bool
+	activityRetired bool
 	workflowRetired bool
 	warningAfter    time.Duration
 	logger          *slog.Logger
