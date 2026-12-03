@@ -3,6 +3,7 @@ package otel
 import (
 	"context"
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/durable-workflow/sdk-go/metrics"
@@ -83,6 +84,13 @@ func TestRecorderCollectsTheSharedInstruments(t *testing.T) {
 					data.DataPoints[0].Count != 2 || data.DataPoints[0].Sum != 0.25 ||
 					!data.DataPoints[0].Attributes.Equals(&wantAttributes) {
 					t.Errorf("invalid seconds histogram %s", sample.Name)
+					continue
+				}
+				point := data.DataPoints[0]
+				wantBounds := []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60}
+				wantCounts := []uint64{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0}
+				if !slices.Equal(point.Bounds, wantBounds) || !slices.Equal(point.BucketCounts, wantCounts) {
+					t.Errorf("histogram %s recorded counts %v with boundaries %v", sample.Name, point.BucketCounts, point.Bounds)
 				}
 			default:
 				t.Errorf("unexpected data %T for %s", data, sample.Name)
@@ -91,6 +99,39 @@ func TestRecorderCollectsTheSharedInstruments(t *testing.T) {
 	}
 	if count != len(counters)+len(histograms) {
 		t.Fatalf("got %d instruments, want %d", count, len(counters)+len(histograms))
+	}
+}
+
+func TestApplicationViewOverridesHistogramBoundaries(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	name := metrics.WorkerTaskDurationSeconds
+	boundaries := []float64{0.015, 1}
+	view := sdkmetric.NewView(sdkmetric.Instrument{Name: name}, sdkmetric.Stream{
+		Aggregation: sdkmetric.AggregationExplicitBucketHistogram{Boundaries: boundaries},
+	})
+	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader), sdkmetric.WithView(view))
+	t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
+	recorder, err := NewRecorder(provider.Meter("fixture"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorder.Record(t.Context(), name, 0.01)
+	recorder.Record(t.Context(), name, 0.02)
+	var result metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result.ScopeMetrics) != 1 || len(result.ScopeMetrics[0].Metrics) != 1 {
+		t.Fatalf("expected one observed instrument, got %+v", result.ScopeMetrics)
+	}
+	sample := result.ScopeMetrics[0].Metrics[0]
+	histogram, ok := sample.Data.(metricdata.Histogram[float64])
+	if !ok || sample.Name != name || len(histogram.DataPoints) != 1 {
+		t.Fatalf("expected a histogram for %s, got %+v", name, sample)
+	}
+	point := histogram.DataPoints[0]
+	if !slices.Equal(point.Bounds, boundaries) || !slices.Equal(point.BucketCounts, []uint64{1, 1, 0}) {
+		t.Fatalf("application View did not set the histogram buckets: %+v", point)
 	}
 }
 
