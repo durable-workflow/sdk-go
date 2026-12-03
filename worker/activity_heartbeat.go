@@ -1,0 +1,140 @@
+package worker
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"time"
+
+	"github.com/durable-workflow/sdk-go/internal/transport"
+)
+
+// ActivityProgress is optional progress to record for the current activity
+// attempt. Current and Total can point to zero. Details accepts a JSON object
+// or array. A zero ActivityProgress records a heartbeat with no progress fields.
+type ActivityProgress struct {
+	Message string          `json:"message,omitempty"`
+	Current *float64        `json:"current,omitempty"`
+	Total   *float64        `json:"total,omitempty"`
+	Unit    string          `json:"unit,omitempty"`
+	Details json.RawMessage `json:"details,omitempty"`
+}
+
+// ErrActivityHeartbeatUnavailable indicates that the supplied context carries
+// no heartbeat sender for a Server advertising activity lease renewal.
+var ErrActivityHeartbeatUnavailable = errors.New("activity heartbeat unavailable")
+
+type activityHeartbeatKey struct{}
+
+type activityHeartbeats struct {
+	activity context.Context
+	fence    activityFence
+	requests chan<- activityHeartbeatRequest
+}
+
+type activityHeartbeatRequest struct {
+	ctx    context.Context
+	body   json.RawMessage
+	result chan error
+}
+
+// RecordActivityHeartbeat sends progress using the current attempt's fence.
+// Pass the context from an activity callback or a context derived from it.
+// It waits for the Server's response. A heartbeat can refresh the task lease
+// and heartbeat timeout while the attempt's execution deadline stays fixed.
+func RecordActivityHeartbeat(ctx context.Context, progress ActivityProgress) error {
+	heartbeats, ok := ctx.Value(activityHeartbeatKey{}).(activityHeartbeats)
+	if !ok {
+		return ErrActivityHeartbeatUnavailable
+	}
+	if len(progress.Details) > 0 {
+		details := bytes.TrimSpace(progress.Details)
+		if !json.Valid(details) || (details[0] != '{' && details[0] != '[') {
+			return errors.New("activity heartbeat details must be a JSON object or array")
+		}
+	}
+	body, err := json.Marshal(struct {
+		activityFence
+		ActivityProgress
+	}{activityFence: heartbeats.fence, ActivityProgress: progress})
+	if err != nil {
+		return err
+	}
+	heartbeat := activityHeartbeatRequest{ctx: ctx, body: body, result: make(chan error, 1)}
+	select {
+	case heartbeats.requests <- heartbeat:
+	case <-heartbeats.activity.Done():
+		return context.Cause(heartbeats.activity)
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	}
+	select {
+	case err := <-heartbeat.result:
+		return err
+	case <-heartbeats.activity.Done():
+		return context.Cause(heartbeats.activity)
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	}
+}
+
+func (r *Registration) sendActivityHeartbeat(ctx context.Context, claim *activityClaim, prior time.Time, heartbeat activityHeartbeatRequest) (time.Time, activityStop, error) {
+	const operation = "record activity heartbeat"
+	var unchanged time.Time
+	if err := heartbeat.ctx.Err(); err != nil {
+		return unchanged, activityStop{}, context.Cause(heartbeat.ctx)
+	}
+	budget := time.Now().Add(time.Second)
+	if prior.Before(budget) {
+		budget = prior
+	}
+	request, cancel := context.WithDeadline(ctx, budget)
+	defer cancel()
+	stopCancellation := context.AfterFunc(heartbeat.ctx, cancel)
+	defer stopCancellation()
+	path := "/api/worker/activity-tasks/" + url.PathEscape(claim.TaskID) + "/heartbeat"
+	var receipt struct {
+		activityStatus
+		LeaseExpires time.Time `json:"lease_expires_at"`
+		LastRecorded time.Time `json:"last_heartbeat_at"`
+	}
+	if err := r.http.Request(request, operation, http.MethodPost, path, protocolHeader, protocolVersion, heartbeat.body, &receipt); err != nil {
+		var refused *transport.Error
+		if errors.As(err, &refused) && refused.StatusCode == http.StatusConflict {
+			stop := r.heartbeatStop(ctx, claim, prior, false, refused.Code)
+			stop.cause = errors.Join(stop.cause, err)
+			return unchanged, stop, stop.cause
+		}
+		return unchanged, activityStop{}, err
+	}
+	if receipt.TaskID == claim.TaskID && receipt.activityFence == claim.fence() &&
+		receipt.CanContinue != nil && receipt.HeartbeatRecorded != nil {
+		if !*receipt.CanContinue && !*receipt.HeartbeatRecorded {
+			stop := r.heartbeatStop(ctx, claim, prior, receipt.CancelRequested, receipt.Reason)
+			return unchanged, stop, stop.cause
+		}
+		if *receipt.CanContinue && *receipt.HeartbeatRecorded && !receipt.CancelRequested &&
+			!receipt.LastRecorded.IsZero() && receipt.LeaseExpires.After(receipt.LastRecorded) {
+			return receipt.LeaseExpires, activityStop{}, nil
+		}
+	}
+	err := errors.Join(ErrActivityWorkerLost, &transport.Error{
+		Operation: operation, Endpoint: r.http.Endpoint(), Code: "invalid_activity_heartbeat_receipt",
+	})
+	return unchanged, activityStop{cause: err}, err
+}
+
+func (r *Registration) heartbeatStop(ctx context.Context, claim *activityClaim, prior time.Time, cancelled bool, reason string) activityStop {
+	if r.observeActivity {
+		if stop := r.observeActivityBefore(ctx, claim, prior); stop.cause != nil {
+			return stop
+		}
+	}
+	if cancelled {
+		return activityStop{cause: ErrActivityCancelled}
+	}
+	return activityStop{cause: activityStopCause(reason)}
+}
