@@ -51,7 +51,8 @@ old command to exit before starting a replacement.
 | `DURABLE_WORKFLOW_POLL_TIMEOUT_SECONDS` | `5`, from `0` (immediate poll) to `60` |
 | `DURABLE_WORKFLOW_WORKER_ID` | Generated per worker process |
 
-The worker requests the configured poll timeout within Server limits. Tests can
-opt in to their own development Server through `Config.AllowRuntimeInTests`. Run
+The worker requests the configured poll timeout within Server limits and keeps
+at least five extra seconds to receive the response. Tests can opt in to their
+own development Server through `Config.AllowRuntimeInTests`. Run
 `DW_TEST_DEV_SERVER=1 go test -race ./...` to exercise the Laravel command and
 the published core together on the pinned development Server.
