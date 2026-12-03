@@ -2,7 +2,8 @@
 
 `StartDevServer(t)` starts a copy of the published `dw` development runtime.
 Each test gets a free loopback port, its own SQLite data directory, and a fresh
-credential. The helper waits for `/api/ready` and stops the process during test
+credential passed to the CLI on standard input. The helper waits for
+`/api/ready` and stops the process during test
 cleanup.
 
 ```go
@@ -13,10 +14,10 @@ cfg := client.Config{Endpoint: server.Endpoint(), Token: server.Token()}
 Use `server.ExportHistory(ctx, handle.WorkflowID, handle.RunID)` to capture the
 selected run as a Native v2 history bundle. The bundle limit is 64 MiB.
 
-The first use downloads the platform executable for [CLI 2.14.0](https://github.com/durable-workflow/cli/releases/tag/2.14.0)
+The first use downloads the platform executable for [CLI 2.15.0](https://github.com/durable-workflow/cli/releases/tag/2.15.0)
 from its GitHub release. The helper checks length and SHA-256 before caching
 the file and verifies it again on each use. The cache lives under
-`durable-workflow/sdk-go/cli/2.14.0` in the OS user cache directory. It can be
+`durable-workflow/sdk-go/cli/2.15.0` in the OS user cache directory. It can be
 populated ahead of time with the original release executable. Supported
 platforms match the published assets for Linux and macOS amd64 and arm64, and
 Windows amd64.

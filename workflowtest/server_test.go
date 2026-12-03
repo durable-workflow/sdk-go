@@ -4,14 +4,33 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestDevServerCommandSuppliesCredentialOnStdin(t *testing.T) {
+	const fixture = "fixture-dev-credential"
+	cmd := devServerCommand("dw", t.TempDir(), fixture)
+	if !slices.Contains(cmd.Args, "--token-file=-") {
+		t.Fatal("dw command did not select standard input")
+	}
+	for _, arg := range cmd.Args {
+		if strings.Contains(arg, fixture) || strings.HasPrefix(arg, "--token=") {
+			t.Fatal("dw command placed its credential in the arguments")
+		}
+	}
+	body, err := io.ReadAll(cmd.Stdin)
+	if err != nil || string(body) != fixture+"\n" {
+		t.Fatal("dw command did not supply its credential on standard input")
+	}
+}
 
 func TestPinnedAssetIsVerifiedBeforeCaching(t *testing.T) {
 	directory := t.TempDir()

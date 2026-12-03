@@ -444,7 +444,7 @@ func newWorkflowTaskHTTPWorker(t *testing.T, callback func(workflow.Context, dur
 	}
 	return &Registration{
 		http: client, workerID: "owner", taskQueue: "queue", token: fixtureFence,
-		activitySlot: make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1),
+		activitySlot: make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1), querySlot: make(chan struct{}, 1),
 		logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
 		workflows: map[string]registeredHandler[workflow.Context]{"fixture.workflow": bindHandler(RegistrationSite{}, callback)},
 	}
