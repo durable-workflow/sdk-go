@@ -17,7 +17,7 @@ func Signal[In, Out any](ctx context.Context, h *Handle[Out], ref durableworkflo
 	if h == nil || h.client == nil || h.client.http == nil || !workflowIDPattern.MatchString(h.WorkflowID) || h.RunID == "" {
 		return errors.New("signal requires a selected workflow run")
 	}
-	name := ref.Name()
+	name := names.TrimWire(ref.Name())
 	if !names.Valid(name) || reflect.TypeFor[In]().Kind() != reflect.Struct {
 		return errors.New("signal requires a valid wire name and one input struct")
 	}

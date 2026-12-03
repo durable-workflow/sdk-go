@@ -6,9 +6,9 @@ import (
 	"maps"
 	"regexp"
 	"runtime"
-	"strings"
 
 	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/internal/names"
 	"go.durable-workflow.com/sdk/workflow"
 )
 
@@ -65,7 +65,7 @@ func registerWorkflow[In, Out any](
 	registry.mu.Lock()
 	defer registry.mu.Unlock()
 
-	name := ref.Name()
+	name := names.TrimWire(ref.Name())
 	if err := checkHandler[In]("workflow", name, site, handler != nil); err != nil {
 		return registry.reject(err)
 	}
@@ -78,14 +78,7 @@ func registerWorkflow[In, Out any](
 		}
 		fingerprint = "revision:v1:" + *revision
 	}
-	names := append([]string{name}, aliases...)
-	for _, candidate := range names {
-		if candidate != strings.Trim(candidate, " \t\n\r\x00\v") {
-			return registry.reject(&RegistrationError{
-				Kind: "workflow", Name: candidate, Site: site, reason: "workflow name has surrounding whitespace",
-			})
-		}
-	}
+	names := registrationNames(name, aliases)
 	if err := checkNames("workflow", names, site, func(candidate string) (RegistrationSite, bool) {
 		entry, ok := registry.workflows[candidate]
 		if !ok {
@@ -161,7 +154,8 @@ func registerCommand[C, In, Out any](
 	registry.mu.Lock()
 	defer registry.mu.Unlock()
 
-	entry, ok := registry.workflows[workflowType]
+	name = names.TrimWire(name)
+	entry, ok := registry.workflows[names.TrimWire(workflowType)]
 	if !ok {
 		return registry.reject(&RegistrationError{Kind: kind, Name: name, Site: site, reason: "target workflow is not registered"})
 	}
@@ -169,9 +163,6 @@ func registerCommand[C, In, Out any](
 		return registry.reject(err)
 	}
 	commands := handlers(entry)
-	if name != strings.Trim(name, " \t\n\r\x00\v") {
-		return registry.reject(&RegistrationError{Kind: kind, Name: name, Site: site, reason: "command name has surrounding whitespace"})
-	}
 	if err := checkNames(kind, []string{name}, site, func(candidate string) (RegistrationSite, bool) {
 		previous, ok := commands[candidate]
 		return previous.site, ok

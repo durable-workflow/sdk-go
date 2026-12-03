@@ -46,7 +46,7 @@ jobs:
       - name: Measure Laravel coverage
         run: |
           test "$(go env GOVERSION)" = go1.27.4
-          (cd integrations/laravel && DW_TEST_DEV_SERVER=1 go test -count=1 -covermode=atomic -coverprofile=../../laravel-coverage.out ./...)
+          (cd integrations/laravel && DW_TEST_DEV_SERVER=1 go test -p 1 -count=1 -covermode=atomic -coverpkg=./... -coverprofile=../../laravel-coverage.out ./...)
           tail -n +2 laravel-coverage.out >> coverage.out
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         id: sonar_coverage

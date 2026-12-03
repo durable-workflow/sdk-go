@@ -100,7 +100,7 @@ func TestWorkflowSignalNeedsTheClaimOrItsAppliedHistory(t *testing.T) {
 		}),
 	}
 
-	ref := durableworkflow.Signal[signalInput]("advance")
+	ref := durableworkflow.Signal[signalInput]("\u200badvance ")
 	wfInput, err := avro.Marshal(durableworkflow.Unit{})
 	if err != nil {
 		t.Fatal(err)
