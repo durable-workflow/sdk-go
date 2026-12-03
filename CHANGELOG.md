@@ -6,12 +6,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-03
+
 ### Added
 
 - Workflows can catch terminal activity failures from recorded history, including their portable application error and decoded details.
 - `workflow.CallActivityWithOptions` accepts per-call routing, deadlines, and retry policy, and returns recorded terminal timeouts as `ActivityError` with a timeout kind and no application error cause.
+
+### Changed
+
+- Workflow and activity types and aliases, signal, query and update names, task
+  queues and worker IDs now trim surrounding characters the same way as the
+  Server. Names that become empty are refused before sending. Workflow and
+  command registration now accept names with surrounding whitespace when the
+  trimmed name is valid.
+
+## [0.1.1] - 2026-12-03
+
+### Added
+
 - Workers accept a 0–60 second per-poll timeout and can report confirmed registration with the advertised handler names.
 - `client.SelectRun` reconnects a typed handle using a saved workflow ID and run ID.
+
+### Fixed
+
+- Explicit worker polls reserve five seconds for the response beyond the Server's wait. A registration callback panic triggers fenced cleanup.
+
+## [0.1.0] - 2026-12-03
+
+### Added
+
 - Module `go.durable-workflow.com/sdk` as a pre-release prototype,
   supporting Go 1.26 and 1.27.
 - Package `avro`: a hand-written, standard-library Avro `Value` codec with
@@ -44,14 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-### Changed
-
-- Workflow and activity types and aliases, signal, query and update names, task
-  queues and worker IDs now trim surrounding characters the same way as the
-  Server. Names that become empty are refused before sending. Workflow and
-  command registration now accept names with surrounding whitespace when the
-  trimmed name is valid.
-
-### Fixed
-
-- Explicit worker polls reserve five seconds for the response beyond the Server's wait. A registration callback panic triggers fenced cleanup.
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/durable-workflow/sdk-go/releases/tag/v0.2.0
+[0.1.1]: https://github.com/durable-workflow/sdk-go/releases/tag/v0.1.1
+[0.1.0]: https://github.com/durable-workflow/sdk-go/releases/tag/v0.1.0
