@@ -34,6 +34,8 @@ type activityClaim struct {
 	} `json:"deadlines"`
 }
 
+var errActivityLeaseExpiredBeforeReport = errors.New("activity lease expired before reporting")
+
 type avroEnvelope struct {
 	Codec string `json:"codec"`
 	Blob  string `json:"blob"`
@@ -42,10 +44,12 @@ type avroEnvelope struct {
 // RunOneActivity polls for one activity and records its result. It returns
 // false when the poll is empty.
 func (r *Registration) RunOneActivity(ctx context.Context) (bool, error) {
-	return r.runOneActivity(ctx, ctx, nil)
+	return r.runOneActivity(ctx, ctx, nil, nil)
 }
 
-func (r *Registration) runOneActivity(pollContext, taskContext context.Context, abandon <-chan struct{}) (bool, error) {
+// runOneActivity records the claim in task, when task is non-nil, so the
+// poll loop can log the task's identity without its error text.
+func (r *Registration) runOneActivity(pollContext, taskContext context.Context, abandon <-chan struct{}, task *claimedTask) (bool, error) {
 	if r == nil || r.http == nil {
 		return false, errors.New("worker is not registered")
 	}
@@ -74,6 +78,9 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	claim := response.Task
 	if claim == nil {
 		return false, nil
+	}
+	if task != nil {
+		task.activity = claim
 	}
 	if claim.TaskID == "" || claim.AttemptID == "" || claim.LeaseOwner != r.workerID || claim.LeaseExpires.IsZero() {
 		return true, &transport.Error{Operation: "poll activity", Endpoint: r.http.Endpoint(), Code: "invalid_activity_claim"}
@@ -120,9 +127,10 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 		}
 		if !stopped {
 			r.activityRetired = true
+			attrs := []any{"activity_type", claim.Type, "task_id", claim.TaskID, "worker_id", r.workerID,
+				"retired_activity_slots", 1}
 			r.logger.WarnContext(taskContext, "Retired Go activity execution slot",
-				"activity_type", claim.Type, "task_id", claim.TaskID, "worker_id", r.workerID,
-				"retired_activity_slots", 1, "cause", context.Cause(activityContext))
+				append(attrs, failureAttrs(context.Cause(activityContext))...)...)
 			return true, errActivitySlotRetired
 		}
 		if observed.requestID != "" {
@@ -148,7 +156,7 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	reportContext, reportCancel := context.WithDeadline(context.WithoutCancel(taskContext), reportDeadline)
 	defer reportCancel()
 	if err := reportContext.Err(); err != nil {
-		return true, fmt.Errorf("activity lease expired before reporting: %w", errors.Join(err, failed))
+		return true, fmt.Errorf("%w: %w", errActivityLeaseExpiredBeforeReport, errors.Join(err, failed))
 	}
 	if failed != nil {
 		return true, r.failActivity(reportContext, claim, failed, activityContext.Err() != nil)

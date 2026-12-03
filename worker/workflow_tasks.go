@@ -50,10 +50,12 @@ type workflowClaim struct {
 // This prototype supports sequential durable timers, remote activities, side
 // effects, signal waits, and continuation.
 func (r *Registration) RunOneWorkflow(ctx context.Context) (bool, error) {
-	return r.runOneWorkflow(ctx, ctx)
+	return r.runOneWorkflow(ctx, ctx, nil)
 }
 
-func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context) (bool, error) {
+// runOneWorkflow records the claim in task, when task is non-nil, so the
+// poll loop can log the task's identity without its error text.
+func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, task *claimedTask) (bool, error) {
 	if r == nil || r.http == nil {
 		return false, errors.New("worker is not registered")
 	}
@@ -86,6 +88,9 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context) (
 	if claim == nil {
 		return false, nil
 	}
+	if task != nil {
+		task.workflow = claim
+	}
 	if claim.TaskID == "" || claim.Kind != "workflow" || claim.RunID == "" || claim.Attempt < 1 ||
 		claim.LeaseOwner != r.workerID || claim.LeaseExpires.IsZero() {
 		return true, &transport.Error{Operation: "poll workflow", Endpoint: r.http.Endpoint(), Code: "invalid_workflow_claim"}
@@ -102,9 +107,10 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context) (
 		// The user callback may still be running. No further workflow tasks
 		// can use this slot while activity polling and deregistration continue.
 		r.workflowRetired = true
+		attrs := []any{"workflow_type", claim.Type, "run_id", claim.RunID, "worker_id", r.workerID,
+			"retired_workflow_slots", 1}
 		r.logger.WarnContext(taskParent, "Retired Go workflow execution slot",
-			"workflow_type", claim.Type, "run_id", claim.RunID, "worker_id", r.workerID,
-			"retired_workflow_slots", 1, "cause", replay.err)
+			append(attrs, failureAttrs(replay.err)...)...)
 		if errors.Is(context.Cause(taskParent), ErrWorkerShutdown) {
 			return true, replay.err
 		}

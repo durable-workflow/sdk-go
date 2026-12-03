@@ -2,7 +2,13 @@ package worker
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
+
+	"github.com/durable-workflow/sdk-go"
+	"github.com/durable-workflow/sdk-go/avro"
+	"github.com/durable-workflow/sdk-go/internal/transport"
 )
 
 type activityLoggerKey struct{}
@@ -28,4 +34,135 @@ func withActivityLogger(ctx context.Context, logger *slog.Logger, claim *activit
 		logger = logger.With("workflow_type", claim.WorkflowType)
 	}
 	return context.WithValue(ctx, activityLoggerKey{}, logger)
+}
+
+// claimedTask is the operational identity of the task a poll claimed. Log
+// records built from it carry identifiers only, never arguments or results.
+type claimedTask struct {
+	activity *activityClaim
+	workflow *workflowClaim
+}
+
+func (task *claimedTask) attrs() []any {
+	switch {
+	case task == nil:
+		return nil
+	case task.activity != nil:
+		claim := task.activity
+		attrs := []any{"task_kind", "activity", "activity_type", claim.Type,
+			"activity_task_id", claim.TaskID, "activity_attempt_id", claim.AttemptID}
+		if claim.RunID != "" {
+			attrs = append(attrs, "workflow_run_id", claim.RunID)
+		}
+		if claim.WorkflowType != "" {
+			attrs = append(attrs, "workflow_type", claim.WorkflowType)
+		}
+		return attrs
+	case task.workflow != nil:
+		claim := task.workflow
+		return []any{"task_kind", "workflow", "workflow_type", claim.Type,
+			"workflow_task_id", claim.TaskID, "workflow_task_attempt", claim.Attempt,
+			"workflow_run_id", claim.RunID}
+	}
+	return nil
+}
+
+// failureAttrs describes err with a stable code, plus a reason or HTTP status
+// when the error type has one. It never reads err.Error(): callback errors and
+// decoder errors can quote payload values.
+func failureAttrs(err error) []any {
+	code, reason, status := classifyFailure(err)
+	attrs := []any{"failure_code", code}
+	if reason != "" {
+		attrs = append(attrs, "failure_reason", reason)
+	}
+	if status != 0 {
+		attrs = append(attrs, "http_status", status)
+	}
+	return attrs
+}
+
+func classifyFailure(err error) (code, reason string, status int) {
+	var (
+		timeout   *ActivityTimeoutError
+		mismatch  *ShapeMismatch
+		history   *workflowHistoryDecodeError
+		input     *handlerInputError
+		output    *handlerOutputError
+		panicked  *workflowPanicError
+		oversized *workflowPayloadTooLarge
+		codec     *avro.Error
+		app       *durableworkflow.ApplicationError
+		request   *transport.Error
+	)
+	switch {
+	case err == nil:
+		return "none", "", 0
+	case errors.Is(err, errActivitySlotRetired):
+		return "activity_slot_retired", "", 0
+	case errors.Is(err, errWorkflowSlotRetired):
+		return "workflow_slot_retired", "", 0
+	case errors.Is(err, ErrWorkerShutdown):
+		return "worker_shutdown", "", 0
+	case errors.Is(err, errActivityLeaseExpiredBeforeReport):
+		return "activity_lease_expired_before_report", "", 0
+	case errors.As(err, &timeout):
+		return "activity_timeout", timeout.Kind, 0
+	case errors.Is(err, ErrActivityWorkerLost):
+		return "activity_worker_lost", "", 0
+	case errors.Is(err, ErrActivityCancelled):
+		return "activity_cancelled", "", 0
+	case errors.As(err, &mismatch):
+		return "shape_mismatch", mismatch.Reason, 0
+	case errors.As(err, &history):
+		return "decode_failure", history.reason, 0
+	case errors.As(err, &input):
+		return "decode_failure", avroCode(input), 0
+	case errors.As(err, &output):
+		return "malformed_output", avroCode(output), 0
+	case errors.As(err, &panicked):
+		return "workflow_panic", "", 0
+	case errors.As(err, &oversized):
+		return "payload_too_large", "", 0
+	case errors.As(err, &codec):
+		return "codec_error", string(codec.Code), 0
+	case errors.As(err, &app):
+		return "application_error", app.Type, 0
+	case errors.As(err, &request):
+		return "transport_error", request.Code, request.StatusCode
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline_exceeded", "", 0
+	case errors.Is(err, context.Canceled):
+		return "canceled", "", 0
+	}
+	return errorTypeName(err), "", 0
+}
+
+func avroCode(err error) string {
+	var codec *avro.Error
+	if errors.As(err, &codec) {
+		return string(codec.Code)
+	}
+	return ""
+}
+
+// errorTypeName names the first error in the tree that is not a generic
+// errors.Join or fmt.Errorf wrapper.
+func errorTypeName(err error) string {
+	for {
+		name := fmt.Sprintf("%T", err)
+		switch name {
+		case "*errors.joinError", "*fmt.wrapErrors":
+			if causes := err.(interface{ Unwrap() []error }).Unwrap(); len(causes) > 0 && causes[0] != nil {
+				err = causes[0]
+				continue
+			}
+		case "*fmt.wrapError":
+			if cause := errors.Unwrap(err); cause != nil {
+				err = cause
+				continue
+			}
+		}
+		return name
+	}
 }
