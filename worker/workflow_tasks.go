@@ -49,6 +49,7 @@ type workflowClaim struct {
 	LeaseExpires time.Time       `json:"lease_expires_at"`
 	PayloadCodec string          `json:"payload_codec"`
 	Arguments    json.RawMessage `json:"arguments"`
+	ReadyAgeMS   json.RawMessage `json:"ready_age_ms"`
 	Cancellation json.RawMessage `json:"cancellation_request"`
 	LastSequence int             `json:"last_history_sequence"`
 	Clock        replayClock     `json:"replay_clock"`
@@ -63,7 +64,7 @@ func (r *Registration) RunOneWorkflow(ctx context.Context) (bool, error) {
 
 // runOneWorkflow records the claim in task, when task is non-nil, so the
 // poll loop can log the task's identity without its error text.
-func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, task *claimedTask) (bool, error) {
+func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, task *claimedTask) (worked bool, err error) {
 	if r == nil || r.http == nil {
 		return false, errors.New("worker is not registered")
 	}
@@ -89,7 +90,10 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 	var response struct {
 		Task *workflowClaim `json:"task"`
 	}
-	if err := r.http.Request(pollContext, "poll workflow", http.MethodPost, workflowTaskPath+"/poll", protocolHeader, protocolVersion, poll, &response); err != nil {
+	pollStart := time.Now()
+	err = r.http.Request(pollContext, "poll workflow", http.MethodPost, workflowTaskPath+"/poll", protocolHeader, protocolVersion, poll, &response)
+	r.recordPoll(pollContext, "workflow", pollStart, response.Task != nil, err)
+	if err != nil {
 		return false, err
 	}
 	claim := response.Task
@@ -109,6 +113,11 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 
 	taskContext, cancel := context.WithDeadline(taskParent, claim.LeaseExpires)
 	defer cancel()
+	if r.metrics != nil && taskContext.Err() == nil {
+		r.recordReadyAge(taskContext, "workflow", claim.ReadyAgeMS)
+		taskStart := time.Now()
+		defer func() { r.recordTask(taskContext, "workflow", taskStart, "completed", err) }()
+	}
 	path := workflowTaskPath + "/" + url.PathEscape(claim.TaskID)
 	replay, abandoned := r.replayClaim(taskContext, path, claim)
 	if abandoned {

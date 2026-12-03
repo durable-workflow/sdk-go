@@ -13,6 +13,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/durable-workflow/sdk-go/metrics"
 )
 
 // Config configures an HTTP client for one endpoint and namespace.
@@ -22,15 +24,19 @@ type Config struct {
 	Token      string
 	HTTPClient *http.Client
 	Logger     *slog.Logger
+	Metrics    metrics.Recorder
+	Plane      string
 }
 
 // HTTP sends requests for one namespace.
 type HTTP struct {
-	endpoint  string
-	namespace string
-	token     string
-	http      *http.Client
-	logger    *slog.Logger
+	endpoint    string
+	namespace   string
+	token       string
+	http        *http.Client
+	logger      *slog.Logger
+	metrics     metrics.Recorder
+	metricPlane string
 }
 
 // New constructs a client without sending a request. Endpoint is the Server
@@ -48,6 +54,9 @@ func New(config Config) (*HTTP, error) {
 	if config.Namespace == "" {
 		config.Namespace = "default"
 	}
+	if config.Plane == "" {
+		config.Plane = "control"
+	}
 	if config.HTTPClient == nil {
 		config.HTTPClient = &http.Client{
 			CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -56,11 +65,13 @@ func New(config Config) (*HTTP, error) {
 		}
 	}
 	return &HTTP{
-		endpoint:  strings.TrimRight(endpoint.String(), "/"),
-		namespace: config.Namespace,
-		token:     config.Token,
-		http:      config.HTTPClient,
-		logger:    config.Logger,
+		endpoint:    strings.TrimRight(endpoint.String(), "/"),
+		namespace:   config.Namespace,
+		token:       config.Token,
+		http:        config.HTTPClient,
+		logger:      config.Logger,
+		metrics:     config.Metrics,
+		metricPlane: config.Plane,
 	}, nil
 }
 
@@ -112,6 +123,10 @@ func (c *HTTP) WrapError(operation, code string, cause error) *Error {
 // body before Request returns the transport error.
 func (c *HTTP) Request(ctx context.Context, operation, method, path, header, version string, body, output any) (err error) {
 	var status int
+	if c.metrics != nil {
+		start := time.Now()
+		defer func() { c.recordRequest(ctx, method, path, status, time.Since(start), err) }()
+	}
 	if c.logger != nil && c.logger.Enabled(ctx, slog.LevelDebug) {
 		start := time.Now()
 		defer func() {

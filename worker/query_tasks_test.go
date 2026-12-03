@@ -205,8 +205,10 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 				}
 				return in.N, nil
 			})
+			recorder := &metricRecorder{}
 			registration := Registration{
 				http: client, workerID: "owner", taskQueue: "queue", querySlot: make(chan struct{}, 1),
+				metrics: recorder,
 				queries: map[string]map[string]registeredHandler[workflow.ReadOnlyContext]{base.Type: {queryName: handler}},
 				workflows: map[string]registeredHandler[workflow.Context]{base.Type: bindHandler(RegistrationSite{},
 					func(workflow.Context, durableworkflow.Unit) (durableworkflow.Unit, error) {
@@ -232,6 +234,13 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 				}
 			} else if err != nil {
 				t.Fatal(err)
+			}
+			if tc.name != "wrong owner" {
+				outcome := "completed"
+				if err != nil {
+					outcome = "failed"
+				}
+				assertTaskMetric(t, recorder, "query", outcome)
 			}
 		})
 	}

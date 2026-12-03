@@ -58,7 +58,7 @@ func (r *Registration) RunOneQuery(ctx context.Context) (bool, error) {
 	return r.runOneQuery(ctx, ctx, nil)
 }
 
-func (r *Registration) runOneQuery(pollContext, taskParent context.Context, claimed *claimedTask) (bool, error) {
+func (r *Registration) runOneQuery(pollContext, taskParent context.Context, claimed *claimedTask) (worked bool, err error) {
 	if r == nil || r.http == nil {
 		return false, errors.New("worker is not registered")
 	}
@@ -83,7 +83,10 @@ func (r *Registration) runOneQuery(pollContext, taskParent context.Context, clai
 	var response struct {
 		Task *queryClaim `json:"task"`
 	}
-	if err := r.http.Request(pollContext, "poll query", http.MethodPost, queryTaskPath+"/poll", protocolHeader, protocolVersion, request, &response); err != nil {
+	pollStart := time.Now()
+	err = r.http.Request(pollContext, "poll query", http.MethodPost, queryTaskPath+"/poll", protocolHeader, protocolVersion, request, &response)
+	r.recordPoll(pollContext, "query", pollStart, response.Task != nil, err)
+	if err != nil {
 		return false, err
 	}
 	task := response.Task
@@ -105,6 +108,10 @@ func (r *Registration) runOneQuery(pollContext, taskParent context.Context, clai
 	}
 	ctx, cancel := context.WithDeadline(taskParent, deadline)
 	defer cancel()
+	if r.metrics != nil && ctx.Err() == nil {
+		taskStart := time.Now()
+		defer func() { r.recordTask(ctx, "query", taskStart, "completed", err) }()
+	}
 	frame, fault, abandoned := r.executeQuery(ctx, task)
 	if abandoned {
 		r.queryRetired = true
