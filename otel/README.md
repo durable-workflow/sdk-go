@@ -17,6 +17,8 @@ The example uses the import alias `dwotel` for
 exporter and configures the provider's lifecycle. The adapter preserves
 the [shared instrument names and label keys](https://github.com/durable-workflow/.github/blob/3b27830994a501fff53439436ab40c8affdce6e4/sdk-metrics/contract.json).
 Counters use unit `1` and all four histograms use seconds.
+The histograms suggest boundaries from 5 milliseconds through 10 minutes.
+An application can override the boundaries through an OpenTelemetry SDK View.
 
 Run `go test -race ./...` in this module to verify instrument registration
 and context propagation. See the
