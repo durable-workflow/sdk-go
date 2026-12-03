@@ -33,5 +33,5 @@
       }
     }
   ],
-  "expected": {"event": "SignalReceived", "sequence": 4, "reason": "payload_type_mismatch", "codec_error": "unsupported_value_type"}
+  "expected": {"event": "SignalReceived", "sequence": 4, "reason": "payload_type_mismatch", "codec_error": "value_kind_mismatch"}
 }
