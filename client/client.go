@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/durable-workflow/sdk-go/internal/transport"
+	"github.com/durable-workflow/sdk-go/metrics"
 )
 
 // Config configures a client for a Server endpoint and namespace.
@@ -22,6 +23,9 @@ type Config struct {
 	HTTPClient *http.Client
 	// Logger receives request diagnostics at debug level. Nil disables them.
 	Logger *slog.Logger
+	// Metrics receives shared SDK instruments. Leave the interface nil to disable observations.
+	// A typed nil still implements the recorder interface.
+	Metrics metrics.Recorder
 }
 
 // Client sends control-plane requests for one namespace.
@@ -32,7 +36,10 @@ type Client struct {
 // New constructs a client without sending a request. Endpoint is the Server
 // base URL, before the SDK-owned /api suffix.
 func New(config Config) (*Client, error) {
-	http, err := transport.New(transport.Config(config))
+	http, err := transport.New(transport.Config{
+		Endpoint: config.Endpoint, Namespace: config.Namespace, Token: config.Token,
+		HTTPClient: config.HTTPClient, Logger: config.Logger, Metrics: config.Metrics,
+	})
 	if err != nil {
 		return nil, err
 	}
