@@ -189,6 +189,7 @@ type replayOptions struct {
 	anchorConditions bool
 	updateID         string
 	runID            string
+	fetchExternal    externalPayloadFetch
 }
 
 func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch) (replayResult, bool) {
@@ -196,7 +197,7 @@ func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time
 }
 
 func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], options replayOptions) (replayResult, bool) {
-	steps, err := collectWorkflowSteps(history, options.signal)
+	steps, err := collectWorkflowSteps(ctx, history, options.signal, options.fetchExternal)
 	if err != nil {
 		return replayResult{err: err}, false
 	}
