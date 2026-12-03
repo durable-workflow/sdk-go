@@ -1,6 +1,8 @@
 import base64
+import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -14,6 +16,36 @@ TAG = "v0.1.0-preview.1"
 SOURCE = "v0.0.0-20261203075553-d697bfce4879"
 SUM = "h1:" + base64.b64encode(bytes(32)).decode()
 ZIP_BYTES = b"fixture module archive"
+SDK = {"name": verify.MODULE, "version": f"source-{SOURCE}", "sha256": "0" * 64}
+BUILD = {"path": verify.MODULE, "version": SOURCE, "sum": SUM}
+
+
+def example():
+    return {
+        "schema": "durable-workflow.worker-lifecycle-receipts/v1",
+        "sdk": dict(SDK),
+        "sdk_build": dict(BUILD),
+        "runtime": dict(verify.NATIVE),
+        "cases": {
+            "sigterm_drain": {
+                "run_id": "synthetic-run",
+                "activity_id": "synthetic-activity",
+                "original_attempt": {"id": "first", "owner": "worker", "number": 1, "callbacks": 1},
+                "terminal_outcomes": [{
+                    "run_id": "synthetic-run",
+                    "activity_id": "synthetic-activity",
+                    "attempt_id": "first",
+                    "kind": "completed",
+                }],
+                "exit_status": 0,
+                "new_polls_after_drain_starts": 0,
+                "timeline_ms": {
+                    "callback_started": 10, "sigterm": 20, "drain_started": 21,
+                    "outcome_recorded": 500, "exit": 505,
+                },
+            },
+        },
+    }
 
 
 class LifecycleVerifierTests(unittest.TestCase):
@@ -25,22 +57,24 @@ class LifecycleVerifierTests(unittest.TestCase):
             ("source-preflight", TAG),
             ("published", "latest"),
             ("published", "main"),
+            ("published", "v0.1.0\nreplace"),
         ):
             with self.subTest(mode=mode, version=version), self.assertRaises(ValueError):
                 verify.check_version(mode, version)
 
     def test_download_pins_public_registry_and_measures_the_archive(self):
         def download(command, *, env, cwd, **_):
-            self.assertEqual(command[-1], f"{verify.MODULE}@{TAG}")
+            self.assertEqual(command, ["go", "mod", "download", "-json"])
+            self.assertIn(f"require {verify.MODULE} {TAG}", (cwd / "go.mod").read_text())
             self.assertEqual(env["GOPROXY"], "https://proxy.golang.org")
             self.assertEqual(env["GOSUMDB"], "sum.golang.org")
             self.assertEqual(env["GONOSUMDB"], "")
             self.assertEqual(env["GOPRIVATE"], "")
             self.assertEqual(env["GOENV"], "off")
             cache = Path(env["GOMODCACHE"])
-            self.assertEqual(cache.parent, Path(cwd))
-            cache.mkdir()
-            archive = cache / "module.zip"
+            self.assertEqual(cache.parent, cwd)
+            archive = cache / "cache" / "download" / verify.MODULE / "@v" / f"{TAG}.zip"
+            archive.parent.mkdir(parents=True)
             archive.write_bytes(ZIP_BYTES)
             return subprocess.CompletedProcess(command, 0, json.dumps({
                 "Path": verify.MODULE, "Version": TAG, "Sum": SUM, "Zip": str(archive),
@@ -59,46 +93,74 @@ class LifecycleVerifierTests(unittest.TestCase):
             ), self.assertRaises(ValueError):
                 verify.download_module(TAG)
 
-    def test_corpus_refuses_a_different_revision(self):
+    def test_corpus_refuses_a_different_revision_or_changed_verifier(self):
+        with TemporaryDirectory() as directory:
+            for head in ("0" * 40, verify.CONTRACT_COMMIT):
+                with self.subTest(head=head), patch.object(
+                    verify.subprocess, "check_output", return_value=head,
+                ), patch.object(
+                    verify.subprocess, "run", return_value=subprocess.CompletedProcess([], 1),
+                ), self.assertRaises(ValueError):
+                    verify.pinned_corpus(Path(directory))
+
+    def test_receipt_refuses_unverified_sdk_runtime_and_build_identity(self):
+        changes = (
+            ("sdk", SDK | {"sha256": "1" * 64}),
+            ("runtime", verify.NATIVE | {"version": "0.0.1"}),
+            ("runtime", verify.NATIVE | {"name": "some other server"}),
+            ("runtime", verify.NATIVE | {"sha256": "1" * 64}),
+            ("sdk_build", BUILD | {"sum": "h1:wrong"}),
+            ("sdk_build", BUILD | {"version": TAG}),
+            ("sdk_build", BUILD | {"version": "(devel)", "sum": ""}),
+            ("sdk_build", BUILD | {"sum": ""}),
+            ("sdk_build", BUILD | {"replace": {}}),
+            ("sdk_build", None),
+        )
+        for key, value in changes:
+            with self.subTest(key=key, value=value), patch.object(
+                verify, "pinned_corpus",
+            ) as pinned, self.assertRaises(ValueError):
+                receipt = json.dumps(example() | {key: value}).encode()
+                verify.check_receipt(Path("/fixture"), receipt, SDK, SOURCE, SUM, ["sigterm_drain"])
+            pinned.assert_not_called()
+
+    def test_receipt_refuses_private_paths_in_any_observation(self):
+        for path in ("/home/lab1/work/worker", "/Users/test/worker", "/tmp/worker", "/root/worker",
+                     r"C:\Program Files\worker", "file://observer/test"):
+            with self.subTest(path=path), patch.object(
+                verify, "pinned_corpus",
+            ) as pinned, self.assertRaisesRegex(ValueError, "private host path"):
+                document = example()
+                document["cases"]["sigterm_drain"]["original_attempt"]["owner"] = path
+                verify.check_receipt(
+                    Path("/fixture"), json.dumps(document).encode(), SDK, SOURCE, SUM, ["sigterm_drain"],
+                )
+            pinned.assert_not_called()
+
+    def test_unmodified_build_identity_reaches_the_pinned_verifier(self):
+        receipt = json.dumps(example()).encode()
+
+        def check(command, *, cwd, **_):
+            self.assertEqual(command[1:], ["-I", str(verify.VERIFIER), "receipt.json", "--case", "sigterm_drain"])
+            self.assertEqual((cwd / verify.VERIFIER).read_bytes(), b"tracked verifier")
+            self.assertEqual((cwd / "receipt.json").read_bytes(), receipt)
+
         with patch.object(
-            verify.subprocess, "check_output", return_value="0" * 40,
-        ), self.assertRaises(ValueError):
-            verify.check_corpus(Path("/fixture"))
+            verify, "pinned_corpus", return_value={verify.VERIFIER: b"tracked verifier"},
+        ) as pinned, patch.object(verify.subprocess, "run", side_effect=check) as run:
+            verify.check_receipt(Path("/fixture"), receipt, SDK, SOURCE, SUM, ["sigterm_drain"])
+            pinned.assert_called_once_with(Path("/fixture"))
+        run.assert_called_once()
 
-    def test_corpus_refuses_a_changed_verifier(self):
-        with TemporaryDirectory() as directory:
-            corpus = Path(directory)
-            verifier = corpus / verify.VERIFIER
-            verifier.parent.mkdir(parents=True)
-            verifier.write_bytes(b"locally changed")
-            with patch.object(
-                verify.subprocess, "check_output", side_effect=[verify.CONTRACT_COMMIT, b"tracked"],
-            ), self.assertRaises(ValueError):
-                verify.check_corpus(corpus)
-
-    def test_source_receipt_invokes_the_pinned_verifier_with_its_selected_case(self):
-        with TemporaryDirectory() as directory:
-            corpus = Path(directory)
-            receipt = corpus / "receipt.json"
-            sdk = {"name": verify.MODULE, "version": f"source-{SOURCE}", "sha256": "0" * 64}
-            receipt.write_text(json.dumps({"sdk": sdk}))
-            with patch.object(verify, "check_corpus") as check_corpus, patch.object(
-                verify.subprocess, "run",
-            ) as run:
-                verify.check_receipt(corpus, receipt, sdk, ["sigterm_drain"])
-            check_corpus.assert_called_once_with(corpus)
-            self.assertEqual(run.call_args.args[0][1:], [
-                "-I", str(corpus / verify.VERIFIER), str(receipt), "--case", "sigterm_drain",
-            ])
-
-    def test_receipt_refuses_another_sdk_identity_before_running_the_verifier(self):
-        with TemporaryDirectory() as directory:
-            receipt = Path(directory) / "receipt.json"
-            sdk = {"name": verify.MODULE, "version": TAG, "sha256": "0" * 64}
-            receipt.write_text(json.dumps({"sdk": sdk | {"version": f"source-{SOURCE}"}}))
-            with patch.object(verify, "check_corpus") as check_corpus, self.assertRaises(ValueError):
-                verify.check_receipt(Path(directory), receipt, sdk, [])
-            check_corpus.assert_not_called()
+    @unittest.skipUnless(os.environ.get("DW_GO_LIFECYCLE_TEST_CORPUS"), "provide the exact shared checkout")
+    def test_real_pinned_verifier_accepts_only_valid_observations(self):
+        corpus = Path(os.environ["DW_GO_LIFECYCLE_TEST_CORPUS"])
+        document = example()
+        verify.check_receipt(corpus, json.dumps(document).encode(), SDK, SOURCE, SUM, ["sigterm_drain"])
+        invalid = copy.deepcopy(document)
+        invalid["cases"]["sigterm_drain"]["new_polls_after_drain_starts"] = 1
+        with self.assertRaises(subprocess.CalledProcessError):
+            verify.check_receipt(corpus, json.dumps(invalid).encode(), SDK, SOURCE, SUM, ["sigterm_drain"])
 
 
 if __name__ == "__main__":
