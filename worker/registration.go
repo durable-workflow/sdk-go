@@ -83,6 +83,7 @@ type Registration struct {
 	metrics         metrics.Recorder
 	readyAge        bool
 	payloadLimits   workerPayloadLimits
+	externalPayload transport.ExternalPayloadTransport
 	observeActivity bool
 	renewActivity   bool
 	activitySlot    chan struct{}
@@ -153,13 +154,14 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		WorkerProtocol struct {
 			Version            string `json:"version"`
 			ServerCapabilities struct {
-				QueryTasks                  bool            `json:"query_tasks"`
-				WorkflowUpdates             bool            `json:"workflow_updates"`
-				ConditionDeadline           bool            `json:"condition_wait_occurrence_deadline"`
-				ClaimedTaskReadyAge         json.RawMessage `json:"claimed_task_ready_age"`
-				CooperativeCancellation     bool            `json:"cooperative_cancellation"`
-				CancellationAcknowledgement bool            `json:"activity_cancellation_acknowledgement"`
-				ActivityLeaseRenewal        bool            `json:"activity_lease_renewal"`
+				QueryTasks                  bool                               `json:"query_tasks"`
+				WorkflowUpdates             bool                               `json:"workflow_updates"`
+				ConditionDeadline           bool                               `json:"condition_wait_occurrence_deadline"`
+				ClaimedTaskReadyAge         json.RawMessage                    `json:"claimed_task_ready_age"`
+				CooperativeCancellation     bool                               `json:"cooperative_cancellation"`
+				CancellationAcknowledgement bool                               `json:"activity_cancellation_acknowledgement"`
+				ActivityLeaseRenewal        bool                               `json:"activity_lease_renewal"`
+				ExternalPayload             transport.ExternalPayloadTransport `json:"runtime_external_payload_transport"`
 				FencedDeregistration        struct {
 					Supported bool `json:"supported"`
 				} `json:"worker_deregistration_fencing"`
@@ -259,6 +261,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		metrics:         config.Metrics,
 		readyAge:        string(ad.ServerCapabilities.ClaimedTaskReadyAge) == "true",
 		payloadLimits:   discovery.Limits,
+		externalPayload: ad.ServerCapabilities.ExternalPayload,
 		observeActivity: cooperativeActivity,
 		renewActivity:   activitySlots > 0 && ad.ServerCapabilities.ActivityLeaseRenewal,
 		activitySlot:    make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1),

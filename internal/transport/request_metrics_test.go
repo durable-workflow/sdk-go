@@ -18,6 +18,7 @@ func TestMetricRouteTemplatesContainNoRequestValues(t *testing.T) {
 	// change to either spelling cannot change the expected result here.
 	routes := []struct{ path, template string }{
 		{"/api/cluster/info", "/cluster/info"},
+		{"/api/external-payloads/v1/reference-alpha", "/external-payloads/v1/{reference_id}"},
 		{"/api/workflows", "/workflows"},
 		{"/api/workflows/order-alpha/runs/run-alpha", "/workflows/{workflow_id}/runs/{run_id}"},
 		{"/api/workflows/order-alpha/runs/run-alpha/signal/approval-alpha", "/workflows/{workflow_id}/runs/{run_id}/signal/{name}"},

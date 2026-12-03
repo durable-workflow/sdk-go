@@ -185,6 +185,7 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 		watch: watch, payloadLimits: r.payloadLimits,
 		updateHandlers: r.updates[claim.Type], updateID: claim.UpdateID, runID: claim.RunID,
 		signalHandlers: r.signals[claim.Type], anchorConditions: r.anchorWaits,
+		fetchExternal: r.fetchExternalPayload,
 	}
 	if claim.ResumeKind == "workflow_signal" {
 		signal := claim.claimedSignal
@@ -192,6 +193,10 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 		options.signal = &signal
 	}
 	return runWorkflowReplay(ctx, history, clock.Start, input, handler, options)
+}
+
+func (r *Registration) fetchExternalPayload(ctx context.Context, ref transport.ExternalPayloadReference) ([]byte, error) {
+	return r.http.FetchExternalPayload(ctx, r.externalPayload, ref)
 }
 
 func (r *Registration) loadWorkflowHistory(ctx context.Context, path string, claim *workflowClaim) ([]historyEvent, error) {

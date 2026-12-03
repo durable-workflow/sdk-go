@@ -2,6 +2,7 @@ package worker
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 
 	dw "go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/transport"
 )
 
 type stepEvent struct {
@@ -16,25 +18,25 @@ type stepEvent struct {
 
 	signalPayload
 	conditionFields
-	ConditionID          string       `json:"condition_wait_id"`
-	ConditionClockPolicy string       `json:"condition_wait_resolution_clock_policy"`
-	ConditionSignalID    string       `json:"workflow_signal_id"`
-	TimerKind            string       `json:"timer_kind"`
-	FireAt               time.Time    `json:"fire_at"`
-	Index                int          `json:"sequence"`
-	TimerID              string       `json:"timer_id"`
-	Delay                int64        `json:"delay_seconds"`
-	ActivityID           string       `json:"activity_execution_id"`
-	Activity             string       `json:"activity_type"`
-	AttemptID            string       `json:"activity_attempt_id"`
-	Result               avroEnvelope `json:"result"`
-	FailureID            string       `json:"failure_id"`
-	FailureReason        string       `json:"failure_reason"`
-	ExceptionType        string       `json:"exception_type"`
-	ExceptionClass       string       `json:"exception_class"`
-	Message              string       `json:"message"`
-	NonRetryable         bool         `json:"non_retryable"`
-	TimeoutKind          string       `json:"timeout_kind"`
+	ConditionID          string          `json:"condition_wait_id"`
+	ConditionClockPolicy string          `json:"condition_wait_resolution_clock_policy"`
+	ConditionSignalID    string          `json:"workflow_signal_id"`
+	TimerKind            string          `json:"timer_kind"`
+	FireAt               time.Time       `json:"fire_at"`
+	Index                int             `json:"sequence"`
+	TimerID              string          `json:"timer_id"`
+	Delay                int64           `json:"delay_seconds"`
+	ActivityID           string          `json:"activity_execution_id"`
+	Activity             string          `json:"activity_type"`
+	AttemptID            string          `json:"activity_attempt_id"`
+	Result               json.RawMessage `json:"result"`
+	FailureID            string          `json:"failure_id"`
+	FailureReason        string          `json:"failure_reason"`
+	ExceptionType        string          `json:"exception_type"`
+	ExceptionClass       string          `json:"exception_class"`
+	Message              string          `json:"message"`
+	NonRetryable         bool            `json:"non_retryable"`
+	TimeoutKind          string          `json:"timeout_kind"`
 	Exception            struct {
 		Details json.RawMessage `json:"details"`
 	} `json:"exception"`
@@ -57,7 +59,7 @@ func (err *workflowHistoryDecodeError) Unwrap() error {
 }
 
 // collectWorkflowSteps projects sequential commands from canonical history.
-func collectWorkflowSteps(history []historyEvent, receipt *claimedSignal) ([]replayStep, error) {
+func collectWorkflowSteps(ctx context.Context, history []historyEvent, receipt *claimedSignal, fetch externalPayloadFetch) ([]replayStep, error) {
 	start, err := workflowStartLength(history)
 	if err != nil {
 		return nil, err
@@ -111,7 +113,7 @@ func collectWorkflowSteps(history []historyEvent, receipt *claimedSignal) ([]rep
 			if len(steps) == 0 || payload.Index != len(steps) {
 				return nil, errors.New("workflow event has no matching schedule")
 			}
-			if err := steps[len(steps)-1].record(event, payload); err != nil {
+			if err := steps[len(steps)-1].record(ctx, event, payload, fetch); err != nil {
 				return nil, err
 			}
 			if !steps[len(steps)-1].resolved.IsZero() {
@@ -201,7 +203,11 @@ func recordedStep(event historyEvent, payload stepEvent) (replayStep, error) {
 		return replayStep{id: payload.WaitID, signal: &signalStep{index: payload.Index, name: payload.SignalName}}, nil
 	}
 	if kind == "SideEffectRecorded" {
-		return recordedSideEffect(event, payload.Result)
+		var result avroEnvelope
+		if err := json.Unmarshal(payload.Result, &result); err != nil && len(payload.Result) != 0 {
+			return replayStep{}, errors.New("invalid recorded side-effect result")
+		}
+		return recordedSideEffect(event, result)
 	}
 	if kind == "TimerScheduled" {
 		if payload.TimerID == "" || payload.Delay <= 0 {
@@ -218,7 +224,7 @@ func recordedStep(event historyEvent, payload stepEvent) (replayStep, error) {
 	}, nil
 }
 
-func (step *replayStep) record(event historyEvent, payload stepEvent) error {
+func (step *replayStep) record(ctx context.Context, event historyEvent, payload stepEvent, fetch externalPayloadFetch) error {
 	kind, recorded := event.Kind, event.Recorded
 	if !step.resolved.IsZero() || recorded.IsZero() {
 		return errors.New("invalid workflow event time or duplicate resolution")
@@ -275,17 +281,47 @@ func (step *replayStep) record(event historyEvent, payload stepEvent) error {
 		step.resolved = recorded
 		return nil
 	}
-	if payload.Result.Codec != "avro" {
-		return &workflowHistoryDecodeError{event: kind, sequence: event.Sequence, cause: errors.New("activity completion requires the Avro codec")}
-	}
-	result, err := avro.DecodeBlob(payload.Result.Blob)
+	result, err := decodeActivityHistoryResult(ctx, payload.Result, fetch)
 	if err != nil {
-		return &workflowHistoryDecodeError{event: kind, sequence: event.Sequence, cause: err}
+		return &workflowHistoryDecodeError{event: kind, sequence: event.Sequence, reason: "payload_type_mismatch", cause: err}
 	}
 	activity.result = result
 	activity.resultSequence = event.Sequence
 	step.resolved = recorded
 	return nil
+}
+
+type externalPayloadFetch func(context.Context, transport.ExternalPayloadReference) ([]byte, error)
+
+func decodeActivityHistoryResult(ctx context.Context, raw json.RawMessage, fetch externalPayloadFetch) (avro.Value, error) {
+	var envelope struct {
+		avroEnvelope
+		External json.RawMessage `json:"external_payload"`
+		Provider json.RawMessage `json:"external_storage"`
+	}
+	if json.Unmarshal(raw, &envelope) != nil || envelope.Codec != "avro" {
+		return avro.Value{}, errors.New("activity completion requires the Avro codec")
+	}
+	if len(envelope.Provider) != 0 {
+		return avro.Value{}, errors.New("external_payload_unsupported")
+	}
+	if len(envelope.External) == 0 {
+		return avro.DecodeBlob(envelope.Blob)
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || len(fields) != 2 || len(fields["codec"]) == 0 ||
+		len(fields["external_payload"]) == 0 || fetch == nil {
+		return avro.Value{}, errors.New("external_payload_unsupported")
+	}
+	ref, err := transport.ParseExternalPayloadReference(envelope.External)
+	if err != nil {
+		return avro.Value{}, err
+	}
+	body, err := fetch(ctx, ref)
+	if err != nil {
+		return avro.Value{}, err
+	}
+	return avro.DecodeBlob(string(body))
 }
 
 func recordedActivityFailure(event historyEvent, payload stepEvent) (*dw.ActivityError, error) {
