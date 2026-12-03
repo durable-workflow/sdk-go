@@ -26,3 +26,7 @@ Fixtures preserve the value and type, framing, and stable failure policy.
 Existing evidence is append-only; protocol evolution adds a new fixture with a
 `supersedes` identity. Each new fixture must fail with the base implementation
 and pass with the candidate implementation.
+
+Before tagging a core release, move its changelog entries from `[Unreleased]`
+to a heading with the version and date. Update the release links and the
+`[Unreleased]` comparison in [CHANGELOG.md](CHANGELOG.md).
