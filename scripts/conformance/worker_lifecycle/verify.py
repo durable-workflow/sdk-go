@@ -14,11 +14,11 @@ import tempfile
 MODULE = "github.com/durable-workflow/sdk-go"
 CONTRACT_COMMIT = "fe82fd46f1c8b10652d28a1e067d2f2a67995631"
 VERIFIER = Path("conformance/lifecycle/check_receipts.py")
-CONTRACT_FILES = (
-    VERIFIER,
-    VERIFIER.with_name("worker-lifecycle-v1.json"),
-    Path("conformance/failures/failure-envelope-v1.json"),
-)
+CONTRACT_FILES = {
+    VERIFIER: "a70dc7cd792ec57326079ebbbc50df6d004dc60e9d3e465ffbef86e5add6ce75",
+    VERIFIER.with_name("worker-lifecycle-v1.json"): "349d5e891c1735e37450e1e6c9ab955952737e520841443259d81a3d8465f8d8",
+    Path("conformance/failures/failure-envelope-v1.json"): "20d4d01945448d890cac9a6761251fd304ef3fc2e095200396300bf83cb3780b",
+}
 NATIVE = {
     "name": "durable-workflow/server",
     "version": "3.35.0",
@@ -103,20 +103,24 @@ def download_module(version):
 
 def pinned_corpus(corpus):
     root = corpus.resolve(strict=True)
-    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True, timeout=10).strip()
+    git = ["git", "--no-replace-objects"]
+    head = subprocess.check_output([*git, "rev-parse", "HEAD"], cwd=root, text=True, timeout=10).strip()
     if head != CONTRACT_COMMIT:
         raise ValueError(f"lifecycle corpus must be checked out at {CONTRACT_COMMIT}")
     diff = subprocess.run(
-        ["git", "diff", "--quiet", "--no-ext-diff", "--no-textconv", "HEAD", "--", *map(str, CONTRACT_FILES)],
+        [*git, "diff", "--quiet", "--no-ext-diff", "--no-textconv", "HEAD", "--", *map(str, CONTRACT_FILES)],
         cwd=root,
         timeout=10,
     )
     if diff.returncode:
         raise ValueError("the pinned lifecycle verifier or its fixture data has local changes")
-    return {
-        source: subprocess.check_output(["git", "show", f"{CONTRACT_COMMIT}:{source}"], cwd=root, timeout=10)
-        for source in CONTRACT_FILES
-    }
+    files = {}
+    for source, digest in CONTRACT_FILES.items():
+        contents = subprocess.check_output([*git, "show", f"{CONTRACT_COMMIT}:{source}"], cwd=root, timeout=10)
+        if hashlib.sha256(contents).hexdigest() != digest:
+            raise ValueError(f"the pinned lifecycle contract digest does not match for {source}")
+        files[source] = contents
+    return files
 
 
 def contains_host_path(value):

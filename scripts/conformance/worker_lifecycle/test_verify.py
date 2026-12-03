@@ -103,6 +103,18 @@ class LifecycleVerifierTests(unittest.TestCase):
                 ), self.assertRaises(ValueError):
                     verify.pinned_corpus(Path(directory))
 
+    def test_pinned_corpus_refuses_bytes_with_the_wrong_digest(self):
+        with TemporaryDirectory() as directory:
+            corpus = Path(directory)
+            with patch.object(
+                verify.subprocess, "check_output",
+                side_effect=[verify.CONTRACT_COMMIT, b"wrong contract bytes"],
+            ) as read, patch.object(
+                verify.subprocess, "run", return_value=subprocess.CompletedProcess([], 0),
+            ), self.assertRaisesRegex(ValueError, "pinned lifecycle contract digest"):
+                verify.pinned_corpus(corpus)
+            self.assertEqual(read.call_args.args[0][:2], ["git", "--no-replace-objects"])
+
     def test_receipt_refuses_unverified_sdk_runtime_and_build_identity(self):
         changes = (
             ("sdk", SDK | {"sha256": "1" * 64}),
