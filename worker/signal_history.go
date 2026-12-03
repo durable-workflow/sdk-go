@@ -4,8 +4,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/durable-workflow/sdk-go/avro"
-	"github.com/durable-workflow/sdk-go/internal/workflowcontext"
+	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
 type claimedSignal struct {

@@ -8,8 +8,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/durable-workflow/sdk-go"
-	"github.com/durable-workflow/sdk-go/avro"
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
 )
 
 func TestQueryRejectsInvalidTargetOrInput(t *testing.T) {

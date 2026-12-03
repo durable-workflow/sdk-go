@@ -1,6 +1,6 @@
 # Avro Value codec and Go mapping
 
-Status: prototype. Package `github.com/durable-workflow/sdk-go/avro`.
+Status: prototype. Package `go.durable-workflow.com/sdk/avro`.
 
 ## Wire format
 

@@ -3,7 +3,7 @@ package workflow
 import (
 	"time"
 
-	"github.com/durable-workflow/sdk-go/internal/workflowcontext"
+	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
 // ConditionOptions names a durable condition and its predicate revision.

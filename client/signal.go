@@ -7,8 +7,8 @@ import (
 	"net/url"
 	"reflect"
 
-	"github.com/durable-workflow/sdk-go"
-	"github.com/durable-workflow/sdk-go/internal/names"
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/internal/names"
 )
 
 // Signal submits one typed input to a signal on the selected run.

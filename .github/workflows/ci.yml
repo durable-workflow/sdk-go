@@ -40,6 +40,11 @@ jobs:
           persist-credentials: false
       - name: Report the Go toolchain
         run: go version
+      - name: Check public module paths
+        run: |
+          test "$(go list -m)" = go.durable-workflow.com/sdk
+          test "$(cd otel && go list -m)" = go.durable-workflow.com/sdk/otel
+          test "$(cd workflowtest && go list -m)" = go.durable-workflow.com/sdk/workflowtest
       - name: Check formatting
         run: |
           unformatted="$(gofmt -l .)"

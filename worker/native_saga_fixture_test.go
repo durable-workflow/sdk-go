@@ -8,8 +8,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/durable-workflow/sdk-go"
-	"github.com/durable-workflow/sdk-go/avro"
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
 )
 
 const nativeSagaExport = "testdata/native-3.35.0-saga-compensation-export.json"

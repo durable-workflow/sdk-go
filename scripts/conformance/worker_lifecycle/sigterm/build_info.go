@@ -8,7 +8,7 @@ import (
 )
 
 func writeSDKBuildInfo(out io.Writer) error {
-	const sdkModule = "github.com/durable-workflow/sdk-go"
+	const sdkModule = "go.durable-workflow.com/sdk"
 	info, ok := debug.ReadBuildInfo()
 	if !ok || info.Main.Path == sdkModule {
 		return errors.New("the scenario must be built with the SDK as a dependency to report module provenance")

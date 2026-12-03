@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Module `github.com/durable-workflow/sdk-go` as a pre-release prototype,
+- Module `go.durable-workflow.com/sdk` as a pre-release prototype,
   supporting Go 1.26 and 1.27.
 - Package `avro`: a hand-written, standard-library Avro `Value` codec with
   single-object framing. It reproduces the shared golden vectors and rejects

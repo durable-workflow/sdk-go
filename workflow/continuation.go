@@ -4,8 +4,8 @@ import (
 	"errors"
 	"reflect"
 
-	"github.com/durable-workflow/sdk-go/avro"
-	"github.com/durable-workflow/sdk-go/internal/workflowcontext"
+	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
 // ContinueAsNew closes the current run and starts a fresh run of the same

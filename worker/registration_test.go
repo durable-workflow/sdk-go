@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/durable-workflow/sdk-go"
-	"github.com/durable-workflow/sdk-go/internal/transport"
-	"github.com/durable-workflow/sdk-go/worker/internal/registrationtest/alpha"
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/internal/transport"
+	"go.durable-workflow.com/sdk/worker/internal/registrationtest/alpha"
 )
 
 const fixtureFence = "00112233445566778899aabbccddeeff"

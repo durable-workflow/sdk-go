@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/durable-workflow/sdk-go"
-	"github.com/durable-workflow/sdk-go/avro"
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
 )
 
 // Details is the Avro envelope carried in a remote activity failure.
