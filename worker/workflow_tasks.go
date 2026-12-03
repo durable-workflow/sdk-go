@@ -217,7 +217,7 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 	failure := workflowTaskFailure{Type: "GoWorkflowTaskFailure", Message: fault.Error()}
 	var mismatch *ShapeMismatch
 	if errors.As(fault, &mismatch) {
-		failure.Reason = mismatch.reason
+		failure.Reason = mismatch.Reason
 	}
 	var decodeFailure *workflowHistoryDecodeError
 	if errors.As(fault, &decodeFailure) {

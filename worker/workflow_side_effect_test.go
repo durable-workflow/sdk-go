@@ -59,7 +59,7 @@ func TestSideEffectRecordsOnceAndDoesNotRunDuringReplay(t *testing.T) {
 	}
 	missing, abandoned := runWorkflowReplay(t.Context(), firstHistory, start, input, handler, replayOptions{offline: true})
 	var mismatch *ShapeMismatch
-	if abandoned || missing.command != nil || !errors.As(missing.err, &mismatch) || mismatch.reason != "side_effect_result_missing" || computations != 1 {
+	if abandoned || missing.command != nil || !errors.As(missing.err, &mismatch) || mismatch.Reason != "side_effect_result_missing" || computations != 1 {
 		t.Fatalf("missing recorded marker result=%+v abandoned=%t computations=%d", missing, abandoned, computations)
 	}
 }
