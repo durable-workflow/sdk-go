@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Clients can signal a selected run. Workflows can wait for typed signal input.
 - Package `workflow` supplies replay-safe contexts with read-only query observations.
 - Package `client` starts typed or named workflows and reads a selected run's result.
+- The client and worker can share a structured logger for request diagnostics. Activity callbacks can add their task identity to logs.
 - A selected-run handle can request cooperative cancellation and return its admission receipt.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
