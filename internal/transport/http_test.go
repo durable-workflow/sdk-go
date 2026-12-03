@@ -10,7 +10,30 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestWithMinimumTimeoutKeepsTheOriginalClient(t *testing.T) {
+	const floor = 65 * time.Second
+	for _, tc := range []struct {
+		original time.Duration
+		want     time.Duration
+	}{
+		{0, 0},
+		{60 * time.Second, floor},
+		{floor, floor},
+		{90 * time.Second, 90 * time.Second},
+	} {
+		client := &http.Client{Timeout: tc.original}
+		primary := &HTTP{http: client}
+		poll := primary.WithMinimumTimeout(floor)
+		if poll.http.Timeout != tc.want || client.Timeout != tc.original ||
+			(poll == primary) != (tc.want == tc.original) {
+			t.Errorf("original %s: got timeout %s with original left at %s, want %s",
+				tc.original, poll.http.Timeout, client.Timeout, tc.want)
+		}
+	}
+}
 
 type roundTrip func(*http.Request) (*http.Response, error)
 

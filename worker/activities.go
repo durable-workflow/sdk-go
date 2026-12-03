@@ -74,7 +74,7 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 		Task *activityClaim `json:"task"`
 	}
 	pollStart := time.Now()
-	err = r.http.Request(pollContext, "poll activity", http.MethodPost, "/api/worker/activity-tasks/poll", protocolHeader, protocolVersion, poll, &response)
+	err = r.pollTransport().Request(pollContext, "poll activity", http.MethodPost, "/api/worker/activity-tasks/poll", protocolHeader, protocolVersion, poll, &response)
 	r.recordPoll(pollContext, "activity", pollStart, response.Task != nil, err)
 	if err != nil {
 		return false, err

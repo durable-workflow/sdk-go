@@ -20,8 +20,9 @@ import (
 )
 
 const (
-	protocolVersion = "1.20"
-	protocolHeader  = "X-Durable-Workflow-Protocol-Version"
+	protocolVersion          = "1.20"
+	protocolHeader           = "X-Durable-Workflow-Protocol-Version"
+	workerPollResponseBudget = 5 * time.Second
 )
 
 var registrationTokenPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -43,10 +44,13 @@ type RegistrationConfig struct {
 	HTTPClient *http.Client
 	// PollTimeoutSeconds controls how long the Server may wait for a task.
 	// Nil preserves the one-second default. Set a value from 0 to 60, where
-	// zero requests an immediate poll.
+	// zero requests an immediate poll. With an explicit setting and a finite
+	// HTTP client timeout, polls get at least five additional seconds to receive
+	// the response. The request context can still cancel a poll.
 	PollTimeoutSeconds *int
 	// OnRegistered is called synchronously after the Server confirms registration.
-	// The callback receives the sorted workflow and activity names sent to the Server.
+	// The callback receives the sorted workflow and activity names sent to the
+	// Server. If it panics, Register attempts to deregister and returns an error.
 	OnRegistered func(HandlerTypes)
 	// WorkflowWarningAfter defaults to five seconds.
 	WorkflowWarningAfter time.Duration
@@ -64,6 +68,7 @@ type RegistrationConfig struct {
 // Registration holds the Server's fence for one worker incarnation.
 type Registration struct {
 	http            *transport.HTTP
+	pollHTTP        *transport.HTTP
 	workerID        string
 	taskQueue       string
 	pollTimeout     *int
@@ -241,10 +246,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		!strings.EqualFold(response.Namespace, httpClient.Namespace()) || response.Runtime != "go" || !registrationTokenPattern.MatchString(response.Token) {
 		return nil, &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "invalid_registration_receipt"}
 	}
-	if config.OnRegistered != nil {
-		config.OnRegistered(HandlerTypes{Workflows: declaration.Workflows, Activities: declaration.Activities})
-	}
-	return &Registration{
+	registered := &Registration{
 		http: httpClient, workerID: response.WorkerID, taskQueue: response.TaskQueue, pollTimeout: pollTimeout, token: response.Token,
 		activities: declaration.ActivityHandlers, workflows: declaration.WorkflowHandlers,
 		queries:         declaration.QueryHandlers,
@@ -260,7 +262,36 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		activitySlot:    make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1),
 		querySlot:    make(chan struct{}, 1),
 		warningAfter: warningAfter, logger: logger,
-	}, nil
+	}
+	if pollTimeout != nil {
+		registered.pollHTTP = httpClient.WithMinimumTimeout(time.Duration(*pollTimeout)*time.Second + workerPollResponseBudget)
+	}
+	if config.OnRegistered != nil {
+		names := HandlerTypes{Workflows: declaration.Workflows, Activities: declaration.Activities}
+		if err := notifyRegistration(config.OnRegistered, names); err != nil {
+			closeContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), workerDeregisterBudget)
+			defer cancel()
+			return nil, errors.Join(err, registered.Deregister(closeContext))
+		}
+	}
+	return registered, nil
+}
+
+func notifyRegistration(callback func(HandlerTypes), names HandlerTypes) (err error) {
+	defer func() {
+		if recover() != nil {
+			err = errors.New("worker registration callback panicked")
+		}
+	}()
+	callback(names)
+	return nil
+}
+
+func (r *Registration) pollTransport() *transport.HTTP {
+	if r.pollHTTP == nil {
+		return r.http
+	}
+	return r.pollHTTP
 }
 
 func (r *Registration) pollTimeoutSeconds() int {

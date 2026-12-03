@@ -91,7 +91,7 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 		Task *workflowClaim `json:"task"`
 	}
 	pollStart := time.Now()
-	err = r.http.Request(pollContext, "poll workflow", http.MethodPost, workflowTaskPath+"/poll", protocolHeader, protocolVersion, poll, &response)
+	err = r.pollTransport().Request(pollContext, "poll workflow", http.MethodPost, workflowTaskPath+"/poll", protocolHeader, protocolVersion, poll, &response)
 	r.recordPoll(pollContext, "workflow", pollStart, response.Task != nil, err)
 	if err != nil {
 		return false, err

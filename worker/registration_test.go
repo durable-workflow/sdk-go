@@ -258,8 +258,10 @@ func TestRegistrationAppliesPollTimeoutToAllTaskFamilies(t *testing.T) {
 				t.Fatalf("declared handler names = %+v, %v", names, err)
 			}
 			calls := 0
+			client := &http.Client{Timeout: 2 * time.Second}
 			registered, err := Register(t.Context(), &registry, RegistrationConfig{
 				Endpoint: server.URL, WorkerID: "fixture-worker", TaskQueue: "queue", PollTimeoutSeconds: tc.timeout,
+				HTTPClient: client,
 				OnRegistered: func(got HandlerTypes) {
 					calls++
 					if !accepted.Load() || !slices.Equal(got.Workflows, names.Workflows) || !slices.Equal(got.Activities, names.Activities) {
@@ -270,12 +272,48 @@ func TestRegistrationAppliesPollTimeoutToAllTaskFamilies(t *testing.T) {
 			if err != nil || calls != 1 {
 				t.Fatalf("register worker = %v with %d confirmations", err, calls)
 			}
+			if (registered.pollTransport() != registered.http) != (tc.timeout != nil) || client.Timeout != 2*time.Second {
+				t.Fatal("the caller's HTTP timeout must stay unchanged outside an explicit poll")
+			}
 			for _, poll := range []func(context.Context) (bool, error){registered.RunOneWorkflow, registered.RunOneActivity, registered.RunOneQuery} {
 				if worked, err := poll(t.Context()); worked || err != nil {
 					t.Fatalf("empty poll = %v, %v", worked, err)
 				}
 			}
 		})
+	}
+}
+
+func TestRegistrationCallbackPanicDeregistersTheIncarnation(t *testing.T) {
+	var deregistered atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/cluster/info":
+			serveProtocolDiscovery(w, "1.20", true)
+		case "/api/worker/register":
+			_ = json.NewEncoder(w).Encode(workerReceipt())
+		case "/api/worker/registrations/fixture-worker/deregister":
+			var body struct {
+				Token string `json:"registration_token"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Token != fixtureFence {
+				t.Error("callback cleanup did not use the registered fence")
+			}
+			deregistered.Add(1)
+			_, _ = io.WriteString(w, `{"outcome":"deregistered","worker_id":"fixture-worker","registration_token":"`+fixtureFence+`","recovered_workflow_task_count":0}`)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	registration, err := Register(t.Context(), &Registry{}, RegistrationConfig{
+		Endpoint: server.URL, WorkerID: "fixture-worker", TaskQueue: "queue",
+		OnRegistered: func(HandlerTypes) { panic("callback diagnostic") },
+	})
+	if registration != nil || err == nil || err.Error() != "worker registration callback panicked" || deregistered.Load() != 1 {
+		t.Fatalf("register = %v, %v, deregistered %d times", registration, err, deregistered.Load())
 	}
 }
 

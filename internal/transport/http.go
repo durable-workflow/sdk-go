@@ -113,6 +113,19 @@ func (c *HTTP) Namespace() string {
 	return c.namespace
 }
 
+// WithMinimumTimeout returns a transport whose finite HTTP timeout is at least
+// minimum. It preserves the original transport's timeout for other requests.
+func (c *HTTP) WithMinimumTimeout(minimum time.Duration) *HTTP {
+	if c.http.Timeout <= 0 || c.http.Timeout >= minimum {
+		return c
+	}
+	copyClient := *c.http
+	copyClient.Timeout = minimum
+	copyTransport := *c
+	copyTransport.http = &copyClient
+	return &copyTransport
+}
+
 // WrapError returns a transport error that retains the underlying cause.
 func (c *HTTP) WrapError(operation, code string, cause error) *Error {
 	return &Error{Operation: operation, Endpoint: c.endpoint, Code: code, cause: cause}
