@@ -43,7 +43,7 @@ func NewRecorder(meter metric.Meter) (*Recorder, error) {
 		metrics.WorkerTaskDurationSeconds, metrics.WorkerTaskScheduleToStartSeconds,
 	} {
 		instrument, err := meter.Float64Histogram(name, metric.WithUnit("s"),
-			metric.WithExplicitBucketBoundaries(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60))
+			metric.WithExplicitBucketBoundaries(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600))
 		if err != nil {
 			return nil, fmt.Errorf("register OpenTelemetry histogram %s: %w", name, err)
 		}

@@ -54,6 +54,7 @@ func TestRecorderCollectsTheSharedInstruments(t *testing.T) {
 	for name, tags := range histograms {
 		recorder.Record(t.Context(), name, 0, tags...)
 		recorder.Record(t.Context(), name, 0.25, tags...)
+		recorder.Record(t.Context(), name, 180, tags...)
 		recorder.Record(t.Context(), name, -1, tags...)
 		recorder.Record(t.Context(), name, math.Inf(1), tags...)
 		recorder.Record(t.Context(), name, math.NaN(), tags...)
@@ -81,14 +82,14 @@ func TestRecorderCollectsTheSharedInstruments(t *testing.T) {
 				tags, expected := histograms[sample.Name]
 				wantAttributes := attributes(tags)
 				if !expected || sample.Unit != "s" || len(data.DataPoints) != 1 ||
-					data.DataPoints[0].Count != 2 || data.DataPoints[0].Sum != 0.25 ||
+					data.DataPoints[0].Count != 3 || data.DataPoints[0].Sum != 180.25 ||
 					!data.DataPoints[0].Attributes.Equals(&wantAttributes) {
 					t.Errorf("invalid seconds histogram %s", sample.Name)
 					continue
 				}
 				point := data.DataPoints[0]
-				wantBounds := []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60}
-				wantCounts := []uint64{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0}
+				wantBounds := []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600}
+				wantCounts := []uint64{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0}
 				if !slices.Equal(point.Bounds, wantBounds) || !slices.Equal(point.BucketCounts, wantCounts) {
 					t.Errorf("histogram %s recorded counts %v with boundaries %v", sample.Name, point.BucketCounts, point.Bounds)
 				}
