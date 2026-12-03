@@ -28,7 +28,7 @@ type Application struct {
 // classified non-retryable decision. It returns false for unclassified errors.
 // When metadata is invalid, only the retry decision is retained in the report.
 func ReportApplication(err error) (Application, bool, error) {
-	classified, nonRetryable := classify(err)
+	classified, nonRetryable := ClassifyApplication(err)
 	if classified == nil {
 		return Application{}, false, nil
 	}
@@ -54,7 +54,9 @@ func ReportApplication(err error) (Application, bool, error) {
 	return report, true, nil
 }
 
-func classify(err error) (*durableworkflow.ApplicationError, bool) {
+// ClassifyApplication finds the innermost classified error and preserves the
+// non-retryable decision of every classified layer.
+func ClassifyApplication(err error) (*durableworkflow.ApplicationError, bool) {
 	var innermost *durableworkflow.ApplicationError
 	deepest := -1
 	nonRetryable := false

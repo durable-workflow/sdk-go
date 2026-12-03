@@ -58,6 +58,8 @@ type Registration struct {
 	activities      map[string]registeredHandler[context.Context]
 	workflows       map[string]registeredHandler[workflow.Context]
 	queries         map[string]map[string]registeredHandler[workflow.ReadOnlyContext]
+	updates         map[string]map[string]registeredHandler[workflow.Context]
+	serveUpdates    bool
 	payloadLimits   workerPayloadLimits
 	observeActivity bool
 	renewActivity   bool
@@ -118,6 +120,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 			Version            string `json:"version"`
 			ServerCapabilities struct {
 				QueryTasks                  bool `json:"query_tasks"`
+				WorkflowUpdates             bool `json:"workflow_updates"`
 				CooperativeCancellation     bool `json:"cooperative_cancellation"`
 				CancellationAcknowledgement bool `json:"activity_cancellation_acknowledgement"`
 				ActivityLeaseRenewal        bool `json:"activity_lease_renewal"`
@@ -184,6 +187,10 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	if len(declaration.QueryHandlers) > 0 {
 		request.Capabilities = append(request.Capabilities, "query_tasks")
 	}
+	serveUpdates := ad.ServerCapabilities.WorkflowUpdates && len(declaration.UpdateHandlers) > 0
+	if serveUpdates {
+		request.Capabilities = append(request.Capabilities, "workflow_updates")
+	}
 	if len(declaration.DefinitionFingerprints) != 0 {
 		request.Capabilities = append(request.Capabilities, "workflow_entry_arguments_validation")
 	}
@@ -209,6 +216,8 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		http: httpClient, workerID: response.WorkerID, taskQueue: response.TaskQueue, token: response.Token,
 		activities: declaration.ActivityHandlers, workflows: declaration.WorkflowHandlers,
 		queries:         declaration.QueryHandlers,
+		updates:         declaration.UpdateHandlers,
+		serveUpdates:    serveUpdates,
 		payloadLimits:   discovery.Limits,
 		observeActivity: cooperativeActivity,
 		renewActivity:   activitySlots > 0 && ad.ServerCapabilities.ActivityLeaseRenewal,

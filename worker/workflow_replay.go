@@ -63,6 +63,7 @@ type historyEvent struct {
 }
 
 type workflowCommand struct {
+	updateCommand
 	Type         string        `json:"type"`
 	Sequence     int           `json:"sequence,omitempty"`
 	DelaySeconds int64         `json:"delay_seconds,omitempty"`
@@ -77,6 +78,9 @@ type replayStep struct {
 	id         string
 	delay      int64
 	resolved   time.Time
+	openedAt   int
+	resolvedAt int
+	updates    []*workflowUpdateOutcome
 	activity   *activityStep
 	sideEffect *sideEffectStep
 	signal     *signalStep
@@ -111,13 +115,19 @@ type workflowReplay struct {
 	sideEffectBytes     int
 	computingSideEffect bool
 	prefix              []workflowCommand
+	updateHandlers      map[string]registeredHandler[workflow.Context]
+	claimedUpdate       *acceptedWorkflowUpdate
+	updateContext       workflowcontext.ReadOnlyContext
 }
 
 type replayOptions struct {
-	watch         *workflowWatch
-	offline       bool
-	signal        *claimedSignal
-	payloadLimits workerPayloadLimits
+	watch          *workflowWatch
+	offline        bool
+	signal         *claimedSignal
+	payloadLimits  workerPayloadLimits
+	updateHandlers map[string]registeredHandler[workflow.Context]
+	updateID       string
+	runID          string
 }
 
 func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch) (replayResult, bool) {
@@ -129,10 +139,15 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 	if err != nil {
 		return replayResult{err: err}, false
 	}
+	update, err := bindWorkflowUpdates(history, steps, options.runID, options.updateID)
+	if err != nil {
+		return replayResult{err: err}, false
+	}
 	r := workflowReplay{
 		steps: steps, now: start,
 		yielded: make(chan *workflowCommand), unwind: make(chan struct{}),
 		watch: options.watch, offline: options.offline, payloadLimits: options.payloadLimits,
+		updateHandlers: options.updateHandlers, claimedUpdate: update,
 	}
 	defer r.watch.stop()
 	done := make(chan replayResult, 1)
@@ -180,6 +195,9 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 
 func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow.Context]) replayResult {
 	ctx := workflowcontext.WithRuntime(func() time.Time { return r.now }, r.sleep, r.callActivity, r.continueAsNew, r.sideEffect, r.awaitSignal, r.watch.pause)
+	if len(r.updateHandlers) != 0 || r.claimedUpdate != nil {
+		ctx = workflowcontext.ObserveOperations(ctx, func(view workflowcontext.ReadOnlyContext) { r.updateContext = view })
+	}
 	result, err := handler.execute(ctx, input, r.watch.run)
 	if r.fault != nil || r.suspended {
 		return replayResult{}
@@ -191,6 +209,9 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 		site := workflowcontext.Source{File: handler.site.File, Line: handler.site.Line}
 		return replayResult{err: shapeMismatch(r.cursor+1, "completion", r.steps[r.cursor].kind(),
 			"recorded_commands_unconsumed", "workflow returned with unmatched command history", site)}
+	}
+	if r.claimedUpdate != nil {
+		return replayResult{err: errors.New("workflow completed before reconstructing the update's wait")}
 	}
 	return replayResult{command: &workflowCommand{
 		Type: "complete_workflow", Result: &avroEnvelope{Codec: "avro", Blob: base64.StdEncoding.EncodeToString(result)},
@@ -304,6 +325,9 @@ func (step replayStep) kind() string {
 }
 
 func (r *workflowReplay) advance(resolved time.Time) error {
+	if err := r.applyRecordedUpdates(); err != nil {
+		return err
+	}
 	if resolved.Before(r.now) {
 		r.fault = errors.New("command history moved the replay clock backwards")
 		return r.fault
@@ -314,6 +338,18 @@ func (r *workflowReplay) advance(resolved time.Time) error {
 }
 
 func (r *workflowReplay) yield(command *workflowCommand) error {
+	if err := r.applyRecordedUpdates(); err != nil {
+		return err
+	}
+	if r.claimedUpdate != nil {
+		if command != nil || r.cursor == len(r.steps) {
+			r.fault = errors.New("workflow update requires a recorded open durable wait")
+			return r.fault
+		}
+		// The input belongs to the caller. Refuse this update on the
+		// original fence while allowing the workflow to continue.
+		command, _ = r.applyWorkflowUpdate(*r.claimedUpdate, r.payloadLimits.payload())
+	}
 	r.suspended = true
 	select {
 	case r.yielded <- command:
