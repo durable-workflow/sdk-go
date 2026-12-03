@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/durable-workflow/sdk-go"
 )
 
 func TestActivityHeartbeatRecordsProgressAndRefreshesTheLease(t *testing.T) {
@@ -19,13 +21,14 @@ func TestActivityHeartbeatRecordsProgressAndRefreshesTheLease(t *testing.T) {
 	hardDeadline := original.Add(time.Second).Round(time.Microsecond)
 	var heartbeats, completions atomic.Int32
 	var formerContext context.Context
-	handler := bindHandler(RegistrationSite{}, func(ctx context.Context, in input) (string, error) {
+	handler := func(ctx context.Context, in input) (string, error) {
 		formerContext = context.WithoutCancel(ctx)
 		if err := RecordActivityHeartbeat(ctx, ActivityProgress{Details: json.RawMessage(`"scalar"`)}); err == nil {
 			t.Error("heartbeat accepted scalar details")
 		}
-		escaped := strings.Repeat("\n", maxActivityHeartbeatBody/2)
-		if err := RecordActivityHeartbeat(ctx, ActivityProgress{Message: escaped}); !errors.Is(err, ErrActivityHeartbeatTooLarge) {
+		escaped := strings.Repeat("\n", 128)
+		if err := RecordActivityHeartbeat(ctx, ActivityProgress{Message: escaped}); !errors.Is(err, ErrActivityHeartbeatTooLarge) ||
+			!strings.Contains(err.Error(), "256 bytes") {
 			t.Errorf("oversized encoded heartbeat = %v", err)
 		}
 		current, total := 0.0, 8.0
@@ -47,9 +50,16 @@ func TestActivityHeartbeatRecordsProgressAndRefreshesTheLease(t *testing.T) {
 		case <-timer.C:
 			return in.Value, nil
 		}
-	})
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
+		case "/api/cluster/info":
+			_, _ = io.WriteString(w, `{"limits":{"max_payload_bytes":256},"worker_protocol":{"version":"1.20",
+				"server_capabilities":{"activity_lease_renewal":true,"worker_deregistration_fencing":{"supported":true}}}}`)
+		case "/api/worker/register":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{"registered":true,"worker_id":"owner","task_queue":"queue","namespace":"default",
+				"runtime":"go","registration_token":"`+fixtureFence+`"}`)
 		case "/api/worker/activity-tasks/poll":
 			claim := activityClaimFixture(t, original)
 			claim["deadlines"] = map[string]time.Time{"start_to_close": hardDeadline}
@@ -83,10 +93,16 @@ func TestActivityHeartbeatRecordsProgressAndRefreshesTheLease(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	registration := activityTestRegistration(t, server, handler)
-	registration.renewActivity = true
+	var registry Registry
+	if err := RegisterActivity(&registry, durableworkflow.Activity[input, string]("example.echo"), handler); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
+	registration, err := Register(ctx, &registry, RegistrationConfig{Endpoint: server.URL, WorkerID: "owner", TaskQueue: "queue"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if worked, err := registration.RunOneActivity(ctx); !worked || err != nil ||
 		heartbeats.Load() != 1 || completions.Load() != 1 {
 		t.Fatalf("worked=%t, err=%v, heartbeats=%d, completions=%d", worked, err, heartbeats.Load(), completions.Load())

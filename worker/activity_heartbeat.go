@@ -5,14 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"time"
 
 	"github.com/durable-workflow/sdk-go/internal/transport"
 )
-
-const maxActivityHeartbeatBody = 2 << 20
 
 // ActivityProgress is optional progress to record for the current activity
 // attempt. Current and Total can point to zero. Details accepts a JSON object
@@ -30,8 +29,8 @@ type ActivityProgress struct {
 var ErrActivityHeartbeatUnavailable = errors.New("activity heartbeat unavailable")
 
 // ErrActivityHeartbeatTooLarge indicates that an encoded heartbeat would
-// exceed the Go worker's 2 MiB request limit, including the attempt fence.
-var ErrActivityHeartbeatTooLarge = errors.New("activity heartbeat exceeds 2 MiB")
+// exceed the Server's request limit, including the attempt fence.
+var ErrActivityHeartbeatTooLarge = errors.New("activity heartbeat exceeds the payload limit")
 
 type activityHeartbeatKey struct{}
 
@@ -39,6 +38,7 @@ type activityHeartbeats struct {
 	activity context.Context
 	fence    activityFence
 	requests chan<- activityHeartbeatRequest
+	maxBytes int
 }
 
 type activityHeartbeatRequest struct {
@@ -51,13 +51,14 @@ type activityHeartbeatRequest struct {
 // Pass the context from an activity callback or a context derived from it.
 // It waits for the Server's response. A heartbeat can refresh the task lease
 // and heartbeat timeout while the attempt's execution deadline stays fixed.
-// The encoded request has a 2 MiB limit, matching the default Native limit.
+// The encoded request is limited to the advertised payload size, or 2 MiB
+// if the Server did not advertise one.
 func RecordActivityHeartbeat(ctx context.Context, progress ActivityProgress) error {
 	heartbeats, ok := ctx.Value(activityHeartbeatKey{}).(activityHeartbeats)
 	if !ok {
 		return ErrActivityHeartbeatUnavailable
 	}
-	body, err := encodeActivityHeartbeat(heartbeats.fence, progress)
+	body, err := encodeActivityHeartbeat(heartbeats.fence, progress, heartbeats.maxBytes)
 	if err != nil {
 		return err
 	}
@@ -79,10 +80,9 @@ func RecordActivityHeartbeat(ctx context.Context, progress ActivityProgress) err
 	}
 }
 
-func encodeActivityHeartbeat(fence activityFence, progress ActivityProgress) ([]byte, error) {
-	if len(progress.Details) > maxActivityHeartbeatBody || len(progress.Message) > maxActivityHeartbeatBody ||
-		len(progress.Unit) > maxActivityHeartbeatBody {
-		return nil, ErrActivityHeartbeatTooLarge
+func encodeActivityHeartbeat(fence activityFence, progress ActivityProgress, maxBytes int) ([]byte, error) {
+	if len(progress.Details) > maxBytes || len(progress.Message) > maxBytes || len(progress.Unit) > maxBytes {
+		return nil, fmt.Errorf("%w of %d bytes", ErrActivityHeartbeatTooLarge, maxBytes)
 	}
 	if len(progress.Details) > 0 {
 		details := bytes.TrimSpace(progress.Details)
@@ -94,8 +94,8 @@ func encodeActivityHeartbeat(fence activityFence, progress ActivityProgress) ([]
 		activityFence
 		ActivityProgress
 	}{activityFence: fence, ActivityProgress: progress})
-	if len(body) > maxActivityHeartbeatBody {
-		return nil, ErrActivityHeartbeatTooLarge
+	if len(body) > maxBytes {
+		return nil, fmt.Errorf("%w of %d bytes", ErrActivityHeartbeatTooLarge, maxBytes)
 	}
 	return body, err
 }

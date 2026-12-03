@@ -100,6 +100,7 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 			heartbeats = make(chan activityHeartbeatRequest)
 			activityContext = context.WithValue(activityContext, activityHeartbeatKey{}, activityHeartbeats{
 				activity: activityContext, fence: claim.fence(), requests: heartbeats,
+				maxBytes: r.payloadLimits.payload(),
 			})
 		}
 		var stopObservation func() activityLifetime
