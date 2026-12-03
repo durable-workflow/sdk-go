@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -54,6 +55,8 @@ func StartDevServer(t testing.TB) *DevServer {
 	token := rand.Text()
 	dataDir := filepath.Join(t.TempDir(), "native")
 	cmd := devServerCommand(binary, dataDir, token)
+	stderr := &startupStderr{credentials: []string{token, os.Getenv("DW_AUTH_TOKEN"), os.Getenv("DURABLE_WORKFLOW_AUTH_TOKEN")}}
+	cmd.Stderr = stderr
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatalf("capture dw startup address: %v", err)
@@ -91,13 +94,13 @@ func StartDevServer(t testing.TB) *DevServer {
 	case endpoint := <-announced:
 		server := &DevServer{endpoint: endpoint, token: token, client: client}
 		if err := server.waitUntilReady(ctx, done); err != nil {
-			t.Fatalf("Durable Workflow dev server at %s: %v", endpoint, err)
+			t.Fatalf("Durable Workflow dev server at %s: %v%s", endpoint, err, stderr.suffix())
 		}
 		return server
 	case <-done:
-		t.Fatalf("dw %s exited before announcing a loopback endpoint (%v)", cliVersion, waitErr)
+		t.Fatalf("dw %s exited before announcing a loopback endpoint (%v)%s", cliVersion, waitErr, stderr.suffix())
 	case <-ctx.Done():
-		t.Fatalf("wait for dw %s loopback endpoint: %v", cliVersion, ctx.Err())
+		t.Fatalf("wait for dw %s loopback endpoint: %v%s", cliVersion, ctx.Err(), stderr.suffix())
 	}
 	return nil
 }
@@ -106,7 +109,12 @@ func devServerCommand(binary, dataDir, token string) *exec.Cmd {
 	cmd := exec.Command(binary, "server:start-dev", "--host=127.0.0.1",
 		"--port=0", "--db=sqlite", "--data-dir="+dataDir, "--token-file=-")
 	cmd.Stdin = strings.NewReader(token + "\n")
-	cmd.Env = append(os.Environ(), "NO_COLOR=1")
+	cmd.WaitDelay = stopTimeout
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+		return strings.EqualFold(name, "DW_AUTH_TOKEN") || strings.EqualFold(name, "DURABLE_WORKFLOW_AUTH_TOKEN")
+	})
+	cmd.Env = append(cmd.Env, "NO_COLOR=1")
 	return cmd
 }
 
