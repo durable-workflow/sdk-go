@@ -7,10 +7,10 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/durable-workflow/sdk-go"
-	"github.com/durable-workflow/sdk-go/avro"
-	"github.com/durable-workflow/sdk-go/worker/internal/registrationtest/alpha"
-	"github.com/durable-workflow/sdk-go/worker/internal/registrationtest/beta"
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/worker/internal/registrationtest/alpha"
+	"go.durable-workflow.com/sdk/worker/internal/registrationtest/beta"
 )
 
 type input = struct{ Value string }

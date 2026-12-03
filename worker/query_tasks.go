@@ -9,8 +9,8 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/durable-workflow/sdk-go/internal/transport"
-	"github.com/durable-workflow/sdk-go/internal/workflowcontext"
+	"go.durable-workflow.com/sdk/internal/transport"
+	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
 const queryTaskPath = "/api/worker/query-tasks"

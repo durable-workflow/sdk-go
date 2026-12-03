@@ -8,8 +8,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/durable-workflow/sdk-go"
-	"github.com/durable-workflow/sdk-go/avro"
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
 )
 
 const fixturePath = "../../../testdata/failures/failure-envelope-v1.json"

@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/durable-workflow/sdk-go/avro"
+	"go.durable-workflow.com/sdk/avro"
 )
 
 type value struct {

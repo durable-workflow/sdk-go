@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/durable-workflow/sdk-go/avro"
-	"github.com/durable-workflow/sdk-go/internal/workflowcontext"
-	"github.com/durable-workflow/sdk-go/worker/internal/failure"
+	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/workflowcontext"
+	"go.durable-workflow.com/sdk/worker/internal/failure"
 )
 
 const updateHandlerUnavailableReason = "update_handler_unavailable"

@@ -8,7 +8,7 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/durable-workflow/sdk-go/internal/transport"
+	"go.durable-workflow.com/sdk/internal/transport"
 )
 
 const workflowTaskPath = "/api/worker/workflow-tasks"

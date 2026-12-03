@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/durable-workflow/sdk-go/workflow"
+	"go.durable-workflow.com/sdk/workflow"
 )
 
 func Run(_ context.Context, in struct{ Value string }) (string, error) {

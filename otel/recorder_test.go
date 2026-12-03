@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/durable-workflow/sdk-go/metrics"
+	"go.durable-workflow.com/sdk/metrics"
 	"go.opentelemetry.io/otel/metric"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/durable-workflow/sdk-go/metrics"
+	"go.durable-workflow.com/sdk/metrics"
 )
 
 func TestMetricRouteTemplatesContainNoRequestValues(t *testing.T) {

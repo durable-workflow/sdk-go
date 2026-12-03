@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/durable-workflow/sdk-go"
+	"go.durable-workflow.com/sdk"
 )
 
 func TestActivityHeartbeatRecordsProgressAndRefreshesTheLease(t *testing.T) {

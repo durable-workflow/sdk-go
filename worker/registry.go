@@ -20,9 +20,9 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/durable-workflow/sdk-go"
-	"github.com/durable-workflow/sdk-go/avro"
-	"github.com/durable-workflow/sdk-go/internal/names"
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/names"
 )
 
 // RegistrationSite identifies the call to a registration function.
