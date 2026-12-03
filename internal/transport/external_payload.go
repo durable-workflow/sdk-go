@@ -36,6 +36,17 @@ type ExternalPayloadReference struct {
 	Digest string
 }
 
+// ParseExternalPayloadEnvelope accepts the runtime's two-field Avro envelope.
+func ParseExternalPayloadEnvelope(raw json.RawMessage) (ExternalPayloadReference, error) {
+	var envelope map[string]json.RawMessage
+	var codec string
+	if json.Unmarshal(raw, &envelope) != nil || len(envelope) != 2 ||
+		json.Unmarshal(envelope["codec"], &codec) != nil || codec != "avro" {
+		return ExternalPayloadReference{}, errors.New("external_payload_unsupported")
+	}
+	return ParseExternalPayloadReference(envelope["external_payload"])
+}
+
 func ParseExternalPayloadReference(raw json.RawMessage) (ExternalPayloadReference, error) {
 	var ref struct {
 		Schema string `json:"schema"`

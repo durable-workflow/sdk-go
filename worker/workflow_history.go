@@ -308,12 +308,10 @@ func decodeActivityHistoryResult(ctx context.Context, raw json.RawMessage, fetch
 	if len(envelope.External) == 0 {
 		return avro.DecodeBlob(envelope.Blob)
 	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil || len(fields) != 2 || len(fields["codec"]) == 0 ||
-		len(fields["external_payload"]) == 0 || fetch == nil {
+	if fetch == nil {
 		return avro.Value{}, errors.New("external_payload_unsupported")
 	}
-	ref, err := transport.ParseExternalPayloadReference(envelope.External)
+	ref, err := transport.ParseExternalPayloadEnvelope(raw)
 	if err != nil {
 		return avro.Value{}, err
 	}
