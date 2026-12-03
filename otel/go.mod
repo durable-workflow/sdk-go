@@ -3,14 +3,11 @@ module go.durable-workflow.com/sdk/otel
 go 1.26.0
 
 require (
-	go.durable-workflow.com/sdk v0.0.0
+	go.durable-workflow.com/sdk v0.1.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/metric v1.47.0
 	go.opentelemetry.io/otel/sdk/metric v1.47.0
 )
-
-// Develop against the core checkout until the first vanity-path core tag.
-replace go.durable-workflow.com/sdk => ..
 
 require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
