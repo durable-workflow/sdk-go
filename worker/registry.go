@@ -55,8 +55,9 @@ func (err *RegistrationError) Error() string {
 }
 
 type registeredHandler[C any] struct {
-	site    RegistrationSite
-	execute func(C, []byte, func(func())) ([]byte, error)
+	site      RegistrationSite
+	unitInput bool
+	execute   func(C, []byte, func(func())) ([]byte, error)
 }
 
 func (handler registeredHandler[C]) call(ctx C, frame []byte) ([]byte, error) {
@@ -85,7 +86,7 @@ func boundedHandlerText(text string, limit int) string {
 }
 
 func bindHandler[C, In, Out any](site RegistrationSite, handler func(C, In) (Out, error)) registeredHandler[C] {
-	return registeredHandler[C]{site: site, execute: func(ctx C, frame []byte, run func(func())) ([]byte, error) {
+	return registeredHandler[C]{site: site, unitInput: reflect.TypeFor[In]() == reflect.TypeFor[durableworkflow.Unit](), execute: func(ctx C, frame []byte, run func(func())) ([]byte, error) {
 		var in In
 		if err := avro.Unmarshal(frame, &in); err != nil {
 			return nil, &handlerInputError{cause: err}

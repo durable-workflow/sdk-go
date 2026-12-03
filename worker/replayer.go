@@ -209,10 +209,6 @@ func replayExport(ctx context.Context, registry *Registry, export []byte) error 
 	if !bundle.Payloads.Arguments.Available {
 		return errors.New("workflow history export is missing its input")
 	}
-	input, err := decodeSingleArgument(bundle.Payloads.Codec, bundle.Payloads.Arguments.Data)
-	if err != nil {
-		return err
-	}
 	if bundle.Workflow.StartedAt.IsZero() {
 		return errors.New("workflow history export is missing its start time")
 	}
@@ -226,6 +222,10 @@ func replayExport(ctx context.Context, registry *Registry, export []byte) error 
 	handler, found := declaration.WorkflowHandlers[bundle.Workflow.Type]
 	if !found {
 		return errors.New("exported workflow type is not registered")
+	}
+	input, err := decodeHandlerArgument(bundle.Payloads.Codec, bundle.Payloads.Arguments.Data, handler.unitInput)
+	if err != nil {
+		return err
 	}
 	history := make([]historyEvent, 0, len(bundle.Events)-1)
 	for _, event := range bundle.Events[:len(bundle.Events)-1] {

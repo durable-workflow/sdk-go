@@ -232,6 +232,10 @@ func invokeActivity(ctx context.Context, handler registeredHandler[context.Conte
 }
 
 func decodeSingleArgument(codec string, arguments json.RawMessage) ([]byte, error) {
+	return decodeHandlerArgument(codec, arguments, false)
+}
+
+func decodeHandlerArgument(codec string, arguments json.RawMessage, allowEmptyUnit bool) ([]byte, error) {
 	if codec != "avro" {
 		return nil, errors.New("Go handlers require Avro arguments")
 	}
@@ -248,6 +252,9 @@ func decodeSingleArgument(codec string, arguments json.RawMessage) ([]byte, erro
 		return nil, err
 	}
 	items, ok := value.Items()
+	if ok && len(items) == 0 && allowEmptyUnit {
+		return avro.Marshal(durableworkflow.Unit{})
+	}
 	if !ok || len(items) != 1 {
 		return nil, errors.New("Go handlers require exactly one input argument")
 	}

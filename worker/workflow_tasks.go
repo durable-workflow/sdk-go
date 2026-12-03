@@ -169,7 +169,7 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 	if claim.UpdateID != "" && !r.serveUpdates {
 		return replayResult{err: errors.New("workflow update delivery requires Server negotiation")}, false
 	}
-	input, err := decodeSingleArgument(claim.PayloadCodec, claim.Arguments)
+	input, err := decodeHandlerArgument(claim.PayloadCodec, claim.Arguments, handler.unitInput)
 	if err != nil {
 		return replayResult{err: err}, false
 	}

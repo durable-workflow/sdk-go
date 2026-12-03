@@ -93,6 +93,7 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 		transportCode string
 	}{
 		{name: "complete"},
+		{name: "empty workflow arguments"},
 		{name: "wrong receipt", transportCode: "invalid_query_receipt"},
 		{name: "wrong owner", transportCode: "invalid_query_claim"},
 		{name: "unknown query", reason: "rejected_unknown_query", message: "Go query is not registered"},
@@ -117,6 +118,8 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 				QueryArguments: json.RawMessage(`"` + encodeHistoryValue(t, []any{queryInput{N: 5}}) + `"`),
 			}
 			switch tc.name {
+			case "empty workflow arguments":
+				claim.WorkflowArguments = json.RawMessage(`"wwHioz3/VYAiNwwA"`)
 			case "wrong owner":
 				claim.LeaseOwner = "other"
 			case "unknown query":
