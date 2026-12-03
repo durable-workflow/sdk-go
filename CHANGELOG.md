@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Typed references name workflows, activities, signals, queries, and updates.
 - Package `worker` registers typed activities and refuses conflicting names or aliases.
 - Package `worker` registers typed workflows and their signal, query, and update handlers.
+- A workflow registration can include an authored replay revision that stays stable across equivalent builds.
 - Go workers can register and release a fenced incarnation using Native worker protocol 1.20.
 - Registered Go workers can execute a remote activity and record its fenced outcome.
 - Go activity contexts observe server cancellation, and workers acknowledge a stopped callback under its original claim.
