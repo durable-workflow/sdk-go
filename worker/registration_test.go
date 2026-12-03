@@ -212,6 +212,85 @@ func workerReceipt() map[string]any {
 	}
 }
 
+func TestRegistrationAppliesPollTimeoutToAllTaskFamilies(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		timeout *int
+		want    int
+	}{
+		{"default", nil, 1},
+		{"immediate", new(0), 0},
+		{"explicit", new(5), 5},
+		{"maximum", new(60), 60},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var accepted atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/cluster/info":
+					_, _ = io.WriteString(w, `{"worker_protocol":{"version":"1.20","server_capabilities":{"query_tasks":true,"worker_deregistration_fencing":{"supported":true}}}}`)
+				case "/api/worker/register":
+					accepted.Store(true)
+					_ = json.NewEncoder(w).Encode(workerReceipt())
+				case "/api/worker/workflow-tasks/poll", "/api/worker/activity-tasks/poll", "/api/worker/query-tasks/poll":
+					var body struct {
+						Timeout *int `json:"timeout_seconds"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Timeout == nil || *body.Timeout != tc.want {
+						t.Errorf("poll %s timeout = %v, error = %v, want %d", r.URL.Path, body.Timeout, err, tc.want)
+					}
+					_, _ = io.WriteString(w, `{"task":null}`)
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+
+			var registry Registry
+			if err := RegisterActivity(&registry, durableworkflow.Activity[input, string]("billing.charge"), alpha.Run); err != nil {
+				t.Fatal(err)
+			}
+			registerInvoiceWorkflow(t, &registry)
+			names, err := registry.HandlerTypes()
+			if err != nil || !slices.Equal(names.Workflows, []string{"billing.invoice", "billing.invoice.legacy"}) ||
+				!slices.Equal(names.Activities, []string{"billing.charge"}) {
+				t.Fatalf("declared handler names = %+v, %v", names, err)
+			}
+			calls := 0
+			registered, err := Register(t.Context(), &registry, RegistrationConfig{
+				Endpoint: server.URL, WorkerID: "fixture-worker", TaskQueue: "queue", PollTimeoutSeconds: tc.timeout,
+				OnRegistered: func(got HandlerTypes) {
+					calls++
+					if !accepted.Load() || !slices.Equal(got.Workflows, names.Workflows) || !slices.Equal(got.Activities, names.Activities) {
+						t.Errorf("registration callback received %+v before or without matching registration", got)
+					}
+				},
+			})
+			if err != nil || calls != 1 {
+				t.Fatalf("register worker = %v with %d confirmations", err, calls)
+			}
+			for _, poll := range []func(context.Context) (bool, error){registered.RunOneWorkflow, registered.RunOneActivity, registered.RunOneQuery} {
+				if worked, err := poll(t.Context()); worked || err != nil {
+					t.Fatalf("empty poll = %v, %v", worked, err)
+				}
+			}
+		})
+	}
+}
+
+func TestRegistrationRefusesPollTimeoutOutsideTheServerRange(t *testing.T) {
+	for _, timeout := range []int{-1, 61} {
+		_, err := Register(t.Context(), &Registry{}, RegistrationConfig{
+			WorkerID: "fixture-worker", TaskQueue: "queue", PollTimeoutSeconds: &timeout,
+			OnRegistered: func(HandlerTypes) { t.Error("invalid settings reported successful registration") },
+		})
+		if err == nil || !strings.Contains(err.Error(), "between 0 and 60 seconds") {
+			t.Errorf("register with poll timeout %d = %v", timeout, err)
+		}
+	}
+}
+
 func expectTransportCode(t *testing.T, err error, code string, status int) {
 	t.Helper()
 	var got *transport.Error
@@ -294,6 +373,7 @@ func TestWorkerRejectsMismatchedRegistrationReceipts(t *testing.T) {
 			defer server.Close()
 			_, err := Register(t.Context(), &Registry{}, RegistrationConfig{
 				Endpoint: server.URL, WorkerID: "fixture-worker", TaskQueue: "queue",
+				OnRegistered: func(HandlerTypes) { t.Error("invalid receipt reported successful registration") },
 			})
 			expectTransportCode(t, err, "invalid_registration_receipt", 0)
 		})

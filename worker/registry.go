@@ -212,6 +212,26 @@ func (registry *Registry) ActivityTypes() ([]string, error) {
 	return sortedNames(registry.activities), nil
 }
 
+// HandlerTypes gives the names a worker advertises, including aliases.
+type HandlerTypes struct {
+	Workflows  []string
+	Activities []string
+}
+
+// HandlerTypes returns a sorted snapshot of the registry's workflow and
+// activity names. It returns the first handler registration error.
+func (registry *Registry) HandlerTypes() (HandlerTypes, error) {
+	if registry == nil {
+		return HandlerTypes{}, errors.New("handler types require a registry")
+	}
+	registry.mu.RLock()
+	defer registry.mu.RUnlock()
+	if registry.firstError != nil {
+		return HandlerTypes{}, registry.firstError
+	}
+	return HandlerTypes{Workflows: sortedNames(registry.workflows), Activities: sortedNames(registry.activities)}, nil
+}
+
 func sortedNames[V any](entries map[string]V) []string {
 	names := make([]string, 0, len(entries))
 	for name := range entries {

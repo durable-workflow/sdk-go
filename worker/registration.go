@@ -41,6 +41,13 @@ type RegistrationConfig struct {
 	TaskQueue string
 	// HTTPClient overrides HTTP transport and redirect handling.
 	HTTPClient *http.Client
+	// PollTimeoutSeconds controls how long the Server may wait for a task.
+	// Nil preserves the one-second default. Set a value from 0 to 60, where
+	// zero requests an immediate poll.
+	PollTimeoutSeconds *int
+	// OnRegistered is called synchronously after the Server confirms registration.
+	// The callback receives the sorted workflow and activity names sent to the Server.
+	OnRegistered func(HandlerTypes)
 	// WorkflowWarningAfter defaults to five seconds.
 	WorkflowWarningAfter time.Duration
 	// WorkflowDebugger suppresses slow-code warnings. Lease deadlines still apply.
@@ -59,6 +66,7 @@ type Registration struct {
 	http            *transport.HTTP
 	workerID        string
 	taskQueue       string
+	pollTimeout     *int
 	token           string
 	activities      map[string]registeredHandler[context.Context]
 	workflows       map[string]registeredHandler[workflow.Context]
@@ -97,6 +105,14 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	}
 	if !names.Valid(config.WorkerID) || !names.Valid(config.TaskQueue) {
 		return nil, errors.New("worker ID and task queue must be UTF-8 names of 1 to 255 bytes")
+	}
+	var pollTimeout *int
+	if config.PollTimeoutSeconds != nil {
+		seconds := *config.PollTimeoutSeconds
+		if seconds < 0 || seconds > 60 {
+			return nil, errors.New("worker poll timeout must be between 0 and 60 seconds")
+		}
+		pollTimeout = &seconds
 	}
 	if config.WorkflowWarningAfter < 0 {
 		return nil, errors.New("workflow warning threshold cannot be negative")
@@ -225,8 +241,11 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		!strings.EqualFold(response.Namespace, httpClient.Namespace()) || response.Runtime != "go" || !registrationTokenPattern.MatchString(response.Token) {
 		return nil, &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "invalid_registration_receipt"}
 	}
+	if config.OnRegistered != nil {
+		config.OnRegistered(HandlerTypes{Workflows: declaration.Workflows, Activities: declaration.Activities})
+	}
 	return &Registration{
-		http: httpClient, workerID: response.WorkerID, taskQueue: response.TaskQueue, token: response.Token,
+		http: httpClient, workerID: response.WorkerID, taskQueue: response.TaskQueue, pollTimeout: pollTimeout, token: response.Token,
 		activities: declaration.ActivityHandlers, workflows: declaration.WorkflowHandlers,
 		queries:         declaration.QueryHandlers,
 		signals:         declaration.SignalHandlers,
@@ -242,6 +261,13 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		querySlot:    make(chan struct{}, 1),
 		warningAfter: warningAfter, logger: logger,
 	}, nil
+}
+
+func (r *Registration) pollTimeoutSeconds() int {
+	if r.pollTimeout == nil {
+		return 1
+	}
+	return *r.pollTimeout
 }
 
 func supportsWorkerProtocol(version string) bool {
