@@ -86,12 +86,12 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 		WorkerID       string `json:"worker_id"`
 		TaskQueue      string `json:"task_queue"`
 		TimeoutSeconds int    `json:"timeout_seconds"`
-	}{WorkerID: r.workerID, TaskQueue: r.taskQueue, TimeoutSeconds: 1}
+	}{WorkerID: r.workerID, TaskQueue: r.taskQueue, TimeoutSeconds: r.pollTimeoutSeconds()}
 	var response struct {
 		Task *workflowClaim `json:"task"`
 	}
 	pollStart := time.Now()
-	err = r.http.Request(pollContext, "poll workflow", http.MethodPost, workflowTaskPath+"/poll", protocolHeader, protocolVersion, poll, &response)
+	err = r.pollTransport().Request(pollContext, "poll workflow", http.MethodPost, workflowTaskPath+"/poll", protocolHeader, protocolVersion, poll, &response)
 	r.recordPoll(pollContext, "workflow", pollStart, response.Task != nil, err)
 	if err != nil {
 		return false, err

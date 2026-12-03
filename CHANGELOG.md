@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Workers accept a 0–60 second per-poll timeout and can report confirmed registration with the advertised handler names.
 - `client.SelectRun` reconnects a typed handle using a saved workflow ID and run ID.
 - Module `go.durable-workflow.com/sdk` as a pre-release prototype,
   supporting Go 1.26 and 1.27.
@@ -40,3 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A selected-run handle can request cooperative cancellation and return its admission receipt.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
+
+### Fixed
+
+- Explicit worker polls reserve five seconds for the response beyond the Server's wait. A registration callback panic triggers fenced cleanup.

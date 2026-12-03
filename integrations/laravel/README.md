@@ -1,11 +1,14 @@
 # Durable Workflow for Laravel Go
 
 This module connects a Laravel Go application to the service-mode Go SDK. It
-uses Laravel Go `v0.1.2` and the published Durable Workflow Go SDK `v0.1.0`.
+uses Laravel Go `v0.1.2` and the published Durable Workflow Go SDK `v0.1.1`.
 The integration requires Go 1.27.
 
-Once the integration has a preview tag, install it in the Laravel application's
-Go module with `go get go.durable-workflow.com/sdk/integrations/laravel@v0.1.0`.
+Install the preview in the Laravel application's Go module:
+
+```sh
+go get go.durable-workflow.com/sdk/integrations/laravel@v0.1.0
+```
 
 Add the integration package to your application's bootstrap options, passing a
 function that registers its durable workflows and activities.
@@ -57,7 +60,8 @@ old command to exit before starting a replacement.
 | `DURABLE_WORKFLOW_POLL_TIMEOUT_SECONDS` | `5`, from `0` (immediate poll) to `60` |
 | `DURABLE_WORKFLOW_WORKER_ID` | Generated per worker process |
 
-The worker requests the configured poll timeout within Server limits. Tests can
-opt in to their own development Server through `Config.AllowRuntimeInTests`. Run
+The worker requests the configured poll timeout within Server limits and keeps
+at least five extra seconds to receive the response. Tests can opt in to their
+own development Server through `Config.AllowRuntimeInTests`. Run
 `DW_TEST_DEV_SERVER=1 go test -race ./...` to exercise the Laravel command and
 the published core together on the pinned development Server.
