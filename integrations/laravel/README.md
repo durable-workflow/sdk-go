@@ -32,10 +32,12 @@ Laravel application:
 laravel durable-workflow:work
 ```
 
-The command also accepts `--queue` and `--worker-id`. When Laravel cancels the
-command context during shutdown, the Go SDK stops polling and gives accepted
-work time to report its outcome before deregistering. Wait for the old command
-to exit before starting a replacement.
+The command also accepts `--queue`, `--poll-timeout` and `--worker-id`. It prints
+`Registered and polling` with the advertised handler names once the Server
+accepts registration. The command runs the application's scheduled ticks. When
+Laravel cancels the command context, the Go SDK stops polling and gives accepted
+work up to `SERVER_SHUTDOWN_TIMEOUT` to finish before deregistering. Wait for the
+old command to exit before starting a replacement.
 
 | Setting | Default |
 | --- | --- |
@@ -46,9 +48,10 @@ to exit before starting a replacement.
 | `DURABLE_WORKFLOW_CLIENT_TOKEN` | Overrides the shared credential for the application client |
 | `DURABLE_WORKFLOW_WORKER_TOKEN` | Overrides the shared credential for the worker |
 | `DURABLE_WORKFLOW_REQUEST_TIMEOUT_SECONDS` | `60` |
+| `DURABLE_WORKFLOW_POLL_TIMEOUT_SECONDS` | `5`, from `0` (immediate poll) to `60` |
 | `DURABLE_WORKFLOW_WORKER_ID` | Generated per worker process |
 
-Server policy controls the worker's poll duration. Tests can opt in to their
-own development Server through `Config.AllowRuntimeInTests`. Run
+The worker requests the configured poll timeout within Server limits. Tests can
+opt in to their own development Server through `Config.AllowRuntimeInTests`. Run
 `DW_TEST_DEV_SERVER=1 go test -race ./...` to exercise the Laravel command and
 the published core together on the pinned development Server.

@@ -19,8 +19,8 @@ jobs:
     outputs:
       sonar_artifact_id: ${{ steps.sonar_coverage.outputs.artifact-id }}
     container:
-      # The older supported Go release (README: Supported Go versions).
-      image: golang:1.26.11@sha256:dd1390438221f8eeb6ac8d2c298a22a55a7212a09d2e66bee100f6103e036d62
+      # The Laravel integration requires Go 1.27.
+      image: golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5
       env:
         GOTOOLCHAIN: local
         GOFLAGS: -mod=readonly
@@ -37,6 +37,8 @@ jobs:
           tail -n +2 workflowtest-coverage.out >> coverage.out
           go tool covdata textfmt -i="$DW_TEST_EXAMPLE_COVERAGE_DIR" -o=example-coverage.out
           tail -n +2 example-coverage.out >> coverage.out
+          (cd integrations/laravel && DW_TEST_DEV_SERVER=1 go test -count=1 -covermode=atomic -coverprofile=../../laravel-coverage.out ./...)
+          tail -n +2 laravel-coverage.out >> coverage.out
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         id: sonar_coverage
         with:

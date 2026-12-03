@@ -20,19 +20,21 @@ const (
 	namespaceVariable      = "DURABLE_WORKFLOW_NAMESPACE"
 	queueVariable          = "DURABLE_WORKFLOW_TASK_QUEUE"
 	workerIDVariable       = "DURABLE_WORKFLOW_WORKER_ID"
+	pollTimeoutVariable    = "DURABLE_WORKFLOW_POLL_TIMEOUT_SECONDS"
 	requestTimeoutVariable = "DURABLE_WORKFLOW_REQUEST_TIMEOUT_SECONDS"
 )
 
 // Config contains the service-mode settings for a Laravel application.
 type Config struct {
-	RuntimeURL     string
-	Namespace      string
-	TaskQueue      string
-	Token          string
-	ClientToken    string
-	WorkerToken    string
-	WorkerID       string
-	RequestTimeout time.Duration
+	RuntimeURL         string
+	Namespace          string
+	TaskQueue          string
+	Token              string
+	ClientToken        string
+	WorkerToken        string
+	WorkerID           string
+	PollTimeoutSeconds int
+	RequestTimeout     time.Duration
 	// AllowRuntimeInTests permits explicitly provisioned integration tests to
 	// use their own Server when Laravel is running in the testing environment.
 	AllowRuntimeInTests bool
@@ -44,6 +46,7 @@ func (c Config) LogValue() slog.Value {
 		slog.String("namespace", c.Namespace),
 		slog.String("task_queue", c.TaskQueue),
 		slog.String("worker_id", c.WorkerID),
+		slog.Int("poll_timeout_seconds", c.PollTimeoutSeconds),
 		slog.Duration("request_timeout", c.RequestTimeout),
 	)
 }
@@ -53,15 +56,24 @@ func (c Config) String() string { return c.LogValue().String() }
 
 func readConfig(env *laravelconfig.Env) Config {
 	return Config{
-		RuntimeURL:     env.String(runtimeVariable, env.String("DURABLE_WORKFLOW_SERVER_URL", "http://localhost:8080")),
-		Namespace:      env.String(namespaceVariable, env.String("DURABLE_WORKFLOW_RUNTIME_NAMESPACE", "default")),
-		TaskQueue:      env.String(queueVariable, "default"),
-		Token:          env.String("DURABLE_WORKFLOW_TOKEN", ""),
-		ClientToken:    env.String("DURABLE_WORKFLOW_CLIENT_TOKEN", ""),
-		WorkerToken:    env.String("DURABLE_WORKFLOW_WORKER_TOKEN", ""),
-		WorkerID:       env.String(workerIDVariable, ""),
-		RequestTimeout: env.Value(requestTimeoutVariable, 60*time.Second, timeoutSeconds),
+		RuntimeURL:         env.String(runtimeVariable, env.String("DURABLE_WORKFLOW_SERVER_URL", "http://localhost:8080")),
+		Namespace:          env.String(namespaceVariable, env.String("DURABLE_WORKFLOW_RUNTIME_NAMESPACE", "default")),
+		TaskQueue:          env.String(queueVariable, "default"),
+		Token:              env.String("DURABLE_WORKFLOW_TOKEN", ""),
+		ClientToken:        env.String("DURABLE_WORKFLOW_CLIENT_TOKEN", ""),
+		WorkerToken:        env.String("DURABLE_WORKFLOW_WORKER_TOKEN", ""),
+		WorkerID:           env.String(workerIDVariable, ""),
+		PollTimeoutSeconds: env.Value(pollTimeoutVariable, 5, pollTimeoutSeconds),
+		RequestTimeout:     env.Value(requestTimeoutVariable, 60*time.Second, timeoutSeconds),
 	}
+}
+
+func pollTimeoutSeconds(value string) (int, error) {
+	seconds, err := strconv.Atoi(value)
+	if err != nil || seconds < 0 || seconds > 60 {
+		return 0, errors.New("must be a whole number of seconds from 0 to 60")
+	}
+	return seconds, nil
 }
 
 func timeoutSeconds(value string) (time.Duration, error) {
@@ -87,6 +99,9 @@ func (c Config) validate() error {
 	}
 	if c.WorkerID != "" && !validName(c.WorkerID) {
 		return invalidName(workerIDVariable)
+	}
+	if c.PollTimeoutSeconds < 0 || c.PollTimeoutSeconds > 60 {
+		return fmt.Errorf("%s must be between 0 and 60 seconds", pollTimeoutVariable)
 	}
 	if c.RequestTimeout <= 0 {
 		return fmt.Errorf("%s must be positive", requestTimeoutVariable)

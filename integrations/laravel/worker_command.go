@@ -7,6 +7,9 @@ import (
 	"flag"
 	"fmt"
 	"net/http"
+	"net/url"
+	"strings"
+	"time"
 
 	"go.durable-workflow.com/sdk/client"
 	"go.durable-workflow.com/sdk/worker"
@@ -18,8 +21,10 @@ type workCommand struct {
 	registry        func() (*worker.Registry, error)
 	blocked         bool
 	localCredential bool
+	shutdownTimeout time.Duration
 	queue           string
 	workerID        string
+	pollTimeout     int
 }
 
 func (*workCommand) Name() string { return "durable-workflow:work" }
@@ -28,9 +33,12 @@ func (*workCommand) Description() string { return "Run the Durable Workflow work
 
 func (*workCommand) LongRunning() bool { return true }
 
+func (*workCommand) WithTicks() bool { return true }
+
 func (c *workCommand) Flags(flags *flag.FlagSet) {
 	flags.StringVar(&c.queue, "queue", c.cfg.TaskQueue, "Durable Workflow task queue")
 	flags.StringVar(&c.workerID, "worker-id", c.cfg.WorkerID, "Durable Workflow worker identifier")
+	flags.IntVar(&c.pollTimeout, "poll-timeout", c.cfg.PollTimeoutSeconds, "Durable Workflow long poll timeout in seconds (0–60)")
 }
 
 func (c *workCommand) Run(ctx context.Context, terminal *console.Console) error {
@@ -39,6 +47,9 @@ func (c *workCommand) Run(ctx context.Context, terminal *console.Console) error 
 	}
 	if !validName(c.queue) {
 		return invalidName("--queue or " + queueVariable)
+	}
+	if c.pollTimeout < 0 || c.pollTimeout > 60 {
+		return fmt.Errorf("--poll-timeout or %s must be between 0 and 60 seconds", pollTimeoutVariable)
 	}
 	workerID := c.workerID
 	if workerID == "" {
@@ -51,13 +62,30 @@ func (c *workCommand) Run(ctx context.Context, terminal *console.Console) error 
 	if err != nil {
 		return err
 	}
+	configured, err := registry.HandlerTypes()
+	if err != nil {
+		return err
+	}
+	if len(configured.Workflows) == 0 && len(configured.Activities) == 0 {
+		return errors.New("no workflows or activities are registered. Add them to durable.Register before starting the worker")
+	}
+	endpoint, err := url.Parse(c.cfg.RuntimeURL)
+	if err != nil {
+		return fmt.Errorf("invalid %s", runtimeVariable)
+	}
 	if c.localCredential {
 		terminal.Info("Using the Durable Workflow local development credential")
 	}
-	terminal.Infof("Starting Durable Workflow worker on queue %s in namespace %s", c.queue, c.cfg.Namespace)
 	runner := worker.New(registry, worker.RegistrationConfig{
 		Endpoint: c.cfg.RuntimeURL, Namespace: c.cfg.Namespace, TaskQueue: c.queue, WorkerID: workerID,
 		Token: credential(c.cfg.WorkerToken, c.cfg.Token), HTTPClient: c.cfg.httpClient(),
+		PollTimeoutSeconds: &c.pollTimeout, ShutdownTimeout: c.shutdownTimeout,
+		OnRegistered: func(names worker.HandlerTypes) {
+			if ctx.Err() == nil {
+				terminal.Infof("Registered and polling: runtime=%s namespace=%s queue=%s workflows=[%s] activities=[%s] credential_role=worker",
+					endpoint.Host, c.cfg.Namespace, c.queue, strings.Join(names.Workflows, ", "), strings.Join(names.Activities, ", "))
+			}
+		},
 	})
 	err = runner.Run(ctx)
 	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
@@ -73,9 +101,9 @@ func workerError(err error) error {
 	}
 	switch {
 	case refusal.StatusCode == http.StatusUnauthorized || refusal.StatusCode == http.StatusForbidden:
-		return fmt.Errorf("%w; check DURABLE_WORKFLOW_WORKER_TOKEN or DURABLE_WORKFLOW_TOKEN", err)
+		return fmt.Errorf("%w. Check DURABLE_WORKFLOW_WORKER_TOKEN or DURABLE_WORKFLOW_TOKEN", err)
 	case refusal.Code == "request_failed":
-		return fmt.Errorf("%w; start dw server:start-dev or set %s", err, runtimeVariable)
+		return fmt.Errorf("%w. Start dw server:start-dev or set %s", err, runtimeVariable)
 	default:
 		return err
 	}

@@ -1,11 +1,14 @@
 package dwlaravel
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -23,7 +26,8 @@ import (
 
 func TestLocalDefaultsAndCredentialRoles(t *testing.T) {
 	cfg := readConfig(laravelconfig.NewEnv(nil))
-	if cfg.RuntimeURL != "http://localhost:8080" || cfg.TaskQueue != "default" || cfg.Namespace != "default" || cfg.RequestTimeout != time.Minute {
+	if cfg.RuntimeURL != "http://localhost:8080" || cfg.TaskQueue != "default" || cfg.Namespace != "default" ||
+		cfg.RequestTimeout != time.Minute || cfg.PollTimeoutSeconds != 5 {
 		t.Fatalf("unexpected defaults: %s", cfg)
 	}
 	for _, host := range []string{"localhost", "127.0.0.1", "[::1]"} {
@@ -54,6 +58,7 @@ func TestLocalDefaultsAndCredentialRoles(t *testing.T) {
 func TestInvalidConfigurationStopsLaravelStartup(t *testing.T) {
 	for name, value := range map[string]string{
 		runtimeVariable:        "http://localhost:8080/api",
+		pollTimeoutVariable:    "61",
 		requestTimeoutVariable: "9999999999999999",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -63,6 +68,71 @@ func TestInvalidConfigurationStopsLaravelStartup(t *testing.T) {
 			})
 			if err == nil || !strings.Contains(err.Error(), name) {
 				t.Fatalf("startup error = %v, want the setting name %s", err, name)
+			}
+		})
+	}
+}
+
+func TestWorkerRefusesInvalidPollOverrideOrEmptyRegistry(t *testing.T) {
+	app, err := laravel.New(laravel.Options{
+		Env:      laravelconfig.NewEnv(map[string]string{"APP_ENV": "local", pollTimeoutVariable: "0"}),
+		Packages: []laravel.Package{New(nil)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	terminal := console.New(nil, &output, &output)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"durable-workflow:work", "--poll-timeout=61"}, "--poll-timeout"},
+		{[]string{"durable-workflow:work"}, "no workflows or activities are registered"},
+	} {
+		if err := app.Call(t.Context(), terminal, tc.args...); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("worker command = %v, want %q", err, tc.want)
+		}
+	}
+	if strings.Contains(output.String(), "Registered and polling") {
+		t.Fatal("a worker without a successful registration announced readiness")
+	}
+}
+
+func TestWorkerExplainsStartupRefusalsWithoutAnnouncingReadiness(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		stop bool
+		hint string
+	}{
+		{"refused credential", false, "Check DURABLE_WORKFLOW_WORKER_TOKEN or DURABLE_WORKFLOW_TOKEN"},
+		{"stopped runtime", true, "Start dw server:start-dev or set DURABLE_WORKFLOW_RUNTIME_URL"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusUnauthorized)
+			}))
+			defer server.Close()
+			if tc.stop {
+				server.Close()
+			}
+			app, err := laravel.New(laravel.Options{
+				Env: laravelconfig.NewEnv(map[string]string{"APP_ENV": "local", runtimeVariable: server.URL}),
+				Packages: []laravel.Package{New(func(registry *worker.Registry) error {
+					ref := dw.Activity[dw.Unit, string]("fixture.laravel.activity")
+					return worker.RegisterActivity(registry, ref, func(context.Context, dw.Unit) (string, error) { return "ok", nil })
+				})},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var output bytes.Buffer
+			terminal := console.New(nil, &output, &output)
+			if err := app.Call(t.Context(), terminal, "durable-workflow:work"); err == nil || !strings.Contains(err.Error(), tc.hint) {
+				t.Fatalf("worker command = %v, want %q", err, tc.hint)
+			}
+			if strings.Contains(output.String(), "Registered and polling") {
+				t.Fatal("a worker with a failed registration announced readiness")
 			}
 		})
 	}
@@ -125,7 +195,8 @@ func TestLaravelWorkerCommandDrainsPublishedCoreWorkflow(t *testing.T) {
 	}
 	ctx, finish := context.WithTimeout(t.Context(), 30*time.Second)
 	defer finish()
-	terminal := console.New(nil, io.Discard, io.Discard)
+	var terminalOutput bytes.Buffer
+	terminal := console.New(nil, &terminalOutput, &terminalOutput)
 	startWorker := func(id string) (context.CancelFunc, <-chan error) {
 		commandCtx, stop := context.WithCancel(ctx)
 		stopped := make(chan error, 1)
@@ -196,6 +267,10 @@ func TestLaravelWorkerCommandDrainsPublishedCoreWorkflow(t *testing.T) {
 	}
 	stopNew()
 	awaitExit(newExited)
+	startup := "namespace=default queue=default workflows=[fixture.laravel.workflow] activities=[fixture.laravel.activity] credential_role=worker"
+	if got := strings.Count(terminalOutput.String(), startup); got != 2 {
+		t.Fatalf("successful registration announcements = %d, want 2", got)
+	}
 }
 
 func assertOneActivityAttempt(t *testing.T, ctx context.Context, server *workflowtest.DevServer, run *client.Handle[string], owner string) {
