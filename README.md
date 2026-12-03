@@ -14,6 +14,42 @@
 
 The module path is `github.com/durable-workflow/sdk-go`.
 
+## Run your first workflow
+
+Use Go 1.26 or 1.27 and install [Durable Workflow CLI 2.15.0](https://github.com/durable-workflow/cli/releases/tag/2.15.0).
+In a Bash terminal, start the development server with a private token file.
+
+```sh
+workdir=$(mktemp -d)
+printf '%s\n' "$workdir"
+(umask 077; openssl rand -hex 24 > "$workdir/token")
+dw server:start-dev --host=127.0.0.1 --port=8080 --db=sqlite \
+  --data-dir="$workdir/data" --token-file="$workdir/token"
+```
+
+From this checkout in a second terminal, run the sample. Substitute the path
+printed in the first terminal for `/path/to/workdir`. Set `DW_ENDPOINT` if you used
+a different address or port.
+
+```sh
+DW_AUTH_TOKEN="$(cat /path/to/workdir/token)" go run ./examples/firstworkflow
+```
+
+The program registers a Go worker, starts a selected run, completes its
+workflow task and prints `Hello, Durable Workflow!`. An unavailable server
+returns an error that includes its address. Stop the development server with
+Ctrl+C when finished.
+
+To use the sample from a separate module, copy
+[`examples/firstworkflow/main.go`](examples/firstworkflow/main.go)
+into an empty directory and install this pre-release SDK at a pinned commit.
+
+```sh
+go mod init hello-workflow
+go get github.com/durable-workflow/sdk-go@v0.0.0-20261203075553-d697bfce4879
+DW_AUTH_TOKEN="$(cat /path/to/workdir/token)" go run .
+```
+
 ## Documentation
 
 - [Durable Workflow documentation](https://durable-workflow.com/docs/2.0/)
