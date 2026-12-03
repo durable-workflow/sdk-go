@@ -72,6 +72,17 @@ jobs:
             TestGoldenGoValuesByteForByte TestGoldenAlternateMapOrders TestGoldenMalformedFrames; do
             grep -q -- "^--- PASS: $test " golden.log || { echo "$test did not pass" >&2; exit 1; }
           done
+      - name: Verify the Go failure envelope producer
+        if: matrix.go == '1.26'
+        working-directory: scripts/conformance/failure_envelope
+        env:
+          GOWORK: "off"
+          GOPROXY: https://proxy.golang.org
+          GOSUMDB: sum.golang.org
+        run: |
+          go mod verify
+          go vet ./...
+          go test -race -count=1 ./...
       - name: Verify the OpenTelemetry recorder
         working-directory: otel
         run: |
