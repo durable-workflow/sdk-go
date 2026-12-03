@@ -1,0 +1,238 @@
+package worker
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/durable-workflow/sdk-go"
+	"github.com/durable-workflow/sdk-go/internal/transport"
+	"github.com/durable-workflow/sdk-go/workflow"
+)
+
+func TestQueryReadsTheClockAtItsHistoryCut(t *testing.T) {
+	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	wake := start.Add(time.Second)
+	query := durableworkflow.Query[durableworkflow.Unit, string]("clock")
+	ref := durableworkflow.Workflow[durableworkflow.Unit, durableworkflow.Unit]("fixture.query")
+	var registry Registry
+	if err := RegisterWorkflow(&registry, ref, func(ctx workflow.Context, _ durableworkflow.Unit) (durableworkflow.Unit, error) {
+		if err := workflow.Sleep(ctx, time.Second); err != nil {
+			return durableworkflow.Unit{}, err
+		}
+		return durableworkflow.Unit{}, workflow.Sleep(ctx, time.Second)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := RegisterQuery(&registry, ref, query, func(ctx workflow.ReadOnlyContext, _ durableworkflow.Unit) (string, error) {
+		return ctx.Now().Format(time.RFC3339Nano), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	decl, err := registry.declaration()
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := Registration{queries: decl.QueryHandlers, workflows: decl.WorkflowHandlers}
+	arguments, err := json.Marshal(avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, []any{durableworkflow.Unit{}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := &queryClaim{
+		Run: "run-1", Workflow: ref.Name(), Name: query.Name(), Codec: "avro",
+		Clock: replayClock{
+			Schema: "durable-workflow.worker-replay-clock/v1", Source: "run_started_at", RunID: "run-1", Start: start,
+		},
+		QueryArguments: arguments, WorkflowArguments: arguments, LastSequence: 4,
+		History: []historyEvent{
+			{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"},
+			timerEvent(3, "TimerScheduled", 1, "timer-1", 1, start),
+			timerEvent(4, "TimerFired", 1, "timer-1", 1, wake),
+		},
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	want := encodeHistoryValue(t, wake.Format(time.RFC3339Nano))
+	for _, terminal := range []string{"", "WorkflowCompleted", "WorkflowFailed", "WorkflowContinuedAsNew",
+		"WorkflowTerminated", "WorkflowTimedOut", "WorkflowCancelled"} {
+		t.Run(terminal, func(t *testing.T) {
+			claim := *task
+			if terminal != "" {
+				claim.LastSequence++
+				claim.History = append(claim.History, historyEvent{Sequence: claim.LastSequence, Kind: terminal, Recorded: wake.Add(time.Second)})
+			}
+			frame, err, abandoned := worker.executeQuery(ctx, &claim)
+			if err != nil || abandoned {
+				t.Fatalf("query replay failed: %v, abandoned=%t", err, abandoned)
+			}
+			if encoded := base64.StdEncoding.EncodeToString(frame); encoded != want {
+				t.Fatal("query did not return its replay observation")
+			}
+		})
+	}
+}
+
+func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
+	const queryName = "state"
+	type queryInput struct{ N int8 }
+	longMessage := "a" + strings.Repeat("é", 3000)
+	for _, tc := range []struct {
+		name          string
+		reason        string
+		message       string
+		transportCode string
+	}{
+		{name: "complete"},
+		{name: "wrong receipt", transportCode: "invalid_query_receipt"},
+		{name: "wrong owner", transportCode: "invalid_query_claim"},
+		{name: "unknown query", reason: "rejected_unknown_query", message: "Go query is not registered"},
+		{name: "invalid envelope", reason: "query_payload_decode_failed", message: "Go query arguments could not be decoded"},
+		{name: "wrong input type", reason: "query_payload_decode_failed", message: "Go query arguments could not be decoded"},
+		{name: "invalid clock", reason: "query_rejected", message: "Go query could not replay workflow history"},
+		{name: "invalid workflow input", reason: "query_rejected", message: "Go query could not replay workflow history"},
+		{name: "invalid history", reason: "query_rejected", message: "Go query could not replay workflow history"},
+		{name: "panic", reason: "query_rejected", message: "Go query handler panicked"},
+		{name: "handler error", reason: "query_rejected", message: longMessage[:4095]},
+		{name: "invalid output", reason: "query_rejected", message: "Go query result could not be encoded"},
+		{name: "advertised limit", reason: "query_result_exceeds_budget", message: "Go query result exceeds the Server limit"},
+		{name: "server limit", reason: "query_result_exceeds_budget", message: "Go query result exceeds the Server limit"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := newWorkflowClaimFixture(t)
+			claim := queryClaim{
+				queryFence: queryFence{LeaseOwner: "owner", Attempt: 2}, ID: "query-1", Run: base.RunID,
+				Workflow: base.Type, Name: queryName, Codec: base.PayloadCodec,
+				WorkflowArguments: base.Arguments, History: base.Events, LastSequence: base.LastSequence,
+				Clock: base.Clock, Deadline: base.LeaseExpires, Lease: base.LeaseExpires,
+				QueryArguments: json.RawMessage(`"` + encodeHistoryValue(t, []any{queryInput{N: 5}}) + `"`),
+			}
+			switch tc.name {
+			case "wrong owner":
+				claim.LeaseOwner = "other"
+			case "unknown query":
+				claim.Name = "absent"
+			case "invalid envelope":
+				claim.QueryArguments = json.RawMessage(`"invalid"`)
+			case "wrong input type":
+				claim.QueryArguments = json.RawMessage(`"` + encodeHistoryValue(t, []any{map[string]int64{"N": 300}}) + `"`)
+			case "invalid clock":
+				claim.Clock.RunID = "other"
+			case "invalid workflow input":
+				claim.WorkflowArguments = json.RawMessage(`"invalid"`)
+			case "invalid history":
+				claim.History = append(claim.History, historyEvent{Sequence: 3, Kind: "OtherEvent", Payload: json.RawMessage(`{}`)})
+				claim.LastSequence = 3
+			}
+
+			wantComplete := tc.reason == "" && tc.name != "wrong owner" || tc.name == "server limit"
+			wantFail := tc.reason != ""
+			var complete, failed atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+				if request.Method != http.MethodPost || request.Header.Get(protocolHeader) != protocolVersion {
+					t.Error("query request did not use the worker protocol")
+				}
+				switch request.URL.Path {
+				case queryTaskPath + "/poll":
+					_ = json.NewEncoder(w).Encode(map[string]any{"task": claim})
+				case queryTaskPath + "/query-1/complete":
+					if complete.Swap(true) {
+						t.Error("query was completed twice")
+					}
+					var body queryReport
+					err := json.NewDecoder(request.Body).Decode(&body)
+					if err != nil || body.queryFence != claim.queryFence || body.Failure != nil || body.Result == nil ||
+						body.Result.Codec != "avro" || body.Result.Blob != encodeHistoryValue(t, int8(5)) {
+						t.Error("invalid fenced query completion")
+					}
+					if tc.name == "server limit" {
+						w.WriteHeader(http.StatusRequestEntityTooLarge)
+						_, _ = io.WriteString(w, `{"reason":"query_result_exceeds_budget"}`)
+						return
+					}
+					if tc.name == "wrong receipt" {
+						_, _ = io.WriteString(w, `{"query_task_id":"query-2","query_task_attempt":2,"outcome":"completed","recorded":true}`)
+						return
+					}
+					_, _ = io.WriteString(w, `{"query_task_id":"query-1","query_task_attempt":2,"outcome":"completed","recorded":true}`)
+				case queryTaskPath + "/query-1/fail":
+					if failed.Swap(true) {
+						t.Error("query failure was reported twice")
+					}
+					var body struct {
+						queryFence
+						Failure struct {
+							Type    string `json:"type"`
+							Reason  string `json:"reason"`
+							Message string `json:"message"`
+						} `json:"failure"`
+					}
+					err := json.NewDecoder(request.Body).Decode(&body)
+					if err != nil || body.queryFence != claim.queryFence || body.Failure.Type != "GoQueryFailure" ||
+						body.Failure.Reason != tc.reason || body.Failure.Message != tc.message || !utf8.ValidString(body.Failure.Message) {
+						t.Errorf("invalid fenced query failure, reason=%q, message bytes=%d", body.Failure.Reason, len(body.Failure.Message))
+					}
+					_, _ = io.WriteString(w, `{"query_task_id":"query-1","query_task_attempt":2,"outcome":"failed","recorded":true}`)
+				default:
+					t.Errorf("unexpected query route %s", request.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+			client, err := transport.New(transport.Config{Endpoint: server.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			handler := bindHandler(RegistrationSite{}, func(_ workflow.ReadOnlyContext, in queryInput) (any, error) {
+				switch tc.name {
+				case "panic":
+					panic("fixture detail")
+				case "handler error":
+					return nil, errors.New(longMessage)
+				case "invalid output":
+					return math.NaN(), nil
+				case "advertised limit":
+					return strings.Repeat("x", 200), nil
+				}
+				return in.N, nil
+			})
+			registration := Registration{
+				http: client, workerID: "owner", taskQueue: "queue", querySlot: make(chan struct{}, 1),
+				queries: map[string]map[string]registeredHandler[workflow.ReadOnlyContext]{base.Type: {queryName: handler}},
+				workflows: map[string]registeredHandler[workflow.Context]{base.Type: bindHandler(RegistrationSite{},
+					func(workflow.Context, durableworkflow.Unit) (durableworkflow.Unit, error) {
+						return durableworkflow.Unit{}, nil
+					})},
+			}
+			if tc.name == "advertised limit" {
+				registration.payloadLimits.PayloadBytes = 180
+			}
+			worked, err := registration.RunOneQuery(t.Context())
+			if !worked || complete.Load() != wantComplete || failed.Load() != wantFail {
+				t.Fatalf("worked=%t complete=%t failed=%t", worked, complete.Load(), failed.Load())
+			}
+			if tc.transportCode != "" {
+				var refusal *transport.Error
+				if !errors.As(err, &refusal) || refusal.Code != tc.transportCode {
+					t.Fatalf("expected %s, got %v", tc.transportCode, err)
+				}
+			} else if wantFail {
+				var fault *queryFailure
+				if !errors.As(err, &fault) || fault.Reason != tc.reason {
+					t.Fatalf("expected %s, got %v", tc.reason, err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

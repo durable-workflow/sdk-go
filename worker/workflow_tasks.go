@@ -25,6 +25,18 @@ type workflowHistoryPage struct {
 	Next   string         `json:"next_history_page_token"`
 }
 
+type replayClock struct {
+	Schema string    `json:"schema"`
+	Source string    `json:"source"`
+	RunID  string    `json:"workflow_run_id"`
+	Start  time.Time `json:"started_at"`
+}
+
+func (clock replayClock) validFor(runID string) bool {
+	return clock.Schema == "durable-workflow.worker-replay-clock/v1" && clock.Source == "run_started_at" &&
+		clock.RunID == runID && !clock.Start.IsZero()
+}
+
 type workflowClaim struct {
 	workflowFence
 	workflowHistoryPage
@@ -33,17 +45,13 @@ type workflowClaim struct {
 	Kind         string          `json:"task_kind"`
 	RunID        string          `json:"run_id"`
 	Type         string          `json:"workflow_type"`
+	UpdateID     string          `json:"workflow_update_id"`
 	LeaseExpires time.Time       `json:"lease_expires_at"`
 	PayloadCodec string          `json:"payload_codec"`
 	Arguments    json.RawMessage `json:"arguments"`
 	Cancellation json.RawMessage `json:"cancellation_request"`
 	LastSequence int             `json:"last_history_sequence"`
-	Clock        struct {
-		Schema string    `json:"schema"`
-		Source string    `json:"source"`
-		RunID  string    `json:"workflow_run_id"`
-		Start  time.Time `json:"started_at"`
-	} `json:"replay_clock"`
+	Clock        replayClock     `json:"replay_clock"`
 }
 
 // RunOneWorkflow polls for one workflow task and cold-replays its history.
@@ -143,12 +151,14 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 		return replayResult{err: errors.New("workflow type is not registered")}, false
 	}
 	clock := claim.Clock
-	if clock.Schema != "durable-workflow.worker-replay-clock/v1" || clock.Source != "run_started_at" ||
-		clock.RunID != claim.RunID || clock.Start.IsZero() {
+	if !clock.validFor(claim.RunID) {
 		return replayResult{err: errors.New("workflow task requires a canonical replay clock")}, false
 	}
 	if len(claim.Cancellation) != 0 && string(claim.Cancellation) != "null" {
 		return replayResult{err: errors.New("cooperative cancellation is unsupported by sequential replay")}, false
+	}
+	if claim.UpdateID != "" && !r.serveUpdates {
+		return replayResult{err: errors.New("workflow update delivery requires Server negotiation")}, false
 	}
 	input, err := decodeSingleArgument(claim.PayloadCodec, claim.Arguments)
 	if err != nil {
@@ -162,7 +172,10 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 		return replayResult{err: err}, false
 	}
 	watch := newWorkflowWatch(ctx, r.logger, r.warningAfter, claim.Type, claim.RunID)
-	options := replayOptions{watch: watch, payloadLimits: r.payloadLimits}
+	options := replayOptions{
+		watch: watch, payloadLimits: r.payloadLimits,
+		updateHandlers: r.updates[claim.Type], updateID: claim.UpdateID, runID: claim.RunID,
+	}
 	if claim.ResumeKind == "workflow_signal" {
 		signal := claim.claimedSignal
 		signal.Run = claim.RunID
@@ -203,12 +216,20 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 		request.Commands = append(request.Commands, *replay.command)
 	}
 	var body any = request
-	if len(replay.prefix) != 0 {
+	if len(replay.prefix) != 0 || claim.UpdateID != "" {
 		frame, err := json.Marshal(request)
 		if err != nil {
 			return err
 		}
-		if limit := r.payloadLimits.completion(); len(frame) > limit {
+		limit := r.payloadLimits.completion()
+		if len(frame) > limit && claim.UpdateID != "" && len(request.Commands) == 1 && request.Commands[0].Type == "complete_update" {
+			request.Commands[0] = *oversizedUpdateResult(claim.UpdateID)
+			frame, err = json.Marshal(request)
+			if err != nil {
+				return err
+			}
+		}
+		if len(frame) > limit {
 			fault := &workflowPayloadTooLarge{part: "workflow task completion", bytes: len(frame), limit: limit}
 			return errors.Join(fault, r.failWorkflowTask(ctx, path, claim, fault))
 		}
@@ -262,6 +283,13 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 		failure.Message = "Go workflow history payload could not be decoded"
 		failure.Reason = decodeFailure.reason
 		failure.Sequence = decodeFailure.sequence
+	}
+	var unavailable *updateHandlerUnavailable
+	if errors.As(fault, &unavailable) {
+		failure.Type = "GoWorkflowUpdateHandlerUnavailable"
+		failure.Message = "Go workflow update handler is not registered"
+		failure.Reason = updateHandlerUnavailableReason
+		failure.Sequence = unavailable.sequence
 	}
 	var panicFailure *workflowPanicError
 	if errors.As(fault, &panicFailure) {

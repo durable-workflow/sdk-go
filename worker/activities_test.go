@@ -438,7 +438,7 @@ func activityTestRegistration(t *testing.T, server *httptest.Server, handler reg
 	}
 	return &Registration{
 		http: client, workerID: "owner", taskQueue: "queue",
-		activitySlot: make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1),
+		activitySlot: make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1), querySlot: make(chan struct{}, 1),
 		activities: map[string]registeredHandler[context.Context]{"example.echo": handler},
 	}
 }

@@ -1,0 +1,104 @@
+package worker
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"reflect"
+	"testing"
+)
+
+func TestSharedLogicalWorkflowTurnVectors(t *testing.T) {
+	data, err := os.ReadFile("testdata/workflow-task-turn-v1-vectors.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(data)
+	if hex.EncodeToString(sum[:]) != "aa0270e989c6a5f8ffe638024d6fe6ae04af29d40331d8c05a5687e3caa7707e" {
+		t.Fatal("workflow turn vectors differ from the merged Workflow source")
+	}
+	var fixture struct {
+		Vectors []struct {
+			workflowTurnProjection
+			ID              string            `json:"id"`
+			HistorySequence int               `json:"history_sequence"`
+			Current         *workflowTaskTurn `json:"workflow_task_turn"`
+			CommandBefore   int               `json:"last_command_sequence_before"`
+			CommandAfter    int               `json:"last_command_sequence_after"`
+		} `json:"vectors"`
+	}
+	if err := json.Unmarshal(data, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, vector := range fixture.Vectors {
+		t.Run(vector.ID, func(t *testing.T) {
+			seen[vector.ID] = true
+			perTurn, err := vector.groupInputs(vector.HistorySequence)
+			if err != nil || len(perTurn) != len(vector.Turns) {
+				t.Fatalf("invalid turn projection: %v", err)
+			}
+			if vector.Current != nil {
+				index := vector.Current.Sequence - 1
+				if index < 0 || index >= len(vector.Turns) || !reflect.DeepEqual(*vector.Current, vector.Turns[index]) {
+					t.Fatal("the current claim does not identify its recorded turn")
+				}
+			}
+			switch vector.ID {
+			case "one_input_application_across_two_equal_cut_turns":
+				if vector.CommandAfter != vector.CommandBefore || !reflect.DeepEqual(perTurn, [][]int{nil, {4}}) {
+					t.Fatalf("equal cuts scheduled the input on the wrong turn: %v", perTurn)
+				}
+			case "application_outcome_predates_applying_turn_start":
+				if !reflect.DeepEqual(perTurn, [][]int{nil, {4}}) || vector.Turns[1].HistoryStart <= perTurn[1][0] {
+					t.Fatalf("an earlier outcome lost its applying turn: %v", perTurn)
+				}
+			case "legacy_history_has_no_turn_projection":
+				if len(perTurn) != 0 {
+					t.Fatal("legacy history acquired turn ordinals")
+				}
+			}
+		})
+	}
+	for _, name := range []string{
+		"one_input_application_across_two_equal_cut_turns",
+		"application_outcome_predates_applying_turn_start",
+		"legacy_history_has_no_turn_projection",
+	} {
+		if !seen[name] {
+			t.Errorf("shared vectors omitted %s", name)
+		}
+	}
+}
+
+func TestWorkflowTurnProjectionRefusesInconsistentEvidence(t *testing.T) {
+	end := 4
+	for _, tc := range []struct {
+		name   string
+		mutate func(*workflowTurnProjection)
+	}{
+		{name: "missing ordinal", mutate: func(p *workflowTurnProjection) { p.Turns[1].Sequence = 3 }},
+		{name: "open predecessor", mutate: func(p *workflowTurnProjection) { p.Turns[0].HistoryEnd = nil }},
+		{name: "missing applying turn", mutate: func(p *workflowTurnProjection) { p.Inputs[0].TurnSequence = 3 }},
+		{name: "missing history event", mutate: func(p *workflowTurnProjection) { p.Inputs[0].HistorySequence = 6 }},
+		{name: "future event for applying turn", mutate: func(p *workflowTurnProjection) {
+			p.Inputs[0] = workflowTaskTurnInput{HistorySequence: 5, TurnSequence: 1}
+		}},
+		{name: "duplicate application", mutate: func(p *workflowTurnProjection) { p.Inputs = append(p.Inputs, p.Inputs[0]) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			projection := workflowTurnProjection{
+				Turns: []workflowTaskTurn{
+					{Sequence: 1, HistoryStart: 4, HistoryEnd: &end},
+					{Sequence: 2, HistoryStart: 4},
+				},
+				Inputs: []workflowTaskTurnInput{{HistorySequence: 4, TurnSequence: 2}},
+			}
+			tc.mutate(&projection)
+			if got, err := projection.groupInputs(5); err == nil || got != nil {
+				t.Fatalf("inconsistent evidence produced %v, error %v", got, err)
+			}
+		})
+	}
+}

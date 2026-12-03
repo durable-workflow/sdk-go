@@ -41,6 +41,7 @@ func withActivityLogger(ctx context.Context, logger *slog.Logger, claim *activit
 type claimedTask struct {
 	activity *activityClaim
 	workflow *workflowClaim
+	query    *queryClaim
 }
 
 func (task *claimedTask) attrs() []any {
@@ -63,6 +64,11 @@ func (task *claimedTask) attrs() []any {
 		return []any{"task_kind", "workflow", "workflow_type", claim.Type,
 			"workflow_task_id", claim.TaskID, "workflow_task_attempt", claim.Attempt,
 			"workflow_run_id", claim.RunID}
+	case task.query != nil:
+		claim := task.query
+		return []any{"task_kind", "query", "workflow_type", claim.Workflow,
+			"query_task_id", claim.ID, "query_task_attempt", claim.Attempt,
+			"workflow_run_id", claim.Run}
 	}
 	return nil
 }
@@ -94,6 +100,8 @@ func classifyFailure(err error) (code, reason string, status int) {
 		codec     *avro.Error
 		app       *durableworkflow.ApplicationError
 		request   *transport.Error
+		query     *queryFailure
+		update    *updateHandlerUnavailable
 	)
 	switch {
 	case err == nil:
@@ -102,6 +110,10 @@ func classifyFailure(err error) (code, reason string, status int) {
 		return "activity_slot_retired", "", 0
 	case errors.Is(err, errWorkflowSlotRetired):
 		return "workflow_slot_retired", "", 0
+	case errors.Is(err, errQuerySlotRetired):
+		return "query_slot_retired", "", 0
+	case errors.As(err, &query):
+		return "query_failure", query.Reason, 0
 	case errors.Is(err, ErrWorkerShutdown):
 		return "worker_shutdown", "", 0
 	case errors.Is(err, errActivityLeaseExpiredBeforeReport):
@@ -116,6 +128,8 @@ func classifyFailure(err error) (code, reason string, status int) {
 		return "shape_mismatch", mismatch.Reason, 0
 	case errors.As(err, &history):
 		return "decode_failure", history.reason, 0
+	case errors.As(err, &update):
+		return updateHandlerUnavailableReason, "", 0
 	case errors.As(err, &input):
 		return "decode_failure", avroCode(input), 0
 	case errors.As(err, &output):

@@ -57,14 +57,19 @@ type Registration struct {
 	token           string
 	activities      map[string]registeredHandler[context.Context]
 	workflows       map[string]registeredHandler[workflow.Context]
+	queries         map[string]map[string]registeredHandler[workflow.ReadOnlyContext]
+	updates         map[string]map[string]registeredHandler[workflow.Context]
+	serveUpdates    bool
 	payloadLimits   workerPayloadLimits
 	observeActivity bool
 	renewActivity   bool
 	activitySlot    chan struct{}
 	workflowSlot    chan struct{}
+	querySlot       chan struct{}
 	closing         atomic.Bool
 	activityRetired bool
 	workflowRetired bool
+	queryRetired    bool
 	warningAfter    time.Duration
 	logger          *slog.Logger
 }
@@ -114,6 +119,8 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		WorkerProtocol struct {
 			Version            string `json:"version"`
 			ServerCapabilities struct {
+				QueryTasks                  bool `json:"query_tasks"`
+				WorkflowUpdates             bool `json:"workflow_updates"`
 				CooperativeCancellation     bool `json:"cooperative_cancellation"`
 				CancellationAcknowledgement bool `json:"activity_cancellation_acknowledgement"`
 				ActivityLeaseRenewal        bool `json:"activity_lease_renewal"`
@@ -132,6 +139,9 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	}
 	if !ad.ServerCapabilities.FencedDeregistration.Supported {
 		return nil, &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "worker_deregistration_fencing_unavailable"}
+	}
+	if len(declaration.QueryHandlers) > 0 && !ad.ServerCapabilities.QueryTasks {
+		return nil, &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "query_tasks_unavailable"}
 	}
 
 	activitySlots := 0
@@ -174,6 +184,13 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 			"sticky_execution": {MinimumProtocolVersion: "1.18"},
 		},
 	}
+	if len(declaration.QueryHandlers) > 0 {
+		request.Capabilities = append(request.Capabilities, "query_tasks")
+	}
+	serveUpdates := ad.ServerCapabilities.WorkflowUpdates && len(declaration.UpdateHandlers) > 0
+	if serveUpdates {
+		request.Capabilities = append(request.Capabilities, "workflow_updates")
+	}
 	if len(declaration.DefinitionFingerprints) != 0 {
 		request.Capabilities = append(request.Capabilities, "workflow_entry_arguments_validation")
 	}
@@ -198,10 +215,14 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	return &Registration{
 		http: httpClient, workerID: response.WorkerID, taskQueue: response.TaskQueue, token: response.Token,
 		activities: declaration.ActivityHandlers, workflows: declaration.WorkflowHandlers,
+		queries:         declaration.QueryHandlers,
+		updates:         declaration.UpdateHandlers,
+		serveUpdates:    serveUpdates,
 		payloadLimits:   discovery.Limits,
 		observeActivity: cooperativeActivity,
 		renewActivity:   activitySlots > 0 && ad.ServerCapabilities.ActivityLeaseRenewal,
 		activitySlot:    make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1),
+		querySlot:    make(chan struct{}, 1),
 		warningAfter: warningAfter, logger: logger,
 	}, nil
 }
@@ -227,7 +248,7 @@ func (r *Registration) WorkerID() string {
 // Deregister releases this incarnation's leases. Retrying uses the same fence.
 func (r *Registration) Deregister(ctx context.Context) error {
 	const operation = "deregister worker"
-	if r == nil || r.http == nil || r.workflowSlot == nil || r.activitySlot == nil {
+	if r == nil || r.http == nil || r.workflowSlot == nil || r.activitySlot == nil || r.querySlot == nil {
 		return errors.New("worker is not registered")
 	}
 	r.closing.Store(true)
@@ -239,6 +260,10 @@ func (r *Registration) Deregister(ctx context.Context) error {
 		return err
 	}
 	defer func() { <-r.activitySlot }()
+	if err := enterSlot(ctx, r.querySlot); err != nil {
+		return err
+	}
+	defer func() { <-r.querySlot }()
 	path := "/api/worker/registrations/" + url.PathEscape(r.workerID) + "/deregister"
 	body := struct {
 		Token string `json:"registration_token"`

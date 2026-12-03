@@ -1,0 +1,117 @@
+package worker
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+)
+
+type acceptedWorkflowUpdate struct {
+	ID        string          `json:"update_id"`
+	CommandID string          `json:"workflow_command_id"`
+	RunID     string          `json:"workflow_run_id"`
+	Name      string          `json:"update_name"`
+	Arguments json.RawMessage `json:"arguments"`
+	sequence  int
+}
+
+type workflowUpdateOutcome struct {
+	accepted   acceptedWorkflowUpdate
+	appliedAt  int
+	finishedAt int
+	result     *avroEnvelope
+	failure    string
+}
+
+// projectWorkflowUpdates separates admitted inputs from committed applications.
+// The Server can append an admission while a previous workflow turn is open.
+func projectWorkflowUpdates(history []historyEvent, runID string) (map[string]*workflowUpdateOutcome, error) {
+	var byID map[string]*workflowUpdateOutcome
+	for _, event := range history {
+		switch event.Kind {
+		case "UpdateAccepted", "UpdateApplied", "UpdateCompleted":
+		default:
+			continue
+		}
+		var payload struct {
+			acceptedWorkflowUpdate
+			Result    *avroEnvelope `json:"result"`
+			FailureID string        `json:"failure_id"`
+		}
+		if err := json.Unmarshal(event.Payload, &payload); err != nil {
+			return nil, fmt.Errorf("decode %s at history sequence %d: %w", event.Kind, event.Sequence, err)
+		}
+		if payload.ID == "" || payload.CommandID == "" || payload.Name == "" || payload.RunID == "" ||
+			(runID != "" && payload.RunID != runID) {
+			return nil, errors.New("workflow update history is missing its run or command identity")
+		}
+		outcome := byID[payload.ID]
+		if event.Kind == "UpdateAccepted" {
+			if outcome != nil || len(payload.Arguments) == 0 {
+				return nil, errors.New("invalid or duplicate workflow update admission")
+			}
+			accepted := payload.acceptedWorkflowUpdate
+			accepted.sequence = event.Sequence
+			if byID == nil {
+				byID = make(map[string]*workflowUpdateOutcome)
+			}
+			byID[accepted.ID] = &workflowUpdateOutcome{accepted: accepted}
+			continue
+		}
+		if outcome == nil || outcome.accepted.RunID != payload.RunID ||
+			outcome.accepted.Name != payload.Name || outcome.accepted.CommandID != payload.CommandID || outcome.finishedAt != 0 {
+			return nil, errors.New("workflow update outcome does not match its pending admission")
+		}
+		if event.Kind == "UpdateApplied" {
+			if outcome.appliedAt != 0 {
+				return nil, errors.New("duplicate workflow update application")
+			}
+			outcome.appliedAt = event.Sequence
+			continue
+		}
+		if (payload.Result == nil) == (payload.FailureID == "") ||
+			(payload.Result != nil && outcome.appliedAt == 0) ||
+			(payload.FailureID != "" && outcome.appliedAt != 0) {
+			return nil, errors.New("workflow update completion has an inconsistent application or result")
+		}
+		outcome.finishedAt, outcome.result, outcome.failure = event.Sequence, payload.Result, payload.FailureID
+	}
+	return byID, nil
+}
+
+func bindWorkflowUpdates(history []historyEvent, steps []replayStep, runID, claimedID string) (*acceptedWorkflowUpdate, error) {
+	updates, err := projectWorkflowUpdates(history, runID)
+	if err != nil {
+		return nil, err
+	}
+	var completed []*workflowUpdateOutcome
+	for _, update := range updates {
+		if update.appliedAt != 0 {
+			if update.finishedAt == 0 {
+				return nil, errors.New("workflow update history ends inside an application")
+			}
+			completed = append(completed, update)
+		}
+	}
+	sort.Slice(completed, func(i, j int) bool { return completed[i].appliedAt < completed[j].appliedAt })
+	index := 0
+	for _, update := range completed {
+		for index < len(steps) && steps[index].resolvedAt != 0 && steps[index].resolvedAt < update.appliedAt {
+			index++
+		}
+		if index == len(steps) || steps[index].openedAt >= update.appliedAt ||
+			(steps[index].resolvedAt != 0 && steps[index].resolvedAt <= update.finishedAt) {
+			return nil, errors.New("workflow update application does not belong to an open durable wait")
+		}
+		steps[index].updates = append(steps[index].updates, update)
+	}
+	if claimedID == "" {
+		return nil, nil
+	}
+	claimed := updates[claimedID]
+	if claimed == nil || claimed.finishedAt != 0 || claimed.appliedAt != 0 {
+		return nil, errors.New("workflow update claim does not identify a pending admission")
+	}
+	return &claimed.accepted, nil
+}

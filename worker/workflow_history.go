@@ -57,6 +57,10 @@ func collectWorkflowSteps(history []historyEvent, receipt *claimedSignal) ([]rep
 			return nil, errors.New("invalid workflow history payload")
 		}
 		switch event.Kind {
+		case "UpdateAccepted", "UpdateApplied", "UpdateCompleted", "UpdateRejected":
+			// The update projection handles outcomes independently of authored
+			// workflow commands.
+			continue
 		case "TimerScheduled", "ActivityScheduled", "SideEffectRecorded", "SignalWaitOpened", "VersionMarkerRecorded":
 			if payload.Index != len(steps)+1 || (len(steps) > 0 && steps[len(steps)-1].resolved.IsZero()) {
 				return nil, errors.New("commands are outside sequential replay order")
@@ -64,6 +68,10 @@ func collectWorkflowSteps(history []historyEvent, receipt *claimedSignal) ([]rep
 			step, err := recordedStep(event, payload)
 			if err != nil {
 				return nil, err
+			}
+			step.openedAt = event.Sequence
+			if !step.resolved.IsZero() {
+				step.resolvedAt = event.Sequence
 			}
 			steps = append(steps, step)
 		case "TimerFired", "ActivityStarted", "ActivityHeartbeatRecorded", "ActivityCompleted":
@@ -73,12 +81,21 @@ func collectWorkflowSteps(history []historyEvent, receipt *claimedSignal) ([]rep
 			if err := steps[len(steps)-1].record(event, payload); err != nil {
 				return nil, err
 			}
+			if !steps[len(steps)-1].resolved.IsZero() {
+				steps[len(steps)-1].resolvedAt = event.Sequence
+			}
 		case "SignalReceived", "MessageCursorAdvanced", "SignalApplied":
+			if event.Kind == "MessageCursorAdvanced" && history[i-1].Kind == "UpdateCompleted" {
+				continue
+			}
 			if len(steps) == 0 {
 				return nil, errors.New("signal event does not have an open wait")
 			}
 			if err := steps[len(steps)-1].recordSignal(event, payload); err != nil {
 				return nil, err
+			}
+			if !steps[len(steps)-1].resolved.IsZero() {
+				steps[len(steps)-1].resolvedAt = event.Sequence
 			}
 		default:
 			return nil, fmt.Errorf("workflow history event %q is unsupported by sequential replay", event.Kind)
@@ -92,6 +109,7 @@ func collectWorkflowSteps(history []historyEvent, receipt *claimedSignal) ([]rep
 		if err := step.acceptClaimedSignal(receipt); err != nil {
 			return nil, err
 		}
+		step.resolvedAt = step.signal.resultSequence
 	}
 	return steps, nil
 }

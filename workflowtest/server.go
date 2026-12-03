@@ -53,9 +53,7 @@ func StartDevServer(t testing.TB) *DevServer {
 
 	token := rand.Text()
 	dataDir := filepath.Join(t.TempDir(), "native")
-	cmd := exec.Command(binary, "server:start-dev", "--host=127.0.0.1",
-		"--port=0", "--db=sqlite", "--data-dir="+dataDir, "--token="+token)
-	cmd.Env = append(os.Environ(), "NO_COLOR=1")
+	cmd := devServerCommand(binary, dataDir, token)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatalf("capture dw startup address: %v", err)
@@ -102,6 +100,14 @@ func StartDevServer(t testing.TB) *DevServer {
 		t.Fatalf("wait for dw %s loopback endpoint: %v", cliVersion, ctx.Err())
 	}
 	return nil
+}
+
+func devServerCommand(binary, dataDir, token string) *exec.Cmd {
+	cmd := exec.Command(binary, "server:start-dev", "--host=127.0.0.1",
+		"--port=0", "--db=sqlite", "--data-dir="+dataDir, "--token-file=-")
+	cmd.Stdin = strings.NewReader(token + "\n")
+	cmd.Env = append(os.Environ(), "NO_COLOR=1")
+	return cmd
 }
 
 func startupEndpoint(line string) string {

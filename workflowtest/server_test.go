@@ -4,14 +4,36 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestDevServerCommandSuppliesCredentialOnStdin(t *testing.T) {
+	const fixture = "fixture-dev-credential"
+	cmd := devServerCommand("dw", t.TempDir(), fixture)
+	if !slices.Contains(cmd.Args, "--token-file=-") {
+		t.Fatal("dw command did not select standard input")
+	}
+	for _, arg := range cmd.Args {
+		if strings.Contains(arg, fixture) || strings.HasPrefix(arg, "--token=") {
+			t.Fatal("dw command placed its credential in the arguments")
+		}
+	}
+	body, err := io.ReadAll(cmd.Stdin)
+	if err != nil || string(body) != fixture+"\n" {
+		t.Fatal("dw command did not supply its credential on standard input")
+	}
+}
 
 func TestPinnedAssetIsVerifiedBeforeCaching(t *testing.T) {
 	directory := t.TempDir()
@@ -139,5 +161,62 @@ func TestPublishedDevServer(t *testing.T) {
 	_, err := first.ExportHistory(t.Context(), "missing-workflow", "missing-run")
 	if err == nil || !strings.Contains(err.Error(), "HTTP 404") {
 		t.Fatalf("missing selected run = %v", err)
+	}
+}
+
+func TestPublishedDevServerRunsFirstWorkflow(t *testing.T) {
+	if os.Getenv("DW_TEST_DEV_SERVER") != "1" {
+		t.Skip("set DW_TEST_DEV_SERVER=1 to run the pinned native dev server")
+	}
+	server := StartDevServer(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	program := filepath.Join(t.TempDir(), "firstworkflow.exe")
+	build := exec.CommandContext(ctx, "go", "build", "-buildvcs=false", "-o", program, "./examples/firstworkflow")
+	build.Dir = ".."
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build the first workflow: %v\n%s", err, output)
+	}
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := "http://" + listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		endpoint string
+		token    string
+		fails    bool
+		want     []string
+	}{
+		{name: "result", endpoint: server.Endpoint(), token: server.Token(), want: []string{"Hello, Durable Workflow!"}},
+		{name: "missing server", endpoint: missing, token: server.Token(), fails: true,
+			want: []string{missing, "dw server:start-dev", "DW_ENDPOINT", "Connection error"}},
+		{name: "missing token", endpoint: server.Endpoint(), fails: true,
+			want: []string{"DW_AUTH_TOKEN is empty", "HTTP 401", "Set DW_AUTH_TOKEN to the contents"}},
+		{name: "wrong token", endpoint: server.Endpoint(), token: "fixture-invalid-credential", fails: true,
+			want: []string{"HTTP 401", "Set DW_AUTH_TOKEN to the contents"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := exec.CommandContext(ctx, program)
+			run.Env = append(os.Environ(), "DW_ENDPOINT="+tc.endpoint, "DW_AUTH_TOKEN="+tc.token)
+			output, err := run.CombinedOutput()
+			message := string(output)
+			if strings.Contains(message, server.Token()) {
+				t.Fatal("sample output contained the dev credential")
+			}
+			if (err != nil) != tc.fails {
+				t.Fatalf("sample exit = %v\n%s", err, message)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(message, want) {
+					t.Errorf("sample output omitted %q\n%s", want, message)
+				}
+			}
+		})
 	}
 }

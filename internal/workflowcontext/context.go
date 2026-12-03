@@ -15,7 +15,8 @@ type value struct {
 	parent    *value
 }
 
-// ReadOnlyContext contains replayed observations and workflow-scoped values.
+// ReadOnlyContext contains the clock and values of its source context.
+// Query handlers observe the frozen history clock with a fresh context.
 type ReadOnlyContext struct {
 	now    time.Time
 	clock  func() time.Time
@@ -31,6 +32,24 @@ type Context struct {
 	sideEffect   func(func() (avro.Value, error), any, Source) error
 	awaitSignal  func(string, any, Source) error
 	pause        func() func()
+	atOperation  func(ReadOnlyContext)
+}
+
+// ObserveOperations gives the dispatcher the context of each durable operation.
+func ObserveOperations(ctx Context, observe func(ReadOnlyContext)) Context {
+	ctx.atOperation = observe
+	return ctx
+}
+
+// HandlerContext gives a synchronous handler its workflow's observations.
+func HandlerContext(view ReadOnlyContext) Context {
+	return Context{view: view}
+}
+
+func (ctx Context) observe() {
+	if ctx.atOperation != nil {
+		ctx.atOperation(ctx.view)
+	}
 }
 
 // Source identifies the workflow call that authored a durable command.
@@ -71,6 +90,7 @@ func CallActivity(ctx Context, name, arguments string, destination any, source S
 	if ctx.activity == nil {
 		return errors.New("workflow activities require an executing workflow")
 	}
+	ctx.observe()
 	return ctx.activity(name, arguments, destination, source)
 }
 
@@ -79,6 +99,7 @@ func ContinueAsNew(ctx Context, arguments string, source Source) error {
 	if ctx.continuation == nil {
 		return errors.New("continue-as-new requires an executing workflow")
 	}
+	ctx.observe()
 	return ctx.continuation(arguments, source)
 }
 
@@ -87,6 +108,7 @@ func SideEffect(ctx Context, callback func() (avro.Value, error), destination an
 	if ctx.sideEffect == nil {
 		return errors.New("side effects require an executing workflow")
 	}
+	ctx.observe()
 	return ctx.sideEffect(callback, destination, source)
 }
 
@@ -95,6 +117,7 @@ func AwaitSignal(ctx Context, name string, destination any, source Source) error
 	if ctx.awaitSignal == nil {
 		return errors.New("signal waits require an executing workflow")
 	}
+	ctx.observe()
 	return ctx.awaitSignal(name, destination, source)
 }
 
@@ -103,6 +126,7 @@ func Sleep(ctx Context, duration time.Duration, source Source) error {
 	if ctx.sleep == nil {
 		return errors.New("workflow sleep requires an executing workflow")
 	}
+	ctx.observe()
 	return ctx.sleep(duration, source)
 }
 

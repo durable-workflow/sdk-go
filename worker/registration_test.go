@@ -36,7 +36,7 @@ func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/cluster/info":
 			_, _ = io.WriteString(w, `{"limits":{"max_payload_bytes":2048,"max_workflow_task_completion_bytes":8192},"worker_protocol":{
 				"version":"1.23",
-				"server_capabilities":{"worker_deregistration_fencing":{"supported":true},"unrelated":{"version":1},
+				"server_capabilities":{"query_tasks":true,"worker_deregistration_fencing":{"supported":true},"unrelated":{"version":1},
 					"cooperative_cancellation":true,"activity_cancellation_acknowledgement":true}
 			}}`)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/worker/register":
@@ -44,12 +44,12 @@ func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 				Runtime    string                           `json:"runtime"`
 				Queue      string                           `json:"task_queue"`
 				Names      []string                         `json:"supported_activity_types"`
+				Features   []string                         `json:"capabilities"`
 				WorkSlots  *int                             `json:"max_concurrent_workflow_tasks"`
 				ActSlots   *int                             `json:"max_concurrent_activity_tasks"`
 				Affinities map[string]capabilityDeclaration `json:"capability_manifest"`
 				Workflows  []string                         `json:"supported_workflow_types"`
 				Commands   map[string]commandContract       `json:"workflow_command_contracts"`
-				Features   []string                         `json:"capabilities"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&declaration); err != nil {
 				t.Error("worker sent an invalid registration body")
@@ -59,6 +59,9 @@ func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 			}
 			if !slices.Equal(declaration.Workflows, []string{"billing.invoice", "billing.invoice.legacy"}) {
 				t.Errorf("unexpected workflow types: %v", declaration.Workflows)
+			}
+			if !slices.Equal(declaration.Features, []string{"query_tasks"}) {
+				t.Errorf("unexpected worker capabilities %v", declaration.Features)
 			}
 			if declaration.WorkSlots == nil || *declaration.WorkSlots != 1 || declaration.ActSlots == nil || *declaration.ActSlots != 1 {
 				t.Error("registration did not declare one slot for each supported task family")
@@ -72,6 +75,11 @@ func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 					!slices.Equal(commands.Queries, []string{"status"}) ||
 					!slices.Equal(commands.Updates, []string{"address"}) {
 					t.Errorf("unexpected %s commands: %+v", name, commands)
+				}
+				if commands.UpdateValidators == nil || len(commands.UpdateValidators) != 0 ||
+					len(commands.UpdateContracts) != 1 || commands.UpdateContracts[0].Name != "address" ||
+					!slices.Equal(commands.UpdateContracts[0].Parameters, []updateParameter{{Name: "input", Type: "array", Required: true}}) {
+					t.Errorf("workflow %s update parameter contract = %+v", name, commands.UpdateContracts)
 				}
 			}
 			for _, name := range []string{"local_activities", "sticky_execution", "worker_sessions"} {
@@ -328,11 +336,27 @@ func TestDeregisterRejectsMismatchedReceiptsAndPreservesRefusals(t *testing.T) {
 			}
 			registration := &Registration{
 				http: httpClient, workerID: "fixture-worker", token: fixtureFence,
-				activitySlot: make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1),
+				activitySlot: make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1), querySlot: make(chan struct{}, 1),
 			}
 			expectTransportCode(t, registration.Deregister(t.Context()), tc.code, tc.status)
 		})
 	}
+}
+
+func TestQueryRegistrationRequiresTheAdvertisedCapability(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/api/cluster/info" {
+			t.Error("worker attempted registration without the query capability")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		serveProtocolDiscovery(w, "1.20", true)
+	}))
+	defer server.Close()
+	var registry Registry
+	registerInvoiceWorkflow(t, &registry)
+	_, err := Register(t.Context(), &registry, RegistrationConfig{Endpoint: server.URL, WorkerID: "owner", TaskQueue: "queue"})
+	expectTransportCode(t, err, "query_tasks_unavailable", 0)
 }
 
 func TestRegisterPreservesTheServerRefusal(t *testing.T) {
