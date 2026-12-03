@@ -55,6 +55,19 @@ func (c *Client) StartNamed(ctx context.Context, name string, options StartOptio
 	return start[any](ctx, c, name, options, arguments)
 }
 
+// SelectRun binds the exact workflow and run IDs returned by the Server to c.
+// It makes no request. Use the same Server and namespace that supplied the IDs.
+func SelectRun[Out any](c *Client, workflowID, runID string) (*Handle[Out], error) {
+	const operation = "select workflow run"
+	if c == nil || c.http == nil {
+		return nil, errors.New("select workflow run requires a configured client")
+	}
+	if !workflowIDPattern.MatchString(workflowID) || runID == "" || runID == "." || runID == ".." {
+		return nil, &Error{Operation: operation, Endpoint: c.http.Endpoint(), Code: "invalid_execution_identity"}
+	}
+	return &Handle[Out]{WorkflowID: workflowID, RunID: runID, client: c}, nil
+}
+
 func start[Out any](ctx context.Context, c *Client, name string, options StartOptions, arguments []any) (*Handle[Out], error) {
 	if c == nil || c.http == nil {
 		return nil, errors.New("start workflow requires a configured client")

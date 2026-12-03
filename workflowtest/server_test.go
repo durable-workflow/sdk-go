@@ -225,7 +225,12 @@ func TestPublishedDevServerRunsFirstWorkflow(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	program := filepath.Join(t.TempDir(), "firstworkflow.exe")
-	build := exec.CommandContext(ctx, "go", "build", "-buildvcs=false", "-o", program, "./examples/firstworkflow")
+	args := []string{"build", "-buildvcs=false", "-o", program}
+	coverageDir := os.Getenv("DW_TEST_EXAMPLE_COVERAGE_DIR")
+	if coverageDir != "" {
+		args = append(args, "-cover", "-covermode=atomic", "-coverpkg=go.durable-workflow.com/sdk/examples/firstworkflow")
+	}
+	build := exec.CommandContext(ctx, "go", append(args, "./examples/firstworkflow")...)
 	build.Dir = ".."
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build the first workflow: %v\n%s", err, output)
@@ -257,6 +262,9 @@ func TestPublishedDevServerRunsFirstWorkflow(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			run := exec.CommandContext(ctx, program)
 			run.Env = append(os.Environ(), "DW_ENDPOINT="+tc.endpoint, "DW_AUTH_TOKEN="+tc.token)
+			if coverageDir != "" {
+				run.Env = append(run.Env, "GOCOVERDIR="+coverageDir)
+			}
 			output, err := run.CombinedOutput()
 			message := string(output)
 			if strings.Contains(message, server.Token()) {

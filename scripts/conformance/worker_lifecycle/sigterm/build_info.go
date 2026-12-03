@@ -8,9 +8,16 @@ import (
 )
 
 func writeSDKBuildInfo(out io.Writer) error {
-	const sdkModule = "go.durable-workflow.com/sdk"
 	info, ok := debug.ReadBuildInfo()
-	if !ok || info.Main.Path == sdkModule {
+	if !ok {
+		return errors.New("the scenario binary has no Go build info")
+	}
+	return writeSDKModule(out, info)
+}
+
+func writeSDKModule(out io.Writer, info *debug.BuildInfo) error {
+	const sdkModule = "go.durable-workflow.com/sdk"
+	if info.Main.Path == sdkModule {
 		return errors.New("the scenario must be built with the SDK as a dependency to report module provenance")
 	}
 	for _, module := range info.Deps {
