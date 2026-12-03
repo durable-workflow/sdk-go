@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -43,6 +44,18 @@ type UpdateRequestError struct {
 func (err *UpdateRequestError) Error() string { return err.cause.Error() }
 func (err *UpdateRequestError) Unwrap() error { return err.cause }
 
+// UpdateFailedError identifies an admitted update that failed. FailureMessage
+// contains application text supplied by the Server.
+type UpdateFailedError struct {
+	WorkflowID     string
+	UpdateID       string
+	FailureID      string
+	FailureMessage string
+}
+
+// Error reports the outcome without rendering the application message.
+func (err *UpdateFailedError) Error() string { return "workflow update failed" }
+
 type updateReceipt struct {
 	WorkflowID     string           `json:"workflow_id"`
 	RunID          string           `json:"run_id"`
@@ -53,6 +66,31 @@ type updateReceipt struct {
 	RequestID      string           `json:"request_id"`
 	Retained       bool             `json:"retained"`
 	Result         *payloadEnvelope `json:"result_envelope"`
+	FailureID      string           `json:"failure_id"`
+	FailureMessage string           `json:"failure_message"`
+}
+
+// DecodeRefusal recognizes the terminal failure receipt returned with HTTP 422.
+// Validation refusals still follow the normal transport error path.
+func (r *updateReceipt) DecodeRefusal(status int, data []byte) {
+	if status != http.StatusUnprocessableEntity {
+		return
+	}
+	var receipt updateReceipt
+	if json.Unmarshal(data, &receipt) == nil && receipt.Status == "failed" {
+		*r = receipt
+	}
+}
+
+func (c *Client) requestUpdate(ctx context.Context, operation, method, path string, body any, receipt *updateReceipt) error {
+	err := c.request(ctx, operation, method, path, body, receipt)
+	if receipt.Status == "failed" {
+		var refusal *Error
+		if errors.As(err, &refusal) && refusal.StatusCode == http.StatusUnprocessableEntity {
+			return nil
+		}
+	}
+	return err
 }
 
 // StartUpdate submits typed input to a named handler on the selected run and
@@ -85,7 +123,7 @@ func StartUpdate[In, Out, RunOut any](ctx context.Context, h *Handle[RunOut], re
 	path := "/api/workflows/" + url.PathEscape(h.WorkflowID) + "/runs/" + url.PathEscape(h.RunID) +
 		"/update/" + url.PathEscape(ref.Name())
 	var receipt updateReceipt
-	if err := h.client.request(ctx, operation, http.MethodPost, path, body, &receipt); err != nil {
+	if err := h.client.requestUpdate(ctx, operation, http.MethodPost, path, body, &receipt); err != nil {
 		return nil, &UpdateRequestError{RequestID: requestID, cause: err}
 	}
 	target := receipt.RequestedRunID
@@ -111,7 +149,7 @@ func StartUpdate[In, Out, RunOut any](ctx context.Context, h *Handle[RunOut], re
 
 // Result waits for the admitted update's typed result until ctx ends. It
 // reports when the Server lacks the read-only outcome capability.
-func (h *UpdateHandle[Out]) Result(ctx context.Context) (Out, error) {
+func (h *UpdateHandle[Out]) Result(ctx context.Context) (_ Out, err error) {
 	const operation = "read workflow update"
 	var zero Out
 	if h == nil || h.client == nil || h.client.http == nil || !workflowIDPattern.MatchString(h.WorkflowID) || h.UpdateID == "" {
@@ -120,6 +158,11 @@ func (h *UpdateHandle[Out]) Result(ctx context.Context) (Out, error) {
 	if h.completed != nil {
 		return h.decodeResult(operation, h.completed)
 	}
+	defer func() {
+		if cause := ctx.Err(); cause != nil && errors.Is(err, cause) {
+			err = h.client.http.WrapError(operation, "request_ended", err)
+		}
+	}()
 	var discovery struct {
 		Capabilities struct {
 			UpdateOutcomeReads bool `json:"update_outcome_reads"`
@@ -136,7 +179,7 @@ func (h *UpdateHandle[Out]) Result(ctx context.Context) (Out, error) {
 	defer ticker.Stop()
 	for {
 		var response updateReceipt
-		if err := h.client.request(ctx, operation, http.MethodGet, path, nil, &response); err != nil {
+		if err := h.client.requestUpdate(ctx, operation, http.MethodGet, path, nil, &response); err != nil {
 			return zero, err
 		}
 		if response.WorkflowID != h.WorkflowID || response.UpdateID != h.UpdateID || response.RunID == "" {
@@ -151,7 +194,7 @@ func (h *UpdateHandle[Out]) Result(ctx context.Context) (Out, error) {
 		}
 		select {
 		case <-ctx.Done():
-			return zero, h.client.http.WrapError(operation, "request_ended", ctx.Err())
+			return zero, ctx.Err()
 		case <-ticker.C:
 		}
 	}
@@ -173,6 +216,13 @@ func updateOutput(client *Client, operation string, receipt updateReceipt) (*pay
 	case "completed":
 		if receipt.Result != nil {
 			return receipt.Result, nil
+		}
+	case "failed":
+		if receipt.Result == nil && receipt.FailureID != "" && receipt.FailureMessage != "" {
+			return nil, &UpdateFailedError{
+				WorkflowID: receipt.WorkflowID, UpdateID: receipt.UpdateID,
+				FailureID: receipt.FailureID, FailureMessage: receipt.FailureMessage,
+			}
 		}
 	}
 	return nil, &Error{Operation: operation, Endpoint: client.http.Endpoint(), Code: "invalid_update_receipt"}
