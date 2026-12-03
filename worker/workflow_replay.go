@@ -67,6 +67,7 @@ type workflowCommand struct {
 	Sequence     int           `json:"sequence,omitempty"`
 	DelaySeconds int64         `json:"delay_seconds,omitempty"`
 	ActivityType string        `json:"activity_type,omitempty"`
+	SignalName   string        `json:"signal_name,omitempty"`
 	Arguments    *avroEnvelope `json:"arguments,omitempty"`
 	Result       *avroEnvelope `json:"result,omitempty"`
 	source       workflowcontext.Source
@@ -78,6 +79,7 @@ type replayStep struct {
 	resolved   time.Time
 	activity   *activityStep
 	sideEffect *sideEffectStep
+	signal     *signalStep
 }
 
 type activityStep struct {
@@ -110,26 +112,28 @@ type workflowReplay struct {
 	prefix              []workflowCommand
 }
 
-type workflowReplayOptions struct {
+type replayOptions struct {
+	watch         *workflowWatch
 	offline       bool
+	signal        *claimedSignal
 	payloadLimits workerPayloadLimits
 }
 
 func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch) (replayResult, bool) {
-	return runWorkflowReplay(ctx, history, start, input, handler, watch, workflowReplayOptions{})
+	return runWorkflowReplay(ctx, history, start, input, handler, replayOptions{watch: watch})
 }
 
-func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch, options workflowReplayOptions) (replayResult, bool) {
-	steps, err := collectWorkflowSteps(history)
+func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], options replayOptions) (replayResult, bool) {
+	steps, err := collectWorkflowSteps(history, options.signal)
 	if err != nil {
 		return replayResult{err: err}, false
 	}
 	r := workflowReplay{
 		steps: steps, now: start,
 		yielded: make(chan *workflowCommand), unwind: make(chan struct{}),
-		watch: watch, offline: options.offline, payloadLimits: options.payloadLimits,
+		watch: options.watch, offline: options.offline, payloadLimits: options.payloadLimits,
 	}
-	defer watch.stop()
+	defer r.watch.stop()
 	done := make(chan replayResult, 1)
 	go func() {
 		result := replayResult{err: errors.New("workflow coroutine ended without returning")}
@@ -173,7 +177,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 }
 
 func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow.Context]) replayResult {
-	ctx := workflowcontext.WithRuntime(func() time.Time { return r.now }, r.sleep, r.callActivity, r.continueAsNew, r.sideEffect, r.watch.pause)
+	ctx := workflowcontext.WithRuntime(func() time.Time { return r.now }, r.sleep, r.callActivity, r.continueAsNew, r.sideEffect, r.awaitSignal, r.watch.pause)
 	result, err := handler.execute(ctx, input, r.watch.run)
 	if r.fault != nil || r.suspended {
 		return replayResult{}
@@ -290,6 +294,9 @@ func (step replayStep) kind() string {
 	}
 	if step.sideEffect != nil {
 		return "side effect"
+	}
+	if step.signal != nil {
+		return "signal"
 	}
 	return "timer"
 }
