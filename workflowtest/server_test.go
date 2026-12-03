@@ -17,7 +17,10 @@ import (
 	"testing"
 	"time"
 
+	dw "go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/client"
+	"go.durable-workflow.com/sdk/worker"
+	"go.durable-workflow.com/sdk/workflow"
 )
 
 func TestDevServerCommandSuppliesCredentialOnStdin(t *testing.T) {
@@ -279,5 +282,74 @@ func TestPublishedDevServerRunsFirstWorkflow(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPublishedDevServerSuppliesQueryReplayClock(t *testing.T) {
+	if os.Getenv("DW_TEST_DEV_SERVER") != "1" {
+		t.Skip("set DW_TEST_DEV_SERVER=1 to run the pinned native dev server")
+	}
+	server := StartDevServer(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+
+	const queue = "fixture.dev-server-query"
+	flow := dw.Workflow[dw.Unit, dw.Unit](queue)
+	query := dw.Query[dw.Unit, string]("workflow-time")
+	var registry worker.Registry
+	if err := worker.RegisterWorkflow(&registry, flow, func(ctx workflow.Context, _ dw.Unit) (dw.Unit, error) {
+		return dw.Unit{}, workflow.Sleep(ctx, time.Hour)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.RegisterQuery(&registry, flow, query, func(ctx workflow.ReadOnlyContext, _ dw.Unit) (string, error) {
+		if ctx.Now().IsZero() {
+			return "", errors.New("query context has no replay time")
+		}
+		return ctx.Now().UTC().Format(time.RFC3339Nano), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	endpoint, token := server.Endpoint(), server.Token()
+	sdk, err := client.New(client.Config{Endpoint: endpoint, Token: token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registration, err := worker.Register(ctx, &registry, worker.RegistrationConfig{
+		Endpoint: endpoint, Token: token, TaskQueue: queue, WorkerID: queue,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle, err := client.Start(ctx, sdk, flow, client.StartOptions{WorkflowID: queue, TaskQueue: queue}, dw.Unit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if worked, err := registration.RunOneWorkflow(ctx); err != nil || !worked {
+		t.Fatalf("commit the workflow's timer: worked = %v, err = %v", worked, err)
+	}
+
+	processed := make(chan error, 1)
+	go func() {
+		for {
+			worked, err := registration.RunOneQuery(ctx)
+			if worked || err != nil {
+				processed <- err
+				return
+			}
+		}
+	}()
+	result, err := client.Query(ctx, handle, query, dw.Unit{})
+	if workerErr := <-processed; workerErr != nil {
+		t.Fatalf("run the dev server's query task: %v", workerErr)
+	}
+	if err != nil {
+		t.Fatalf("query the checkpointed workflow: %v", err)
+	}
+	if _, err := time.Parse(time.RFC3339Nano, result); err != nil {
+		t.Fatalf("query did not return the workflow time: %q", result)
+	}
+	if err := registration.Deregister(ctx); err != nil {
+		t.Fatal(err)
 	}
 }
