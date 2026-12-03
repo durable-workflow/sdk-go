@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,8 @@ import (
 )
 
 type stepEvent struct {
+	ConditionClock json.RawMessage `json:"condition_wait_resolution_clock"`
+
 	signalPayload
 	conditionFields
 	ConditionID          string       `json:"condition_wait_id"`
@@ -62,6 +65,11 @@ func collectWorkflowSteps(history []historyEvent, receipt *claimedSignal) ([]rep
 		var payload stepEvent
 		if err := json.Unmarshal(event.Payload, &payload); err != nil {
 			return nil, errors.New("invalid workflow history payload")
+		}
+		if event.Kind == "ConditionWaitSatisfied" {
+			if clock := bytes.TrimSpace(payload.ConditionClock); len(clock) != 0 && !bytes.Equal(clock, []byte("null")) {
+				return nil, &UnsupportedConditionClockError{Sequence: event.Sequence}
+			}
 		}
 		if payload.TimerKind == "condition_timeout" {
 			if len(steps) == 0 || payload.Index != len(steps) {

@@ -295,13 +295,37 @@ func TestConditionSignalHandlerFaultUsesFencedTypedReport(t *testing.T) {
 	}
 }
 
-func TestMarkedConditionClockProducesTypedFencedRefusal(t *testing.T) {
-	claim := newWorkflowClaimFixture(t)
-	claim.Events = appendConditionFixtureEvent(t, claim.Events, "ConditionWaitOpened", claim.Clock.Start, map[string]any{
-		"sequence": 1, "condition_wait_id": "first", "condition_wait_occurrence_id": "foreign:condition:0",
-		"condition_key": "ready", "condition_definition_fingerprint": "revision:v1:r1",
-		"condition_wait_resolution_clock_policy": "task_start_v1",
+func TestRecordedConditionClockProducesTypedFencedRefusal(t *testing.T) {
+	t.Run("marked opening", func(t *testing.T) {
+		claim := newWorkflowClaimFixture(t)
+		claim.Events = appendConditionFixtureEvent(t, claim.Events, "ConditionWaitOpened", claim.Clock.Start, map[string]any{
+			"sequence": 1, "condition_wait_id": "first", "condition_wait_occurrence_id": "foreign:condition:0",
+			"condition_key": "ready", "condition_definition_fingerprint": "revision:v1:r1",
+			"condition_wait_resolution_clock_policy": "task_start_v1",
+		})
+		assertConditionClockRefusal(t, claim, 3)
 	})
+	t.Run("v1 satisfaction without an opening policy", func(t *testing.T) {
+		claim := newWorkflowClaimFixture(t)
+		start := claim.Clock.Start
+		wait := map[string]any{
+			"sequence": 1, "condition_wait_id": "first", "condition_wait_occurrence_id": "go:condition:v1:0",
+			"condition_key": "ready", "condition_definition_fingerprint": "revision:v1:r1",
+		}
+		claim.Events = appendConditionFixtureEvent(t, claim.Events, "ConditionWaitOpened", start, wait)
+		history, signal := conditionFixtureReceive(t, claim.Events, start.Add(time.Second), true, "approval")
+		wait["condition_wait_resolution_clock"] = map[string]string{
+			"schema": "durable-workflow.condition-wait-resolution-clock/v1", "resolved_at": "2026-12-02T12:00:01.123456Z",
+		}
+		claim.Events = conditionFixtureApply(t, history, start.Add(2*time.Second), true, wait, signal)
+		// This wait is untimed. The fixture helper also appends a timer cancellation.
+		claim.Events = claim.Events[:len(claim.Events)-1]
+		assertConditionClockRefusal(t, claim, 7)
+	})
+}
+
+func assertConditionClockRefusal(t *testing.T, claim workflowClaim, sequence int) {
+	t.Helper()
 	claim.LastSequence = len(claim.Events)
 	var reports atomic.Int32
 	registration := newWorkflowTaskHTTPWorker(t, func(workflow.Context, durableworkflow.Unit) (string, error) {
@@ -319,7 +343,7 @@ func TestMarkedConditionClockProducesTypedFencedRefusal(t *testing.T) {
 			}
 			if err := json.NewDecoder(request.Body).Decode(&report); err != nil || report.workflowFence != claim.workflowFence ||
 				report.Failure.Type != "GoWorkflowConditionClockUnsupported" || report.Failure.Reason != "condition_wait_resolution_clock_unsupported" ||
-				report.Failure.Message != "Recorded workflow condition requires a compatible resolution clock" || report.Failure.Sequence != 3 {
+				report.Failure.Message != "Recorded workflow condition requires a compatible resolution clock" || report.Failure.Sequence != sequence {
 				t.Errorf("unexpected marked condition clock refusal: %+v, %v", report, err)
 			}
 			_, _ = io.WriteString(w, `{"recorded":true}`)
@@ -330,7 +354,7 @@ func TestMarkedConditionClockProducesTypedFencedRefusal(t *testing.T) {
 	})
 	worked, err := registration.RunOneWorkflow(t.Context())
 	var unsupported *UnsupportedConditionClockError
-	if !worked || reports.Load() != 1 || !errors.As(err, &unsupported) || unsupported.Sequence != 3 {
+	if !worked || reports.Load() != 1 || !errors.As(err, &unsupported) || unsupported.Sequence != sequence {
 		t.Fatalf("marked clock task worked=%t, reports=%d, error=%v", worked, reports.Load(), err)
 	}
 }

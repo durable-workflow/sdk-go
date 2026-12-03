@@ -17,10 +17,10 @@ type conditionSignal struct {
 
 const unsupportedConditionClockReason = "condition_wait_resolution_clock_unsupported"
 
-// UnsupportedConditionClockError identifies an opening that requires a
-// condition resolution clock this worker cannot replay.
+// UnsupportedConditionClockError identifies recorded condition clock evidence
+// that requires a compatible replay worker.
 type UnsupportedConditionClockError struct {
-	// Sequence is the run history position of the condition opening.
+	// Sequence is the run history position of the opening or satisfaction.
 	Sequence int
 }
 
