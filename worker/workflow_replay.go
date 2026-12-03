@@ -63,6 +63,7 @@ type historyEvent struct {
 }
 
 type workflowCommand struct {
+	workflowPatchMarker
 	Type         string        `json:"type"`
 	Sequence     int           `json:"sequence,omitempty"`
 	DelaySeconds int64         `json:"delay_seconds,omitempty"`
@@ -78,6 +79,7 @@ type replayStep struct {
 	resolved   time.Time
 	activity   *activityStep
 	sideEffect *sideEffectStep
+	patch      *workflowPatchMarker
 }
 
 type activityStep struct {
@@ -106,6 +108,7 @@ type workflowReplay struct {
 	offline             bool
 	payloadLimits       workerPayloadLimits
 	sideEffectBytes     int
+	patchDecisions      map[string]bool
 	computingSideEffect bool
 	prefix              []workflowCommand
 }
@@ -290,6 +293,9 @@ func (step replayStep) kind() string {
 	}
 	if step.sideEffect != nil {
 		return "side effect"
+	}
+	if step.patch != nil {
+		return "version marker"
 	}
 	return "timer"
 }

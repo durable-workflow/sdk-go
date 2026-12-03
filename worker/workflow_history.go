@@ -9,6 +9,7 @@ import (
 )
 
 type stepEvent struct {
+	workflowPatchMarker
 	Index      int          `json:"sequence"`
 	TimerID    string       `json:"timer_id"`
 	Delay      int64        `json:"delay_seconds"`
@@ -55,7 +56,7 @@ func collectWorkflowSteps(history []historyEvent) ([]replayStep, error) {
 			return nil, errors.New("invalid workflow history payload")
 		}
 		switch event.Kind {
-		case "TimerScheduled", "ActivityScheduled", "SideEffectRecorded":
+		case "TimerScheduled", "ActivityScheduled", "SideEffectRecorded", "VersionMarkerRecorded":
 			if payload.Index != len(steps)+1 || (len(steps) > 0 && steps[len(steps)-1].resolved.IsZero()) {
 				return nil, errors.New("commands are outside sequential replay order")
 			}
@@ -98,6 +99,9 @@ func workflowStartLength(history []historyEvent) (int, error) {
 
 func recordedStep(event historyEvent, payload stepEvent) (replayStep, error) {
 	kind := event.Kind
+	if kind == "VersionMarkerRecorded" {
+		return recordedPatchMarker(event, &payload.workflowPatchMarker)
+	}
 	if kind == "SideEffectRecorded" {
 		return recordedSideEffect(event, payload.Result)
 	}
