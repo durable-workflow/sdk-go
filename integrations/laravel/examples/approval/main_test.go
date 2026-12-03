@@ -49,7 +49,7 @@ func TestApprovalAcrossLaravelRequests(t *testing.T) {
 	ready := make(chan struct{})
 	exited := make(chan error, 1)
 	go func() {
-		terminal := console.New(nil, registrationNotice{ready}, io.Discard)
+		terminal := console.New(nil, io.Discard, registrationNotice{ready})
 		exited <- app.Call(workerContext, terminal, "durable-workflow:work", "--worker-id", "laravel-approval")
 	}()
 	select {
