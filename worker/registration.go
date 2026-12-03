@@ -104,6 +104,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		Namespace:  config.Namespace,
 		Token:      config.Token,
 		HTTPClient: config.HTTPClient,
+		Logger:     logger,
 	})
 	if err != nil {
 		return nil, err

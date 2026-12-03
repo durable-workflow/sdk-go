@@ -3,6 +3,7 @@ package client
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 
 	"github.com/durable-workflow/sdk-go/internal/transport"
@@ -19,6 +20,8 @@ type Config struct {
 	// HTTPClient controls transport and redirects. When omitted, redirects
 	// are refused. A supplied client's redirect policy applies.
 	HTTPClient *http.Client
+	// Logger receives request diagnostics at debug level. Nil disables them.
+	Logger *slog.Logger
 }
 
 // Client sends control-plane requests for one namespace.
