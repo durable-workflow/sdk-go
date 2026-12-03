@@ -41,3 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A selected-run handle can request cooperative cancellation and return its admission receipt.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
+
+### Fixed
+
+- Explicit worker polls reserve five seconds for the response beyond the Server's wait. A registration callback panic triggers fenced cleanup.
