@@ -124,6 +124,25 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 			}
 		}
 		step := r.steps[r.cursor]
+		if recorded.updateWake || (step.resolved.IsZero() && step.id == r.conditionUpdateWait) {
+			if len(step.updates) == 0 {
+				return false, r.conditionMismatch("condition_wait_update_missing", "condition wake has no committed update for this wait", source)
+			}
+			if err := r.applyRecordedUpdates(); err != nil {
+				return false, err
+			}
+			ready := r.evaluateCondition(predicate)
+			if r.fault != nil {
+				return false, r.fault
+			}
+			if !ready && recorded.updateWake {
+				return false, r.conditionMismatch("condition_wait_predicate_mismatch", "committed updates no longer satisfy the recorded condition", source)
+			}
+			if !ready {
+				return false, r.yield(nil)
+			}
+			return true, r.advance(r.now)
+		}
 		if step.resolved.IsZero() {
 			return false, r.yield(nil)
 		}
