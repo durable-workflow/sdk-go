@@ -23,8 +23,13 @@ type input struct{ Value string }
 
 var greeting = dw.Activity[input, string]("qualification.release-replay.greet")
 var answer = dw.Signal[input]("qualification.release-replay.answer")
+var decide = dw.Update[input, string]("qualification.release-replay.decide")
 var first = dw.Activity[input, bool]("fixture.first")
 var second = dw.Activity[input, bool]("fixture.second")
+
+type updateState struct{}
+
+const updateRequestID = "recorded-replay-update"
 
 type scenario struct {
 	ref             dw.WorkflowRef[input, string]
@@ -112,15 +117,34 @@ func loadScenario(name string) (scenario, error) {
 			}
 			return "timed out", err
 		}
+	case "update-wait":
+		fixture.checkpointEvent = "UpdateAccepted"
+		fixture.result = "replay update"
+		fixture.requiredEvents = []string{"SignalWaitOpened", "SignalApplied", "UpdateApplied", "UpdateCompleted"}
+		handler = func(ctx workflow.Context, _ input) (string, error) {
+			value := new(input)
+			ctx = workflow.WithValue(ctx, updateState{}, value)
+			_, err := workflow.AwaitSignal(ctx, answer)
+			return value.Value, err
+		}
 	default:
 		return scenario{}, fmt.Errorf("unknown replay family %q", name)
 	}
 	if err := worker.RegisterWorkflow(fixture.registry, fixture.ref, handler); err != nil {
 		return scenario{}, err
 	}
-	if fixture.checkpointEvent == "SignalWaitOpened" {
+	if fixture.checkpointEvent == "SignalWaitOpened" || fixture.checkpointEvent == "UpdateAccepted" {
 		if err := worker.RegisterSignal(fixture.registry, fixture.ref, answer, func(workflow.Context, input) error {
 			return nil
+		}); err != nil {
+			return scenario{}, err
+		}
+	}
+	if fixture.checkpointEvent == "UpdateAccepted" {
+		if err := worker.RegisterUpdate(fixture.registry, fixture.ref, decide, func(ctx workflow.Context, arg input) (string, error) {
+			value := ctx.Value(updateState{}).(*input)
+			value.Value += arg.Value
+			return value.Value, nil
 		}); err != nil {
 			return scenario{}, err
 		}
@@ -132,6 +156,7 @@ type checkpoint struct {
 	WorkflowID string `json:"workflow_id"`
 	RunID      string `json:"run_id"`
 	Sequence   int64  `json:"checkpoint_history_sequence"`
+	UpdateID   string `json:"update_id,omitempty"`
 }
 
 type event struct {
@@ -141,6 +166,7 @@ type event struct {
 		ConditionWaitID string `json:"condition_wait_id"`
 		TimerID         string `json:"timer_id"`
 		TimerKind       string `json:"timer_kind"`
+		UpdateID        string `json:"update_id"`
 	} `json:"payload"`
 }
 
@@ -258,12 +284,28 @@ func writeCheckpoint(ctx context.Context, sdk *client.Client, registration *work
 		}
 	}
 	selected := checkpoint{WorkflowID: handle.WorkflowID, RunID: handle.RunID}
+	if fixture.checkpointEvent == "UpdateAccepted" {
+		update, err := client.StartUpdate(ctx, handle, decide, input{Value: fixture.result}, client.UpdateOptions{RequestID: updateRequestID})
+		if err != nil {
+			return err
+		}
+		if update.Retained {
+			return errors.New("the writer must admit a new update")
+		}
+		selected.UpdateID = update.UpdateID
+	}
 	_, export, err := fetchHistory(ctx, endpoint, token, selected)
 	if err != nil {
 		return err
 	}
 	for _, event := range export.Events {
+		if selected.UpdateID != "" && (event.Kind == "UpdateApplied" || event.Kind == "UpdateCompleted") {
+			return errors.New("the writer applied the update before the worker restart")
+		}
 		if event.Kind == fixture.checkpointEvent {
+			if selected.UpdateID != "" && selected.UpdateID != event.Payload.UpdateID {
+				return errors.New("the accepted update differs from the writer receipt")
+			}
 			selected.Sequence = event.Sequence
 		}
 	}
@@ -301,7 +343,26 @@ func resumeCheckpoint(ctx context.Context, sdk *client.Client, registration *wor
 	if err != nil {
 		return err
 	}
-	if fixture.checkpointEvent == "SignalWaitOpened" {
+	if fixture.checkpointEvent == "UpdateAccepted" {
+		if err := advance(ctx, registration.RunOneWorkflow); err != nil {
+			return err
+		}
+		update, err := client.StartUpdate(ctx, handle, decide, input{Value: fixture.result}, client.UpdateOptions{RequestID: updateRequestID})
+		if err != nil {
+			return err
+		}
+		if !update.Retained || update.UpdateID != selected.UpdateID {
+			return errors.New("the reader did not receive the writer's admitted update")
+		}
+		value, err := update.Result(ctx)
+		if err != nil {
+			return err
+		}
+		if value != fixture.result {
+			return fmt.Errorf("the admitted update returned %q, want %q", value, fixture.result)
+		}
+	}
+	if fixture.checkpointEvent == "SignalWaitOpened" || fixture.checkpointEvent == "UpdateAccepted" {
 		if err := client.Signal(ctx, handle, answer, input{Value: "replay signal"}); err != nil {
 			return err
 		}
@@ -362,6 +423,13 @@ func validateResumedHistory(export history, selected checkpoint, fixture scenari
 	}
 	if fixture.checkpointEvent == "ConditionWaitOpened" {
 		return validateConditionTimeout(events)
+	}
+	if fixture.checkpointEvent == "UpdateAccepted" {
+		accepted, applied, completed := events["UpdateAccepted"], events["UpdateApplied"], events["UpdateCompleted"]
+		if selected.UpdateID == "" || accepted.Payload.UpdateID != selected.UpdateID || applied.Payload.UpdateID != selected.UpdateID ||
+			completed.Payload.UpdateID != selected.UpdateID || accepted.Sequence >= applied.Sequence || applied.Sequence >= completed.Sequence {
+			return errors.New("the resumed history did not apply and complete the original admitted update")
+		}
 	}
 	return nil
 }
