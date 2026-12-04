@@ -1,7 +1,7 @@
 # Published Go SDK replay
 
-The fixture exercises the shared single-activity, signal-wait and
-condition-timeout families on a pinned Native Server image. Run it with Bash,
+The fixture exercises the shared single-activity, signal-wait,
+condition-timeout and update-wait families on a pinned Native Server image. Run it with Bash,
 Docker, jq, OpenSSL and Python 3.10 or later with SQLite support. Use two
 distinct published Go module tags and a new output directory.
 
@@ -15,6 +15,11 @@ The fixture verifies the selected run, the checkpoint's history sequence
 and the single terminal result. The live processes share a loopback interface
 with no external network. The offline replayer consumes the other version's
 original history with networking disabled.
+
+In the update-wait case, the writer stops after the Server admits an update.
+The reader applies the same update and retrieves its retained result before
+signaling the workflow to finish. The history must retain the original update
+ID and record one application and completion.
 
 The reordered-completion control saves the SQLite checkpoint after both
 activities finish. It completes the original runs to capture successful
