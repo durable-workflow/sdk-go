@@ -100,7 +100,7 @@ func TestInstallWiresStockApplicationExactlyOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.HasSuffix(manifest.Scripts["dev"], workerScript) ||
-		manifest.Scripts["dev:workflow"] != "go run github.com/air-verse/air@v1.67.4 -tmp_dir storage/framework/air-workflow -build.args_bin durable-workflow:work" {
+		manifest.Scripts["dev:workflow"] != "go run github.com/air-verse/air@v1.67.4 -tmp_dir storage/framework/air-workflow -build.args_bin durable-workflow:work,--supervised" {
 		t.Fatalf("worker missing from the development loop: %v", manifest.Scripts)
 	}
 	output.Reset()

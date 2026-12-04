@@ -135,7 +135,7 @@ func stockWorkerCommand(scripts []byte, queue jsonSpan) string {
 	if template == nil {
 		return ""
 	}
-	return template[1] + " -tmp_dir storage/framework/air-workflow -build.args_bin durable-workflow:work"
+	return template[1] + " -tmp_dir storage/framework/air-workflow -build.args_bin durable-workflow:work,--supervised"
 }
 
 func insertWorkerScript(source []byte, key int, worker string) []byte {

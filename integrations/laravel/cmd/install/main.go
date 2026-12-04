@@ -211,7 +211,7 @@ func (change fileChange) write(root string) error {
 		return err
 	}
 	if current.existed != change.existed || !bytes.Equal(current.before, change.before) {
-		return errors.New("the file changed while the installer was running; retry to preserve its changes")
+		return errors.New("retry the installer to preserve the file that changed during setup")
 	}
 	path := filepath.Join(root, change.name)
 	dir := filepath.Dir(path)

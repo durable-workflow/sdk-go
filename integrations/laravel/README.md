@@ -21,6 +21,8 @@ version and file watches in a separate worker build directory. Define and
 register your workflows in `durable.Register` before starting a worker.
 Rerunning the installer keeps existing settings and provider registrations.
 Use the manual steps for a custom `Packages` declaration or development command.
+The generated worker command keeps draining when its development supervisor
+forwards more than one shutdown signal.
 
 ### Manual setup
 

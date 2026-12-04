@@ -205,10 +205,7 @@ func selector(expression ast.Expr, base, name string) bool {
 }
 
 func insertText(source []byte, offset int, addition string) []byte {
-	output := make([]byte, 0, len(source)+len(addition))
-	output = append(output, source[:offset]...)
-	output = append(output, addition...)
-	return append(output, source[offset:]...)
+	return bytes.Join([][]byte{source[:offset], []byte(addition), source[offset:]}, nil)
 }
 
 func planRegistry(root string) (*fileChange, error) {
@@ -221,7 +218,7 @@ func planRegistry(root string) (*fileChange, error) {
 		return nil, err
 	}
 	if change.existed {
-		return nil, errors.New("durable/durable.go already exists; add Register and register the provider manually")
+		return nil, errors.New("add Register and register the provider manually because durable/durable.go already exists")
 	}
 	change.after = []byte(`package durable
 
@@ -272,7 +269,7 @@ func registersWorkflows(path string) (bool, error) {
 		return false, err
 	}
 	if file.Name.Name != "durable" {
-		return false, fmt.Errorf("%s uses a custom package name; register its provider manually", path)
+		return false, fmt.Errorf("register the provider manually because %s uses a custom package name", path)
 	}
 	for _, declaration := range file.Decls {
 		if function, ok := declaration.(*ast.FuncDecl); ok && function.Recv == nil && function.Name.Name == "Register" {
