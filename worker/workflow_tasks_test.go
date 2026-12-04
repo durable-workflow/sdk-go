@@ -222,7 +222,7 @@ func TestRunOneWorkflowReadsTurnAndInputOnlyPages(t *testing.T) {
 					t.Errorf("unexpected workflow request %s", r.URL.Path)
 					w.WriteHeader(http.StatusNotFound)
 				}
-			})
+			}, workflowTurnsProtocol)
 			worked, err := worker.RunOneWorkflow(t.Context())
 			if test.bad == "" {
 				if !worked || err != nil || calls.Load() != 1 || completes.Load() != 1 || failures.Load() != 0 {
@@ -523,10 +523,14 @@ func writeWorkflowClaimFixture(w http.ResponseWriter, claim workflowClaim) {
 	}{Task: claim})
 }
 
-func newWorkflowTaskHTTPWorker[Out any](t *testing.T, callback func(workflow.Context, durableworkflow.Unit) (Out, error), serve http.HandlerFunc) *Registration {
+func newWorkflowTaskHTTPWorker[Out any](t *testing.T, callback func(workflow.Context, durableworkflow.Unit) (Out, error), serve http.HandlerFunc, negotiated ...string) *Registration {
 	t.Helper()
+	version := protocolVersion
+	if len(negotiated) == 1 {
+		version = negotiated[0]
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.Header.Get(protocolHeader) != protocolVersion {
+		if r.Method != http.MethodPost || r.Header.Get(protocolHeader) != version {
 			t.Errorf("unexpected method or worker protocol for %s", r.URL.Path)
 		}
 		serve(w, r)
@@ -538,6 +542,7 @@ func newWorkflowTaskHTTPWorker[Out any](t *testing.T, callback func(workflow.Con
 	}
 	return &Registration{
 		http: client, workerID: "owner", taskQueue: "queue", token: fixtureFence,
+		turnHistory:  version == workflowTurnsProtocol,
 		activitySlot: make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1), querySlot: make(chan struct{}, 1),
 		logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
 		workflows: map[string]registeredHandler[workflow.Context]{"fixture.workflow": bindHandler(RegistrationSite{}, callback)},

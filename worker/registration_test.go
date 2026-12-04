@@ -16,9 +16,71 @@ import (
 	"go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/internal/transport"
 	"go.durable-workflow.com/sdk/worker/internal/registrationtest/alpha"
+	"go.durable-workflow.com/sdk/workflow"
 )
 
 const fixtureFence = "00112233445566778899aabbccddeeff"
+
+func TestWorkflowTurnProtocolRequiresRegistrationAcknowledgement(t *testing.T) {
+	for _, test := range []struct {
+		name                       string
+		discovery, acknowledgement bool
+		selected                   string
+	}{
+		{name: "confirmed", discovery: true, acknowledgement: true, selected: workflowTurnsProtocol},
+		{name: "unconfirmed", discovery: true, selected: protocolVersion},
+		{name: "unsolicited acknowledgement", acknowledgement: true, selected: protocolVersion},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var registry Registry
+			if err := RegisterWorkflow(&registry, durableworkflow.Workflow[durableworkflow.Unit, durableworkflow.Unit]("fixture.workflow"),
+				func(workflow.Context, durableworkflow.Unit) (durableworkflow.Unit, error) {
+					return durableworkflow.Unit{}, nil
+				}); err != nil {
+				t.Fatal(err)
+			}
+			capability := capabilityDeclaration{Supported: true, MinimumProtocolVersion: workflowTurnsProtocol}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/cluster/info":
+					capabilities := map[string]any{"worker_deregistration_fencing": map[string]bool{"supported": true}}
+					if test.discovery {
+						capabilities[workflowTurnsCapability] = capability
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"worker_protocol": map[string]any{"version": protocolVersion, "server_capabilities": capabilities}})
+				case "/api/worker/register":
+					var offer struct {
+						Manifest map[string]capabilityDeclaration `json:"capability_manifest"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&offer); err != nil || r.Header.Get(protocolHeader) != protocolVersion ||
+						offer.Manifest[workflowTurnsCapability].supportsWorkflowTurns() != test.discovery {
+						t.Errorf("incorrect turn capability offer: %+v, %v", offer, err)
+					}
+					receipt := workerReceipt()
+					if test.acknowledgement {
+						receipt["protocol_version"] = workflowTurnsProtocol
+						receipt["server_capabilities"] = map[string]any{workflowTurnsCapability: capability}
+					}
+					w.WriteHeader(http.StatusCreated)
+					_ = json.NewEncoder(w).Encode(receipt)
+				default:
+					t.Errorf("unexpected worker route %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+			registration, err := Register(t.Context(), &registry, RegistrationConfig{
+				Endpoint: server.URL, WorkerID: "fixture-worker", TaskQueue: "queue",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := registration.workflowProtocol(); got != test.selected {
+				t.Fatalf("registration selected protocol %s, want %s", got, test.selected)
+			}
+		})
+	}
+}
 
 func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 	t.Parallel()

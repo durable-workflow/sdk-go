@@ -22,6 +22,8 @@ import (
 const (
 	protocolVersion          = "1.20"
 	protocolHeader           = "X-Durable-Workflow-Protocol-Version"
+	workflowTurnsProtocol    = "1.24"
+	workflowTurnsCapability  = "workflow_task_turns"
 	workerPollResponseBudget = 5 * time.Second
 )
 
@@ -80,6 +82,7 @@ type Registration struct {
 	updates         map[string]map[string]registeredHandler[workflow.Context]
 	serveUpdates    bool
 	anchorWaits     bool
+	turnHistory     bool
 	metrics         metrics.Recorder
 	readyAge        bool
 	payloadLimits   workerPayloadLimits
@@ -100,6 +103,10 @@ type Registration struct {
 type capabilityDeclaration struct {
 	Supported              bool   `json:"supported"`
 	MinimumProtocolVersion string `json:"minimum_protocol_version"`
+}
+
+func (declaration capabilityDeclaration) supportsWorkflowTurns() bool {
+	return declaration.Supported && declaration.MinimumProtocolVersion == workflowTurnsProtocol
 }
 
 // Register sends the workflow and activity registry to the Server under protocol 1.20.
@@ -156,6 +163,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 			ServerCapabilities struct {
 				QueryTasks                  bool                               `json:"query_tasks"`
 				WorkflowUpdates             bool                               `json:"workflow_updates"`
+				WorkflowTurns               capabilityDeclaration              `json:"workflow_task_turns"`
 				ConditionDeadline           bool                               `json:"condition_wait_occurrence_deadline"`
 				ClaimedTaskReadyAge         json.RawMessage                    `json:"claimed_task_ready_age"`
 				CooperativeCancellation     bool                               `json:"cooperative_cancellation"`
@@ -235,13 +243,21 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	if cooperativeActivity {
 		request.Capabilities = append(request.Capabilities, "cooperative_cancellation")
 	}
+	offerTurns := workflowSlots > 0 && ad.ServerCapabilities.WorkflowTurns.supportsWorkflowTurns()
+	if offerTurns {
+		request.CapabilityManifest[workflowTurnsCapability] = capabilityDeclaration{Supported: true, MinimumProtocolVersion: workflowTurnsProtocol}
+	}
 	var response struct {
-		Registered bool   `json:"registered"`
-		WorkerID   string `json:"worker_id"`
-		Namespace  string `json:"namespace"`
-		TaskQueue  string `json:"task_queue"`
-		Runtime    string `json:"runtime"`
-		Token      string `json:"registration_token"`
+		Registered         bool   `json:"registered"`
+		WorkerID           string `json:"worker_id"`
+		Namespace          string `json:"namespace"`
+		TaskQueue          string `json:"task_queue"`
+		Runtime            string `json:"runtime"`
+		Token              string `json:"registration_token"`
+		ProtocolVersion    string `json:"protocol_version"`
+		ServerCapabilities struct {
+			WorkflowTurns capabilityDeclaration `json:"workflow_task_turns"`
+		} `json:"server_capabilities"`
 	}
 	if err := httpClient.Request(ctx, operation, http.MethodPost, "/api/worker/register", protocolHeader, protocolVersion, request, &response); err != nil {
 		return nil, err
@@ -258,6 +274,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		updates:         declaration.UpdateHandlers,
 		serveUpdates:    serveUpdates,
 		anchorWaits:     ad.ServerCapabilities.ConditionDeadline,
+		turnHistory:     offerTurns && response.ProtocolVersion == workflowTurnsProtocol && response.ServerCapabilities.WorkflowTurns.supportsWorkflowTurns(),
 		metrics:         config.Metrics,
 		readyAge:        string(ad.ServerCapabilities.ClaimedTaskReadyAge) == "true",
 		payloadLimits:   discovery.Limits,

@@ -20,6 +20,13 @@ type workflowFence struct {
 	Attempt    int    `json:"workflow_task_attempt"`
 }
 
+func (r *Registration) workflowProtocol() string {
+	if r.turnHistory {
+		return workflowTurnsProtocol
+	}
+	return protocolVersion
+}
+
 type workflowHistoryPage struct {
 	workflowTurnProjection
 	Events []historyEvent `json:"history_events"`
@@ -94,7 +101,7 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 		Task *workflowClaim `json:"task"`
 	}
 	pollStart := time.Now()
-	err = r.pollTransport().Request(pollContext, "poll workflow", http.MethodPost, workflowTaskPath+"/poll", protocolHeader, protocolVersion, poll, &response)
+	err = r.pollTransport().Request(pollContext, "poll workflow", http.MethodPost, workflowTaskPath+"/poll", protocolHeader, r.workflowProtocol(), poll, &response)
 	r.recordPoll(pollContext, "workflow", pollStart, response.Task != nil, err)
 	if err != nil {
 		return false, err
@@ -107,7 +114,7 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 		task.workflow = claim
 	}
 	if claim.TaskID == "" || claim.Kind != "workflow" || claim.RunID == "" || claim.Attempt < 1 ||
-		claim.LeaseOwner != r.workerID || claim.LeaseExpires.IsZero() {
+		claim.LeaseOwner != r.workerID || claim.LeaseExpires.IsZero() || (claim.Turn != nil && !r.turnHistory) {
 		return true, &transport.Error{Operation: "poll workflow", Endpoint: r.http.Endpoint(), Code: "invalid_workflow_claim"}
 	}
 	if err := pollContext.Err(); err != nil {
@@ -222,7 +229,7 @@ func (r *Registration) loadWorkflowHistory(ctx context.Context, path string, cla
 			Attempt      int    `json:"workflow_task_attempt"`
 			LastSequence *int   `json:"last_history_sequence"`
 		}
-		if err := r.http.Request(ctx, "get workflow history page", http.MethodPost, path+"/history", protocolHeader, protocolVersion, request, &page); err != nil {
+		if err := r.http.Request(ctx, "get workflow history page", http.MethodPost, path+"/history", protocolHeader, r.workflowProtocol(), request, &page); err != nil {
 			return workflowHistoryPage{}, err
 		}
 		if claim.Turn != nil && (page.TaskID != claim.TaskID || page.Attempt != claim.Attempt ||
@@ -301,7 +308,7 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 		Recorded bool   `json:"recorded"`
 	}
 	const operation = "complete workflow task"
-	if err := r.http.Request(ctx, operation, http.MethodPost, path+"/complete", protocolHeader, protocolVersion, body, &receipt); err != nil {
+	if err := r.http.Request(ctx, operation, http.MethodPost, path+"/complete", protocolHeader, r.workflowProtocol(), body, &receipt); err != nil {
 		return err
 	}
 	if receipt.TaskID != claim.TaskID || receipt.RunID != claim.RunID || receipt.Attempt != claim.Attempt || receipt.Outcome != "completed" || !receipt.Recorded {
@@ -387,5 +394,5 @@ func (r *Registration) reportWorkflowTaskFailure(ctx context.Context, path strin
 		Failure:       failure,
 	}
 	var receipt json.RawMessage
-	return r.http.Request(ctx, "fail workflow task", http.MethodPost, path+"/fail", protocolHeader, protocolVersion, request, &receipt)
+	return r.http.Request(ctx, "fail workflow task", http.MethodPost, path+"/fail", protocolHeader, r.workflowProtocol(), request, &receipt)
 }
