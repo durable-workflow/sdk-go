@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 
@@ -11,6 +12,26 @@ type workflowTaskTurn struct {
 	Sequence     int  `json:"turn_sequence"`
 	HistoryStart int  `json:"history_start_sequence"`
 	HistoryEnd   *int `json:"history_end_sequence"`
+}
+
+func (turn *workflowTaskTurn) UnmarshalJSON(data []byte) error {
+	var fields struct {
+		Sequence     int             `json:"turn_sequence"`
+		HistoryStart *int            `json:"history_start_sequence"`
+		HistoryEnd   json.RawMessage `json:"history_end_sequence"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	if fields.Sequence < 1 || fields.HistoryStart == nil || len(fields.HistoryEnd) == 0 {
+		return errors.New("workflow turn is missing its ordinal or history cut")
+	}
+	var end *int
+	if err := json.Unmarshal(fields.HistoryEnd, &end); err != nil {
+		return err
+	}
+	*turn = workflowTaskTurn{Sequence: fields.Sequence, HistoryStart: *fields.HistoryStart, HistoryEnd: end}
+	return nil
 }
 
 type stagedPatchState uint8

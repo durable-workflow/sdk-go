@@ -21,6 +21,7 @@ type workflowFence struct {
 }
 
 type workflowHistoryPage struct {
+	workflowTurnProjection
 	Events []historyEvent `json:"history_events"`
 	Next   string         `json:"next_history_page_token"`
 }
@@ -41,18 +42,20 @@ type workflowClaim struct {
 	workflowFence
 	workflowHistoryPage
 	claimedSignal
-	TaskID       string          `json:"task_id"`
-	Kind         string          `json:"task_kind"`
-	RunID        string          `json:"run_id"`
-	Type         string          `json:"workflow_type"`
-	UpdateID     string          `json:"workflow_update_id"`
-	LeaseExpires time.Time       `json:"lease_expires_at"`
-	PayloadCodec string          `json:"payload_codec"`
-	Arguments    json.RawMessage `json:"arguments"`
-	ReadyAgeMS   json.RawMessage `json:"ready_age_ms"`
-	Cancellation json.RawMessage `json:"cancellation_request"`
-	LastSequence int             `json:"last_history_sequence"`
-	Clock        replayClock     `json:"replay_clock"`
+	TaskID         string            `json:"task_id"`
+	Kind           string            `json:"task_kind"`
+	RunID          string            `json:"run_id"`
+	Type           string            `json:"workflow_type"`
+	UpdateID       string            `json:"workflow_update_id"`
+	LeaseExpires   time.Time         `json:"lease_expires_at"`
+	PayloadCodec   string            `json:"payload_codec"`
+	Arguments      json.RawMessage   `json:"arguments"`
+	ReadyAgeMS     json.RawMessage   `json:"ready_age_ms"`
+	Cancellation   json.RawMessage   `json:"cancellation_request"`
+	LastSequence   int               `json:"last_history_sequence"`
+	Turn           *workflowTaskTurn `json:"workflow_task_turn,omitempty"`
+	EffectiveFlags []string          `json:"effective_sdk_behavior_flags,omitempty"`
+	Clock          replayClock       `json:"replay_clock"`
 }
 
 // RunOneWorkflow polls for one workflow task and cold-replays its history.
@@ -177,12 +180,16 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 	if err != nil {
 		return replayResult{err: err}, false
 	}
+	flags, err := history.workflowTurnProjection.liveBehaviorFlags(history.Events, claim.Turn, claim.EffectiveFlags)
+	if err != nil {
+		return replayResult{err: err}, false
+	}
 	if err := ctx.Err(); err != nil {
 		return replayResult{err: err}, false
 	}
 	watch := newWorkflowWatch(ctx, r.logger, r.warningAfter, claim.Type, claim.RunID)
 	options := replayOptions{
-		watch: watch, payloadLimits: r.payloadLimits,
+		watch: watch, payloadLimits: r.payloadLimits, behaviorFlags: flags,
 		updateHandlers: r.updates[claim.Type], updateID: claim.UpdateID, runID: claim.RunID,
 		signalHandlers: r.signals[claim.Type], anchorConditions: r.anchorWaits,
 		fetchExternal: r.fetchExternalPayload,
@@ -192,34 +199,70 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 		signal.Run = claim.RunID
 		options.signal = &signal
 	}
-	return runWorkflowReplay(ctx, history, clock.Start, input, handler, options)
+	return runWorkflowReplay(ctx, history.Events, clock.Start, input, handler, options)
 }
 
 func (r *Registration) fetchExternalPayload(ctx context.Context, ref transport.ExternalPayloadReference) ([]byte, error) {
 	return r.http.FetchExternalPayload(ctx, r.externalPayload, ref)
 }
 
-func (r *Registration) loadWorkflowHistory(ctx context.Context, path string, claim *workflowClaim) ([]historyEvent, error) {
-	history := claim.Events
+func (r *Registration) loadWorkflowHistory(ctx context.Context, path string, claim *workflowClaim) (workflowHistoryPage, error) {
+	var history workflowHistoryPage
+	if err := history.appendPage(claim.workflowHistoryPage, claim); err != nil {
+		return workflowHistoryPage{}, err
+	}
 	for next := claim.Next; next != ""; {
 		request := struct {
 			workflowFence
 			Token string `json:"next_history_page_token"`
 		}{workflowFence: claim.workflowFence, Token: next}
-		var page workflowHistoryPage
+		var page struct {
+			workflowHistoryPage
+			TaskID       string `json:"task_id"`
+			Attempt      int    `json:"workflow_task_attempt"`
+			LastSequence *int   `json:"last_history_sequence"`
+		}
 		if err := r.http.Request(ctx, "get workflow history page", http.MethodPost, path+"/history", protocolHeader, protocolVersion, request, &page); err != nil {
-			return nil, err
+			return workflowHistoryPage{}, err
 		}
-		if len(page.Events) == 0 || len(page.Events) > claim.LastSequence-len(history) || page.Next == next {
-			return nil, errors.New("workflow history pagination did not advance within the claim")
+		if claim.Turn != nil && (page.TaskID != claim.TaskID || page.Attempt != claim.Attempt ||
+			page.LastSequence == nil || *page.LastSequence != claim.LastSequence) {
+			return workflowHistoryPage{}, errors.New("workflow history page changed the claim snapshot")
 		}
-		history = append(history, page.Events...)
+		if len(page.Events)+len(page.Turns)+len(page.Inputs) == 0 || page.Next == next {
+			return workflowHistoryPage{}, errors.New("workflow history pagination did not advance within the claim")
+		}
+		if err := history.appendPage(page.workflowHistoryPage, claim); err != nil {
+			return workflowHistoryPage{}, err
+		}
 		next = page.Next
 	}
-	if len(history) != claim.LastSequence {
-		return nil, errors.New("workflow history does not reach the end of the claim")
+	if len(history.Events) != claim.LastSequence {
+		return workflowHistoryPage{}, errors.New("workflow history does not reach the end of the claim")
 	}
 	return history, nil
+}
+
+func (history *workflowHistoryPage) appendPage(page workflowHistoryPage, claim *workflowClaim) error {
+	if len(page.Events) > claim.LastSequence-len(history.Events) {
+		return errors.New("workflow history pagination did not advance within the claim")
+	}
+	if claim.Turn == nil {
+		if page.Turns != nil || page.Inputs != nil {
+			return errors.New("workflow history projection requires a live turn")
+		}
+	} else {
+		if page.Turns == nil || page.Inputs == nil {
+			return errors.New("workflow history page is missing logical turn records")
+		}
+		if len(page.Turns) > claim.Turn.Sequence-len(history.Turns) || len(page.Inputs) > claim.LastSequence-len(history.Inputs) {
+			return errors.New("workflow history page crossed a logical claim boundary")
+		}
+	}
+	history.Events = append(history.Events, page.Events...)
+	history.Turns = append(history.Turns, page.Turns...)
+	history.Inputs = append(history.Inputs, page.Inputs...)
+	return nil
 }
 
 func (r *Registration) completeWorkflowTask(ctx context.Context, path string, claim *workflowClaim, replay replayResult) error {

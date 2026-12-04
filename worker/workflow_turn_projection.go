@@ -3,6 +3,7 @@ package worker
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 )
 
 type workflowTaskTurnInput struct {
@@ -13,6 +14,72 @@ type workflowTaskTurnInput struct {
 type workflowTurnProjection struct {
 	Turns  []workflowTaskTurn      `json:"workflow_task_turns"`
 	Inputs []workflowTaskTurnInput `json:"workflow_task_turn_inputs"`
+}
+
+// liveBehaviorFlags validates the complete turn and application streams
+// before the worker uses flag evidence or invokes any workflow handler.
+func (projection workflowTurnProjection) liveBehaviorFlags(history []historyEvent, current *workflowTaskTurn, effective []string) (*replayBehaviorFlags, error) {
+	if current == nil {
+		if len(effective) != 0 {
+			return nil, errors.New("effective SDK behavior flags require a live workflow turn")
+		}
+		for _, event := range history {
+			if event.Kind == "SdkBehaviorFlagsActivated" {
+				return nil, errors.New("SDK behavior flag history requires a live workflow turn")
+			}
+		}
+		return nil, nil
+	}
+	if current.Sequence < 1 || len(projection.Turns) != current.Sequence || current.HistoryEnd != nil {
+		return nil, errors.New("workflow history does not reach its live turn")
+	}
+	tail := projection.Turns[len(projection.Turns)-1]
+	if tail.Sequence != current.Sequence || tail.HistoryStart != current.HistoryStart || tail.HistoryEnd != nil {
+		return nil, errors.New("workflow history does not match its live turn")
+	}
+	if _, err := projection.groupInputs(history); err != nil {
+		return nil, err
+	}
+	flags := &replayBehaviorFlags{turn: *current}
+	wanted := make(map[string]struct{})
+	for _, event := range history {
+		if event.Kind != "SdkBehaviorFlagsActivated" {
+			continue
+		}
+		var activation struct {
+			Version int      `json:"schema_version"`
+			Turn    int      `json:"turn_sequence"`
+			Cut     int      `json:"effective_history_sequence"`
+			Added   []string `json:"added_sdk_behavior_flags"`
+		}
+		if err := json.Unmarshal(event.Payload, &activation); err != nil || activation.Version != 1 ||
+			activation.Turn < 1 || activation.Turn >= current.Sequence || activation.Cut != event.Sequence || len(activation.Added) == 0 {
+			return nil, errors.New("invalid SDK behavior flag activation record")
+		}
+		emitter := projection.Turns[activation.Turn-1]
+		if activation.Cut <= emitter.HistoryStart || activation.Cut > *emitter.HistoryEnd {
+			return nil, errors.New("SDK behavior flag activation is outside its emitting turn")
+		}
+		for _, id := range activation.Added {
+			if _, duplicate := wanted[id]; duplicate || id == "" || strings.TrimSpace(id) != id {
+				return nil, errors.New("invalid or repeated SDK behavior flag activation")
+			}
+			wanted[id] = struct{}{}
+			flags.activations = append(flags.activations, behaviorFlagActivation{
+				id: id, emittingTurn: activation.Turn, effectiveHistoryFrom: activation.Cut,
+			})
+		}
+	}
+	for _, id := range effective {
+		if _, valid := wanted[id]; !valid {
+			return nil, errors.New("effective SDK behavior flags do not match the live turn")
+		}
+		delete(wanted, id)
+	}
+	if len(wanted) != 0 {
+		return nil, errors.New("effective SDK behavior flags do not match the live turn")
+	}
+	return flags, nil
 }
 
 type turnTimerOutcome struct {

@@ -141,6 +141,100 @@ func TestRunOneWorkflowPagesHistoryAndChecksCompletion(t *testing.T) {
 	}
 }
 
+func TestRunOneWorkflowReadsTurnAndInputOnlyPages(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		bad  string
+	}{
+		{name: "valid projection"},
+		{name: "different history cut", bad: "changed the claim snapshot"},
+		{name: "missing turn records", bad: "missing logical turn records"},
+		{name: "future turn", bad: "does not match its live turn"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			claim := newWorkflowClaimFixture(t)
+			start, fired := claim.Clock.Start, claim.Clock.Start.Add(time.Second)
+			claim.Events = append(claim.Events, timerEvent(3, "TimerScheduled", 1, "timer-1", 1, start),
+				timerEvent(4, "TimerFired", 1, "timer-1", 1, fired))
+			claim.LastSequence, claim.Next = 4, "turn-2"
+			end, equalCut := 3, 4
+			claim.Turn = &workflowTaskTurn{Sequence: 3, HistoryStart: equalCut}
+			claim.Turns = []workflowTaskTurn{{Sequence: 1, HistoryStart: 2, HistoryEnd: &end}}
+			claim.Inputs = []workflowTaskTurnInput{}
+			var calls, completes, failures atomic.Int32
+			worker := newWorkflowTaskHTTPWorker(t, func(ctx workflow.Context, _ durableworkflow.Unit) (string, error) {
+				calls.Add(1)
+				if err := workflow.Sleep(ctx, time.Second); err != nil {
+					return "", err
+				}
+				return ctx.Now().Format(time.RFC3339Nano), nil
+			}, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case workflowTaskPath + "/poll":
+					writeWorkflowClaimFixture(w, claim)
+				case workflowFixturePath + "/history":
+					var request struct {
+						workflowFence
+						Next string `json:"next_history_page_token"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.workflowFence != claim.workflowFence {
+						t.Errorf("history request lost the claim fence: %+v, %v", request, err)
+					}
+					page := map[string]any{
+						"task_id": claim.TaskID, "workflow_task_attempt": claim.Attempt, "last_history_sequence": claim.LastSequence,
+						"history_events": []historyEvent{}, "workflow_task_turns": []workflowTaskTurn{}, "workflow_task_turn_inputs": []workflowTaskTurnInput{},
+					}
+					switch request.Next {
+					case "turn-2":
+						page["workflow_task_turns"] = []workflowTaskTurn{{Sequence: 2, HistoryStart: equalCut, HistoryEnd: &equalCut}}
+						page["next_history_page_token"] = "turn-3"
+						if test.name == "different history cut" {
+							page["last_history_sequence"] = claim.LastSequence + 1
+						}
+						if test.name == "missing turn records" {
+							delete(page, "workflow_task_turn_inputs")
+						}
+					case "turn-3":
+						last := *claim.Turn
+						if test.name == "future turn" {
+							last.Sequence++
+						}
+						page["workflow_task_turns"] = []workflowTaskTurn{last}
+						page["next_history_page_token"] = "timer-input"
+					case "timer-input":
+						page["workflow_task_turn_inputs"] = []workflowTaskTurnInput{{HistorySequence: 4, TurnSequence: 3}}
+					default:
+						t.Errorf("unexpected history cursor %q", request.Next)
+					}
+					_ = json.NewEncoder(w).Encode(page)
+				case workflowFixturePath + "/complete":
+					completes.Add(1)
+					checkWorkflowCompletionFixture(t, r.Body, claim.workflowFence, fired)
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"task_id": claim.TaskID, "run_id": claim.RunID, "workflow_task_attempt": claim.Attempt,
+						"recorded": true, "outcome": "completed",
+					})
+				case workflowFixturePath + "/fail":
+					failures.Add(1)
+					checkWorkflowFailureFixture(t, r.Body, claim.workflowFence, test.bad, false)
+					_, _ = io.WriteString(w, `{"recorded":true}`)
+				default:
+					t.Errorf("unexpected workflow request %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			})
+			worked, err := worker.RunOneWorkflow(t.Context())
+			if test.bad == "" {
+				if !worked || err != nil || calls.Load() != 1 || completes.Load() != 1 || failures.Load() != 0 {
+					t.Fatalf("tracked workflow did not complete: worked=%t err=%v", worked, err)
+				}
+			} else if !worked || err == nil || !strings.Contains(err.Error(), test.bad) || calls.Load() != 0 || completes.Load() != 0 || failures.Load() != 1 {
+				t.Fatalf("unexpected workflow history behavior: worked=%t err=%v", worked, err)
+			}
+		})
+	}
+}
+
 func checkWorkflowCompletionFixture(t *testing.T, body io.Reader, fence workflowFence, fired time.Time) {
 	t.Helper()
 	var received struct {

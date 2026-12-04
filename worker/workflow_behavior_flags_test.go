@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -9,6 +10,37 @@ import (
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/workflow"
 )
+
+func TestLiveTurnUsesOnlyRecordedEffectiveFlags(t *testing.T) {
+	end := 3
+	current := workflowTaskTurn{Sequence: 2, HistoryStart: end}
+	projection := workflowTurnProjection{Turns: []workflowTaskTurn{{Sequence: 1, HistoryStart: 2, HistoryEnd: &end}, current}}
+	history := []historyEvent{{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"}, {
+		Sequence: 3, Kind: "SdkBehaviorFlagsActivated", Payload: json.RawMessage(`{
+			"schema_version":1,"turn_sequence":1,"effective_history_sequence":3,"added_sdk_behavior_flags":["go.fixture.future"]
+		}`),
+	}}
+	flags, err := projection.liveBehaviorFlags(history, &current, []string{"go.fixture.future"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var unsupported *unsupportedBehaviorFlag
+	if err := flags.validate(); !errors.As(err, &unsupported) || unsupported.turn != 2 {
+		t.Fatalf("expected the effective flag to require a compatible worker, got %v", err)
+	}
+	if _, err := projection.liveBehaviorFlags(history, &current, nil); err == nil {
+		t.Fatal("a claim omitted the inherited flag")
+	}
+	if _, err := projection.liveBehaviorFlags(history, nil, nil); err == nil {
+		t.Fatal("an activation without logical turns was accepted as legacy history")
+	}
+	history[2].Payload = json.RawMessage(`{
+		"schema_version":1,"turn_sequence":1,"effective_history_sequence":2,"added_sdk_behavior_flags":["go.fixture.future"]
+	}`)
+	if _, err := projection.liveBehaviorFlags(history, &current, []string{"go.fixture.future"}); err == nil {
+		t.Fatal("activation was accepted at a different event position")
+	}
+}
 
 func TestBehaviorFlagUsesTheLogicalTurnEvenWithTheSameCommandCursor(t *testing.T) {
 	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
