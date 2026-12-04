@@ -215,6 +215,82 @@ func TestCompiledConditionLiveReplayKeepsOccurrenceAndRemainingBudget(t *testing
 	}
 }
 
+func TestConditionWakeReplaysCommittedUpdateOnce(t *testing.T) {
+	type stateKey struct{}
+	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	wake := start.Add(2 * time.Second)
+	options := workflow.ConditionOptions{Key: "fixture.approval", Revision: "r1", Timeout: 10 * time.Second}
+	run := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (int64, error) {
+		count := new(int64)
+		ctx = workflow.WithValue(ctx, stateKey{}, count)
+		ready, err := workflow.AwaitCondition(ctx, options, func() bool { return *count > 0 })
+		if err != nil || !ready {
+			return 0, err
+		}
+		if err := workflow.Sleep(ctx, time.Second); err != nil {
+			return 0, err
+		}
+		return *count, nil
+	})
+	update := bindHandler(RegistrationSite{}, func(ctx workflow.Context, amount int64) (int64, error) {
+		count := ctx.Value(stateKey{}).(*int64)
+		*count += amount
+		return amount, nil
+	})
+	input := workflowUpdateTestInput(t)
+	replay := func(events []historyEvent, waitID string, offline bool) replayResult {
+		t.Helper()
+		result, abandoned := runWorkflowReplay(t.Context(), events, start, input, run, replayOptions{
+			runID: "run-1", offline: offline, conditionUpdateWait: waitID,
+			updateHandlers: map[string]registeredHandler[workflow.Context]{"approve": update},
+		})
+		if abandoned || result.err != nil {
+			t.Fatalf("condition replay failed: abandoned=%v, result=%+v", abandoned, result)
+		}
+		return result
+	}
+	events := []historyEvent{{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"}}
+	opened := replay(events, "", false)
+	if opened.command == nil || opened.command.Type != "open_condition_wait" {
+		t.Fatalf("expected an open condition: %+v", opened)
+	}
+	events, record := conditionFixtureOpen(t, events, opened.command, start, start.Add(options.Timeout), "wait-1", "timer-1")
+	accepted := map[string]any{
+		"workflow_run_id": "run-1", "workflow_command_id": "command-1", "update_id": "update-1", "update_name": "approve",
+		"arguments": avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, []any{int64(1)})},
+	}
+	events = appendConditionFixtureEvent(t, events, "UpdateAccepted", wake, accepted)
+	if stillWaiting := replay(events, "", false); stillWaiting.command != nil {
+		t.Fatalf("an accepted update changed the wait before committing: %+v", stillWaiting)
+	}
+	events = appendConditionFixtureEvent(t, events, "UpdateApplied", wake, accepted)
+	completed := maps.Clone(accepted)
+	completed["result"] = avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, int64(1))}
+	events = appendConditionFixtureEvent(t, events, "UpdateCompleted", wake, completed)
+	woken := replay(events, "wait-1", false)
+	if woken.command == nil || woken.command.Type != "start_timer" || woken.command.Sequence != 2 {
+		t.Fatalf("the committed update did not advance the workflow: %+v", woken)
+	}
+	events = appendConditionFixtureEvent(t, events, "ConditionWaitSatisfied", wake, record)
+	cancelled := maps.Clone(record)
+	cancelled["timer_kind"] = "condition_timeout"
+	events = appendConditionFixtureEvent(t, events, "TimerCancelled", wake, cancelled)
+	if recorded := replay(events, "", true); recorded.command == nil || recorded.command.Type != woken.command.Type || recorded.command.Sequence != woken.command.Sequence {
+		t.Fatalf("offline replay disagreed with live wake: %+v", recorded)
+	}
+	next := map[string]any{"sequence": 2, "timer_id": "timer-2", "delay_seconds": 1}
+	events = appendConditionFixtureEvent(t, events, "TimerScheduled", wake, next)
+	events = appendConditionFixtureEvent(t, events, "TimerFired", wake.Add(time.Second), next)
+	finished := replay(events, "", true)
+	if finished.command == nil || finished.command.Type != "complete_workflow" || finished.command.Result == nil {
+		t.Fatalf("offline replay did not finish: %+v", finished)
+	}
+	var count int64
+	if err := decodeTestResult(finished.command.Result.Blob, &count); err != nil || count != 1 {
+		t.Fatalf("offline replay applied the update %d times: %v", count, err)
+	}
+}
+
 func TestConditionSignalHandlerFaultUsesFencedTypedReport(t *testing.T) {
 	for _, test := range []struct {
 		name, mode, reason, message string
