@@ -1,6 +1,9 @@
 package worker
 
-import "errors"
+import (
+	"encoding/json"
+	"errors"
+)
 
 type workflowTaskTurnInput struct {
 	HistorySequence int `json:"history_sequence"`
@@ -23,15 +26,46 @@ func (projection workflowTurnProjection) groupInputs(history []historyEvent) ([]
 		return nil, nil
 	}
 	applications := make(map[int]struct{})
+	receivedSignals := make(map[string]struct{})
+	explicitSignals := make(map[string]struct{})
+	conditionSignals := make(map[int]string)
 	for index, event := range history {
 		if event.Sequence != index+1 || event.Kind == "" {
 			return nil, errors.New("logical workflow turns require complete ordered history")
 		}
-		// The Go matcher has portable application events for signals and
-		// updates. An admission or an unrelated command cannot supply proof.
 		switch event.Kind {
-		case "SignalApplied", "UpdateApplied":
+		case "UpdateApplied":
 			applications[event.Sequence] = struct{}{}
+		case "SignalReceived", "SignalApplied", "ConditionWaitSatisfied":
+			var identity struct {
+				SignalID         string `json:"signal_id"`
+				WorkflowSignalID string `json:"workflow_signal_id"`
+			}
+			if len(event.Payload) != 0 && json.Unmarshal(event.Payload, &identity) != nil {
+				return nil, errors.New("invalid workflow signal application payload")
+			}
+			switch event.Kind {
+			case "SignalReceived":
+				receivedSignals[identity.SignalID] = struct{}{}
+			case "SignalApplied":
+				applications[event.Sequence] = struct{}{}
+				explicitSignals[identity.SignalID] = struct{}{}
+			case "ConditionWaitSatisfied":
+				if identity.WorkflowSignalID == "" {
+					continue
+				}
+				if _, received := receivedSignals[identity.WorkflowSignalID]; !received {
+					return nil, errors.New("condition application has no recorded signal receipt")
+				}
+				conditionSignals[event.Sequence] = identity.WorkflowSignalID
+			}
+		}
+	}
+	// A condition consuming a signal can be the only replay-visible result.
+	// When a distinct SignalApplied exists, its sequence is the reference.
+	for sequence, id := range conditionSignals {
+		if _, explicit := explicitSignals[id]; !explicit {
+			applications[sequence] = struct{}{}
 		}
 	}
 	historySequence := len(history)

@@ -135,6 +135,7 @@ func TestWorkflowTurnInputMustReferenceApplicationEvidence(t *testing.T) {
 		{kind: "UpdateApplied", ok: true},
 		{kind: "SignalReceived"},
 		{kind: "UpdateAccepted"},
+		{kind: "ConditionWaitSatisfied"},
 		{kind: "TimerFired"},
 		{kind: "WorkflowStarted"},
 	} {
@@ -147,6 +148,55 @@ func TestWorkflowTurnInputMustReferenceApplicationEvidence(t *testing.T) {
 				}
 			} else if err == nil || got != nil {
 				t.Fatalf("in-range non-application yielded %v, error %v", got, err)
+			}
+		})
+	}
+}
+
+func TestWorkflowTurnPrefersExplicitSignalApplication(t *testing.T) {
+	for _, scenario := range []struct {
+		name         string
+		withApplied  bool
+		withReceipt  bool
+		reference    int
+		wantSequence int
+	}{
+		{name: "uncontracted condition", withReceipt: true, reference: 6, wantSequence: 6},
+		{name: "declared signal", withApplied: true, withReceipt: true, reference: 6, wantSequence: 6},
+		{name: "condition cannot replace explicit application", withApplied: true, withReceipt: true, reference: 7},
+		{name: "received signal cannot serve as application", withReceipt: true, reference: 4},
+		{name: "satisfaction without signal receipt", reference: 6},
+		{name: "missing condition application", withReceipt: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			history := turnFixtureHistory("StartAccepted", "WorkflowStarted", "ConditionWaitOpened",
+				"SignalReceived", "MessageCursorAdvanced")
+			history[3].Payload = json.RawMessage(`{"signal_id":"signal-1"}`)
+			if !scenario.withReceipt {
+				history[3].Payload = json.RawMessage(`{"signal_id":"other-signal"}`)
+			}
+			if scenario.withApplied {
+				history = append(history, historyEvent{Sequence: 6, Kind: "SignalApplied",
+					Payload: json.RawMessage(`{"signal_id":"signal-1"}`)})
+			}
+			history = append(history, historyEvent{Sequence: len(history) + 1, Kind: "ConditionWaitSatisfied",
+				Payload: json.RawMessage(`{"workflow_signal_id":"signal-1"}`)})
+			ending := len(history)
+			opening := 3
+			projection := workflowTurnProjection{Turns: []workflowTaskTurn{
+				{Sequence: 1, HistoryStart: 2, HistoryEnd: &opening},
+				{Sequence: 2, HistoryStart: 4, HistoryEnd: &ending},
+			}}
+			if scenario.reference != 0 {
+				projection.Inputs = []workflowTaskTurnInput{{HistorySequence: scenario.reference, TurnSequence: 2}}
+			}
+			grouped, err := projection.groupInputs(history)
+			if scenario.wantSequence == 0 {
+				if err == nil || grouped != nil {
+					t.Fatalf("invalid application yielded %v, error %v", grouped, err)
+				}
+			} else if err != nil || !reflect.DeepEqual(grouped, [][]int{nil, {scenario.wantSequence}}) {
+				t.Fatalf("application evidence yielded %v, error %v", grouped, err)
 			}
 		})
 	}
