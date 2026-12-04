@@ -22,7 +22,6 @@ module=go.durable-workflow.com/sdk
 go_image=golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5
 server_image=ghcr.io/durable-workflow/server@sha256:3803f4807b3028b7d935a9155c0b1b516ada210affc09a416b2bb7f82df036b4
 prefix="${DW_REPLAY_RESOURCE_PREFIX:-dw-go-release-replay}-$$"
-network="$prefix-net"
 server="$prefix-server"
 environment="$out/runtime.env"
 families=(single-activity signal-wait condition-timeout)
@@ -67,22 +66,19 @@ for tag in "$predecessor" "$candidate"; do
 done
 
 server_started=0
-network_created=0
 cleanup() {
     if (( server_started )); then docker stop --time 3 "$server" >/dev/null 2>&1 || true; fi
-    if (( network_created )); then docker network rm "$network" >/dev/null 2>&1 || true; fi
     if [[ -f "$environment" ]]; then unlink "$environment"; fi
 }
 trap cleanup EXIT
-printf 'DW_AUTH_TOKEN=%s\nDW_ENDPOINT=http://%s:8080\n' "$(openssl rand -hex 32)" "$server" > "$environment"
-docker network create --internal "$network" >/dev/null
-network_created=1
-docker run --rm --detach --init --name "$server" --network "$network" --cpus 1 --memory 512m --pids-limit 120 \
+printf 'DW_AUTH_TOKEN=%s\nDW_ENDPOINT=http://127.0.0.1:8080\n' "$(openssl rand -hex 32)" > "$environment"
+docker run --rm --detach --init --name "$server" --network none --cpus 1 --memory 512m --pids-limit 120 \
     --env-file "$environment" -e DB_CONNECTION=sqlite -e DB_DATABASE=/tmp/replay.sqlite \
     --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=64m "$server_image" >/dev/null
 server_started=1
 
-docker run --rm --init --name "$prefix-live" --network "$network" --cpus 1 --memory 512m \
+# The worker shares the server's loopback interface. Neither process has an external network.
+docker run --rm --init --name "$prefix-live" --network "container:$server" --cpus 1 --memory 512m \
     --user "$(id -u):$(id -g)" -v "$out:/work" -w /work --env-file "$environment" \
     --entrypoint /bin/bash "$go_image" -euc '
     for attempt in $(seq 1 30); do

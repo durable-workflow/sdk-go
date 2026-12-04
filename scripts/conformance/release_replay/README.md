@@ -12,8 +12,9 @@ bash scripts/conformance/release_replay/run.sh ./replay-evidence v0.1.1 v0.2.0
 Each version records an original history. For each direction, a separate
 worker resumes the other version's live run at its recorded checkpoint.
 The fixture verifies the selected run, the checkpoint's history sequence
-and the single terminal result. The offline replayer then consumes the
-other version's original history with networking disabled.
+and the single terminal result. The live processes share a loopback interface
+with no external network. The offline replayer consumes the other version's
+original history with networking disabled.
 
 The output directory contains the Go module checksums, direct tag commits,
 build metadata, Native image digest, checkpoints, exports and results. A

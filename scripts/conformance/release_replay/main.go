@@ -190,39 +190,46 @@ func live(ctx context.Context, mode, key, path string, fixture scenario) (err er
 	}()
 
 	if mode == "write" {
-		handle, err := client.Start(ctx, sdk, fixture.ref, client.StartOptions{WorkflowID: key, TaskQueue: key}, input{Value: "replay"})
-		if err != nil {
-			return err
-		}
-		if err := advance(ctx, registration.RunOneWorkflow); err != nil {
-			return err
-		}
-		if fixture.checkpointEvent == "ActivityCompleted" {
-			if err := advance(ctx, registration.RunOneActivity); err != nil {
-				return err
-			}
-		}
-		selected := checkpoint{WorkflowID: handle.WorkflowID, RunID: handle.RunID}
-		_, export, err := fetchHistory(ctx, endpoint, token, selected)
-		if err != nil {
-			return err
-		}
-		for _, event := range export.Events {
-			if event.Kind == fixture.checkpointEvent {
-				selected.Sequence = event.Sequence
-				break
-			}
-		}
-		if selected.Sequence <= 0 {
-			return fmt.Errorf("history does not contain the persisted %s checkpoint", fixture.checkpointEvent)
-		}
-		encoded, err := json.Marshal(selected)
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(path+".checkpoint.json", encoded, 0600)
+		return writeCheckpoint(ctx, sdk, registration, endpoint, token, key, path, fixture)
 	}
+	return resumeCheckpoint(ctx, sdk, registration, endpoint, token, key, path, fixture)
+}
 
+func writeCheckpoint(ctx context.Context, sdk *client.Client, registration *worker.Registration, endpoint, token, key, path string, fixture scenario) error {
+	handle, err := client.Start(ctx, sdk, fixture.ref, client.StartOptions{WorkflowID: key, TaskQueue: key}, input{Value: "replay"})
+	if err != nil {
+		return err
+	}
+	if err := advance(ctx, registration.RunOneWorkflow); err != nil {
+		return err
+	}
+	if fixture.checkpointEvent == "ActivityCompleted" {
+		if err := advance(ctx, registration.RunOneActivity); err != nil {
+			return err
+		}
+	}
+	selected := checkpoint{WorkflowID: handle.WorkflowID, RunID: handle.RunID}
+	_, export, err := fetchHistory(ctx, endpoint, token, selected)
+	if err != nil {
+		return err
+	}
+	for _, event := range export.Events {
+		if event.Kind == fixture.checkpointEvent {
+			selected.Sequence = event.Sequence
+			break
+		}
+	}
+	if selected.Sequence <= 0 {
+		return fmt.Errorf("history does not contain the persisted %s checkpoint", fixture.checkpointEvent)
+	}
+	encoded, err := json.Marshal(selected)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path+".checkpoint.json", encoded, 0600)
+}
+
+func resumeCheckpoint(ctx context.Context, sdk *client.Client, registration *worker.Registration, endpoint, token, key, path string, fixture scenario) error {
 	encoded, err := os.ReadFile(path + ".checkpoint.json")
 	if err != nil {
 		return err
@@ -257,6 +264,19 @@ func live(ctx context.Context, mode, key, path string, fixture scenario) (err er
 	if err != nil {
 		return err
 	}
+	if err := validateResumedHistory(export, selected, fixture); err != nil {
+		return err
+	}
+	if err := os.WriteFile(path+".history.json", data, 0600); err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(struct {
+		Result string `json:"result"`
+		Events int    `json:"events"`
+	}{result, len(export.Events)})
+}
+
+func validateResumedHistory(export history, selected checkpoint, fixture scenario) error {
 	if !export.Complete {
 		return errors.New("terminal fixture history export is incomplete")
 	}
@@ -279,17 +299,9 @@ func live(ctx context.Context, mode, key, path string, fixture scenario) (err er
 		}
 	}
 	if fixture.checkpointEvent == "ConditionWaitOpened" {
-		if err := validateConditionTimeout(events); err != nil {
-			return err
-		}
+		return validateConditionTimeout(events)
 	}
-	if err := os.WriteFile(path+".history.json", data, 0600); err != nil {
-		return err
-	}
-	return json.NewEncoder(os.Stdout).Encode(struct {
-		Result string `json:"result"`
-		Events int    `json:"events"`
-	}{result, len(export.Events)})
+	return nil
 }
 
 func run(ctx context.Context, args []string) error {
