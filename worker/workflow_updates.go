@@ -139,6 +139,7 @@ func (r *workflowReplay) applyRecordedUpdates() error {
 			return r.fault
 		}
 	}
+	r.steps[r.cursor].updates = nil
 	return nil
 }
 

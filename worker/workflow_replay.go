@@ -172,6 +172,7 @@ type workflowReplay struct {
 	evaluatingCondition bool
 	nextCondition       uint64
 	anchorConditions    bool
+	conditionUpdateWait string
 	prefix              []workflowCommand
 	updateHandlers      map[string]registeredHandler[workflow.Context]
 	signalHandlers      map[string]registeredHandler[workflow.Context]
@@ -180,16 +181,17 @@ type workflowReplay struct {
 }
 
 type replayOptions struct {
-	watch            *workflowWatch
-	offline          bool
-	signal           *claimedSignal
-	payloadLimits    workerPayloadLimits
-	updateHandlers   map[string]registeredHandler[workflow.Context]
-	signalHandlers   map[string]registeredHandler[workflow.Context]
-	anchorConditions bool
-	updateID         string
-	runID            string
-	fetchExternal    externalPayloadFetch
+	watch               *workflowWatch
+	offline             bool
+	signal              *claimedSignal
+	payloadLimits       workerPayloadLimits
+	updateHandlers      map[string]registeredHandler[workflow.Context]
+	signalHandlers      map[string]registeredHandler[workflow.Context]
+	anchorConditions    bool
+	conditionUpdateWait string
+	updateID            string
+	runID               string
+	fetchExternal       externalPayloadFetch
 }
 
 func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch) (replayResult, bool) {
@@ -211,6 +213,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		watch: options.watch, offline: options.offline, payloadLimits: options.payloadLimits,
 		updateHandlers: options.updateHandlers, claimedUpdate: update,
 		signalHandlers: options.signalHandlers, anchorConditions: options.anchorConditions,
+		conditionUpdateWait: options.conditionUpdateWait,
 	}
 	defer r.watch.stop()
 	done := make(chan replayResult, 1)

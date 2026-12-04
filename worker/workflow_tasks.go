@@ -46,6 +46,8 @@ type workflowClaim struct {
 	RunID        string          `json:"run_id"`
 	Type         string          `json:"workflow_type"`
 	UpdateID     string          `json:"workflow_update_id"`
+	OpenWaitID   string          `json:"open_wait_id"`
+	EventType    string          `json:"workflow_event_type"`
 	LeaseExpires time.Time       `json:"lease_expires_at"`
 	PayloadCodec string          `json:"payload_codec"`
 	Arguments    json.RawMessage `json:"arguments"`
@@ -191,6 +193,12 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 		signal := claim.claimedSignal
 		signal.Run = claim.RunID
 		options.signal = &signal
+	}
+	if claim.ResumeKind == "condition_input" && claim.EventType == "UpdateApplied" {
+		if claim.OpenWaitID == "" {
+			return replayResult{err: errors.New("condition input claim is missing its open wait")}, false
+		}
+		options.conditionUpdateWait = claim.OpenWaitID
 	}
 	return runWorkflowReplay(ctx, history, clock.Start, input, handler, options)
 }
