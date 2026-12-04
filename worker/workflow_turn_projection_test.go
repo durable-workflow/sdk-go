@@ -201,3 +201,70 @@ func TestWorkflowTurnPrefersExplicitSignalApplication(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkflowTurnBindsEarlierTimerOutcome(t *testing.T) {
+	const timer = `{"timer_id":"timer-1","sequence":1}`
+	const ordered = `{"timer_id":"timer-1","sequence":1,"timer_kind":"condition_timeout","condition_wait_id":"wait-1","condition_wait_input_order":"durable_receipt_order"}`
+	const timeout = `{"timer_id":"timer-1","sequence":1,"condition_wait_id":"wait-1","condition_wait_input_order":"durable_receipt_order","timer_fired_sequence":4}`
+	for _, tc := range []struct {
+		name     string
+		schedule string
+		fire     string
+		outcome  string
+		start    int
+		ref      int
+		valid    bool
+	}{
+		{name: "earlier outcome", schedule: timer, fire: timer, start: 5, ref: 4, valid: true},
+		{name: "unapplied outcome", schedule: timer, fire: timer, start: 5, valid: true},
+		{name: "outcome after claim cut", schedule: timer, fire: timer, start: 3, ref: 4},
+		{name: "unmatched firing", schedule: timer, fire: `{"timer_id":"another","sequence":1}`, start: 5, ref: 4},
+		{name: "ordered decision", schedule: ordered, fire: ordered, outcome: timeout, start: 4, ref: 5, valid: true},
+		{name: "ordered firing is only a boundary", schedule: ordered, fire: ordered, outcome: timeout, start: 4, ref: 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			history := turnFixtureHistory("StartAccepted", "WorkflowStarted", "TimerScheduled", "TimerFired", "WorkflowCompleted")
+			history[2].Payload, history[3].Payload = json.RawMessage(tc.schedule), json.RawMessage(tc.fire)
+			if tc.outcome != "" {
+				history[4].Kind, history[4].Payload = "ConditionWaitTimedOut", json.RawMessage(tc.outcome)
+			}
+			end := 3
+			projection := workflowTurnProjection{Turns: []workflowTaskTurn{
+				{Sequence: 1, HistoryStart: 2, HistoryEnd: &end},
+				{Sequence: 2, HistoryStart: tc.start},
+			}}
+			want := [][]int{nil, nil}
+			if tc.ref != 0 {
+				projection.Inputs = []workflowTaskTurnInput{{HistorySequence: tc.ref, TurnSequence: 2}}
+				want[1] = []int{tc.ref}
+			}
+			got, err := projection.groupInputs(history)
+			if tc.valid && (err != nil || !reflect.DeepEqual(got, want)) || !tc.valid && (err == nil || got != nil) {
+				t.Fatalf("timer evidence yielded %v, error %v", got, err)
+			}
+		})
+	}
+}
+
+func TestWorkflowTurnUsesAnExecutedUpdateFailure(t *testing.T) {
+	for _, tc := range []struct {
+		completion string
+		valid      bool
+	}{
+		{completion: `{"update_id":"update-1","sequence":1,"failure_id":"failure-1"}`, valid: true},
+		{completion: `{"update_id":"update-1","sequence":1,"failure_id":"failure-1","terminal_reason":"completed"}`},
+		{completion: `{"update_id":"update-2","sequence":1,"failure_id":"failure-1"}`},
+	} {
+		history := turnFixtureHistory("StartAccepted", "WorkflowStarted", "UpdateAccepted", "UpdateCompleted")
+		history[2].Payload = json.RawMessage(`{"update_id":"update-1"}`)
+		history[3].Payload = json.RawMessage(tc.completion)
+		projection := workflowTurnProjection{
+			Turns:  []workflowTaskTurn{{Sequence: 1, HistoryStart: 3}},
+			Inputs: []workflowTaskTurnInput{{HistorySequence: 4, TurnSequence: 1}},
+		}
+		got, err := projection.groupInputs(history)
+		if tc.valid && (err != nil || !reflect.DeepEqual(got, [][]int{{4}})) || !tc.valid && (err == nil || got != nil) {
+			t.Fatalf("update outcome %s yielded %v, error %v", tc.completion, got, err)
+		}
+	}
+}

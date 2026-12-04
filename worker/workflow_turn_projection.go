@@ -15,6 +15,14 @@ type workflowTurnProjection struct {
 	Inputs []workflowTaskTurnInput `json:"workflow_task_turn_inputs"`
 }
 
+type turnTimerOutcome struct {
+	ID          string `json:"timer_id"`
+	Kind        string `json:"timer_kind"`
+	ConditionID string `json:"condition_wait_id"`
+	InputOrder  string `json:"condition_wait_input_order"`
+	Step        int    `json:"sequence"`
+}
+
 // groupInputs preserves every logical turn even when its cuts and command
 // cursor equal its predecessor's. Each entry contains portable history
 // references in their original order.
@@ -29,13 +37,70 @@ func (projection workflowTurnProjection) groupInputs(history []historyEvent) ([]
 	receivedSignals := make(map[string]struct{})
 	explicitSignals := make(map[string]struct{})
 	conditionSignals := make(map[int]string)
+	acceptedUpdates := make(map[string]struct{})
+	explicitUpdates := make(map[string]struct{})
+	failedUpdates := make(map[int]string)
+	scheduledTimers := make(map[string]turnTimerOutcome)
+	firedTimers := make(map[int]turnTimerOutcome)
 	for index, event := range history {
 		if event.Sequence != index+1 || event.Kind == "" {
 			return nil, errors.New("logical workflow turns require complete ordered history")
 		}
 		switch event.Kind {
-		case "UpdateApplied":
-			applications[event.Sequence] = struct{}{}
+		case "UpdateAccepted", "UpdateApplied", "UpdateCompleted":
+			var update struct {
+				ID             string `json:"update_id"`
+				FailureID      string `json:"failure_id"`
+				TerminalReason string `json:"terminal_reason"`
+				Step           int    `json:"sequence"`
+			}
+			if len(event.Payload) != 0 && json.Unmarshal(event.Payload, &update) != nil {
+				return nil, errors.New("invalid workflow update application payload")
+			}
+			switch event.Kind {
+			case "UpdateAccepted":
+				acceptedUpdates[update.ID] = struct{}{}
+			case "UpdateApplied":
+				applications[event.Sequence] = struct{}{}
+				explicitUpdates[update.ID] = struct{}{}
+			case "UpdateCompleted":
+				if update.ID != "" && update.FailureID != "" && update.Step > 0 && update.TerminalReason == "" {
+					if _, accepted := acceptedUpdates[update.ID]; !accepted {
+						return nil, errors.New("failed update application has no recorded acceptance")
+					}
+					failedUpdates[event.Sequence] = update.ID
+				}
+			}
+		case "TimerScheduled", "TimerFired":
+			var timer turnTimerOutcome
+			if len(event.Payload) != 0 && json.Unmarshal(event.Payload, &timer) != nil {
+				return nil, errors.New("invalid workflow timer outcome payload")
+			}
+			if timer.ID == "" || timer.Step <= 0 {
+				continue
+			}
+			if event.Kind == "TimerScheduled" {
+				scheduledTimers[timer.ID] = timer
+			} else if scheduledTimers[timer.ID] == timer {
+				firedTimers[event.Sequence] = timer
+				delete(scheduledTimers, timer.ID)
+			}
+		case "ConditionWaitTimedOut":
+			var condition struct {
+				turnTimerOutcome
+				TimerFireSequence int `json:"timer_fired_sequence"`
+			}
+			if len(event.Payload) != 0 && json.Unmarshal(event.Payload, &condition) != nil {
+				return nil, errors.New("invalid condition timeout application payload")
+			}
+			if condition.InputOrder == "durable_receipt_order" {
+				fired, ok := firedTimers[condition.TimerFireSequence]
+				if !ok || fired.Kind != "condition_timeout" || fired.InputOrder != condition.InputOrder ||
+					fired.ID != condition.ID || fired.ConditionID == "" || fired.ConditionID != condition.ConditionID || fired.Step != condition.Step {
+					return nil, errors.New("condition timeout application has no matching timer outcome")
+				}
+				applications[event.Sequence] = struct{}{}
+			}
 		case "SignalReceived", "SignalApplied", "ConditionWaitSatisfied":
 			var identity struct {
 				SignalID         string `json:"signal_id"`
@@ -68,6 +133,11 @@ func (projection workflowTurnProjection) groupInputs(history []historyEvent) ([]
 			applications[sequence] = struct{}{}
 		}
 	}
+	for sequence, id := range failedUpdates {
+		if _, explicit := explicitUpdates[id]; !explicit {
+			applications[sequence] = struct{}{}
+		}
+	}
 	historySequence := len(history)
 	byTurn := make([][]int, len(projection.Turns))
 	previousEnd := 0
@@ -93,10 +163,13 @@ func (projection workflowTurnProjection) groupInputs(history []historyEvent) ([]
 			input.TurnSequence < 1 || input.TurnSequence > len(projection.Turns) {
 			return nil, errors.New("invalid workflow input application reference")
 		}
-		if _, found := applications[input.HistorySequence]; !found {
-			return nil, errors.New("workflow input reference does not name a recorded application")
-		}
 		index := input.TurnSequence - 1
+		if _, found := applications[input.HistorySequence]; !found {
+			timer, fired := firedTimers[input.HistorySequence]
+			if !fired || timer.InputOrder != "" || input.HistorySequence > projection.Turns[index].HistoryStart {
+				return nil, errors.New("workflow input reference does not name a recorded application")
+			}
+		}
 		if end := projection.Turns[index].HistoryEnd; end != nil && input.HistorySequence > *end {
 			return nil, errors.New("workflow input lies past its applying turn")
 		}
