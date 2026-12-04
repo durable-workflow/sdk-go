@@ -6,10 +6,10 @@ import (
 	"maps"
 	"regexp"
 	"runtime"
-	"strings"
 
-	"github.com/durable-workflow/sdk-go"
-	"github.com/durable-workflow/sdk-go/workflow"
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/internal/names"
+	"go.durable-workflow.com/sdk/workflow"
 )
 
 var workflowRevisionPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
@@ -23,6 +23,7 @@ type registeredWorkflow struct {
 }
 
 // RegisterWorkflow binds a workflow type and its optional aliases to a handler.
+// A workflow with a durableworkflow.Unit input also accepts an empty Avro argument list.
 func RegisterWorkflow[In, Out any](
 	registry *Registry,
 	ref durableworkflow.WorkflowRef[In, Out],
@@ -64,7 +65,7 @@ func registerWorkflow[In, Out any](
 	registry.mu.Lock()
 	defer registry.mu.Unlock()
 
-	name := ref.Name()
+	name := names.TrimWire(ref.Name())
 	if err := checkHandler[In]("workflow", name, site, handler != nil); err != nil {
 		return registry.reject(err)
 	}
@@ -77,14 +78,7 @@ func registerWorkflow[In, Out any](
 		}
 		fingerprint = "revision:v1:" + *revision
 	}
-	names := append([]string{name}, aliases...)
-	for _, candidate := range names {
-		if candidate != strings.Trim(candidate, " \t\n\r\x00\v") {
-			return registry.reject(&RegistrationError{
-				Kind: "workflow", Name: candidate, Site: site, reason: "workflow name has surrounding whitespace",
-			})
-		}
-	}
+	names := registrationNames(name, aliases)
 	if err := checkNames("workflow", names, site, func(candidate string) (RegistrationSite, bool) {
 		entry, ok := registry.workflows[candidate]
 		if !ok {
@@ -111,7 +105,9 @@ func registerWorkflow[In, Out any](
 	return nil
 }
 
-// RegisterSignal binds a signal to a registered workflow.
+// RegisterSignal binds a signal to a registered workflow. An AwaitCondition
+// applies the handler synchronously with workflow-scoped values. The handler
+// cannot issue durable operations. AwaitSignal binds its own input directly.
 func RegisterSignal[WI, WO, In any](registry *Registry, target durableworkflow.WorkflowRef[WI, WO], ref durableworkflow.SignalRef[In], handler func(workflow.Context, In) error) error {
 	_, file, line, _ := runtime.Caller(1)
 	var callback func(workflow.Context, In) (durableworkflow.Unit, error)
@@ -158,7 +154,8 @@ func registerCommand[C, In, Out any](
 	registry.mu.Lock()
 	defer registry.mu.Unlock()
 
-	entry, ok := registry.workflows[workflowType]
+	name = names.TrimWire(name)
+	entry, ok := registry.workflows[names.TrimWire(workflowType)]
 	if !ok {
 		return registry.reject(&RegistrationError{Kind: kind, Name: name, Site: site, reason: "target workflow is not registered"})
 	}
@@ -166,9 +163,6 @@ func registerCommand[C, In, Out any](
 		return registry.reject(err)
 	}
 	commands := handlers(entry)
-	if name != strings.Trim(name, " \t\n\r\x00\v") {
-		return registry.reject(&RegistrationError{Kind: kind, Name: name, Site: site, reason: "command name has surrounding whitespace"})
-	}
 	if err := checkNames(kind, []string{name}, site, func(candidate string) (RegistrationSite, bool) {
 		previous, ok := commands[candidate]
 		return previous.site, ok
@@ -205,6 +199,7 @@ type registryDeclaration struct {
 	ActivityHandlers       map[string]registeredHandler[context.Context]
 	WorkflowHandlers       map[string]registeredHandler[workflow.Context]
 	QueryHandlers          map[string]map[string]registeredHandler[workflow.ReadOnlyContext]
+	SignalHandlers         map[string]map[string]registeredHandler[workflow.Context]
 	UpdateHandlers         map[string]map[string]registeredHandler[workflow.Context]
 	DefinitionFingerprints map[string]string
 }
@@ -226,11 +221,15 @@ func (registry *Registry) declaration() (registryDeclaration, error) {
 		ActivityHandlers:       maps.Clone(registry.activities),
 		WorkflowHandlers:       make(map[string]registeredHandler[workflow.Context], len(registry.workflows)),
 		QueryHandlers:          make(map[string]map[string]registeredHandler[workflow.ReadOnlyContext]),
+		SignalHandlers:         make(map[string]map[string]registeredHandler[workflow.Context]),
 		UpdateHandlers:         make(map[string]map[string]registeredHandler[workflow.Context]),
 		DefinitionFingerprints: make(map[string]string),
 	}
 	for name, entry := range registry.workflows {
 		declaration.WorkflowHandlers[name] = entry.main
+		if len(entry.signals) > 0 {
+			declaration.SignalHandlers[name] = maps.Clone(entry.signals)
+		}
 		if len(entry.queries) > 0 {
 			declaration.QueryHandlers[name] = maps.Clone(entry.queries)
 		}

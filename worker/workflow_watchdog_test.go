@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/durable-workflow/sdk-go"
-	"github.com/durable-workflow/sdk-go/avro"
-	"github.com/durable-workflow/sdk-go/internal/workflowcontext"
-	"github.com/durable-workflow/sdk-go/workflow"
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/workflowcontext"
+	"go.durable-workflow.com/sdk/workflow"
 )
 
 type watchMessages chan string

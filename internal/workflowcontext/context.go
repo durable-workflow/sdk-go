@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/durable-workflow/sdk-go/avro"
+	"go.durable-workflow.com/sdk/avro"
 )
 
 type value struct {
@@ -27,10 +27,11 @@ type ReadOnlyContext struct {
 type Context struct {
 	view         ReadOnlyContext
 	sleep        func(time.Duration, Source) error
-	activity     func(string, string, any, Source) error
+	activity     func(string, string, ActivityOptions, any, Source) error
 	continuation func(string, Source) error
 	sideEffect   func(func() (avro.Value, error), any, Source) error
 	awaitSignal  func(string, any, Source) error
+	condition    func(Condition, func() bool, ReadOnlyContext, Source) (bool, error)
 	pause        func() func()
 	atOperation  func(ReadOnlyContext)
 }
@@ -70,7 +71,7 @@ func New(now time.Time) Context {
 }
 
 // WithRuntime provides the observations and yield point owned by a replay.
-func WithRuntime(clock func() time.Time, sleep func(time.Duration, Source) error, activity func(string, string, any, Source) error, continuation func(string, Source) error, sideEffect func(func() (avro.Value, error), any, Source) error, awaitSignal func(string, any, Source) error, pause func() func()) Context {
+func WithRuntime(clock func() time.Time, sleep func(time.Duration, Source) error, activity func(string, string, ActivityOptions, any, Source) error, continuation func(string, Source) error, sideEffect func(func() (avro.Value, error), any, Source) error, awaitSignal func(string, any, Source) error, pause func() func()) Context {
 	return Context{
 		view: ReadOnlyContext{clock: clock}, sleep: sleep, activity: activity,
 		continuation: continuation, sideEffect: sideEffect, awaitSignal: awaitSignal, pause: pause,
@@ -86,12 +87,12 @@ func Pause(ctx Context) func() {
 }
 
 // CallActivity dispatches a prepared Avro argument list and decodes the result.
-func CallActivity(ctx Context, name, arguments string, destination any, source Source) error {
+func CallActivity(ctx Context, name, arguments string, options ActivityOptions, destination any, source Source) error {
 	if ctx.activity == nil {
 		return errors.New("workflow activities require an executing workflow")
 	}
 	ctx.observe()
-	return ctx.activity(name, arguments, destination, source)
+	return ctx.activity(name, arguments, options, destination, source)
 }
 
 // ContinueAsNew closes the executing run with prepared successor arguments.

@@ -20,9 +20,9 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/durable-workflow/sdk-go"
-	"github.com/durable-workflow/sdk-go/avro"
-	"github.com/durable-workflow/sdk-go/internal/names"
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/names"
 )
 
 // RegistrationSite identifies the call to a registration function.
@@ -55,8 +55,9 @@ func (err *RegistrationError) Error() string {
 }
 
 type registeredHandler[C any] struct {
-	site    RegistrationSite
-	execute func(C, []byte, func(func())) ([]byte, error)
+	site      RegistrationSite
+	unitInput bool
+	execute   func(C, []byte, func(func())) ([]byte, error)
 }
 
 func (handler registeredHandler[C]) call(ctx C, frame []byte) ([]byte, error) {
@@ -85,7 +86,7 @@ func boundedHandlerText(text string, limit int) string {
 }
 
 func bindHandler[C, In, Out any](site RegistrationSite, handler func(C, In) (Out, error)) registeredHandler[C] {
-	return registeredHandler[C]{site: site, execute: func(ctx C, frame []byte, run func(func())) ([]byte, error) {
+	return registeredHandler[C]{site: site, unitInput: reflect.TypeFor[In]() == reflect.TypeFor[durableworkflow.Unit](), execute: func(ctx C, frame []byte, run func(func())) ([]byte, error) {
 		var in In
 		if err := avro.Unmarshal(frame, &in); err != nil {
 			return nil, &handlerInputError{cause: err}
@@ -132,7 +133,7 @@ func RegisterActivity[In, Out any](
 	}
 	_, file, line, _ := runtime.Caller(1)
 	site := RegistrationSite{File: file, Line: line}
-	name := ref.Name()
+	name := names.TrimWire(ref.Name())
 
 	registry.mu.Lock()
 	defer registry.mu.Unlock()
@@ -141,7 +142,7 @@ func RegisterActivity[In, Out any](
 		return registry.reject(err)
 	}
 
-	names := append([]string{name}, aliases...)
+	names := registrationNames(name, aliases)
 	if err := checkNames("activity", names, site, func(candidate string) (RegistrationSite, bool) {
 		entry, ok := registry.activities[candidate]
 		return entry.site, ok
@@ -167,6 +168,14 @@ func checkHandler[In any](kind, name string, site RegistrationSite, present bool
 		return &RegistrationError{Kind: kind, Name: name, Site: site, reason: "handler is nil"}
 	}
 	return nil
+}
+
+func registrationNames(name string, aliases []string) []string {
+	candidates := append([]string{name}, aliases...)
+	for i := 1; i < len(candidates); i++ {
+		candidates[i] = names.TrimWire(candidates[i])
+	}
+	return candidates
 }
 
 func checkNames(kind string, candidates []string, site RegistrationSite, existing func(string) (RegistrationSite, bool)) *RegistrationError {
@@ -209,6 +218,26 @@ func (registry *Registry) ActivityTypes() ([]string, error) {
 		return nil, registry.firstError
 	}
 	return sortedNames(registry.activities), nil
+}
+
+// HandlerTypes gives the names a worker advertises, including aliases.
+type HandlerTypes struct {
+	Workflows  []string
+	Activities []string
+}
+
+// HandlerTypes returns a sorted snapshot of the registry's workflow and
+// activity names. It returns the first handler registration error.
+func (registry *Registry) HandlerTypes() (HandlerTypes, error) {
+	if registry == nil {
+		return HandlerTypes{}, errors.New("handler types require a registry")
+	}
+	registry.mu.RLock()
+	defer registry.mu.RUnlock()
+	if registry.firstError != nil {
+		return HandlerTypes{}, registry.firstError
+	}
+	return HandlerTypes{Workflows: sortedNames(registry.workflows), Activities: sortedNames(registry.activities)}, nil
 }
 
 func sortedNames[V any](entries map[string]V) []string {

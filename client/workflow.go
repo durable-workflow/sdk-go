@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -9,9 +10,10 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/durable-workflow/sdk-go"
-	"github.com/durable-workflow/sdk-go/avro"
-	"github.com/durable-workflow/sdk-go/internal/names"
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/names"
+	"go.durable-workflow.com/sdk/internal/transport"
 )
 
 var workflowIDPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
@@ -32,10 +34,25 @@ type Handle[Out any] struct {
 }
 
 type payloadEnvelope struct {
-	Codec           string    `json:"codec"`
-	Blob            string    `json:"blob,omitempty"`
-	External        *struct{} `json:"external_payload,omitempty"`
-	ExternalStorage *struct{} `json:"external_storage,omitempty"`
+	Codec           string           `json:"codec"`
+	Blob            string           `json:"blob,omitempty"`
+	External        *json.RawMessage `json:"external_payload,omitempty"`
+	ExternalStorage *struct{}        `json:"external_storage,omitempty"`
+	reference       transport.ExternalPayloadReference
+	referenceError  error
+}
+
+func (e *payloadEnvelope) UnmarshalJSON(raw []byte) error {
+	type wire payloadEnvelope
+	var decoded wire
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return err
+	}
+	if decoded.External != nil {
+		decoded.reference, decoded.referenceError = transport.ParseExternalPayloadEnvelope(raw)
+	}
+	*e = payloadEnvelope(decoded)
+	return nil
 }
 
 // Start starts a typed workflow with one input struct.
@@ -55,16 +72,31 @@ func (c *Client) StartNamed(ctx context.Context, name string, options StartOptio
 	return start[any](ctx, c, name, options, arguments)
 }
 
+// SelectRun binds the exact workflow and run IDs returned by the Server to c.
+// It makes no request. Use the same Server and namespace that supplied the IDs.
+func SelectRun[Out any](c *Client, workflowID, runID string) (*Handle[Out], error) {
+	const operation = "select workflow run"
+	if c == nil || c.http == nil {
+		return nil, errors.New("select workflow run requires a configured client")
+	}
+	if !workflowIDPattern.MatchString(workflowID) || runID == "" || runID == "." || runID == ".." {
+		return nil, &Error{Operation: operation, Endpoint: c.http.Endpoint(), Code: "invalid_execution_identity"}
+	}
+	return &Handle[Out]{WorkflowID: workflowID, RunID: runID, client: c}, nil
+}
+
 func start[Out any](ctx context.Context, c *Client, name string, options StartOptions, arguments []any) (*Handle[Out], error) {
 	if c == nil || c.http == nil {
 		return nil, errors.New("start workflow requires a configured client")
 	}
+	name = names.TrimWire(name)
 	if !names.Valid(name) {
 		return nil, errors.New("workflow type must be a UTF-8 wire name of 1 to 255 bytes")
 	}
 	if !workflowIDPattern.MatchString(options.WorkflowID) {
 		return nil, errors.New("workflow ID must use 1 to 128 ASCII letters, digits, or ._:-")
 	}
+	options.TaskQueue = names.TrimWire(options.TaskQueue)
 	if !names.Valid(options.TaskQueue) {
 		return nil, errors.New("task queue must be a UTF-8 name of 1 to 255 bytes")
 	}
@@ -135,7 +167,7 @@ func (h *Handle[Out]) Result(ctx context.Context) (Out, error) {
 		}
 		switch response.Status {
 		case "completed":
-			err := h.decodeOutput(operation, response.ClosedReason, response.Output, &result)
+			err := h.decodeOutput(ctx, operation, response.ClosedReason, response.Output, &result)
 			return result, err
 		case "failed", "cancelled", "terminated":
 			return result, &Error{Operation: operation, Endpoint: h.client.http.Endpoint(), Code: response.Status}
@@ -152,19 +184,29 @@ func (h *Handle[Out]) Result(ctx context.Context) (Out, error) {
 	}
 }
 
-func (h *Handle[Out]) decodeOutput(operation, closedReason string, output *payloadEnvelope, result *Out) error {
+func (h *Handle[Out]) decodeOutput(ctx context.Context, operation, closedReason string, output *payloadEnvelope, result *Out) error {
 	failure := &Error{Operation: operation, Endpoint: h.client.http.Endpoint()}
 	switch {
 	case closedReason == "continued":
 		failure.Code = "continued_as_new"
 	case output == nil:
 		failure.Code = "workflow_output_unavailable"
-	case output.Blob == "" && (output.External != nil || output.ExternalStorage != nil):
+	case output.ExternalStorage != nil:
 		failure.Code = "external_payload_unsupported"
+	case output.referenceError != nil:
+		return h.client.http.WrapError(operation, "external_payload_unsupported", output.referenceError)
 	case output.Codec != "avro":
 		failure.Code = "unsupported_payload_codec"
 	default:
-		value, err := avro.DecodeBlob(output.Blob)
+		blob := output.Blob
+		if output.External != nil {
+			data, err := h.client.fetchExternalOutput(ctx, output.reference)
+			if err != nil {
+				return err
+			}
+			blob = string(data)
+		}
+		value, err := avro.DecodeBlob(blob)
 		if err == nil {
 			err = value.Decode(result)
 		}
@@ -174,4 +216,18 @@ func (h *Handle[Out]) decodeOutput(operation, closedReason string, output *paylo
 		return h.client.http.WrapError(operation, "invalid_workflow_output", err)
 	}
 	return failure
+}
+
+func (c *Client) fetchExternalOutput(ctx context.Context, reference transport.ExternalPayloadReference) ([]byte, error) {
+	var discovery struct {
+		WorkerProtocol struct {
+			ServerCapabilities struct {
+				ExternalPayload transport.ExternalPayloadTransport `json:"runtime_external_payload_transport"`
+			} `json:"server_capabilities"`
+		} `json:"worker_protocol"`
+	}
+	if err := c.request(ctx, "discover external payload transport", http.MethodGet, "/api/cluster/info", nil, &discovery); err != nil {
+		return nil, err
+	}
+	return c.http.FetchExternalPayload(ctx, discovery.WorkerProtocol.ServerCapabilities.ExternalPayload, reference)
 }

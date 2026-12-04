@@ -4,7 +4,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/durable-workflow/sdk-go/internal/workflowcontext"
+	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
 type workflowTaskTurn struct {

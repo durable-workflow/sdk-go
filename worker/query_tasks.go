@@ -9,8 +9,8 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/durable-workflow/sdk-go/internal/transport"
-	"github.com/durable-workflow/sdk-go/internal/workflowcontext"
+	"go.durable-workflow.com/sdk/internal/transport"
+	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
 const queryTaskPath = "/api/worker/query-tasks"
@@ -79,12 +79,12 @@ func (r *Registration) runOneQuery(pollContext, taskParent context.Context, clai
 		WorkerID       string `json:"worker_id"`
 		TaskQueue      string `json:"task_queue"`
 		TimeoutSeconds int    `json:"timeout_seconds"`
-	}{WorkerID: r.workerID, TaskQueue: r.taskQueue, TimeoutSeconds: 1}
+	}{WorkerID: r.workerID, TaskQueue: r.taskQueue, TimeoutSeconds: r.pollTimeoutSeconds()}
 	var response struct {
 		Task *queryClaim `json:"task"`
 	}
 	pollStart := time.Now()
-	err = r.http.Request(pollContext, "poll query", http.MethodPost, queryTaskPath+"/poll", protocolHeader, protocolVersion, request, &response)
+	err = r.pollTransport().Request(pollContext, "poll query", http.MethodPost, queryTaskPath+"/poll", protocolHeader, protocolVersion, request, &response)
 	r.recordPoll(pollContext, "query", pollStart, response.Task != nil, err)
 	if err != nil {
 		return false, err
@@ -143,7 +143,7 @@ func (r *Registration) executeQuery(ctx context.Context, task *queryClaim) ([]by
 	if err != nil {
 		return nil, queryInputFailure(err), false
 	}
-	workflowArgs, err := decodeSingleArgument(task.Codec, task.WorkflowArguments)
+	workflowArgs, err := decodeHandlerArgument(task.Codec, task.WorkflowArguments, workflowHandler.unitInput)
 	if err != nil {
 		return nil, queryReplayFailure(err), false
 	}
@@ -157,6 +157,8 @@ func (r *Registration) executeQuery(ctx context.Context, task *queryClaim) ([]by
 	}
 	replay, abandoned := runWorkflowReplay(ctx, prefix, task.Clock.Start, workflowArgs, workflowHandler, replayOptions{
 		offline: true, updateHandlers: r.updates[task.Workflow], runID: task.Run,
+		signalHandlers: r.signals[task.Workflow],
+		fetchExternal:  r.fetchExternalPayload,
 	})
 	if replay.err != nil {
 		return nil, queryReplayFailure(replay.err), abandoned

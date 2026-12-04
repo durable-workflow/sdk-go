@@ -3,8 +3,8 @@ package workflow
 import (
 	"errors"
 
-	"github.com/durable-workflow/sdk-go/avro"
-	"github.com/durable-workflow/sdk-go/internal/workflowcontext"
+	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
 // SideEffect records the result of a nondeterministic observation, such as

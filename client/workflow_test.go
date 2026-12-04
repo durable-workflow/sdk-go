@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/durable-workflow/sdk-go"
-	"github.com/durable-workflow/sdk-go/avro"
-	"github.com/durable-workflow/sdk-go/client"
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/client"
 )
 
 type invoiceInput struct {
@@ -71,8 +71,8 @@ func TestStartAndReadSelectedRun(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	handle, err := client.Start(
-		ctx, sdk, durableworkflow.Workflow[invoiceInput, invoiceResult]("billing.invoice"),
-		client.StartOptions{WorkflowID: "invoice:42", TaskQueue: "billing-worker"},
+		ctx, sdk, durableworkflow.Workflow[invoiceInput, invoiceResult]("\u00a0billing.invoice "),
+		client.StartOptions{WorkflowID: "invoice:42", TaskQueue: "billing-worker\u200b"},
 		invoiceInput{OrderID: "42"},
 	)
 	if err != nil {
@@ -81,6 +81,66 @@ func TestStartAndReadSelectedRun(t *testing.T) {
 	result, err := handle.Result(ctx)
 	if handle.RunID != "run/42" || err != nil || result.Tax != 21 || reads.Load() != 2 {
 		t.Fatalf("handle run %q returned %+v, %v after %d reads", handle.RunID, result, err, reads.Load())
+	}
+}
+
+func TestSelectRunReadsResultFromSavedIdentity(t *testing.T) {
+	t.Parallel()
+
+	blob, err := avro.EncodeBlob(avro.Long(21))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.Method != http.MethodGet || r.URL.EscapedPath() != "/runtime/api/workflows/invoice:42/runs/run%2F42" ||
+			r.Header.Get("X-Namespace") != "billing" {
+			t.Errorf("unexpected result request %s %s in namespace %q", r.Method, r.URL.EscapedPath(), r.Header.Get("X-Namespace"))
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status":          "completed",
+			"output_envelope": map[string]string{"codec": "avro", "blob": blob},
+		})
+	}))
+	defer server.Close()
+
+	sdk, err := client.New(client.Config{Endpoint: server.URL + "/runtime", Namespace: "billing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle, err := client.SelectRun[int64](sdk, "invoice:42", "run/42")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if requests.Load() != 0 || handle.WorkflowID != "invoice:42" || handle.RunID != "run/42" {
+		t.Fatalf("select run = %+v after %d requests", handle, requests.Load())
+	}
+	if result, err := handle.Result(t.Context()); err != nil || result != 21 || requests.Load() != 1 {
+		t.Fatalf("run result = %d, %v after %d requests", result, err, requests.Load())
+	}
+}
+
+func TestSelectRunValidatesItsInputs(t *testing.T) {
+	t.Parallel()
+
+	for _, sdk := range []*client.Client{nil, {}} {
+		if _, err := client.SelectRun[any](sdk, "invoice:42", "run-42"); err == nil {
+			t.Fatal("select run accepted an unconfigured client")
+		}
+	}
+	sdk, err := client.New(client.Config{Endpoint: "http://127.0.0.1:8080"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ids := range [][2]string{{"", "run-42"}, {"invoice/42", "run-42"}, {"invoice:42", ""}, {"invoice:42", "."}, {"invoice:42", ".."}} {
+		_, err := client.SelectRun[any](sdk, ids[0], ids[1])
+		var refusal *client.Error
+		if !errors.As(err, &refusal) || refusal.Code != "invalid_execution_identity" {
+			t.Errorf("select run %v = %v, want invalid execution identity", ids, err)
+		}
 	}
 }
 

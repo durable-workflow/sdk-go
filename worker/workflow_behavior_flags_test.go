@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/durable-workflow/sdk-go"
-	"github.com/durable-workflow/sdk-go/avro"
-	"github.com/durable-workflow/sdk-go/workflow"
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/workflow"
 )
 
 func TestBehaviorFlagUsesTheLogicalTurnEvenWithTheSameCommandCursor(t *testing.T) {

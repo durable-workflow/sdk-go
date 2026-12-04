@@ -4,23 +4,24 @@
 [![CI](https://github.com/durable-workflow/sdk-go/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/durable-workflow/sdk-go/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-> **Pre-release prototype.** This repository is a design prototype of a Go SDK
-> for [Durable Workflow](https://durable-workflow.com/), written against the
-> published protocol. It has no release, its API will change without notice,
-> and it must not be used in production. The first-party service-mode SDKs
-> are [PHP](https://github.com/durable-workflow/sdk-php),
-> [Python](https://github.com/durable-workflow/sdk-python) and
-> [Rust](https://github.com/durable-workflow/sdk-rust).
+> **Go SDK preview.** `v0.1.0` is the first installable preview of the Go SDK
+> for [Durable Workflow](https://durable-workflow.com/). Use it for development
+> and evaluation. The API may change before v1.
 
-The module path is `github.com/durable-workflow/sdk-go`.
+The module path is `go.durable-workflow.com/sdk`.
+
+Source qualification covers the Native quickstart, typed Avro payloads, and
+live and offline replay of selected workflow histories. Cross-release replay,
+the full decode-recovery matrix, and the installed worker lifecycle matrix
+remain gates for leaving preview. [Preview qualification](https://github.com/durable-workflow/sdk-go/issues/1#issuecomment-7388055739)
 
 ## Run your first workflow
 
-Use Go 1.26 or 1.27 and [Durable Workflow CLI 2.15.0](https://github.com/durable-workflow/cli/releases/tag/2.15.0).
+Use Go 1.26 or 1.27 and [Durable Workflow CLI 2.16.0](https://github.com/durable-workflow/cli/releases/tag/2.16.0).
 On Linux x86-64, download and verify the CLI in one command.
 
 ```sh
-curl -fsSLo dw https://github.com/durable-workflow/cli/releases/download/2.15.0/dw-linux-x86_64 && printf '%s  dw\n' 25429832996332d2e9cf15be084cc15156ab8afca878bbdeb33eb6197d77f221 | sha256sum -c - && chmod +x dw
+curl -fsSLo dw https://github.com/durable-workflow/cli/releases/download/2.16.0/dw-linux-x86_64 && printf '%s  dw\n' fa4331c8f2801c8175b8baaf2943a09c8acb4556ce7ec40e04e2855f80125f33 | sha256sum -c - && chmod +x dw
 ```
 
 In a Bash terminal, start the development server with a private token file
@@ -47,16 +48,13 @@ workflow task and prints `Hello, Durable Workflow!`. An unavailable server
 returns an error that includes its address. Stop the development server with
 Ctrl+C when finished.
 
-To use the sample from a separate module, copy
+Once the preview tag is published, copy
 [`examples/firstworkflow/main.go`](examples/firstworkflow/main.go)
-into an empty directory. The SDK has no tagged release yet. Use this interim
-pseudo-version until the first `v0` tag is published, then install with
-`go get github.com/durable-workflow/sdk-go@latest`.
-[Preview installation plan](https://github.com/durable-workflow/sdk-go/issues/8#issuecomment-7371914385)
+into an empty directory to run the sample with the installed Go SDK.
 
 ```sh
 go mod init hello-workflow
-go get github.com/durable-workflow/sdk-go@v0.0.0-20261203075553-d697bfce4879
+go get go.durable-workflow.com/sdk@v0.1.0
 DW_ENDPOINT="http://127.0.0.1:PORT" DW_AUTH_TOKEN="$(cat /path/to/workdir/token)" go run .
 ```
 
@@ -66,19 +64,45 @@ DW_ENDPOINT="http://127.0.0.1:PORT" DW_AUTH_TOKEN="$(cat /path/to/workdir/token)
 - [Capability matrix](https://durable-workflow.com/docs/2.0/capabilities/)
 - [Compatibility guide](https://durable-workflow.com/docs/2.0/compatibility/)
 
+### Update input and replay failures
+
+If the worker cannot decode the arguments of a newly claimed update or bind
+them to the handler's input type, it fails the update before calling the
+handler. The worker reports `update_argument_decode_failed` with a fixed
+message and the run continues. The client exposes failure information through
+`*client.UpdateFailedError`, including `FailureID` and `FailureMessage`.
+
+On Native Server 3.35.0 the caller receives a failure ID and message. The
+exception type appears in the unprotected `UpdateCompleted` history event
+only. With payload protection, Native records `ProtectedUpdateFailed` and
+returns “Protected update execution failed.” [Server #1508](https://github.com/durable-workflow/server/issues/1508)
+tracks preserving the fixed code for protected failures.
+
+When replay cannot decode or bind a committed update, the worker faults the
+workflow task with `payload_type_mismatch` and the recorded history sequence.
+A missing handler produces `update_handler_unavailable`. A compatible worker
+can resume the same run in either case. During replay of a recorded success,
+a handler error or panic, a result encoding failure or a changed result
+produces `recorded_command_detail_mismatch`, which blocks replay and requires
+repair.
+
+[Prototype qualification on Native 3.33.2](https://github.com/durable-workflow/sdk-go/pull/44#issuecomment-7372306827)
+· [Shared recovery fixture](https://github.com/durable-workflow/.github/blob/afec7cb95c7221f576f566da006c22a60ac82bdb/conformance/payloads/update-argument-decode-recovery-v1.json)
+
 ## Goals
 
-The prototype is built around these rules. Each one is proved by a test or a
-CI check before the prototype can become a preview release.
+These rules guide the SDK. The [qualification plan](https://github.com/durable-workflow/sdk-go/issues/1)
+records the test evidence and the conditions for leaving preview.
 
 **Names and types are the contract.**
 
 - Every workflow, activity, signal, query and update is bound to an explicit
   wire name through a typed reference, `Ref[In, Out]`, with one input struct
   and one result.
-- Registration goes through a per-worker registry. Duplicates, alias
-  collisions, unnamed closures and generic functions are refused with an error
-  that names both registration sites, before the worker polls.
+- A per-worker registry accepts closures and instantiated generic functions
+  through named references. It requires a struct input, a non-nil handler and
+  UTF-8 wire names and aliases of 1 to 255 bytes. It reports both registration
+  sites for a duplicate name or alias collision before polling.
 - Names are never derived from Go function symbols, and definition identity is
   never a binary hash.
 

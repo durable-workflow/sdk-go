@@ -8,8 +8,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/durable-workflow/sdk-go"
-	"github.com/durable-workflow/sdk-go/avro"
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
 )
 
 func TestQueryRejectsInvalidTargetOrInput(t *testing.T) {
@@ -18,7 +18,7 @@ func TestQueryRejectsInvalidTargetOrInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	selected := &Handle[string]{WorkflowID: "example", RunID: "run-1", client: sdk}
-	badName := durableworkflow.Query[durableworkflow.Unit, string]("")
+	badName := durableworkflow.Query[durableworkflow.Unit, string]("\u00a0 ")
 	validName := durableworkflow.Query[durableworkflow.Unit, string]("clock")
 	for _, tc := range []struct {
 		name string
@@ -51,7 +51,7 @@ func TestQueryValidatesTheSelectedRunAndResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	type input struct{ N int64 }
-	ref := durableworkflow.Query[input, int64]("clock")
+	ref := durableworkflow.Query[input, int64](" clock\u200b")
 	for _, tc := range []struct {
 		name, workflow, run, query, codec, blob, code string
 	}{

@@ -13,10 +13,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/durable-workflow/sdk-go"
-	"github.com/durable-workflow/sdk-go/worker/internal/registrationtest/alpha"
-	"github.com/durable-workflow/sdk-go/worker/internal/registrationtest/beta"
-	"github.com/durable-workflow/sdk-go/workflow"
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/worker/internal/registrationtest/alpha"
+	"go.durable-workflow.com/sdk/worker/internal/registrationtest/beta"
+	"go.durable-workflow.com/sdk/workflow"
 )
 
 func TestCompiledWorkflowRevisionsAcrossPackageMoves(t *testing.T) {

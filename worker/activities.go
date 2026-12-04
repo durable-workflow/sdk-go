@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/durable-workflow/sdk-go"
-	"github.com/durable-workflow/sdk-go/avro"
-	"github.com/durable-workflow/sdk-go/internal/transport"
-	"github.com/durable-workflow/sdk-go/worker/internal/failure"
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/transport"
+	"go.durable-workflow.com/sdk/worker/internal/failure"
 )
 
 type activityClaim struct {
@@ -69,12 +69,12 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 		WorkerID       string `json:"worker_id"`
 		TaskQueue      string `json:"task_queue"`
 		TimeoutSeconds int    `json:"timeout_seconds"`
-	}{WorkerID: r.workerID, TaskQueue: r.taskQueue, TimeoutSeconds: 1}
+	}{WorkerID: r.workerID, TaskQueue: r.taskQueue, TimeoutSeconds: r.pollTimeoutSeconds()}
 	var response struct {
 		Task *activityClaim `json:"task"`
 	}
 	pollStart := time.Now()
-	err = r.http.Request(pollContext, "poll activity", http.MethodPost, "/api/worker/activity-tasks/poll", protocolHeader, protocolVersion, poll, &response)
+	err = r.pollTransport().Request(pollContext, "poll activity", http.MethodPost, "/api/worker/activity-tasks/poll", protocolHeader, protocolVersion, poll, &response)
 	r.recordPoll(pollContext, "activity", pollStart, response.Task != nil, err)
 	if err != nil {
 		return false, err
@@ -232,6 +232,10 @@ func invokeActivity(ctx context.Context, handler registeredHandler[context.Conte
 }
 
 func decodeSingleArgument(codec string, arguments json.RawMessage) ([]byte, error) {
+	return decodeHandlerArgument(codec, arguments, false)
+}
+
+func decodeHandlerArgument(codec string, arguments json.RawMessage, allowEmptyUnit bool) ([]byte, error) {
 	if codec != "avro" {
 		return nil, errors.New("Go handlers require Avro arguments")
 	}
@@ -248,6 +252,9 @@ func decodeSingleArgument(codec string, arguments json.RawMessage) ([]byte, erro
 		return nil, err
 	}
 	items, ok := value.Items()
+	if ok && len(items) == 0 && allowEmptyUnit {
+		return avro.Marshal(durableworkflow.Unit{})
+	}
 	if !ok || len(items) != 1 {
 		return nil, errors.New("Go handlers require exactly one input argument")
 	}

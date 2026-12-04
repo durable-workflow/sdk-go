@@ -13,15 +13,16 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/durable-workflow/sdk-go/internal/names"
-	"github.com/durable-workflow/sdk-go/internal/transport"
-	"github.com/durable-workflow/sdk-go/metrics"
-	"github.com/durable-workflow/sdk-go/workflow"
+	"go.durable-workflow.com/sdk/internal/names"
+	"go.durable-workflow.com/sdk/internal/transport"
+	"go.durable-workflow.com/sdk/metrics"
+	"go.durable-workflow.com/sdk/workflow"
 )
 
 const (
-	protocolVersion = "1.20"
-	protocolHeader  = "X-Durable-Workflow-Protocol-Version"
+	protocolVersion          = "1.20"
+	protocolHeader           = "X-Durable-Workflow-Protocol-Version"
+	workerPollResponseBudget = 5 * time.Second
 )
 
 var registrationTokenPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -41,6 +42,16 @@ type RegistrationConfig struct {
 	TaskQueue string
 	// HTTPClient overrides HTTP transport and redirect handling.
 	HTTPClient *http.Client
+	// PollTimeoutSeconds controls how long the Server may wait for a task.
+	// Nil preserves the one-second default. Set a value from 0 to 60, where
+	// zero requests an immediate poll. With an explicit setting and a finite
+	// HTTP client timeout, polls get at least five additional seconds to receive
+	// the response. The request context can still cancel a poll.
+	PollTimeoutSeconds *int
+	// OnRegistered is called synchronously after the Server confirms registration.
+	// The callback receives the sorted workflow and activity names sent to the
+	// Server. If it panics, Register attempts to deregister and returns an error.
+	OnRegistered func(HandlerTypes)
 	// WorkflowWarningAfter defaults to five seconds.
 	WorkflowWarningAfter time.Duration
 	// WorkflowDebugger suppresses slow-code warnings. Lease deadlines still apply.
@@ -57,17 +68,22 @@ type RegistrationConfig struct {
 // Registration holds the Server's fence for one worker incarnation.
 type Registration struct {
 	http            *transport.HTTP
+	pollHTTP        *transport.HTTP
 	workerID        string
 	taskQueue       string
+	pollTimeout     *int
 	token           string
 	activities      map[string]registeredHandler[context.Context]
 	workflows       map[string]registeredHandler[workflow.Context]
 	queries         map[string]map[string]registeredHandler[workflow.ReadOnlyContext]
+	signals         map[string]map[string]registeredHandler[workflow.Context]
 	updates         map[string]map[string]registeredHandler[workflow.Context]
 	serveUpdates    bool
+	anchorWaits     bool
 	metrics         metrics.Recorder
 	readyAge        bool
 	payloadLimits   workerPayloadLimits
+	externalPayload transport.ExternalPayloadTransport
 	observeActivity bool
 	renewActivity   bool
 	activitySlot    chan struct{}
@@ -93,8 +109,18 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	if err != nil {
 		return nil, err
 	}
+	config.WorkerID = names.TrimWire(config.WorkerID)
+	config.TaskQueue = names.TrimWire(config.TaskQueue)
 	if !names.Valid(config.WorkerID) || !names.Valid(config.TaskQueue) {
 		return nil, errors.New("worker ID and task queue must be UTF-8 names of 1 to 255 bytes")
+	}
+	var pollTimeout *int
+	if config.PollTimeoutSeconds != nil {
+		seconds := *config.PollTimeoutSeconds
+		if seconds < 0 || seconds > 60 {
+			return nil, errors.New("worker poll timeout must be between 0 and 60 seconds")
+		}
+		pollTimeout = &seconds
 	}
 	if config.WorkflowWarningAfter < 0 {
 		return nil, errors.New("workflow warning threshold cannot be negative")
@@ -128,12 +154,14 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		WorkerProtocol struct {
 			Version            string `json:"version"`
 			ServerCapabilities struct {
-				QueryTasks                  bool            `json:"query_tasks"`
-				WorkflowUpdates             bool            `json:"workflow_updates"`
-				ClaimedTaskReadyAge         json.RawMessage `json:"claimed_task_ready_age"`
-				CooperativeCancellation     bool            `json:"cooperative_cancellation"`
-				CancellationAcknowledgement bool            `json:"activity_cancellation_acknowledgement"`
-				ActivityLeaseRenewal        bool            `json:"activity_lease_renewal"`
+				QueryTasks                  bool                               `json:"query_tasks"`
+				WorkflowUpdates             bool                               `json:"workflow_updates"`
+				ConditionDeadline           bool                               `json:"condition_wait_occurrence_deadline"`
+				ClaimedTaskReadyAge         json.RawMessage                    `json:"claimed_task_ready_age"`
+				CooperativeCancellation     bool                               `json:"cooperative_cancellation"`
+				CancellationAcknowledgement bool                               `json:"activity_cancellation_acknowledgement"`
+				ActivityLeaseRenewal        bool                               `json:"activity_lease_renewal"`
+				ExternalPayload             transport.ExternalPayloadTransport `json:"runtime_external_payload_transport"`
 				FencedDeregistration        struct {
 					Supported bool `json:"supported"`
 				} `json:"worker_deregistration_fencing"`
@@ -222,21 +250,60 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		!strings.EqualFold(response.Namespace, httpClient.Namespace()) || response.Runtime != "go" || !registrationTokenPattern.MatchString(response.Token) {
 		return nil, &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "invalid_registration_receipt"}
 	}
-	return &Registration{
-		http: httpClient, workerID: response.WorkerID, taskQueue: response.TaskQueue, token: response.Token,
+	registered := &Registration{
+		http: httpClient, workerID: response.WorkerID, taskQueue: response.TaskQueue, pollTimeout: pollTimeout, token: response.Token,
 		activities: declaration.ActivityHandlers, workflows: declaration.WorkflowHandlers,
 		queries:         declaration.QueryHandlers,
+		signals:         declaration.SignalHandlers,
 		updates:         declaration.UpdateHandlers,
 		serveUpdates:    serveUpdates,
+		anchorWaits:     ad.ServerCapabilities.ConditionDeadline,
 		metrics:         config.Metrics,
 		readyAge:        string(ad.ServerCapabilities.ClaimedTaskReadyAge) == "true",
 		payloadLimits:   discovery.Limits,
+		externalPayload: ad.ServerCapabilities.ExternalPayload,
 		observeActivity: cooperativeActivity,
 		renewActivity:   activitySlots > 0 && ad.ServerCapabilities.ActivityLeaseRenewal,
 		activitySlot:    make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1),
 		querySlot:    make(chan struct{}, 1),
 		warningAfter: warningAfter, logger: logger,
-	}, nil
+	}
+	if pollTimeout != nil {
+		registered.pollHTTP = httpClient.WithMinimumTimeout(time.Duration(*pollTimeout)*time.Second + workerPollResponseBudget)
+	}
+	if config.OnRegistered != nil {
+		names := HandlerTypes{Workflows: declaration.Workflows, Activities: declaration.Activities}
+		if err := notifyRegistration(config.OnRegistered, names); err != nil {
+			closeContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), workerDeregisterBudget)
+			defer cancel()
+			return nil, errors.Join(err, registered.Deregister(closeContext))
+		}
+	}
+	return registered, nil
+}
+
+func notifyRegistration(callback func(HandlerTypes), names HandlerTypes) (err error) {
+	defer func() {
+		if recover() != nil {
+			err = errors.New("worker registration callback panicked")
+		}
+	}()
+	callback(names)
+	return nil
+}
+
+func (r *Registration) pollTransport() *transport.HTTP {
+	if r.pollHTTP == nil {
+		return r.http
+	}
+	return r.pollHTTP
+}
+
+func (r *Registration) pollTimeoutSeconds() int {
+	if r.pollTimeout == nil {
+		return 1
+	}
+	return *r.pollTimeout
 }
 
 func supportsWorkerProtocol(version string) bool {

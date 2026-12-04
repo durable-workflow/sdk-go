@@ -16,10 +16,17 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	dw "go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/client"
+	"go.durable-workflow.com/sdk/worker"
+	"go.durable-workflow.com/sdk/workflow"
 )
 
 func TestDevServerCommandSuppliesCredentialOnStdin(t *testing.T) {
 	const fixture = "fixture-dev-credential"
+	t.Setenv("DW_AUTH_TOKEN", "parent-sdk-fixture")
+	t.Setenv("DURABLE_WORKFLOW_AUTH_TOKEN", "parent-cli-fixture")
 	cmd := devServerCommand("dw", t.TempDir(), fixture)
 	if !slices.Contains(cmd.Args, "--token-file=-") {
 		t.Fatal("dw command did not select standard input")
@@ -29,9 +36,45 @@ func TestDevServerCommandSuppliesCredentialOnStdin(t *testing.T) {
 			t.Fatal("dw command placed its credential in the arguments")
 		}
 	}
+	for _, entry := range cmd.Env {
+		if strings.HasPrefix(entry, "DW_AUTH_TOKEN=") || strings.HasPrefix(entry, "DURABLE_WORKFLOW_AUTH_TOKEN=") {
+			t.Fatal("dw command inherited a client credential")
+		}
+	}
+	if cmd.WaitDelay != stopTimeout {
+		t.Fatal("dw command must bound output copying during shutdown")
+	}
 	body, err := io.ReadAll(cmd.Stdin)
 	if err != nil || string(body) != fixture+"\n" {
 		t.Fatal("dw command did not supply its credential on standard input")
+	}
+}
+
+func TestStartupStderrReportsCompleteRecentLinesWithCredentialsRedacted(t *testing.T) {
+	const generated = "generated-fixture-value"
+	const inherited = "inherited-fixture-value"
+	const cli = "cli-fixture-value"
+	stderr := &startupStderr{credentials: []string{generated, inherited, cli}}
+	_, _ = stderr.Write([]byte(strings.Repeat("earlier diagnostic\n", maxStartupStderr)))
+	_, _ = stderr.Write([]byte("bind failed with generated-"))
+	_, _ = stderr.Write([]byte("fixture-value and " + inherited + " and " + cli + "\n"))
+	_, _ = stderr.Write([]byte("incomplete fragment generated-"))
+	if len(stderr.tail) > maxStartupStderr {
+		t.Fatal("startup diagnostics exceeded the stderr bound")
+	}
+	note := stderr.suffix()
+	if !strings.Contains(note, "bind failed with [redacted] and [redacted] and [redacted]") ||
+		strings.Contains(note, generated) || strings.Contains(note, inherited) || strings.Contains(note, cli) ||
+		strings.Contains(note, "incomplete fragment") {
+		t.Fatal("startup diagnostic lost the final complete error or exposed a credential")
+	}
+
+	stderr = &startupStderr{credentials: []string{generated}}
+	last := "\nlast failure\n"
+	line := strings.Repeat("x", maxStartupStderr-len(last)-len(generated)/2) + generated + last
+	_, _ = stderr.Write([]byte(line))
+	if note := stderr.suffix(); note != ` (dw stderr tail "last failure")` {
+		t.Fatal("a line with a truncated credential was exposed")
 	}
 }
 
@@ -158,9 +201,22 @@ func TestPublishedDevServer(t *testing.T) {
 	if first.Endpoint() == second.Endpoint() || first.Token() == second.Token() {
 		t.Fatal("dev servers shared an endpoint or credential")
 	}
-	_, err := first.ExportHistory(t.Context(), "missing-workflow", "missing-run")
+	sdk, err := client.New(client.Config{Endpoint: first.Endpoint(), Token: first.Token()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle, err := sdk.StartNamed(t.Context(), "fixture.dev-server", client.StartOptions{
+		WorkflowID: "test-dev-server", TaskQueue: "test-dev-server",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := first.ExportHistory(t.Context(), handle.WorkflowID, handle.RunID); err != nil {
+		t.Fatalf("export the selected run from its Server: %v", err)
+	}
+	_, err = second.ExportHistory(t.Context(), handle.WorkflowID, handle.RunID)
 	if err == nil || !strings.Contains(err.Error(), "HTTP 404") {
-		t.Fatalf("missing selected run = %v", err)
+		t.Fatalf("export the selected run from another Server = %v, want HTTP 404", err)
 	}
 }
 
@@ -172,7 +228,12 @@ func TestPublishedDevServerRunsFirstWorkflow(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	program := filepath.Join(t.TempDir(), "firstworkflow.exe")
-	build := exec.CommandContext(ctx, "go", "build", "-buildvcs=false", "-o", program, "./examples/firstworkflow")
+	args := []string{"build", "-buildvcs=false", "-o", program}
+	coverageDir := os.Getenv("DW_TEST_EXAMPLE_COVERAGE_DIR")
+	if coverageDir != "" {
+		args = append(args, "-cover", "-covermode=atomic", "-coverpkg=go.durable-workflow.com/sdk/examples/firstworkflow")
+	}
+	build := exec.CommandContext(ctx, "go", append(args, "./examples/firstworkflow")...)
 	build.Dir = ".."
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build the first workflow: %v\n%s", err, output)
@@ -204,6 +265,9 @@ func TestPublishedDevServerRunsFirstWorkflow(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			run := exec.CommandContext(ctx, program)
 			run.Env = append(os.Environ(), "DW_ENDPOINT="+tc.endpoint, "DW_AUTH_TOKEN="+tc.token)
+			if coverageDir != "" {
+				run.Env = append(run.Env, "GOCOVERDIR="+coverageDir)
+			}
 			output, err := run.CombinedOutput()
 			message := string(output)
 			if strings.Contains(message, server.Token()) {
@@ -218,5 +282,74 @@ func TestPublishedDevServerRunsFirstWorkflow(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPublishedDevServerSuppliesQueryReplayClock(t *testing.T) {
+	if os.Getenv("DW_TEST_DEV_SERVER") != "1" {
+		t.Skip("set DW_TEST_DEV_SERVER=1 to run the pinned native dev server")
+	}
+	server := StartDevServer(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+
+	const queue = "fixture.dev-server-query"
+	flow := dw.Workflow[dw.Unit, dw.Unit](queue)
+	query := dw.Query[dw.Unit, string]("workflow-time")
+	var registry worker.Registry
+	if err := worker.RegisterWorkflow(&registry, flow, func(ctx workflow.Context, _ dw.Unit) (dw.Unit, error) {
+		return dw.Unit{}, workflow.Sleep(ctx, time.Hour)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.RegisterQuery(&registry, flow, query, func(ctx workflow.ReadOnlyContext, _ dw.Unit) (string, error) {
+		if ctx.Now().IsZero() {
+			return "", errors.New("query context has no replay time")
+		}
+		return ctx.Now().UTC().Format(time.RFC3339Nano), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	endpoint, token := server.Endpoint(), server.Token()
+	sdk, err := client.New(client.Config{Endpoint: endpoint, Token: token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registration, err := worker.Register(ctx, &registry, worker.RegistrationConfig{
+		Endpoint: endpoint, Token: token, TaskQueue: queue, WorkerID: queue,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle, err := client.Start(ctx, sdk, flow, client.StartOptions{WorkflowID: queue, TaskQueue: queue}, dw.Unit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if worked, err := registration.RunOneWorkflow(ctx); err != nil || !worked {
+		t.Fatalf("commit the workflow's timer: worked = %v, err = %v", worked, err)
+	}
+
+	processed := make(chan error, 1)
+	go func() {
+		for {
+			worked, err := registration.RunOneQuery(ctx)
+			if worked || err != nil {
+				processed <- err
+				return
+			}
+		}
+	}()
+	result, err := client.Query(ctx, handle, query, dw.Unit{})
+	if workerErr := <-processed; workerErr != nil {
+		t.Fatalf("run the dev server's query task: %v", workerErr)
+	}
+	if err != nil {
+		t.Fatalf("query the checkpointed workflow: %v", err)
+	}
+	if _, err := time.Parse(time.RFC3339Nano, result); err != nil {
+		t.Fatalf("query did not return the workflow time: %q", result)
+	}
+	if err := registration.Deregister(ctx); err != nil {
+		t.Fatal(err)
 	}
 }

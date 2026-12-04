@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/durable-workflow/sdk-go/metrics"
+	"go.durable-workflow.com/sdk/metrics"
 )
 
 // Config configures an HTTP client for one endpoint and namespace.
@@ -113,6 +113,19 @@ func (c *HTTP) Namespace() string {
 	return c.namespace
 }
 
+// WithMinimumTimeout returns a transport whose finite HTTP timeout is at least
+// minimum. It preserves the original transport's timeout for other requests.
+func (c *HTTP) WithMinimumTimeout(minimum time.Duration) *HTTP {
+	if c.http.Timeout <= 0 || c.http.Timeout >= minimum {
+		return c
+	}
+	copyClient := *c.http
+	copyClient.Timeout = minimum
+	copyTransport := *c
+	copyTransport.http = &copyClient
+	return &copyTransport
+}
+
 // WrapError returns a transport error that retains the underlying cause.
 func (c *HTTP) WrapError(operation, code string, cause error) *Error {
 	return &Error{Operation: operation, Endpoint: c.endpoint, Code: code, cause: cause}
@@ -145,17 +158,13 @@ func (c *HTTP) Request(ctx context.Context, operation, method, path, header, ver
 	} else {
 		input = bytes.NewReader(nil)
 	}
-	request, err := http.NewRequestWithContext(ctx, method, c.endpoint+path, input)
+	request, err := c.newRequest(ctx, method, path, input)
 	if err != nil {
 		return &Error{Operation: operation, Endpoint: c.endpoint, Code: "invalid_request", cause: err}
 	}
 	request.Header.Set("Accept", "application/json")
-	request.Header.Set("X-Namespace", c.namespace)
 	if header != "" {
 		request.Header.Set(header, version)
-	}
-	if c.token != "" {
-		request.Header.Set("Authorization", "Bearer "+c.token)
 	}
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
@@ -168,6 +177,18 @@ func (c *HTTP) Request(ctx context.Context, operation, method, path, header, ver
 	status = response.StatusCode
 	defer response.Body.Close()
 	return c.decodeResponse(operation, response, output)
+}
+
+func (c *HTTP) newRequest(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) {
+	request, err := http.NewRequestWithContext(ctx, method, c.endpoint+path, body)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("X-Namespace", c.namespace)
+	if c.token != "" {
+		request.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	return request, nil
 }
 
 const (

@@ -10,9 +10,10 @@ import (
 	"runtime/debug"
 	"time"
 
-	"github.com/durable-workflow/sdk-go/avro"
-	"github.com/durable-workflow/sdk-go/internal/workflowcontext"
-	"github.com/durable-workflow/sdk-go/workflow"
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/workflowcontext"
+	"go.durable-workflow.com/sdk/workflow"
 )
 
 var errWorkflowSuspended = errors.New("workflow suspended at a durable operation")
@@ -20,6 +21,9 @@ var errWorkflowSuspended = errors.New("workflow suspended at a durable operation
 // ShapeMismatch reports a workflow's divergence from recorded history.
 type ShapeMismatch struct {
 	Sequence int
+	// HistorySequence identifies the record for a command-kind mismatch. Zero
+	// means the mismatch has no recorded event position in this diagnostic.
+	HistorySequence int
 	// Expected describes the command or result authored by the workflow.
 	Expected string
 	Recorded string
@@ -37,6 +41,51 @@ type ShapeMismatch struct {
 func (err *ShapeMismatch) Error() string {
 	return fmt.Sprintf("shape_mismatch at command %d (%s:%d), expected %s, recorded %s. %s",
 		err.Sequence, filepath.Base(err.File), err.Line, err.Expected, err.Recorded, err.detail)
+}
+
+// ShapeMismatchReport is a command-kind divergence in the cross-release replay
+// conformance format. Recorded and Replayed use worker protocol command names.
+type ShapeMismatchReport struct {
+	Type            string `json:"type"`
+	HistorySequence int    `json:"history_sequence"`
+	Recorded        string `json:"recorded"`
+	Replayed        string `json:"replayed"`
+}
+
+// ConformanceReport returns a portable report for a command-kind mismatch
+// with a known history position. Both live and offline replay can produce it.
+// Other mismatches, such as a change to an existing command's arguments, return false.
+func (err *ShapeMismatch) ConformanceReport() (ShapeMismatchReport, bool) {
+	if err == nil || err.HistorySequence < 1 || err.Reason != "recorded_command_mismatch" {
+		return ShapeMismatchReport{}, false
+	}
+	recorded, replayed := replayCommandName(err.Recorded), replayCommandName(err.Expected)
+	if recorded == "" || replayed == "" || recorded == replayed {
+		return ShapeMismatchReport{}, false
+	}
+	return ShapeMismatchReport{
+		Type: "workflow_history_shape_mismatch", HistorySequence: err.HistorySequence,
+		Recorded: recorded, Replayed: replayed,
+	}, true
+}
+
+func replayCommandName(kind string) string {
+	switch kind {
+	case "activity":
+		return "schedule_activity"
+	case "timer":
+		return "start_timer"
+	case "signal":
+		return "open_signal_wait"
+	case "condition wait":
+		return "open_condition_wait"
+	case "side effect":
+		return "record_side_effect"
+	case "continue_as_new":
+		return "continue_as_new"
+	default:
+		return ""
+	}
 }
 
 func shapeMismatch(sequence int, expected, recorded, reason, detail string, source workflowcontext.Source) *ShapeMismatch {
@@ -65,6 +114,8 @@ type historyEvent struct {
 type workflowCommand struct {
 	workflowPatchMarker
 	updateCommand
+	conditionFields
+	workflowcontext.ActivityOptions
 	Type         string        `json:"type"`
 	Sequence     int           `json:"sequence,omitempty"`
 	DelaySeconds int64         `json:"delay_seconds,omitempty"`
@@ -87,14 +138,18 @@ type replayStep struct {
 	sideEffect *sideEffectStep
 	patch      *workflowPatchMarker
 	signal     *signalStep
+	condition  *conditionStep
 }
 
 type activityStep struct {
-	name           string
-	args           string
-	attempt        string
-	result         avro.Value
-	resultSequence int
+	name            string
+	args            string
+	schedule        activitySchedule
+	attempt         string
+	previousAttempt string
+	result          avro.Value
+	resultSequence  int
+	failure         *durableworkflow.ActivityError
 }
 
 type replayResult struct {
@@ -118,21 +173,28 @@ type workflowReplay struct {
 	sideEffectBytes     int
 	patchDecisions      map[string]bool
 	computingSideEffect bool
+	evaluatingCondition bool
+	nextCondition       uint64
+	anchorConditions    bool
 	prefix              []workflowCommand
 	updateHandlers      map[string]registeredHandler[workflow.Context]
+	signalHandlers      map[string]registeredHandler[workflow.Context]
 	claimedUpdate       *acceptedWorkflowUpdate
 	updateContext       workflowcontext.ReadOnlyContext
 }
 
 type replayOptions struct {
-	watch          *workflowWatch
-	offline        bool
-	signal         *claimedSignal
-	payloadLimits  workerPayloadLimits
-	behaviorFlags  *replayBehaviorFlags
-	updateHandlers map[string]registeredHandler[workflow.Context]
-	updateID       string
-	runID          string
+	watch            *workflowWatch
+	offline          bool
+	signal           *claimedSignal
+	payloadLimits    workerPayloadLimits
+	behaviorFlags    *replayBehaviorFlags
+	updateHandlers   map[string]registeredHandler[workflow.Context]
+	signalHandlers   map[string]registeredHandler[workflow.Context]
+	anchorConditions bool
+	updateID         string
+	runID            string
+	fetchExternal    externalPayloadFetch
 }
 
 func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch) (replayResult, bool) {
@@ -140,7 +202,7 @@ func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time
 }
 
 func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], options replayOptions) (replayResult, bool) {
-	steps, err := collectWorkflowSteps(history, options.signal)
+	steps, err := collectWorkflowSteps(ctx, history, options.signal, options.fetchExternal)
 	if err != nil {
 		return replayResult{err: err}, false
 	}
@@ -156,6 +218,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		yielded: make(chan *workflowCommand), unwind: make(chan struct{}),
 		watch: options.watch, offline: options.offline, payloadLimits: options.payloadLimits,
 		updateHandlers: options.updateHandlers, claimedUpdate: update,
+		signalHandlers: options.signalHandlers, anchorConditions: options.anchorConditions,
 	}
 	defer r.watch.stop()
 	done := make(chan replayResult, 1)
@@ -203,6 +266,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 
 func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow.Context]) replayResult {
 	ctx := workflowcontext.WithRuntime(func() time.Time { return r.now }, r.sleep, r.callActivity, r.continueAsNew, r.sideEffect, r.awaitSignal, r.watch.pause)
+	ctx = workflowcontext.WithConditionRuntime(ctx, r.awaitCondition)
 	if len(r.updateHandlers) != 0 || r.claimedUpdate != nil {
 		ctx = workflowcontext.ObserveOperations(ctx, func(view workflowcontext.ReadOnlyContext) { r.updateContext = view })
 	}
@@ -254,14 +318,14 @@ func (r *workflowReplay) sleep(duration time.Duration, source workflowcontext.So
 	return r.advance(step.resolved)
 }
 
-func (r *workflowReplay) callActivity(name, arguments string, destination any, source workflowcontext.Source) error {
+func (r *workflowReplay) callActivity(name, arguments string, options workflowcontext.ActivityOptions, destination any, source workflowcontext.Source) error {
 	if err := r.canRun(); err != nil {
 		return err
 	}
 	if r.cursor == len(r.steps) {
 		return r.yield(&workflowCommand{
 			Type: "schedule_activity", Sequence: r.nextSequence(), ActivityType: name,
-			Arguments: &avroEnvelope{Codec: "avro", Blob: arguments}, source: source,
+			Arguments: &avroEnvelope{Codec: "avro", Blob: arguments}, ActivityOptions: options, source: source,
 		})
 	}
 	step := r.steps[r.cursor]
@@ -269,13 +333,19 @@ func (r *workflowReplay) callActivity(name, arguments string, destination any, s
 		return r.wrongCommand("activity", step.kind(), source)
 	}
 	activity := step.activity
-	if activity.name != name || activity.args != arguments {
+	if activity.name != name || activity.args != arguments || !activity.schedule.matches(options) {
 		r.fault = shapeMismatch(r.cursor+1, "activity", "activity", "activity_identity_mismatch",
-			"workflow changed the activity type or arguments", source)
+			"workflow changed the activity type, arguments, or options", source)
 		return r.fault
 	}
 	if step.resolved.IsZero() {
 		return r.yield(nil)
+	}
+	if activity.failure != nil {
+		if err := r.advance(step.resolved); err != nil {
+			return err
+		}
+		return activity.failure
 	}
 	if err := activity.result.Decode(destination); err != nil {
 		r.fault = &workflowHistoryDecodeError{
@@ -292,6 +362,9 @@ func (r *workflowReplay) canRun() error {
 	}
 	if r.computingSideEffect && r.fault == nil {
 		r.fault = errors.New("side effect callbacks cannot issue workflow commands")
+	}
+	if r.evaluatingCondition && r.fault == nil {
+		r.fault = errors.New("condition predicates cannot issue workflow commands")
 	}
 	return r.fault
 }
@@ -314,9 +387,11 @@ func (r *workflowReplay) continueAsNew(arguments string, source workflowcontext.
 }
 
 func (r *workflowReplay) wrongCommand(authored, recorded string, source workflowcontext.Source) error {
-	r.fault = shapeMismatch(r.cursor+1, authored, recorded, "recorded_command_mismatch",
+	fault := shapeMismatch(r.cursor+1, authored, recorded, "recorded_command_mismatch",
 		fmt.Sprintf("workflow authored %s but history has %s", authored, recorded), source)
-	return r.fault
+	fault.HistorySequence = r.steps[r.cursor].openedAt
+	r.fault = fault
+	return fault
 }
 
 func (step replayStep) kind() string {
@@ -331,6 +406,9 @@ func (step replayStep) kind() string {
 	}
 	if step.signal != nil {
 		return "signal"
+	}
+	if step.condition != nil {
+		return "condition wait"
 	}
 	return "timer"
 }

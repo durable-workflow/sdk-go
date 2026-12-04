@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/durable-workflow/sdk-go"
-	"github.com/durable-workflow/sdk-go/avro"
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
 )
 
 func TestSelectedRunUpdateReadsTheOutcomeWithoutResubmitting(t *testing.T) {
@@ -70,7 +70,7 @@ func TestSelectedRunUpdateReadsTheOutcomeWithoutResubmitting(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := &Handle[string]{WorkflowID: "fixture.invoice", RunID: "run-1", client: sdk}
-	update, err := StartUpdate(t.Context(), run, durableworkflow.Update[input, int64]("approve"),
+	update, err := StartUpdate(t.Context(), run, durableworkflow.Update[input, int64]("\u00a0approve "),
 		input{Value: value}, UpdateOptions{RequestID: requestID})
 	if err != nil {
 		t.Fatal(err)
@@ -160,7 +160,7 @@ func TestStartUpdateRefusesInvalidLocalInputWithoutSending(t *testing.T) {
 	}{
 		{name: "nil handle", update: "approve"},
 		{name: "unselected", run: &Handle[string]{WorkflowID: "fixture.invoice", client: sdk}, update: "approve"},
-		{name: "invalid name", run: selected, update: ""},
+		{name: "invalid name", run: selected, update: "\u200b "},
 		{name: "long request ID", run: selected, update: "approve", requestID: strings.Repeat("é", 256)},
 		{name: "blank request ID", run: selected, update: "approve", requestID: "  "},
 		{name: "reserved request ID", run: selected, update: "approve", requestID: "dw-bridge:fixture"},

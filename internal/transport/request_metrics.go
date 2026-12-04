@@ -8,11 +8,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/durable-workflow/sdk-go/metrics"
+	"go.durable-workflow.com/sdk/metrics"
 )
 
 var metricRoutes = []string{
 	"/cluster/info",
+	"/external-payloads/v1/{reference_id}",
 	"/workflows",
 	"/workflows/{workflow_id}/runs/{run_id}",
 	"/workflows/{workflow_id}/runs/{run_id}/signal/{name}",

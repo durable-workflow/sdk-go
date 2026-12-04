@@ -4,8 +4,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/durable-workflow/sdk-go/avro"
-	"github.com/durable-workflow/sdk-go/internal/workflowcontext"
+	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
 type claimedSignal struct {
@@ -32,14 +32,13 @@ type signalPayload struct {
 }
 
 type signalStep struct {
-	index          int
-	name           string
-	received       time.Time
-	event          signalPayload
-	input          avro.Value
-	advanced       bool
-	resultEvent    string
-	resultSequence int
+	index           int
+	name            string
+	received        time.Time
+	event           signalPayload
+	input           avro.Value
+	advanced        bool
+	receiptSequence int
 }
 
 func (step *replayStep) recordSignal(event historyEvent, payload stepEvent) error {
@@ -61,8 +60,7 @@ func (step *replayStep) recordSignal(event historyEvent, payload stepEvent) erro
 			return &workflowHistoryDecodeError{event: kind, sequence: event.Sequence, cause: err}
 		}
 		signal.event, signal.received, signal.input = payload.signalPayload, at, input
-		signal.resultEvent = kind
-		signal.resultSequence = event.Sequence
+		signal.receiptSequence = event.Sequence
 	case "MessageCursorAdvanced":
 		if signal.received.IsZero() || signal.advanced || payload.Previous == nil ||
 			payload.Position <= *payload.Previous || payload.Stream != "instance:"+signal.event.WorkflowID {
@@ -83,8 +81,6 @@ func (step *replayStep) recordSignal(event historyEvent, payload stepEvent) erro
 			return errors.New("applied signal input differs from its received arguments")
 		}
 		step.resolved = signal.received
-		signal.resultEvent = kind
-		signal.resultSequence = event.Sequence
 	}
 	return nil
 }
@@ -111,8 +107,9 @@ func (r *workflowReplay) awaitSignal(name string, destination any, source workfl
 		return r.yield(nil)
 	}
 	if err := step.signal.input.Decode(destination); err != nil {
+		// The applied event confirms the receipt's argument value.
 		r.fault = &workflowHistoryDecodeError{
-			event: step.signal.resultEvent, sequence: step.signal.resultSequence, reason: "payload_type_mismatch", cause: err,
+			event: "SignalReceived", sequence: step.signal.receiptSequence, reason: "payload_type_mismatch", cause: err,
 		}
 		return r.fault
 	}

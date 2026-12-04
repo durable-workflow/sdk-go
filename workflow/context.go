@@ -4,7 +4,7 @@ package workflow
 import (
 	"time"
 
-	"github.com/durable-workflow/sdk-go/internal/workflowcontext"
+	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
 // Context is assigned by the workflow worker to workflow, signal and update

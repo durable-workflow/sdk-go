@@ -8,7 +8,7 @@ import (
 	"net/url"
 	"time"
 
-	"github.com/durable-workflow/sdk-go/internal/transport"
+	"go.durable-workflow.com/sdk/internal/transport"
 )
 
 const workflowTaskPath = "/api/worker/workflow-tasks"
@@ -57,7 +57,7 @@ type workflowClaim struct {
 
 // RunOneWorkflow polls for one workflow task and cold-replays its history.
 // This prototype supports sequential durable timers, remote activities, side
-// effects, signal waits, and continuation.
+// effects, signal and condition waits, and continuation.
 func (r *Registration) RunOneWorkflow(ctx context.Context) (bool, error) {
 	return r.runOneWorkflow(ctx, ctx, nil)
 }
@@ -86,12 +86,12 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 		WorkerID       string `json:"worker_id"`
 		TaskQueue      string `json:"task_queue"`
 		TimeoutSeconds int    `json:"timeout_seconds"`
-	}{WorkerID: r.workerID, TaskQueue: r.taskQueue, TimeoutSeconds: 1}
+	}{WorkerID: r.workerID, TaskQueue: r.taskQueue, TimeoutSeconds: r.pollTimeoutSeconds()}
 	var response struct {
 		Task *workflowClaim `json:"task"`
 	}
 	pollStart := time.Now()
-	err = r.http.Request(pollContext, "poll workflow", http.MethodPost, workflowTaskPath+"/poll", protocolHeader, protocolVersion, poll, &response)
+	err = r.pollTransport().Request(pollContext, "poll workflow", http.MethodPost, workflowTaskPath+"/poll", protocolHeader, protocolVersion, poll, &response)
 	r.recordPoll(pollContext, "workflow", pollStart, response.Task != nil, err)
 	if err != nil {
 		return false, err
@@ -169,7 +169,7 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 	if claim.UpdateID != "" && !r.serveUpdates {
 		return replayResult{err: errors.New("workflow update delivery requires Server negotiation")}, false
 	}
-	input, err := decodeSingleArgument(claim.PayloadCodec, claim.Arguments)
+	input, err := decodeHandlerArgument(claim.PayloadCodec, claim.Arguments, handler.unitInput)
 	if err != nil {
 		return replayResult{err: err}, false
 	}
@@ -184,6 +184,8 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 	options := replayOptions{
 		watch: watch, payloadLimits: r.payloadLimits,
 		updateHandlers: r.updates[claim.Type], updateID: claim.UpdateID, runID: claim.RunID,
+		signalHandlers: r.signals[claim.Type], anchorConditions: r.anchorWaits,
+		fetchExternal: r.fetchExternalPayload,
 	}
 	if claim.ResumeKind == "workflow_signal" {
 		signal := claim.claimedSignal
@@ -191,6 +193,10 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 		options.signal = &signal
 	}
 	return runWorkflowReplay(ctx, history, clock.Start, input, handler, options)
+}
+
+func (r *Registration) fetchExternalPayload(ctx context.Context, ref transport.ExternalPayloadReference) ([]byte, error) {
+	return r.http.FetchExternalPayload(ctx, r.externalPayload, ref)
 }
 
 func (r *Registration) loadWorkflowHistory(ctx context.Context, path string, claim *workflowClaim) ([]historyEvent, error) {
@@ -279,6 +285,7 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 	if errors.As(fault, &mismatch) {
 		failure.Reason = mismatch.Reason
 		failure.Message = "Go workflow command does not match history"
+		failure.Sequence = mismatch.HistorySequence
 	}
 	var entryFailure *handlerInputError
 	if errors.As(fault, &entryFailure) {
@@ -309,6 +316,21 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 	if errors.As(fault, &oversized) {
 		failure.Message = "Go workflow payload exceeds the Server limit"
 		failure.Reason = "payload_too_large"
+	}
+	var signalFault *conditionSignalFault
+	if errors.As(fault, &signalFault) {
+		failure.Type = "GoWorkflowSignalHandlerFailure"
+		failure.Message = signalFault.message
+		failure.Reason = signalFault.reason
+		failure.Sequence = signalFault.sequence
+		failure.StackTrace = boundedHandlerText(fault.Error(), 4096)
+	}
+	var conditionClock *UnsupportedConditionClockError
+	if errors.As(fault, &conditionClock) {
+		failure.Type = "GoWorkflowConditionClockUnsupported"
+		failure.Message = "Recorded workflow condition requires a compatible resolution clock"
+		failure.Reason = unsupportedConditionClockReason
+		failure.Sequence = conditionClock.Sequence
 	}
 	return r.reportWorkflowTaskFailure(ctx, path, claim, failure)
 }

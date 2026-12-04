@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,11 +14,93 @@ import (
 	"testing"
 	"time"
 
-	"github.com/durable-workflow/sdk-go"
-	"github.com/durable-workflow/sdk-go/avro"
-	"github.com/durable-workflow/sdk-go/internal/transport"
-	"github.com/durable-workflow/sdk-go/workflow"
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/transport"
+	"go.durable-workflow.com/sdk/workflow"
 )
+
+func TestWorkflowCatchesOnlyTheTerminalActivityFailure(t *testing.T) {
+	start := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	failed := start.Add(3 * time.Second)
+	fired := failed.Add(time.Second)
+	arguments := encodeHistoryValue(t, []any{durableworkflow.Unit{}})
+	history := []historyEvent{
+		{Sequence: 1, Kind: "StartAccepted"},
+		{Sequence: 2, Kind: "WorkflowStarted"},
+		historyActivity(3, "ActivityScheduled", start, `{"activity":{"arguments":{"codec":"avro","blob":"`+arguments+`"}}}`),
+		historyActivity(4, "ActivityStarted", start, `{"activity_attempt_id":"attempt-1"}`),
+		historyActivity(5, "ActivityRetryScheduled", start.Add(time.Second), `{"activity_attempt_id":"attempt-1"}`),
+		historyActivity(6, "ActivityStarted", start.Add(2*time.Second), `{"activity_attempt_id":"attempt-2"}`),
+		historyActivity(7, "ActivityFailed", failed, `{
+			"activity_attempt_id":"attempt-2","failure_id":"failure-1","exception_type":"ledger.period_closed",
+			"message":"The ledger period is closed","non_retryable":true,
+			"exception":{"details":{"codec":"avro","blob":"wwHioz3/VYAiNwQO"}}
+		}`),
+		timerEvent(8, "TimerScheduled", 2, "timer-2", 1, failed),
+		timerEvent(9, "TimerFired", 2, "timer-2", 1, fired),
+	}
+	input, err := avro.Marshal(durableworkflow.Unit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := durableworkflow.Activity[durableworkflow.Unit, string]("echo")
+	handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, unit durableworkflow.Unit) (int64, error) {
+		_, err := workflow.CallActivity(ctx, ref, unit)
+		var activity *durableworkflow.ActivityError
+		var application *durableworkflow.ApplicationError
+		if !errors.As(err, &activity) || !errors.As(err, &application) {
+			if errors.Is(err, errWorkflowSuspended) {
+				return 0, err
+			}
+			return 0, fmt.Errorf("expected a catchable recorded activity failure: %w", err)
+		}
+		if activity.ActivityType != "echo" || activity.ActivityExecutionID != "activity-1" ||
+			activity.AttemptID != "attempt-2" || activity.FailureID != "failure-1" || activity.Cause != application ||
+			application.Type != "ledger.period_closed" || application.Message != "The ledger period is closed" ||
+			!application.NonRetryable || application.Details != int64(7) || !ctx.Now().Equal(failed) {
+			return 0, errors.New("typed activity failure differs from history")
+		}
+		if err := workflow.Sleep(ctx, time.Second); err != nil {
+			return 0, err
+		}
+		return application.Details.(int64), nil
+	})
+	replay := func(events []historyEvent) replayResult {
+		t.Helper()
+		result, abandoned := replayWorkflow(t.Context(), events, start, input, handler, nil)
+		if abandoned {
+			t.Fatal("activity failure replay abandoned its callback")
+		}
+		return result
+	}
+	for _, pending := range []int{4, 5, 6} {
+		if got := replay(history[:pending]); got.err != nil || got.command != nil {
+			t.Fatalf("unresolved activity at history sequence %d yielded %+v", pending, got)
+		}
+	}
+	if next := replay(history[:7]); next.err != nil || next.command == nil ||
+		next.command.Type != "start_timer" || next.command.Sequence != 2 {
+		t.Fatalf("workflow did not continue after catching the activity: %+v", next)
+	}
+	result := replay(history)
+	if result.err != nil || result.command == nil || result.command.Type != "complete_workflow" ||
+		result.command.Result == nil || !result.clock.Equal(fired) {
+		t.Fatalf("workflow did not complete after catch and timer: %+v", result)
+	}
+	var details int64
+	if err := decodeTestResult(result.command.Result.Blob, &details); err != nil || details != 7 {
+		t.Fatalf("terminal result = %d, %v", details, err)
+	}
+
+	badDetails := append([]historyEvent(nil), history[:7]...)
+	badDetails[6].Payload = bytes.Replace(badDetails[6].Payload, []byte("wwHioz3/VYAiNwQO"), []byte("invalid"), 1)
+	var decodeFault *workflowHistoryDecodeError
+	if got := replay(badDetails); got.command != nil || !errors.As(got.err, &decodeFault) ||
+		decodeFault.event != "ActivityFailed" || decodeFault.sequence != 7 {
+		t.Fatalf("malformed history details were not refused at the failure event: %+v", got)
+	}
+}
 
 func TestWorkflowReplaysActivityBeforeTimer(t *testing.T) {
 	type input struct{ Payload map[string]string }

@@ -12,9 +12,72 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/durable-workflow/sdk-go"
-	"github.com/durable-workflow/sdk-go/workflow"
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/workflow"
 )
+
+func TestReplayExportBindsAnEmptyArgumentListOnlyToUnit(t *testing.T) {
+	data, err := os.ReadFile("../testdata/replay-regressions/empty-unit-workflow-arguments.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Workflow struct {
+			Type      string
+			Arguments json.RawMessage
+		}
+		History  []exportedHistoryEvent
+		Expected struct{ Result string }
+	}
+	if err := json.Unmarshal(data, &fixture); err != nil || len(fixture.History) != 3 {
+		t.Fatalf("invalid workflow entry fixture: %v", err)
+	}
+	var terminal struct{ Output avroEnvelope }
+	if err := json.Unmarshal(fixture.History[2].Payload, &terminal); err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := json.Marshal(map[string]any{
+		"schema": "durable-workflow.v2.history-export", "schema_version": 2, "history_complete": true,
+		"redaction": map[string]bool{"applied": false},
+		"workflow": map[string]any{"workflow_type": fixture.Workflow.Type, "status": "completed",
+			"started_at": fixture.History[1].Recorded, "last_history_sequence": len(fixture.History)},
+		"payloads": map[string]any{
+			"codec":     "avro",
+			"arguments": map[string]any{"available": true, "data": fixture.Workflow.Arguments},
+			"output":    map[string]any{"available": true, "codec": terminal.Output.Codec, "data": terminal.Output.Blob},
+		},
+		"history_events": fixture.History,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("Unit workflow", func(t *testing.T) {
+		var registry Registry
+		ref := durableworkflow.Workflow[durableworkflow.Unit, string](fixture.Workflow.Type)
+		if err := RegisterWorkflow(&registry, ref, func(workflow.Context, durableworkflow.Unit) (string, error) {
+			return fixture.Expected.Result, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := ReplayExport(t.Context(), &registry, bundle); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("unrelated empty struct", func(t *testing.T) {
+		type input struct{}
+		var registry Registry
+		ref := durableworkflow.Workflow[input, string](fixture.Workflow.Type)
+		if err := RegisterWorkflow(&registry, ref, func(workflow.Context, input) (string, error) {
+			t.Error("workflow with a required input ran with no arguments")
+			return fixture.Expected.Result, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := ReplayExport(t.Context(), &registry, bundle); err == nil || err.Error() != "Go handlers require exactly one input argument" {
+			t.Fatalf("expected an arity refusal, got %v", err)
+		}
+	})
+}
 
 func TestReplayExportMatchesLiveCommandsAndReportsAuthoredLine(t *testing.T) {
 	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)

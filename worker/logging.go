@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/durable-workflow/sdk-go"
-	"github.com/durable-workflow/sdk-go/avro"
-	"github.com/durable-workflow/sdk-go/internal/transport"
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/transport"
 )
 
 type activityLoggerKey struct{}
@@ -102,6 +102,8 @@ func classifyFailure(err error) (code, reason string, status int) {
 		request   *transport.Error
 		query     *queryFailure
 		update    *updateHandlerUnavailable
+		signal    *conditionSignalFault
+		clock     *UnsupportedConditionClockError
 	)
 	switch {
 	case err == nil:
@@ -124,6 +126,10 @@ func classifyFailure(err error) (code, reason string, status int) {
 		return "activity_worker_lost", "", 0
 	case errors.Is(err, ErrActivityCancelled):
 		return "activity_cancelled", "", 0
+	case errors.As(err, &signal):
+		return "signal_handler_failure", signal.reason, 0
+	case errors.As(err, &clock):
+		return unsupportedConditionClockReason, "", 0
 	case errors.As(err, &mismatch):
 		return "shape_mismatch", mismatch.Reason, 0
 	case errors.As(err, &history):

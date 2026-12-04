@@ -11,8 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/durable-workflow/sdk-go/avro"
-	"github.com/durable-workflow/sdk-go/internal/workflowcontext"
+	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/transport"
+	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
 type exportedHistoryEvent struct {
@@ -33,6 +34,10 @@ const defaultReplayTimeout = 30 * time.Second
 // the default maximum of 64 MiB per export.
 type ReplayOptions struct {
 	MaxBundleBytes int64
+	// ExternalPayloads supplies the exact stored bytes of referenced activity
+	// results, keyed by runtime reference ID. Keep the map and its slices
+	// unchanged while replay runs. Replay does not make network requests.
+	ExternalPayloads map[string][]byte
 }
 
 // ExportTooLarge reports an export that exceeds the configured byte limit.
@@ -82,7 +87,7 @@ func ReplayDirectory(ctx context.Context, registry *Registry, directory fs.FS, o
 		if err != nil {
 			return err
 		}
-		if err := replayExport(ctx, registry, bundle); err != nil {
+		if err := replayExport(ctx, registry, bundle, options); err != nil {
 			return fmt.Errorf("replay history export %q: %w", name, err)
 		}
 	}
@@ -146,10 +151,10 @@ func ReplayExport(ctx context.Context, registry *Registry, export []byte, option
 	if int64(len(export)) > limit {
 		return &ExportTooLarge{Limit: limit}
 	}
-	return replayExport(ctx, registry, export)
+	return replayExport(ctx, registry, export, options)
 }
 
-func replayExport(ctx context.Context, registry *Registry, export []byte) error {
+func replayExport(ctx context.Context, registry *Registry, export []byte, options []ReplayOptions) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -209,10 +214,6 @@ func replayExport(ctx context.Context, registry *Registry, export []byte) error 
 	if !bundle.Payloads.Arguments.Available {
 		return errors.New("workflow history export is missing its input")
 	}
-	input, err := decodeSingleArgument(bundle.Payloads.Codec, bundle.Payloads.Arguments.Data)
-	if err != nil {
-		return err
-	}
 	if bundle.Workflow.StartedAt.IsZero() {
 		return errors.New("workflow history export is missing its start time")
 	}
@@ -227,6 +228,10 @@ func replayExport(ctx context.Context, registry *Registry, export []byte) error 
 	if !found {
 		return errors.New("exported workflow type is not registered")
 	}
+	input, err := decodeHandlerArgument(bundle.Payloads.Codec, bundle.Payloads.Arguments.Data, handler.unitInput)
+	if err != nil {
+		return err
+	}
 	history := make([]historyEvent, 0, len(bundle.Events)-1)
 	for _, event := range bundle.Events[:len(bundle.Events)-1] {
 		event.Kind = event.Type
@@ -237,8 +242,20 @@ func replayExport(ctx context.Context, registry *Registry, export []byte) error 
 	}
 	execution, cancel := replayExecutionContext(ctx)
 	defer cancel()
+	var fetch externalPayloadFetch
+	if len(options) == 1 && options[0].ExternalPayloads != nil {
+		fetch = func(_ context.Context, ref transport.ExternalPayloadReference) ([]byte, error) {
+			body, found := options[0].ExternalPayloads[ref.ID]
+			if !found {
+				return nil, errors.New("external_payload_not_found")
+			}
+			return body, ref.Verify(body)
+		}
+	}
 	replayed, _ := runWorkflowReplay(execution, history, bundle.Workflow.StartedAt, input, handler, replayOptions{
 		offline: true, updateHandlers: declaration.UpdateHandlers[bundle.Workflow.Type],
+		signalHandlers: declaration.SignalHandlers[bundle.Workflow.Type],
+		fetchExternal:  fetch,
 	})
 	if replayed.err != nil {
 		return replayed.err

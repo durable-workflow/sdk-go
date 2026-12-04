@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/durable-workflow/sdk-go/internal/transport"
+	"go.durable-workflow.com/sdk/internal/transport"
 )
 
 // ErrWorkerShutdown is the cancellation cause delivered to activity handlers
@@ -204,6 +204,9 @@ func (r *Registration) poll(pollContext, taskContext context.Context, runOne fun
 		var task claimedTask
 		worked, err := runOne(pollContext, taskContext, &task)
 		if err == nil {
+			if !worked && r.pollTimeoutSeconds() == 0 {
+				waitBeforeNextPoll(pollContext)
+			}
 			continue
 		}
 		if pollContext.Err() != nil || errors.Is(err, errWorkflowSlotRetired) || errors.Is(err, errQuerySlotRetired) {
@@ -220,10 +223,14 @@ func (r *Registration) poll(pollContext, taskContext context.Context, runOne fun
 		if !errors.As(err, &request) || (request.StatusCode != 0 && request.StatusCode != http.StatusTooManyRequests && request.StatusCode < http.StatusInternalServerError) {
 			return err
 		}
-		select {
-		case <-time.After(250 * time.Millisecond):
-		case <-pollContext.Done():
-		}
+		waitBeforeNextPoll(pollContext)
 	}
 	return nil
+}
+
+func waitBeforeNextPoll(ctx context.Context) {
+	select {
+	case <-time.After(250 * time.Millisecond):
+	case <-ctx.Done():
+	}
 }

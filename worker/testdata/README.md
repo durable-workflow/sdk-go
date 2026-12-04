@@ -15,6 +15,42 @@ keys `"0"` and `"1"`, sleeps for one second, and returns the echoed map
 along with the workflow clock readings before the activity and after the timer.
 The export records a single activity, a single timer, and completion.
 
+## Native saga compensation
+
+`native-3.35.0-saga-compensation-export.json` is the byte-identical
+`saga-compensation` export recorded by the published Rust SDK 5.5.0 on
+Native 3.35.0. The file SHA-256 is
+`0cb478febd8ebd403fb5b850d9890a7c7be6d6ccb358cdaf5fa23ea0c71bd795`.
+The published Native index is
+`sha256:c23dd7b7e288fab2c69d04e6e837998d3f4684e4140a02247d8db16aa5097ec0`.
+[Pinned shared export](https://github.com/durable-workflow/.github/blob/62a69df04875b789a85a46657405cb865d90fcd2/conformance/cross-release-replay/sets/rust/durable-workflow/5.5.0/sqlite/saga-compensation.json)
+
+The completed parent run is `01M8Y2QCHSXFA9FHZAV2BEW78R` on
+`cross-release-replay`. Its Rust parent input and authored child arguments
+are both the Avro array `[]` (`wwHioz3/VYAiNwwA`). Native's parent
+`ChildWorkflowScheduled` event provides the child identity and policies.
+The child arguments and queue in the canonical record come from the child
+run export. [Pinned decision manifest](https://github.com/durable-workflow/.github/blob/62a69df04875b789a85a46657405cb865d90fcd2/conformance/cross-release-replay/sets/rust/durable-workflow/5.5.0/sqlite/manifest.json)
+
+| History event | Command sequence | Replay obligation |
+| --- | --- | --- |
+| 3, 4 | 1 | Schedule `release-replay.failing-child` and bind its recorded start. Call and link `01M8Y2QCJ8DCA62R0G5Y5HS7DY` identify child instance `01M8Y2QCJ8DCA62R0G5Y5HS7DW`, run `01M8Y2QCJ8DCA62R0G5Y5HS7DX`, with both close and cancellation policy `abandon`. |
+| 5 | 1 | Resolve the same child call as failed with application failure `01M8Y2QCJR57NDSFD5HG3AXKC4`, type `RustWorkflowError`, message `worker loop error: fixture child failure`. |
+| 6–8 | 2 | Replay the single `release-replay.echo` compensation with `["compensated"]` and recorded result `"compensated"`. Its execution ID is `01M8Y2QCKA699QQWGFKWFX2BFW`. |
+| 9–12 | 3 | Use the durable `resume` wait at event 9 as the checkpoint. Signal receipt and application preserve wait `01M8Y2QCMGZ28TR9Y6BRTQYS6F` and signal `01M8Y2QCTSEMCD2AS41YYCAJPJ`. |
+| 13–15 | 4 | Replay `release-replay.after-checkpoint`, with the same arguments and result as the compensation. This is a distinct execution, `01M8Y2QCVH7788AWQXB67EF9KK`. |
+| 16 | — | Complete once with `{"outcome":"compensated"}` on the original parent run. |
+
+`TestPublishedNativeSagaFixtureWireContract` checks the original bytes,
+identity links, history sequence, activity routing and Avro payloads. The
+current Go workflow entry accepts one positional argument. The equivalent
+Go fixture should use one `durableworkflow.Unit` for both parent and child,
+which encodes as `[{}]` (`wwHioz3/VYAiNwwCDgAA`).
+`TestNativeSagaGoEntryBinding` verifies that carrier through the Go binder.
+The full child-failure replay and Go-produced live capture are tracked in
+[#4](https://github.com/durable-workflow/sdk-go/issues/4) and
+[#54](https://github.com/durable-workflow/sdk-go/issues/54).
+
 ## SDK metrics contract
 
 `sdk-metrics-contract.json` copies the shared revision 2 recorder contract from
@@ -30,3 +66,12 @@ The SHA-256 is `aa0270e989c6a5f8ffe638024d6fe6ae04af29d40331d8c05a5687e3caa7707e
 The normalized replay test groups `SignalApplied` and `UpdateApplied` events
 by the applying turn ordinal. The live claim and export adapter depends on
 the versioned producer.
+
+## Payload decode recovery
+
+`payload-decode-recovery-v1.json` is the exact five-case baseline from
+[durable-workflow/.github at 37ad3ee6](https://github.com/durable-workflow/.github/blob/37ad3ee60b2be001adeae8cb07f0ff7c11df7a2f/conformance/payloads/payload-decode-recovery-v1.json).
+The worker test verifies SHA-256
+`14870e1ce672fe54ff26c3bb57ec6401152bdb019c1385ebc07350cc5d451852`
+before using the shared signal case. The conformance adapter maps Go's
+wrong-kind decode error to `value_kind_mismatch`.

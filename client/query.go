@@ -7,9 +7,9 @@ import (
 	"net/url"
 	"reflect"
 
-	"github.com/durable-workflow/sdk-go"
-	"github.com/durable-workflow/sdk-go/avro"
-	"github.com/durable-workflow/sdk-go/internal/names"
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/names"
 )
 
 // Query asks a selected run for a typed observation.
@@ -19,7 +19,7 @@ func Query[In, Out, RunOut any](ctx context.Context, h *Handle[RunOut], ref dura
 	if h == nil || h.client == nil || h.client.http == nil || !workflowIDPattern.MatchString(h.WorkflowID) || h.RunID == "" {
 		return result, errors.New("query requires a selected workflow run")
 	}
-	name := ref.Name()
+	name := names.TrimWire(ref.Name())
 	if !names.Valid(name) || reflect.TypeFor[In]().Kind() != reflect.Struct {
 		return result, errors.New("query requires a valid wire name and one input struct")
 	}

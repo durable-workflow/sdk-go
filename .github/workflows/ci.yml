@@ -40,6 +40,11 @@ jobs:
           persist-credentials: false
       - name: Report the Go toolchain
         run: go version
+      - name: Check public module paths
+        run: |
+          test "$(go list -m)" = go.durable-workflow.com/sdk
+          test "$(cd otel && go list -m)" = go.durable-workflow.com/sdk/otel
+          test "$(cd workflowtest && go list -m)" = go.durable-workflow.com/sdk/workflowtest
       - name: Check formatting
         run: |
           unformatted="$(gofmt -l .)"
@@ -67,6 +72,33 @@ jobs:
             TestGoldenGoValuesByteForByte TestGoldenAlternateMapOrders TestGoldenMalformedFrames; do
             grep -q -- "^--- PASS: $test " golden.log || { echo "$test did not pass" >&2; exit 1; }
           done
+      - name: Verify the Go failure envelope producer
+        if: matrix.go == '1.26'
+        working-directory: scripts/conformance/failure_envelope
+        env:
+          GOWORK: "off"
+          GOPROXY: https://proxy.golang.org
+          GOSUMDB: sum.golang.org
+        run: |
+          go mod verify
+          go vet ./...
+          go test -race -count=1 ./...
+      - name: Verify the OpenTelemetry recorder
+        working-directory: otel
+        run: |
+          go mod verify
+          go vet ./...
+          go test -race -count=1 ./...
+      - name: Verify the Laravel Go worker integration
+        if: matrix.go == '1.27'
+        working-directory: integrations/laravel
+        env:
+          DW_TEST_DEV_SERVER: "1"
+        run: |
+          test "$(go list -m)" = go.durable-workflow.com/sdk/integrations/laravel
+          go mod verify
+          go vet ./...
+          go test -p 1 -race -count=1 ./...
       - name: Check the dependency budget
         run: scripts/ci/check-dependency-budget.sh
 

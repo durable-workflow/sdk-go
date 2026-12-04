@@ -1,26 +1,47 @@
 package worker
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
-	"github.com/durable-workflow/sdk-go/avro"
+	dw "go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/transport"
 )
 
 type stepEvent struct {
 	workflowPatchMarker
+	ConditionClock json.RawMessage `json:"condition_wait_resolution_clock"`
+
 	signalPayload
-	Index      int          `json:"sequence"`
-	TimerID    string       `json:"timer_id"`
-	Delay      int64        `json:"delay_seconds"`
-	ActivityID string       `json:"activity_execution_id"`
-	Activity   string       `json:"activity_type"`
-	AttemptID  string       `json:"activity_attempt_id"`
-	Result     avroEnvelope `json:"result"`
-	Execution  struct {
-		Arguments avroEnvelope `json:"arguments"`
-	} `json:"activity"`
+	conditionFields
+	ConditionID          string          `json:"condition_wait_id"`
+	ConditionClockPolicy string          `json:"condition_wait_resolution_clock_policy"`
+	ConditionSignalID    string          `json:"workflow_signal_id"`
+	TimerKind            string          `json:"timer_kind"`
+	FireAt               time.Time       `json:"fire_at"`
+	Index                int             `json:"sequence"`
+	TimerID              string          `json:"timer_id"`
+	Delay                int64           `json:"delay_seconds"`
+	ActivityID           string          `json:"activity_execution_id"`
+	Activity             string          `json:"activity_type"`
+	AttemptID            string          `json:"activity_attempt_id"`
+	Result               json.RawMessage `json:"result"`
+	FailureID            string          `json:"failure_id"`
+	FailureReason        string          `json:"failure_reason"`
+	ExceptionType        string          `json:"exception_type"`
+	ExceptionClass       string          `json:"exception_class"`
+	Message              string          `json:"message"`
+	NonRetryable         bool            `json:"non_retryable"`
+	TimeoutKind          string          `json:"timeout_kind"`
+	Exception            struct {
+		Details json.RawMessage `json:"details"`
+	} `json:"exception"`
+	Execution activitySchedule `json:"activity"`
 }
 
 type workflowHistoryDecodeError struct {
@@ -39,12 +60,13 @@ func (err *workflowHistoryDecodeError) Unwrap() error {
 }
 
 // collectWorkflowSteps projects sequential commands from canonical history.
-func collectWorkflowSteps(history []historyEvent, receipt *claimedSignal) ([]replayStep, error) {
+func collectWorkflowSteps(ctx context.Context, history []historyEvent, receipt *claimedSignal, fetch externalPayloadFetch) ([]replayStep, error) {
 	start, err := workflowStartLength(history)
 	if err != nil {
 		return nil, err
 	}
 	var steps []replayStep
+	conditionSignals := make(map[string]*conditionSignal)
 	for i, event := range history {
 		if event.Sequence != i+1 {
 			return nil, errors.New("workflow history sequence is incomplete or reordered")
@@ -56,12 +78,26 @@ func collectWorkflowSteps(history []historyEvent, receipt *claimedSignal) ([]rep
 		if err := json.Unmarshal(event.Payload, &payload); err != nil {
 			return nil, errors.New("invalid workflow history payload")
 		}
+		if event.Kind == "ConditionWaitSatisfied" {
+			if clock := bytes.TrimSpace(payload.ConditionClock); len(clock) != 0 && !bytes.Equal(clock, []byte("null")) {
+				return nil, &UnsupportedConditionClockError{Sequence: event.Sequence}
+			}
+		}
+		if payload.TimerKind == "condition_timeout" {
+			if len(steps) == 0 || payload.Index != len(steps) {
+				return nil, errors.New("condition timer event has no matching wait sequence")
+			}
+			if err := steps[len(steps)-1].recordConditionTimer(event, payload); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		switch event.Kind {
 		case "UpdateAccepted", "UpdateApplied", "UpdateCompleted", "UpdateRejected":
 			// The update projection handles outcomes independently of authored
 			// workflow commands.
 			continue
-		case "TimerScheduled", "ActivityScheduled", "SideEffectRecorded", "SignalWaitOpened", "VersionMarkerRecorded":
+		case "TimerScheduled", "ActivityScheduled", "SideEffectRecorded", "SignalWaitOpened", "ConditionWaitOpened", "VersionMarkerRecorded":
 			if payload.Index != len(steps)+1 || (len(steps) > 0 && steps[len(steps)-1].resolved.IsZero()) {
 				return nil, errors.New("commands are outside sequential replay order")
 			}
@@ -74,24 +110,37 @@ func collectWorkflowSteps(history []historyEvent, receipt *claimedSignal) ([]rep
 				step.resolvedAt = event.Sequence
 			}
 			steps = append(steps, step)
-		case "TimerFired", "ActivityStarted", "ActivityHeartbeatRecorded", "ActivityCompleted":
+		case "TimerFired", "ActivityStarted", "ActivityHeartbeatRecorded", "ActivityRetryScheduled", "ActivityCompleted", "ActivityFailed", "ActivityTimedOut":
 			if len(steps) == 0 || payload.Index != len(steps) {
 				return nil, errors.New("workflow event has no matching schedule")
 			}
-			if err := steps[len(steps)-1].record(event, payload); err != nil {
+			if err := steps[len(steps)-1].record(ctx, event, payload, fetch); err != nil {
 				return nil, err
 			}
 			if !steps[len(steps)-1].resolved.IsZero() {
 				steps[len(steps)-1].resolvedAt = event.Sequence
 			}
-		case "SignalReceived", "MessageCursorAdvanced", "SignalApplied":
+		case "SignalReceived", "MessageCursorAdvanced", "SignalApplied", "ConditionWaitSatisfied":
 			if event.Kind == "MessageCursorAdvanced" && history[i-1].Kind == "UpdateCompleted" {
 				continue
 			}
 			if len(steps) == 0 {
 				return nil, errors.New("signal event does not have an open wait")
 			}
-			if err := steps[len(steps)-1].recordSignal(event, payload); err != nil {
+			step := &steps[len(steps)-1]
+			if step.condition != nil {
+				if event.Kind == "ConditionWaitSatisfied" && payload.Index != len(steps) {
+					return nil, errors.New("condition satisfaction has no matching wait sequence")
+				}
+				if err := step.recordConditionSignal(event, payload, conditionSignals); err != nil {
+					return nil, err
+				}
+				continue
+			}
+			if event.Kind == "ConditionWaitSatisfied" {
+				return nil, errors.New("condition satisfaction has no matching wait")
+			}
+			if err := step.recordSignal(event, payload); err != nil {
 				return nil, err
 			}
 			if !steps[len(steps)-1].resolved.IsZero() {
@@ -101,15 +150,23 @@ func collectWorkflowSteps(history []historyEvent, receipt *claimedSignal) ([]rep
 			return nil, fmt.Errorf("workflow history event %q is unsupported by sequential replay", event.Kind)
 		}
 	}
+	for _, step := range steps {
+		if step.condition != nil && step.condition.Timeout != nil && step.condition.timerID == "" {
+			return nil, errors.New("recorded timed condition is missing its timer schedule")
+		}
+	}
 	if receipt != nil {
 		if len(steps) == 0 {
 			return nil, errors.New("signal claim does not have an open wait")
 		}
 		step := &steps[len(steps)-1]
+		if step.condition != nil {
+			return steps, step.acceptConditionSignal(receipt, conditionSignals)
+		}
 		if err := step.acceptClaimedSignal(receipt); err != nil {
 			return nil, err
 		}
-		step.resolvedAt = step.signal.resultSequence
+		step.resolvedAt = step.signal.receiptSequence
 	}
 	return steps, nil
 }
@@ -137,6 +194,12 @@ func recordedStep(event historyEvent, payload stepEvent) (replayStep, error) {
 	if kind == "VersionMarkerRecorded" {
 		return recordedPatchMarker(event, &payload.workflowPatchMarker)
 	}
+	if kind == "ConditionWaitOpened" {
+		if payload.ConditionClockPolicy != "" {
+			return replayStep{}, &UnsupportedConditionClockError{Sequence: event.Sequence}
+		}
+		return newConditionStep(payload)
+	}
 	if kind == "SignalWaitOpened" {
 		if payload.WaitID == "" || payload.SignalName == "" {
 			return replayStep{}, errors.New("invalid recorded signal wait")
@@ -144,7 +207,11 @@ func recordedStep(event historyEvent, payload stepEvent) (replayStep, error) {
 		return replayStep{id: payload.WaitID, signal: &signalStep{index: payload.Index, name: payload.SignalName}}, nil
 	}
 	if kind == "SideEffectRecorded" {
-		return recordedSideEffect(event, payload.Result)
+		var result avroEnvelope
+		if err := json.Unmarshal(payload.Result, &result); err != nil && len(payload.Result) != 0 {
+			return replayStep{}, errors.New("invalid recorded side-effect result")
+		}
+		return recordedSideEffect(event, result)
 	}
 	if kind == "TimerScheduled" {
 		if payload.TimerID == "" || payload.Delay <= 0 {
@@ -157,10 +224,11 @@ func recordedStep(event historyEvent, payload stepEvent) (replayStep, error) {
 		return replayStep{}, errors.New("invalid activity schedule")
 	}
 	return replayStep{
-		id: payload.ActivityID, activity: &activityStep{name: payload.Activity, args: args.Blob},
+		id: payload.ActivityID, activity: &activityStep{name: payload.Activity, args: args.Blob, schedule: payload.Execution},
 	}, nil
 }
-func (step *replayStep) record(event historyEvent, payload stepEvent) error {
+
+func (step *replayStep) record(ctx context.Context, event historyEvent, payload stepEvent, fetch externalPayloadFetch) error {
 	kind, recorded := event.Kind, event.Recorded
 	if !step.resolved.IsZero() || recorded.IsZero() {
 		return errors.New("invalid workflow event time or duplicate resolution")
@@ -173,33 +241,128 @@ func (step *replayStep) record(event historyEvent, payload stepEvent) error {
 		return nil
 	}
 	activity := step.activity
-	if activity == nil || payload.ActivityID != step.id || payload.Activity != activity.name || payload.AttemptID == "" {
+	if activity == nil || payload.ActivityID != step.id || payload.Activity != activity.name {
 		return errors.New("activity lifecycle event differs from its schedule")
 	}
 	if kind == "ActivityStarted" {
-		if activity.attempt != "" {
-			return errors.New("multiple attempts are unsupported by sequential replay")
+		if activity.attempt != "" || payload.AttemptID == "" || payload.AttemptID == activity.previousAttempt {
+			return errors.New("activity started without a new attempt")
 		}
 		activity.attempt = payload.AttemptID
 		return nil
 	}
-	if payload.AttemptID != activity.attempt {
+	// A queue or whole-activity deadline can run out before the next claim.
+	// Native can still refer to the attempt that preceded the pending retry.
+	pendingTimeout := activity.attempt == "" &&
+		(payload.AttemptID == "" || payload.AttemptID == activity.previousAttempt) &&
+		(payload.TimeoutKind == "schedule_to_start" || payload.TimeoutKind == "schedule_to_close")
+	waitedInQueue := pendingTimeout && (kind == "ActivityTimedOut" ||
+		(kind == "ActivityRetryScheduled" && payload.TimeoutKind == "schedule_to_start"))
+	currentAttempt := payload.AttemptID != "" && payload.AttemptID == activity.attempt
+	if !currentAttempt && !waitedInQueue {
 		return errors.New("activity event refers to a different attempt")
 	}
-	if kind == "ActivityHeartbeatRecorded" {
+	if kind == "ActivityTimedOut" && !validActivityTimeout(payload.TimeoutKind) {
+		return errors.New("activity timeout is missing its recorded deadline kind")
+	}
+	switch kind {
+	case "ActivityHeartbeatRecorded":
 		// Progress belongs to the current attempt. It neither resolves the
 		// activity nor advances the workflow's replay clock.
 		return nil
+	case "ActivityRetryScheduled":
+		if activity.attempt != "" {
+			activity.previousAttempt = activity.attempt
+			activity.attempt = ""
+		}
+		return nil
+	case "ActivityFailed", "ActivityTimedOut":
+		failure, err := recordedActivityFailure(event, payload)
+		if err != nil {
+			return err
+		}
+		activity.failure = failure
+		step.resolved = recorded
+		return nil
 	}
-	if payload.Result.Codec != "avro" {
-		return &workflowHistoryDecodeError{event: kind, sequence: event.Sequence, cause: errors.New("activity completion requires the Avro codec")}
-	}
-	result, err := avro.DecodeBlob(payload.Result.Blob)
+	result, err := decodeActivityHistoryResult(ctx, payload.Result, fetch)
 	if err != nil {
-		return &workflowHistoryDecodeError{event: kind, sequence: event.Sequence, cause: err}
+		return &workflowHistoryDecodeError{event: kind, sequence: event.Sequence, reason: "payload_type_mismatch", cause: err}
 	}
 	activity.result = result
 	activity.resultSequence = event.Sequence
 	step.resolved = recorded
 	return nil
+}
+
+type externalPayloadFetch func(context.Context, transport.ExternalPayloadReference) ([]byte, error)
+
+func decodeActivityHistoryResult(ctx context.Context, raw json.RawMessage, fetch externalPayloadFetch) (avro.Value, error) {
+	var envelope struct {
+		avroEnvelope
+		External json.RawMessage `json:"external_payload"`
+		Provider json.RawMessage `json:"external_storage"`
+	}
+	if json.Unmarshal(raw, &envelope) != nil || envelope.Codec != "avro" {
+		return avro.Value{}, errors.New("activity completion requires the Avro codec")
+	}
+	if len(envelope.Provider) != 0 {
+		return avro.Value{}, errors.New("external_payload_unsupported")
+	}
+	if len(envelope.External) == 0 {
+		return avro.DecodeBlob(envelope.Blob)
+	}
+	if fetch == nil {
+		return avro.Value{}, errors.New("external_payload_unsupported")
+	}
+	ref, err := transport.ParseExternalPayloadEnvelope(raw)
+	if err != nil {
+		return avro.Value{}, err
+	}
+	body, err := fetch(ctx, ref)
+	if err != nil {
+		return avro.Value{}, err
+	}
+	return avro.DecodeBlob(string(body))
+}
+
+func recordedActivityFailure(event historyEvent, payload stepEvent) (*dw.ActivityError, error) {
+	failure := &dw.ActivityError{
+		ActivityType: payload.Activity, ActivityExecutionID: payload.ActivityID,
+		AttemptID: payload.AttemptID, FailureID: payload.FailureID,
+	}
+	if payload.FailureID == "" {
+		return nil, errors.New("activity outcome is missing its recorded failure ID")
+	}
+	if event.Kind == "ActivityTimedOut" {
+		failure.TimeoutKind = payload.TimeoutKind
+		return failure, nil
+	}
+	kind := payload.ExceptionType
+	if kind == "" {
+		kind = payload.FailureReason
+	}
+	if kind == "" {
+		kind = payload.ExceptionClass
+	}
+	if kind == "" || payload.Message == "" {
+		return nil, errors.New("activity failure is missing its recorded classification or message")
+	}
+	var details any
+	if raw := payload.Exception.Details; len(raw) != 0 && !bytes.Equal(raw, []byte("null")) {
+		var envelope avroEnvelope
+		if err := json.Unmarshal(raw, &envelope); err != nil || envelope.Codec != "avro" {
+			return nil, &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence,
+				cause: errors.New("activity failure details require an Avro envelope")}
+		}
+		value, err := avro.DecodeBlob(envelope.Blob)
+		if err != nil {
+			return nil, &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence, cause: err}
+		}
+		details = value.Interface()
+	}
+	failure.Cause = &dw.ApplicationError{
+		Type: kind, Message: payload.Message, NonRetryable: payload.NonRetryable, Details: details,
+	}
+	return failure, nil
 }

@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/durable-workflow/sdk-go"
-	"github.com/durable-workflow/sdk-go/internal/transport"
-	"github.com/durable-workflow/sdk-go/worker/internal/registrationtest/alpha"
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/internal/transport"
+	"go.durable-workflow.com/sdk/worker/internal/registrationtest/alpha"
 )
 
 const fixtureFence = "00112233445566778899aabbccddeeff"
@@ -41,6 +41,7 @@ func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 			}}`)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/worker/register":
 			var declaration struct {
+				WorkerID   string                           `json:"worker_id"`
 				Runtime    string                           `json:"runtime"`
 				Queue      string                           `json:"task_queue"`
 				Names      []string                         `json:"supported_activity_types"`
@@ -54,7 +55,7 @@ func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&declaration); err != nil {
 				t.Error("worker sent an invalid registration body")
 			}
-			if declaration.Runtime != "go" || declaration.Queue != "billing-worker" || !slices.Equal(declaration.Names, []string{"billing.charge", "billing.legacy"}) {
+			if declaration.WorkerID != "go-probe" || declaration.Runtime != "go" || declaration.Queue != "billing-worker" || !slices.Equal(declaration.Names, []string{"billing.charge", "billing.legacy"}) {
 				t.Errorf("worker declared unexpected activity settings: %+v", declaration)
 			}
 			if !slices.Equal(declaration.Workflows, []string{"billing.invoice", "billing.invoice.legacy"}) {
@@ -113,7 +114,7 @@ func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	registration, err := Register(ctx, &registry, RegistrationConfig{
-		Endpoint: server.URL, Namespace: "billing", WorkerID: "go-probe", TaskQueue: "billing-worker",
+		Endpoint: server.URL, Namespace: "billing", WorkerID: "\u200bgo-probe ", TaskQueue: "billing-worker",
 	})
 	if err != nil || registration.WorkerID() != "go-probe" {
 		t.Fatalf("register worker: %v", err)
@@ -212,6 +213,123 @@ func workerReceipt() map[string]any {
 	}
 }
 
+func TestRegistrationAppliesPollTimeoutToAllTaskFamilies(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		timeout *int
+		want    int
+	}{
+		{"default", nil, 1},
+		{"immediate", new(0), 0},
+		{"explicit", new(5), 5},
+		{"maximum", new(60), 60},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var accepted atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/cluster/info":
+					_, _ = io.WriteString(w, `{"worker_protocol":{"version":"1.20","server_capabilities":{"query_tasks":true,"worker_deregistration_fencing":{"supported":true}}}}`)
+				case "/api/worker/register":
+					accepted.Store(true)
+					_ = json.NewEncoder(w).Encode(workerReceipt())
+				case "/api/worker/workflow-tasks/poll", "/api/worker/activity-tasks/poll", "/api/worker/query-tasks/poll":
+					var body struct {
+						Timeout *int `json:"timeout_seconds"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Timeout == nil || *body.Timeout != tc.want {
+						t.Errorf("poll %s timeout = %v, error = %v, want %d", r.URL.Path, body.Timeout, err, tc.want)
+					}
+					_, _ = io.WriteString(w, `{"task":null}`)
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+
+			var registry Registry
+			if err := RegisterActivity(&registry, durableworkflow.Activity[input, string]("billing.charge"), alpha.Run); err != nil {
+				t.Fatal(err)
+			}
+			registerInvoiceWorkflow(t, &registry)
+			names, err := registry.HandlerTypes()
+			if err != nil || !slices.Equal(names.Workflows, []string{"billing.invoice", "billing.invoice.legacy"}) ||
+				!slices.Equal(names.Activities, []string{"billing.charge"}) {
+				t.Fatalf("declared handler names = %+v, %v", names, err)
+			}
+			calls := 0
+			client := &http.Client{Timeout: 2 * time.Second}
+			registered, err := Register(t.Context(), &registry, RegistrationConfig{
+				Endpoint: server.URL, WorkerID: "fixture-worker", TaskQueue: "queue", PollTimeoutSeconds: tc.timeout,
+				HTTPClient: client,
+				OnRegistered: func(got HandlerTypes) {
+					calls++
+					if !accepted.Load() || !slices.Equal(got.Workflows, names.Workflows) || !slices.Equal(got.Activities, names.Activities) {
+						t.Errorf("registration callback received %+v before or without matching registration", got)
+					}
+				},
+			})
+			if err != nil || calls != 1 {
+				t.Fatalf("register worker = %v with %d confirmations", err, calls)
+			}
+			if (registered.pollTransport() != registered.http) != (tc.timeout != nil) || client.Timeout != 2*time.Second {
+				t.Fatal("the caller's HTTP timeout must stay unchanged outside an explicit poll")
+			}
+			for _, poll := range []func(context.Context) (bool, error){registered.RunOneWorkflow, registered.RunOneActivity, registered.RunOneQuery} {
+				if worked, err := poll(t.Context()); worked || err != nil {
+					t.Fatalf("empty poll = %v, %v", worked, err)
+				}
+			}
+		})
+	}
+}
+
+func TestRegistrationCallbackPanicDeregistersTheIncarnation(t *testing.T) {
+	var deregistered atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/cluster/info":
+			serveProtocolDiscovery(w, "1.20", true)
+		case "/api/worker/register":
+			_ = json.NewEncoder(w).Encode(workerReceipt())
+		case "/api/worker/registrations/fixture-worker/deregister":
+			var body struct {
+				Token string `json:"registration_token"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Token != fixtureFence {
+				t.Error("callback cleanup did not use the registered fence")
+			}
+			deregistered.Add(1)
+			_, _ = io.WriteString(w, `{"outcome":"deregistered","worker_id":"fixture-worker","registration_token":"`+fixtureFence+`","recovered_workflow_task_count":0}`)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	registration, err := Register(t.Context(), &Registry{}, RegistrationConfig{
+		Endpoint: server.URL, WorkerID: "fixture-worker", TaskQueue: "queue",
+		OnRegistered: func(HandlerTypes) { panic("callback diagnostic") },
+	})
+	if registration != nil || err == nil || err.Error() != "worker registration callback panicked" || deregistered.Load() != 1 {
+		t.Fatalf("register = %v, %v, deregistered %d times", registration, err, deregistered.Load())
+	}
+}
+
+func TestRegistrationRefusesPollTimeoutOutsideTheServerRange(t *testing.T) {
+	for _, timeout := range []int{-1, 61} {
+		_, err := Register(t.Context(), &Registry{}, RegistrationConfig{
+			WorkerID: "fixture-worker", TaskQueue: "queue", PollTimeoutSeconds: &timeout,
+			OnRegistered: func(HandlerTypes) { t.Error("invalid settings reported successful registration") },
+		})
+		if err == nil || !strings.Contains(err.Error(), "between 0 and 60 seconds") {
+			t.Errorf("register with poll timeout %d = %v", timeout, err)
+		}
+	}
+}
+
 func expectTransportCode(t *testing.T, err error, code string, status int) {
 	t.Helper()
 	var got *transport.Error
@@ -294,6 +412,7 @@ func TestWorkerRejectsMismatchedRegistrationReceipts(t *testing.T) {
 			defer server.Close()
 			_, err := Register(t.Context(), &Registry{}, RegistrationConfig{
 				Endpoint: server.URL, WorkerID: "fixture-worker", TaskQueue: "queue",
+				OnRegistered: func(HandlerTypes) { t.Error("invalid receipt reported successful registration") },
 			})
 			expectTransportCode(t, err, "invalid_registration_receipt", 0)
 		})
@@ -386,6 +505,7 @@ func TestInvalidWorkerConfigDoesNotContactServer(t *testing.T) {
 		{strings.Repeat("w", 256), "queue"},
 		{"worker", strings.Repeat("q", 256)},
 		{string([]byte{255}), "queue"},
+		{"\u00a0 ", "queue"},
 		{"worker", ""},
 	} {
 		_, err := Register(t.Context(), &Registry{}, RegistrationConfig{
