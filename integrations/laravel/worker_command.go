@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -25,6 +26,7 @@ type workCommand struct {
 	queue           string
 	workerID        string
 	pollTimeout     int
+	supervised      bool
 }
 
 func (*workCommand) Name() string { return "durable-workflow:work" }
@@ -35,10 +37,18 @@ func (*workCommand) LongRunning() bool { return true }
 
 func (*workCommand) WithTicks() bool { return true }
 
+func (c *workCommand) Signals() []os.Signal {
+	if c.supervised {
+		return console.ShutdownSignals()
+	}
+	return nil
+}
+
 func (c *workCommand) Flags(flags *flag.FlagSet) {
 	flags.StringVar(&c.queue, "queue", c.cfg.TaskQueue, "Durable Workflow task queue")
 	flags.StringVar(&c.workerID, "worker-id", c.cfg.WorkerID, "Durable Workflow worker identifier")
 	flags.IntVar(&c.pollTimeout, "poll-timeout", c.cfg.PollTimeoutSeconds, "Durable Workflow long poll timeout in seconds (0–60)")
+	flags.BoolVar(&c.supervised, "supervised", false, "drain on repeated shutdown signals from a development supervisor")
 }
 
 func (c *workCommand) Run(ctx context.Context, terminal *console.Console) error {
@@ -76,6 +86,8 @@ func (c *workCommand) Run(ctx context.Context, terminal *console.Console) error 
 	if c.localCredential {
 		terminal.Info("Using the Durable Workflow local development credential")
 	}
+	ctx, stopListening := workerShutdownContext(ctx, terminal.Signals)
+	defer stopListening()
 	runner := worker.New(registry, worker.RegistrationConfig{
 		Endpoint: c.cfg.RuntimeURL, Namespace: c.cfg.Namespace, TaskQueue: c.queue, WorkerID: workerID,
 		Token: credential(c.cfg.WorkerToken, c.cfg.Token), HTTPClient: c.cfg.httpClient(),
@@ -92,6 +104,22 @@ func (c *workCommand) Run(ctx context.Context, terminal *console.Console) error 
 		return runner.Stop(context.WithoutCancel(ctx))
 	}
 	return workerError(err)
+}
+
+// Air and concurrently can forward more than one signal for one stop action.
+// Keep the framework's traps active until the worker finishes its first drain.
+func workerShutdownContext(parent context.Context, signals <-chan os.Signal) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(parent)
+	if signals != nil {
+		go func() {
+			select {
+			case <-signals:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+	}
+	return ctx, cancel
 }
 
 func workerError(err error) error {

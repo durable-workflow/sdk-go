@@ -4,6 +4,28 @@ This module connects a Laravel Go application to the service-mode Go SDK. It
 uses Laravel Go `v0.1.2` and the published Durable Workflow Go SDK `v0.2.0`.
 The integration requires Go 1.27.
 
+### Optional installer
+
+From the root of a Laravel Go application, preview the changes before running
+the installer. Use an integration release that includes the install command.
+
+```sh
+go run go.durable-workflow.com/sdk/integrations/laravel/cmd/install@latest --dry-run
+go run go.durable-workflow.com/sdk/integrations/laravel/cmd/install@latest
+```
+
+The installer registers the provider, creates an empty `durable.Register`
+function when needed, documents the environment defaults, and adds the worker
+to the standard `laravel dev` process list. It reuses the scaffold's Air
+version and file watches in a separate worker build directory. Define and
+register your workflows in `durable.Register` before starting a worker.
+Rerunning the installer keeps existing settings and provider registrations.
+Use the manual steps for a custom `Packages` declaration or development command.
+The generated worker command keeps draining when its development supervisor
+forwards more than one shutdown signal.
+
+### Manual setup
+
 Install the preview in the Laravel application's Go module:
 
 ```sh

@@ -155,6 +155,28 @@ func TestTestingEnvironmentRequiresExplicitRuntimeOptIn(t *testing.T) {
 	}
 }
 
+func TestSupervisedShutdownUsesTheFirstForwardedSignal(t *testing.T) {
+	if signals := (&workCommand{}).Signals(); len(signals) != 0 {
+		t.Fatal("the manual worker must retain the framework's normal signal handling")
+	}
+	if signals := (&workCommand{supervised: true}).Signals(); len(signals) == 0 {
+		t.Fatal("the supervised worker must keep the framework from treating duplicate signals as a forced exit")
+	}
+	signals := make(chan os.Signal, 2)
+	ctx, stopListening := workerShutdownContext(t.Context(), signals)
+	defer stopListening()
+	signals <- os.Interrupt
+	signals <- os.Interrupt
+	select {
+	case <-ctx.Done():
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			t.Fatal(ctx.Err())
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the first shutdown signal did not start the drain")
+	}
+}
+
 func TestLaravelWorkerCommandDrainsPublishedCoreWorkflow(t *testing.T) {
 	if os.Getenv("DW_TEST_DEV_SERVER") != "1" {
 		t.Skip("set DW_TEST_DEV_SERVER=1 to run the Laravel worker against the pinned dev Server")
