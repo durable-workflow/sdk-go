@@ -744,18 +744,19 @@ laravel durable-workflow:work --queue=orders --poll-timeout=10 --worker-id=web-1
 - **Refusals.** The command refuses to start when `durable.Register` registers nothing, or with
   an invalid override.
 
-**`laravel dev`.** The installer adds one script and one entry to `concurrently`, in the same form
-as the skeleton's `dev:queue`:
+**`laravel dev`.** The installer follows the current scaffold's `dev:queue`
+command. It adds a worker to `concurrently` and gives Air a separate build
+directory:
 
 ```json
 "dev": "concurrently --kill-others --names server,queue,vite,workflow --prefix-colors blue,green,magenta,yellow \"npm run dev:server\" \"npm run dev:queue\" \"npm run dev:vite\" \"npm run dev:workflow\"",
-"dev:workflow": "nodemon --quiet --watch . --watch .env --ext go,mod,sum,env --delay 300ms --signal SIGTERM --exec \"go run . durable-workflow:work\""
+"dev:workflow": "go run github.com/air-verse/air@v1.67.4 -tmp_dir storage/framework/air-workflow -build.args_bin durable-workflow:work"
 ```
 
-`nodemon` restarts the worker when Go code or `.env` changes, so the worker never serves stale
-workflow code. `laravel dev` runs `npm run dev` (§2), so the worker starts alongside the server,
-queue worker and Vite. That `laravel dev` starts the worker and stops it cleanly is an integration
-acceptance check (§8).
+The scaffold's `.air.toml` watches Go source, `go.mod`, `go.sum` and `.env`,
+and sends an interrupt before replacing the built executable. `laravel dev`
+runs `npm run dev` (§2), so the worker starts alongside the server, queue
+worker and Vite. Custom development commands can start the worker explicitly.
 
 **Rejected alternative: run the worker inside `queue:work` through a tick.** Ticks are periodic
 upkeep that never overlaps ([tasks.md](https://laravel.com/go/docs/tasks#ticks)). A tick that
