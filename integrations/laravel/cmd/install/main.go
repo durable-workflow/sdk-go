@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 )
 
@@ -36,27 +37,19 @@ type module struct {
 }
 
 func install(root string, dryRun bool, out io.Writer) error {
-	if info, err := os.Lstat(filepath.Join(root, "bootstrap")); err != nil || !info.IsDir() {
-		return errors.New("run install from a Laravel Go application with a bootstrap directory")
+	goRoot := runtime.GOROOT()
+	if !filepath.IsAbs(goRoot) {
+		return errors.New("run the installer with the application's Go toolchain")
 	}
-	if _, err := readChange(root, "go.mod", false, 0); err != nil {
-		return fmt.Errorf("read application go.mod: %w", err)
+	name := "go"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
 	}
-	bootstrap, err := readChange(root, "bootstrap/app.go", false, 0)
-	if err != nil {
-		return fmt.Errorf("run install from the Laravel Go application directory: %w", err)
-	}
-	command := exec.Command("go", "mod", "edit", "-json")
-	command.Dir = root
-	data, err := command.Output()
-	if err != nil {
-		return fmt.Errorf("read application go.mod: %w", err)
-	}
-	var app module
-	if err := json.Unmarshal(data, &app); err != nil {
-		return fmt.Errorf("read application module: %w", err)
-	}
-	bootstrap.after, err = wireBootstrap(bootstrap.before, app.Module.Path+"/durable")
+	return installUsingGo(root, filepath.Join(goRoot, "bin", name), dryRun, out)
+}
+
+func installUsingGo(root, goTool string, dryRun bool, out io.Writer) error {
+	changes, dependency, err := planInstallation(root, goTool)
 	if errors.Is(err, errManualBootstrap) {
 		fmt.Fprintln(out, "Add dwlaravel.New(durable.Register) to laravel.Options.Packages. Follow the manual installation in the Laravel Go integration README.")
 		return nil
@@ -64,27 +57,10 @@ func install(root string, dryRun bool, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-
-	changes, err := planChanges(root, bootstrap)
-	if err != nil {
-		return err
-	}
-	needsModule := true
-	for _, dependency := range app.Require {
-		if dependency.Path == integration {
-			needsModule = false
-			break
-		}
-	}
-	if needsModule {
-		version := "latest"
-		if info, ok := debug.ReadBuildInfo(); ok && info.Main.Path == integration && info.Main.Version != "(devel)" && info.Main.Version != "" {
-			version = info.Main.Version
-		}
-		dependency := integration + "@" + version
+	if dependency != "" {
 		fmt.Fprintln(out, "go get", dependency)
 		if !dryRun {
-			command = exec.Command("go", "get", dependency)
+			command := exec.Command(goTool, "get", dependency)
 			command.Dir = root
 			command.Stdout, command.Stderr = out, os.Stderr
 			if err := command.Run(); err != nil {
@@ -92,7 +68,52 @@ func install(root string, dryRun bool, out io.Writer) error {
 			}
 		}
 	}
-	changed := needsModule
+	return applyChanges(root, changes, dependency != "", dryRun, out)
+}
+
+func planInstallation(root, goTool string) (plannedChanges, string, error) {
+	if info, err := os.Lstat(filepath.Join(root, "bootstrap")); err != nil || !info.IsDir() {
+		return plannedChanges{}, "", errors.New("run install from a Laravel Go application with a bootstrap directory")
+	}
+	if _, err := readChange(root, "go.mod", false, 0); err != nil {
+		return plannedChanges{}, "", fmt.Errorf("read application go.mod: %w", err)
+	}
+	bootstrap, err := readChange(root, "bootstrap/app.go", false, 0)
+	if err != nil {
+		return plannedChanges{}, "", fmt.Errorf("read application bootstrap: %w", err)
+	}
+	command := exec.Command(goTool, "mod", "edit", "-json")
+	command.Dir = root
+	data, err := command.Output()
+	if err != nil {
+		return plannedChanges{}, "", fmt.Errorf("read application go.mod: %w", err)
+	}
+	var app module
+	if err := json.Unmarshal(data, &app); err != nil {
+		return plannedChanges{}, "", fmt.Errorf("read application module: %w", err)
+	}
+	bootstrap.after, err = wireBootstrap(bootstrap.before, app.Module.Path+"/durable")
+	if err != nil {
+		return plannedChanges{}, "", err
+	}
+	changes, err := planChanges(root, bootstrap)
+	return changes, requiredIntegration(app), err
+}
+
+func requiredIntegration(app module) string {
+	for _, dependency := range app.Require {
+		if dependency.Path == integration {
+			return ""
+		}
+	}
+	version := "latest"
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Path == integration && info.Main.Version != "(devel)" && info.Main.Version != "" {
+		version = info.Main.Version
+	}
+	return integration + "@" + version
+}
+
+func applyChanges(root string, changes plannedChanges, changed, dryRun bool, out io.Writer) error {
 	for _, change := range changes.files {
 		if bytes.Equal(change.before, change.after) {
 			continue

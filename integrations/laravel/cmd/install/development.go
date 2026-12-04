@@ -22,20 +22,7 @@ var settings = []struct{ key, value, fallback string }{
 }
 
 func configureEnvironment(source []byte, example bool) []byte {
-	present := make(map[string]bool)
-	configured := make(map[string]bool)
-	for _, line := range strings.Split(string(source), "\n") {
-		line = strings.TrimSpace(line)
-		comment := strings.HasPrefix(line, "#")
-		line = strings.TrimSpace(strings.TrimPrefix(line, "#"))
-		if key, _, ok := strings.Cut(strings.TrimPrefix(line, "export "), "="); ok {
-			key = strings.TrimSpace(key)
-			present[key] = true
-			if !comment {
-				configured[key] = true
-			}
-		}
-	}
+	present, configured := environmentKeys(source)
 	newline := "\n"
 	if bytes.Contains(source, []byte("\r\n")) {
 		newline = "\r\n"
@@ -63,6 +50,24 @@ func configureEnvironment(source []byte, example bool) []byte {
 		}
 	}
 	return insertText(source, len(source), separator+"# Durable Workflow"+newline+additions.String())
+}
+
+func environmentKeys(source []byte) (map[string]bool, map[string]bool) {
+	present := make(map[string]bool)
+	configured := make(map[string]bool)
+	for _, line := range strings.Split(string(source), "\n") {
+		line = strings.TrimSpace(line)
+		comment := strings.HasPrefix(line, "#")
+		line = strings.TrimSpace(strings.TrimPrefix(line, "#"))
+		if key, _, ok := strings.Cut(strings.TrimPrefix(line, "export "), "="); ok {
+			key = strings.TrimSpace(key)
+			present[key] = true
+			if !comment {
+				configured[key] = true
+			}
+		}
+	}
+	return present, configured
 }
 
 const stockDev = `concurrently --kill-others --names server,queue,vite --prefix-colors blue,green,magenta "npm run dev:server" "npm run dev:queue" "npm run dev:vite"`
@@ -102,16 +107,10 @@ func wireDevelopment(source []byte) (updated []byte, manual bool, err error) {
 	}
 	var worker string
 	if !existingWorker {
-		queue, ok := properties["dev:queue"]
-		var queueCommand string
-		if !ok || json.Unmarshal(object[queue.start:queue.end], &queueCommand) != nil {
+		worker = stockWorkerCommand(object, properties["dev:queue"])
+		if worker == "" {
 			return source, true, nil
 		}
-		template := stockQueue.FindStringSubmatch(queueCommand)
-		if template == nil {
-			return source, true, nil
-		}
-		worker = template[1] + " -tmp_dir storage/framework/air-workflow -build.args_bin durable-workflow:work"
 	}
 	updated = source
 	if !included {
@@ -122,20 +121,35 @@ func wireDevelopment(source []byte) (updated []byte, manual bool, err error) {
 		updated = append(insertText(source[:valueStart], valueStart, string(encoded)), source[scripts.start+dev.end:]...)
 	}
 	if !existingWorker {
-		key := scripts.start + dev.key
-		line := bytes.LastIndexByte(source[:key], '\n') + 1
-		indent := source[line:key]
-		separator := " "
-		if line > 0 && len(bytes.TrimSpace(indent)) == 0 {
-			separator = "\n" + string(indent)
-			if line > 1 && source[line-2] == '\r' {
-				separator = "\r" + separator
-			}
-		}
-		encoded, _ := json.Marshal(worker)
-		updated = insertText(updated, key, `"dev:workflow": `+string(encoded)+","+separator)
+		updated = insertWorkerScript(updated, scripts.start+dev.key, worker)
 	}
 	return updated, false, nil
+}
+
+func stockWorkerCommand(scripts []byte, queue jsonSpan) string {
+	var command string
+	if json.Unmarshal(scripts[queue.start:queue.end], &command) != nil {
+		return ""
+	}
+	template := stockQueue.FindStringSubmatch(command)
+	if template == nil {
+		return ""
+	}
+	return template[1] + " -tmp_dir storage/framework/air-workflow -build.args_bin durable-workflow:work"
+}
+
+func insertWorkerScript(source []byte, key int, worker string) []byte {
+	line := bytes.LastIndexByte(source[:key], '\n') + 1
+	indent := source[line:key]
+	separator := " "
+	if line > 0 && len(bytes.TrimSpace(indent)) == 0 {
+		separator = "\n" + string(indent)
+		if line > 1 && source[line-2] == '\r' {
+			separator = "\r" + separator
+		}
+	}
+	encoded, _ := json.Marshal(worker)
+	return insertText(source, key, `"dev:workflow": `+string(encoded)+","+separator)
 }
 
 type jsonSpan struct{ key, start, end int }

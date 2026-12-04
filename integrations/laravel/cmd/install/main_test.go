@@ -72,22 +72,8 @@ func TestInstallWiresStockApplicationExactlyOnce(t *testing.T) {
 		".env.example":     "APP_ENV=local\r\n",
 	}
 	writeFixture(t, root, files)
+	verifyDryRun(t, root, files)
 	var output bytes.Buffer
-	if err := install(root, true, &output); err != nil {
-		t.Fatal(err)
-	}
-	for name, original := range files {
-		if readFixture(t, root, name) != original {
-			t.Fatalf("dry run changed %s", name)
-		}
-	}
-	if _, err := os.Stat(filepath.Join(root, "durable")); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("dry run created registry directory: %v", err)
-	}
-	if !strings.Contains(output.String(), "Create durable/durable.go") || !strings.Contains(output.String(), "Update package.json") {
-		t.Fatal(output.String())
-	}
-	output.Reset()
 	if err := install(root, false, &output); err != nil {
 		t.Fatal(err)
 	}
@@ -128,6 +114,25 @@ func TestInstallWiresStockApplicationExactlyOnce(t *testing.T) {
 		if readFixture(t, root, name) != expected {
 			t.Fatalf("second install changed %s", name)
 		}
+	}
+}
+
+func verifyDryRun(t *testing.T, root string, files map[string]string) {
+	t.Helper()
+	var output bytes.Buffer
+	if err := install(root, true, &output); err != nil {
+		t.Fatal(err)
+	}
+	for name, original := range files {
+		if readFixture(t, root, name) != original {
+			t.Fatalf("dry run changed %s", name)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "durable")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("dry run created registry directory: %v", err)
+	}
+	if !strings.Contains(output.String(), "Create durable/durable.go") || !strings.Contains(output.String(), "Update package.json") {
+		t.Fatal(output.String())
 	}
 }
 
@@ -211,10 +216,9 @@ fi
 `), 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", bin)
 	writeFixture(t, root, map[string]string{"go.mod": "module app\n\ngo 1.27\n", "bootstrap/app.go": stockBootstrap})
 	var output bytes.Buffer
-	if err := install(root, false, &output); err == nil || !strings.Contains(err.Error(), "exit status 23") {
+	if err := installUsingGo(root, fakeGo, false, &output); err == nil || !strings.Contains(err.Error(), "exit status 23") {
 		t.Fatalf("expected dependency installation failure, got %v", err)
 	}
 	if readFixture(t, root, "bootstrap/app.go") != stockBootstrap {

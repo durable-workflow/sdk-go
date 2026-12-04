@@ -82,32 +82,39 @@ func optionsLiteral(file *ast.File, laravel string) *ast.CompositeLit {
 	}
 	for _, decl := range file.Decls {
 		function, ok := decl.(*ast.FuncDecl)
-		if !ok || function.Recv != nil || function.Name.Name != "Options" || function.Body == nil || len(function.Body.List) == 0 {
-			continue
-		}
-		statement, ok := function.Body.List[len(function.Body.List)-1].(*ast.ReturnStmt)
-		if !ok || len(statement.Results) != 1 {
-			return nil
-		}
-		literal, ok := statement.Results[0].(*ast.CompositeLit)
-		if !ok || !selector(literal.Type, laravel, "Options") {
-			return nil
-		}
-		otherReturn := false
-		ast.Inspect(function.Body, func(node ast.Node) bool {
-			if _, closure := node.(*ast.FuncLit); closure {
-				return false
-			}
-			if candidate, ok := node.(*ast.ReturnStmt); ok && candidate != statement {
-				otherReturn = true
-			}
-			return !otherReturn
-		})
-		if !otherReturn {
-			return literal
+		if ok && function.Recv == nil && function.Name.Name == "Options" {
+			return returnedOptions(function.Body, laravel)
 		}
 	}
 	return nil
+}
+
+func returnedOptions(body *ast.BlockStmt, laravel string) *ast.CompositeLit {
+	if body == nil || len(body.List) == 0 {
+		return nil
+	}
+	statement, ok := body.List[len(body.List)-1].(*ast.ReturnStmt)
+	if !ok || len(statement.Results) != 1 {
+		return nil
+	}
+	literal, ok := statement.Results[0].(*ast.CompositeLit)
+	if !ok || !selector(literal.Type, laravel, "Options") {
+		return nil
+	}
+	otherReturn := false
+	ast.Inspect(body, func(node ast.Node) bool {
+		if _, closure := node.(*ast.FuncLit); closure {
+			return false
+		}
+		if candidate, ok := node.(*ast.ReturnStmt); ok && candidate != statement {
+			otherReturn = true
+		}
+		return !otherReturn
+	})
+	if otherReturn {
+		return nil
+	}
+	return literal
 }
 
 func packagesLiteral(options *ast.CompositeLit, laravel string) *ast.CompositeLit {
@@ -205,38 +212,8 @@ func insertText(source []byte, offset int, addition string) []byte {
 }
 
 func planRegistry(root string) (*fileChange, error) {
-	dir := filepath.Join(root, "durable")
-	info, err := os.Lstat(dir)
-	if err == nil {
-		if !info.IsDir() {
-			return nil, errors.New("durable must be a regular directory")
-		}
-		files, err := os.ReadDir(dir)
-		if err != nil {
-			return nil, err
-		}
-		for _, entry := range files {
-			name := entry.Name()
-			if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
-				continue
-			}
-			if entry.Type()&os.ModeSymlink != 0 {
-				return nil, fmt.Errorf("check existing registry in durable/%s manually", name)
-			}
-			file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, name), nil, parser.SkipObjectResolution)
-			if err != nil {
-				return nil, err
-			}
-			if file.Name.Name != "durable" {
-				return nil, fmt.Errorf("durable/%s uses a custom package name; register its provider manually", name)
-			}
-			for _, declaration := range file.Decls {
-				if function, ok := declaration.(*ast.FuncDecl); ok && function.Recv == nil && function.Name.Name == "Register" {
-					return nil, nil
-				}
-			}
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	exists, err := existingRegistry(filepath.Join(root, "durable"))
+	if err != nil || exists {
 		return nil, err
 	}
 	change, err := readChange(root, "durable/durable.go", true, 0644)
@@ -256,4 +233,51 @@ func Register(registry *worker.Registry) error {
 }
 `)
 	return &change, nil
+}
+
+func existingRegistry(dir string) (bool, error) {
+	info, err := os.Lstat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !info.IsDir() {
+		return false, errors.New("durable must be a regular directory")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") {
+			continue
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			return false, fmt.Errorf("check existing registry in durable/%s manually", name)
+		}
+		found, err := registersWorkflows(filepath.Join(dir, name))
+		if err != nil || found {
+			return found, err
+		}
+	}
+	return false, nil
+}
+
+func registersWorkflows(path string) (bool, error) {
+	file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+	if err != nil {
+		return false, err
+	}
+	if file.Name.Name != "durable" {
+		return false, fmt.Errorf("%s uses a custom package name; register its provider manually", path)
+	}
+	for _, declaration := range file.Decls {
+		if function, ok := declaration.(*ast.FuncDecl); ok && function.Recv == nil && function.Name.Name == "Register" {
+			return true, nil
+		}
+	}
+	return false, nil
 }
