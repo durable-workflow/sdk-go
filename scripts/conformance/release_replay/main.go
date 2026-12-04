@@ -23,6 +23,8 @@ type input struct{ Value string }
 
 var greeting = dw.Activity[input, string]("qualification.release-replay.greet")
 var answer = dw.Signal[input]("qualification.release-replay.answer")
+var first = dw.Activity[input, bool]("fixture.first")
+var second = dw.Activity[input, bool]("fixture.second")
 
 type scenario struct {
 	ref             dw.WorkflowRef[input, string]
@@ -30,12 +32,15 @@ type scenario struct {
 	checkpointEvent string
 	result          string
 	requiredEvents  []string
+	activityTurns   int
+	resumeTurns     int
 }
 
 func loadScenario(name string) (scenario, error) {
 	fixture := scenario{
-		ref:      dw.Workflow[input, string]("qualification.release-replay." + name),
-		registry: &worker.Registry{},
+		ref:         dw.Workflow[input, string]("qualification.release-replay." + name),
+		registry:    &worker.Registry{},
+		resumeTurns: 1,
 	}
 	var handler func(workflow.Context, input) (string, error)
 	switch name {
@@ -43,11 +48,47 @@ func loadScenario(name string) (scenario, error) {
 		fixture.checkpointEvent = "ActivityCompleted"
 		fixture.result = "Hello, replay!"
 		fixture.requiredEvents = []string{"ActivityScheduled"}
+		fixture.activityTurns = 1
 		handler = func(ctx workflow.Context, arg input) (string, error) {
 			return workflow.CallActivity(ctx, greeting, arg)
 		}
 		if err := worker.RegisterActivity(fixture.registry, greeting, func(_ context.Context, arg input) (string, error) {
 			return "Hello, " + arg.Value + "!", nil
+		}); err != nil {
+			return scenario{}, err
+		}
+	case "reordered-activity-results":
+		// This is the workflow behind the shared reorder-after-checkpoint case.
+		// The untouched control records both activities before its timer.
+		fixture.ref = dw.Workflow[input, string]("fixture.ordered")
+		fixture.checkpointEvent = "ActivityCompleted"
+		fixture.result = "recorded result order"
+		fixture.requiredEvents = []string{"TimerScheduled", "TimerFired"}
+		fixture.activityTurns, fixture.resumeTurns = 2, 2
+		handler = func(ctx workflow.Context, arg input) (string, error) {
+			firstResult, err := workflow.CallActivity(ctx, first, arg)
+			if err != nil {
+				return "", err
+			}
+			if !firstResult {
+				return "reordered results", workflow.Sleep(ctx, time.Second)
+			}
+			secondResult, err := workflow.CallActivity(ctx, second, arg)
+			if err != nil {
+				return "", err
+			}
+			if secondResult {
+				return "", errors.New("unexpected second activity result")
+			}
+			return "recorded result order", workflow.Sleep(ctx, time.Second)
+		}
+		if err := worker.RegisterActivity(fixture.registry, first, func(context.Context, input) (bool, error) {
+			return true, nil
+		}); err != nil {
+			return scenario{}, err
+		}
+		if err := worker.RegisterActivity(fixture.registry, second, func(context.Context, input) (bool, error) {
+			return false, nil
 		}); err != nil {
 			return scenario{}, err
 		}
@@ -192,6 +233,9 @@ func live(ctx context.Context, mode, key, path string, fixture scenario) (err er
 	if mode == "write" {
 		return writeCheckpoint(ctx, sdk, registration, endpoint, token, key, path, fixture)
 	}
+	if mode == "mismatch-live" {
+		return mismatchCheckpoint(ctx, registration, endpoint, token, key, path)
+	}
 	return resumeCheckpoint(ctx, sdk, registration, endpoint, token, key, path, fixture)
 }
 
@@ -203,7 +247,12 @@ func writeCheckpoint(ctx context.Context, sdk *client.Client, registration *work
 	if err := advance(ctx, registration.RunOneWorkflow); err != nil {
 		return err
 	}
-	if fixture.checkpointEvent == "ActivityCompleted" {
+	for turn := 0; turn < fixture.activityTurns; turn++ {
+		if turn != 0 {
+			if err := advance(ctx, registration.RunOneWorkflow); err != nil {
+				return err
+			}
+		}
 		if err := advance(ctx, registration.RunOneActivity); err != nil {
 			return err
 		}
@@ -216,7 +265,6 @@ func writeCheckpoint(ctx context.Context, sdk *client.Client, registration *work
 	for _, event := range export.Events {
 		if event.Kind == fixture.checkpointEvent {
 			selected.Sequence = event.Sequence
-			break
 		}
 	}
 	if selected.Sequence <= 0 {
@@ -229,17 +277,25 @@ func writeCheckpoint(ctx context.Context, sdk *client.Client, registration *work
 	return os.WriteFile(path+".checkpoint.json", encoded, 0600)
 }
 
-func resumeCheckpoint(ctx context.Context, sdk *client.Client, registration *worker.Registration, endpoint, token, key, path string, fixture scenario) error {
+func readCheckpoint(key, path string) (checkpoint, error) {
 	encoded, err := os.ReadFile(path + ".checkpoint.json")
 	if err != nil {
-		return err
+		return checkpoint{}, err
 	}
 	var selected checkpoint
 	if err := json.Unmarshal(encoded, &selected); err != nil {
-		return err
+		return checkpoint{}, err
 	}
 	if selected.WorkflowID != key || selected.RunID == "" || selected.Sequence <= 0 {
-		return errors.New("checkpoint does not match the selected fixture run")
+		return checkpoint{}, errors.New("checkpoint does not match the selected fixture run")
+	}
+	return selected, nil
+}
+
+func resumeCheckpoint(ctx context.Context, sdk *client.Client, registration *worker.Registration, endpoint, token, key, path string, fixture scenario) error {
+	selected, err := readCheckpoint(key, path)
+	if err != nil {
+		return err
 	}
 	handle, err := client.SelectRun[string](sdk, selected.WorkflowID, selected.RunID)
 	if err != nil {
@@ -250,8 +306,10 @@ func resumeCheckpoint(ctx context.Context, sdk *client.Client, registration *wor
 			return err
 		}
 	}
-	if err := advance(ctx, registration.RunOneWorkflow); err != nil {
-		return err
+	for range fixture.resumeTurns {
+		if err := advance(ctx, registration.RunOneWorkflow); err != nil {
+			return err
+		}
 	}
 	result, err := handle.Result(ctx)
 	if err != nil {
@@ -290,7 +348,11 @@ func validateResumedHistory(export history, selected checkpoint, fixture scenari
 			sameCheckpoint = true
 		}
 	}
-	if !sameCheckpoint || counts["WorkflowCompleted"] != 1 || counts[fixture.checkpointEvent] != 1 {
+	checkpointCount := 1
+	if fixture.activityTurns > 0 {
+		checkpointCount = fixture.activityTurns
+	}
+	if !sameCheckpoint || counts["WorkflowCompleted"] != 1 || counts[fixture.checkpointEvent] != checkpointCount {
 		return errors.New("resumed history changed its checkpoint or terminal outcome")
 	}
 	for _, kind := range fixture.requiredEvents {
@@ -304,6 +366,46 @@ func validateResumedHistory(export history, selected checkpoint, fixture scenari
 	return nil
 }
 
+func mismatchCheckpoint(ctx context.Context, registration *worker.Registration, endpoint, token, key, path string) error {
+	selected, err := readCheckpoint(key, path)
+	if err != nil {
+		return err
+	}
+	var report worker.ShapeMismatchReport
+	err = advance(ctx, registration.RunOneWorkflow)
+	// The worker joins the replay error with any failure-reporting error.
+	// Require the real worker task to have accepted the report.
+	var joined interface{ Unwrap() []error }
+	if errors.As(err, &joined) && len(joined.Unwrap()) != 1 {
+		return err
+	}
+	report, err = conformanceMismatch(err)
+	if err != nil {
+		return err
+	}
+	data, export, err := fetchHistory(ctx, endpoint, token, selected)
+	if err != nil {
+		return err
+	}
+	if int64(len(export.Events)) != selected.Sequence {
+		return errors.New("replacement worker changed the checkpoint history")
+	}
+	if err := os.WriteFile(path+".live-history.json", data, 0600); err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(report)
+}
+
+func conformanceMismatch(err error) (worker.ShapeMismatchReport, error) {
+	var mismatch *worker.ShapeMismatch
+	if errors.As(err, &mismatch) {
+		if report, ok := mismatch.ConformanceReport(); ok {
+			return report, nil
+		}
+	}
+	return worker.ShapeMismatchReport{}, fmt.Errorf("expected a replay shape mismatch, got %v", err)
+}
+
 func run(ctx context.Context, args []string) error {
 	if len(args) < 3 {
 		return errors.New("usage: fixture replay FAMILY EXPORT, or fixture (write|resume) FAMILY WORKFLOW_ID OUTPUT_PREFIX")
@@ -312,14 +414,22 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if args[0] == "replay" && len(args) == 3 {
+	if len(args) == 3 && (args[0] == "replay" || args[0] == "mismatch-offline") {
 		content, err := os.ReadFile(args[2])
 		if err != nil {
 			return err
 		}
-		return worker.ReplayExport(ctx, fixture.registry, content)
+		err = worker.ReplayExport(ctx, fixture.registry, content)
+		if args[0] == "mismatch-offline" {
+			report, reportErr := conformanceMismatch(err)
+			if reportErr != nil {
+				return reportErr
+			}
+			return json.NewEncoder(os.Stdout).Encode(report)
+		}
+		return err
 	}
-	if len(args) == 4 && (args[0] == "write" || args[0] == "resume") {
+	if len(args) == 4 && (args[0] == "write" || args[0] == "resume" || args[0] == "mismatch-live") {
 		return live(ctx, args[0], args[2], args[3], fixture)
 	}
 	return errors.New("usage: fixture replay FAMILY EXPORT, or fixture (write|resume) FAMILY WORKFLOW_ID OUTPUT_PREFIX")

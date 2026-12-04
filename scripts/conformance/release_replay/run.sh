@@ -24,7 +24,11 @@ server_image=ghcr.io/durable-workflow/server@sha256:3803f4807b3028b7d935a9155c0b
 prefix="${DW_REPLAY_RESOURCE_PREFIX:-dw-go-release-replay}-$$"
 server="$prefix-server"
 environment="$out/runtime.env"
+databases="$out/.replay-storage"
 families=(single-activity signal-wait condition-timeout)
+reorder_family=reordered-activity-results
+fixture_dir="$source_dir/../../../testdata/replay-regressions"
+report="$source_dir/../../../worker/testdata/reordered-activity-results-after-checkpoint-report.json"
 
 for tag in "$predecessor" "$candidate"; do
     mkdir "$out/$tag"
@@ -69,26 +73,48 @@ server_started=0
 cleanup() {
     if (( server_started )); then docker stop --time 3 "$server" >/dev/null 2>&1 || true; fi
     if [[ -f "$environment" ]]; then unlink "$environment"; fi
+    if [[ -d "$databases" ]]; then
+        for file in "$databases"/{original,checkpoint}.sqlite{,-shm,-wal}; do
+            if [[ -f "$file" ]]; then unlink "$file"; fi
+        done
+        rmdir "$databases"
+    fi
 }
 trap cleanup EXIT
+mkdir "$databases"
 printf 'DW_AUTH_TOKEN=%s\nDW_ENDPOINT=http://127.0.0.1:8080\n' "$(openssl rand -hex 32)" > "$environment"
-docker run --rm --detach --init --name "$server" --network none --cpus 1 --memory 512m --pids-limit 120 \
-    --env-file "$environment" -e DB_CONNECTION=sqlite -e DB_DATABASE=/tmp/replay.sqlite \
-    --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=64m "$server_image" >/dev/null
-server_started=1
+
+start_server() {
+    docker run --rm --detach --init --name "$server" --network none --cpus 1 --memory 512m --pids-limit 120 \
+        --user "$(id -u):$(id -g)" --env-file "$environment" -e DB_CONNECTION=sqlite -e "DB_DATABASE=/replay-storage/$1.sqlite" \
+        -v "$databases:/replay-storage" --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=64m "$server_image" >/dev/null
+    server_started=1
+}
+
+start_server original
 
 # The worker shares the server's loopback interface. Neither process has an external network.
-docker run --rm --init --name "$prefix-live" --network "container:$server" --cpus 1 --memory 512m \
-    --user "$(id -u):$(id -g)" -v "$out:/work" -w /work --env-file "$environment" \
-    --entrypoint /bin/bash "$go_image" -euc '
+wait_for_server='
     for attempt in $(seq 1 30); do
         if curl -fsS --max-time 1 "$DW_ENDPOINT/api/ready" >/dev/null 2>&1; then break; fi
         if (( attempt == 30 )); then echo "Native replay server did not become ready" >&2; exit 1; fi
         sleep 0.2
     done
+'
+run_live() {
+    local phase="$1" body="$2"
+    shift 2
+    docker run --rm --init --name "$prefix-$phase" --network "container:$server" --cpus 1 --memory 512m --pids-limit 120 \
+        --user "$(id -u):$(id -g)" -v "$out:/work" -w /work --env-file "$environment" \
+        --entrypoint /bin/bash "$go_image" -euc "$wait_for_server
+$body" replay "$predecessor" "$candidate" "$reorder_family" "$@"
+}
+
+run_live live '
     predecessor=$1
     candidate=$2
-    shift 2
+    reorder_family=$3
+    shift 3
     check() {
         local writer="$1" reader="$2" family="$3" label="$4"
         local key="qualification-go-replay-$family-$label"
@@ -104,24 +130,61 @@ docker run --rm --init --name "$prefix-live" --network "container:$server" --cpu
         check "$predecessor" "$candidate" "$family" upgrade
         check "$candidate" "$predecessor" "$family" rollback
     done
-' replay "$predecessor" "$candidate" "${families[@]}"
+    mkdir "/work/cases/$reorder_family"
+    "/work/$predecessor/fixture" write "$reorder_family" qualification-go-reorder-upgrade "/work/cases/$reorder_family/upgrade"
+    "/work/$candidate/fixture" write "$reorder_family" qualification-go-reorder-rollback "/work/cases/$reorder_family/rollback"
+' "${families[@]}"
 
-docker run --rm --init --name "$prefix-offline" --network none --cpus 1 --memory 512m \
+python3 "$source_dir/reorder_fixture.py" snapshot "$databases/original.sqlite" "$databases/checkpoint.sqlite"
+run_live control '
+    "/work/$2/fixture" resume "$3" qualification-go-reorder-upgrade "/work/cases/$3/upgrade" > "/work/cases/$3/upgrade.result.json"
+    "/work/$1/fixture" resume "$3" qualification-go-reorder-rollback "/work/cases/$3/rollback" > "/work/cases/$3/rollback.result.json"
+'
+
+docker stop --time 3 "$server" >/dev/null
+server_started=0
+reorder_cases=("$out/cases/$reorder_family/upgrade" "$out/cases/$reorder_family/rollback")
+python3 "$source_dir/reorder_fixture.py" reorder "$databases/checkpoint.sqlite" \
+    "$fixture_dir/reordered-activity-results-after-checkpoint.json" "${reorder_cases[@]}"
+start_server checkpoint
+run_live reordered '
+    "/work/$2/fixture" mismatch-live "$3" qualification-go-reorder-upgrade "/work/cases/$3/upgrade" > "/work/cases/$3/upgrade.live-report.json"
+    "/work/$1/fixture" mismatch-live "$3" qualification-go-reorder-rollback "/work/cases/$3/rollback" > "/work/cases/$3/rollback.live-report.json"
+'
+python3 "$source_dir/reorder_fixture.py" confirm "${reorder_cases[@]}"
+
+docker run --rm --init --name "$prefix-offline" --network none --cpus 1 --memory 512m --pids-limit 120 \
     --user "$(id -u):$(id -g)" -v "$out:/work:ro" -w /work \
     --entrypoint /bin/bash "$go_image" -euc '
     predecessor=$1
     candidate=$2
-    shift 2
+    reorder_family=$3
+    shift 3
     for family in "$@"; do
         "/work/$candidate/fixture" replay "$family" "/work/cases/$family/predecessor.history.json"
         "/work/$predecessor/fixture" replay "$family" "/work/cases/$family/candidate.history.json"
         printf "%s offline replay passed in both directions\n" "$family"
     done
-' replay "$predecessor" "$candidate" "${families[@]}"
+    "/work/$candidate/fixture" replay "$reorder_family" "/work/cases/$reorder_family/upgrade.history.json"
+    "/work/$predecessor/fixture" replay "$reorder_family" "/work/cases/$reorder_family/rollback.history.json"
+' replay "$predecessor" "$candidate" "$reorder_family" "${families[@]}"
+
+docker run --rm --init --name "$prefix-offline-reordered" --network none --cpus 1 --memory 512m --pids-limit 120 \
+    --user "$(id -u):$(id -g)" -v "$out:/work:ro" -w /work \
+    --entrypoint /bin/bash "$go_image" -euc '
+    "/work/$2/fixture" mismatch-offline "$3" "/work/cases/$3/upgrade.reordered.json"
+    "/work/$1/fixture" mismatch-offline "$3" "/work/cases/$3/rollback.reordered.json"
+' replay "$predecessor" "$candidate" "$reorder_family" > "$out/cases/$reorder_family/offline-reports.jsonl"
+
+jq -e --slurpfile expected "$report" --slurpfile upgrade "${reorder_cases[0]}.live-report.json" \
+    --slurpfile rollback "${reorder_cases[1]}.live-report.json" -s '
+    length == 2 and .[0] == $upgrade[0] and .[1] == $rollback[0] and all(.[]; . == $expected[0])
+' "$out/cases/$reorder_family/offline-reports.jsonl" >/dev/null
+printf '%s\n' 'Restarted and offline workers agreed on the shared mismatch in both directions'
 
 jq -n --arg server "$server_image" --arg toolchain "$go_image" \
     --slurpfile predecessor "$out/$predecessor/direct.json" --slurpfile candidate "$out/$candidate/direct.json" \
     'def module_identity: {path:.Path, version:.Version, checksum:.Sum, source_revision:.Origin.Hash};
      {server_image:$server, toolchain_image:$toolchain, predecessor:($predecessor[0]|module_identity),
       candidate:($candidate[0]|module_identity), families:$ARGS.positional,
-      offline_replay:"passed", live_restart:"passed"}' --args "${families[@]}" > "$out/receipt.json"
+      offline_replay:"passed", live_restart:"passed", reordered_results_after_restart:"passed"}' --args "${families[@]}" > "$out/receipt.json"
