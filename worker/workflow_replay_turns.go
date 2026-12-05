@@ -7,11 +7,13 @@ import (
 )
 
 type replayTurnPlan struct {
-	projection workflowTurnProjection
-	current    *workflowTaskTurn
-	pending    *workflowTaskTurnInput
-	patches    map[string]stagedPatchState
-	readOnly   bool
+	projection            workflowTurnProjection
+	current               *workflowTaskTurn
+	pending               *workflowTaskTurnInput
+	patches               map[string]stagedPatchState
+	readOnly              bool
+	conditionUpdateWait   string
+	conditionUpdateSource string
 }
 
 func (projection workflowTurnProjection) commandTurn(sequence int) int {
@@ -79,6 +81,7 @@ func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep) erro
 			continue
 		}
 		updateTurn := turnIndex
+		updateSourceMatches := false
 		for _, update := range step.updates {
 			applied, recorded := applications[update.appliedAt]
 			if !recorded || applied <= turnIndex || applied < updateTurn {
@@ -86,8 +89,16 @@ func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep) erro
 			}
 			delete(applications, update.appliedAt)
 			updateTurn = applied
+			updateSourceMatches = history[update.appliedAt-1].ID == plan.conditionUpdateSource
 		}
 		if (plan.current != nil || plan.readOnly) && i == len(steps)-1 && step.resolved.IsZero() {
+			if plan.conditionUpdateWait != "" {
+				if plan.current == nil || step.condition == nil || step.id != plan.conditionUpdateWait ||
+					!updateSourceMatches || updateTurn != lastTurn-1 {
+					return errors.New("condition input claim does not follow the committed update for its open wait")
+				}
+				step.resumeTurn = lastTurn
+			}
 			waiting = true
 			break
 		}

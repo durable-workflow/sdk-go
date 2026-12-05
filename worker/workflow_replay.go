@@ -105,6 +105,7 @@ func (err *workflowPanicError) Error() string {
 }
 
 type historyEvent struct {
+	ID       string          `json:"id"`
 	Sequence int             `json:"sequence"`
 	Kind     string          `json:"event_type"`
 	Recorded time.Time       `json:"recorded_at"`
@@ -122,6 +123,9 @@ type workflowCommand struct {
 	ActivityType string        `json:"activity_type,omitempty"`
 	WorkflowType string        `json:"workflow_type,omitempty"`
 	SignalName   string        `json:"signal_name,omitempty"`
+	ConditionID  string        `json:"condition_wait_id,omitempty"`
+	Satisfied    bool          `json:"satisfied,omitempty"`
+	InputReceipt int           `json:"input_receipt_sequence,omitempty"`
 	Arguments    *avroEnvelope `json:"arguments,omitempty"`
 	Result       *avroEnvelope `json:"result,omitempty"`
 	source       workflowcontext.Source
@@ -179,6 +183,7 @@ type workflowReplay struct {
 	evaluatingCondition bool
 	nextCondition       uint64
 	anchorConditions    bool
+	conditionUpdateWait string
 	prefix              []workflowCommand
 	updateHandlers      map[string]registeredHandler[workflow.Context]
 	signalHandlers      map[string]registeredHandler[workflow.Context]
@@ -190,18 +195,19 @@ type workflowReplay struct {
 }
 
 type replayOptions struct {
-	watch            *workflowWatch
-	offline          bool
-	signal           *claimedSignal
-	payloadLimits    workerPayloadLimits
-	behaviorFlags    *replayBehaviorFlags
-	updateHandlers   map[string]registeredHandler[workflow.Context]
-	signalHandlers   map[string]registeredHandler[workflow.Context]
-	anchorConditions bool
-	updateID         string
-	runID            string
-	fetchExternal    externalPayloadFetch
-	turnPlan         *replayTurnPlan
+	watch               *workflowWatch
+	offline             bool
+	signal              *claimedSignal
+	payloadLimits       workerPayloadLimits
+	behaviorFlags       *replayBehaviorFlags
+	updateHandlers      map[string]registeredHandler[workflow.Context]
+	signalHandlers      map[string]registeredHandler[workflow.Context]
+	anchorConditions    bool
+	conditionUpdateWait string
+	updateID            string
+	runID               string
+	fetchExternal       externalPayloadFetch
+	turnPlan            *replayTurnPlan
 }
 
 func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch) (replayResult, bool) {
@@ -238,6 +244,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		watch: options.watch, offline: options.offline, payloadLimits: options.payloadLimits,
 		updateHandlers: options.updateHandlers, claimedUpdate: update,
 		signalHandlers: options.signalHandlers, anchorConditions: options.anchorConditions,
+		conditionUpdateWait: options.conditionUpdateWait,
 	}
 	if options.turnPlan != nil {
 		if err := options.turnPlan.bind(history, steps); err != nil {
@@ -404,7 +411,12 @@ func (r *workflowReplay) canRun() error {
 }
 
 func (r *workflowReplay) nextSequence() int {
-	return r.cursor + len(r.prefix) + 1
+	authored := len(r.prefix)
+	if authored > 0 && r.prefix[0].Type == "resolve_condition_wait" {
+		// The decision settles the recorded wait's existing sequence.
+		authored--
+	}
+	return r.cursor + authored + 1
 }
 
 func (r *workflowReplay) continueAsNew(arguments string, source workflowcontext.Source) error {
@@ -454,6 +466,10 @@ func (r *workflowReplay) advance(resolved time.Time) error {
 	if err := r.applyRecordedUpdates(); err != nil {
 		return err
 	}
+	return r.advanceAfterUpdates(resolved)
+}
+
+func (r *workflowReplay) advanceAfterUpdates(resolved time.Time) error {
 	if resolved.Before(r.now) {
 		r.fault = errors.New("command history moved the replay clock backwards")
 		return r.fault
@@ -470,6 +486,10 @@ func (r *workflowReplay) yield(command *workflowCommand) error {
 	if err := r.applyRecordedUpdates(); err != nil {
 		return err
 	}
+	return r.yieldAfterUpdates(command)
+}
+
+func (r *workflowReplay) yieldAfterUpdates(command *workflowCommand) error {
 	if r.claimedUpdate != nil {
 		if command != nil || r.cursor == len(r.steps) {
 			r.fault = errors.New("workflow update requires a recorded open durable wait")
