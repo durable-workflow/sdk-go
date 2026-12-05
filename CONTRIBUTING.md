@@ -30,3 +30,5 @@ and pass with the candidate implementation.
 Before tagging a core release, move its changelog entries from `[Unreleased]`
 to a heading with the version and date. Update the release links and the
 `[Unreleased]` comparison in [CHANGELOG.md](CHANGELOG.md).
+Use the [release replay procedure](scripts/conformance/release_replay/README.md)
+to verify the source and installed-module runs and publish the preview.
