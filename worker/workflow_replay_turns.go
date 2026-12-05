@@ -3,6 +3,7 @@ package worker
 import (
 	"errors"
 	"fmt"
+	"time"
 )
 
 type replayTurnPlan struct {
@@ -10,6 +11,7 @@ type replayTurnPlan struct {
 	current    *workflowTaskTurn
 	pending    *workflowTaskTurnInput
 	patches    map[string]stagedPatchState
+	readOnly   bool
 }
 
 // bind ties each potential yield to the turn that applies its
@@ -25,7 +27,11 @@ func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep) erro
 		return errors.New("tracked workflow replay requires a recorded turn")
 	}
 	tail := projection.Turns[lastTurn]
-	if plan.current == nil {
+	if plan.readOnly {
+		if plan.current != nil || plan.pending != nil {
+			return errors.New("query replay cannot apply a pending workflow input")
+		}
+	} else if plan.current == nil {
 		if tail.HistoryEnd == nil || *tail.HistoryEnd != history[len(history)-1].Sequence {
 			return errors.New("tracked workflow replay requires a closed final turn at completion")
 		}
@@ -63,7 +69,7 @@ func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep) erro
 		if step.patch != nil || step.sideEffect != nil {
 			continue
 		}
-		if plan.current != nil && i == len(steps)-1 && step.resolved.IsZero() {
+		if (plan.current != nil || plan.readOnly) && i == len(steps)-1 && step.resolved.IsZero() {
 			waiting = true
 			break
 		}
@@ -72,6 +78,12 @@ func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep) erro
 			sequence = step.condition.signal.application
 		}
 		resume, recorded := applications[sequence]
+		if plan.readOnly && !recorded && i == len(steps)-1 && sequence > step.openedAt {
+			// History can contain a wake receipt before a workflow turn applies it.
+			step.resolved = time.Time{}
+			waiting = true
+			break
+		}
 		if !recorded || resume <= turnIndex {
 			return fmt.Errorf("history command at sequence %d has no input application on a later workflow turn", step.openedAt)
 		}

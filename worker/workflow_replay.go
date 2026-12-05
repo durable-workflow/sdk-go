@@ -210,7 +210,12 @@ func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time
 
 func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], options replayOptions) (replayResult, bool) {
 	commands := history
-	if options.turnPlan != nil && options.turnPlan.current == nil {
+	if options.turnPlan != nil && options.turnPlan.readOnly && len(history) != 0 {
+		switch history[len(history)-1].Kind {
+		case "WorkflowCompleted", "WorkflowFailed", "WorkflowContinuedAsNew", "WorkflowTerminated", "WorkflowTimedOut", "WorkflowCancelled":
+			commands = history[:len(history)-1]
+		}
+	} else if options.turnPlan != nil && options.turnPlan.current == nil {
 		if len(history) == 0 || history[len(history)-1].Kind != "WorkflowCompleted" {
 			return replayResult{err: errors.New("tracked workflow replay requires a recorded completion")}, false
 		}

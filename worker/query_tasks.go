@@ -39,6 +39,7 @@ type queryFence struct {
 
 type queryClaim struct {
 	queryFence
+	workflowTurnProjection
 	ID                string          `json:"query_task_id"`
 	Run               string          `json:"run_id"`
 	Workflow          string          `json:"workflow_type"`
@@ -148,9 +149,20 @@ func (r *Registration) executeQuery(ctx context.Context, task *queryClaim) ([]by
 		return nil, queryReplayFailure(err), false
 	}
 	prefix := task.History
-	switch prefix[len(prefix)-1].Kind {
-	case "WorkflowCompleted", "WorkflowFailed", "WorkflowContinuedAsNew", "WorkflowTerminated", "WorkflowTimedOut", "WorkflowCancelled":
-		prefix = prefix[:len(prefix)-1]
+	var turns *replayTurnPlan
+	if task.Turns != nil || task.Inputs != nil {
+		if !r.stagedPatches || len(task.Turns) == 0 || task.Inputs == nil {
+			return nil, queryReplayFailure(errors.New("query requires a negotiated logical turn snapshot")), false
+		}
+		if err := r.checkRecordedStagedPatches(prefix); err != nil {
+			return nil, queryReplayFailure(err), false
+		}
+		turns = &replayTurnPlan{projection: task.workflowTurnProjection, readOnly: true}
+	} else {
+		switch prefix[len(prefix)-1].Kind {
+		case "WorkflowCompleted", "WorkflowFailed", "WorkflowContinuedAsNew", "WorkflowTerminated", "WorkflowTimedOut", "WorkflowCancelled":
+			prefix = prefix[:len(prefix)-1]
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, queryReplayFailure(err), false
@@ -158,7 +170,7 @@ func (r *Registration) executeQuery(ctx context.Context, task *queryClaim) ([]by
 	replay, abandoned := runWorkflowReplay(ctx, prefix, task.Clock.Start, workflowArgs, workflowHandler, replayOptions{
 		offline: true, updateHandlers: r.updates[task.Workflow], runID: task.Run,
 		signalHandlers: r.signals[task.Workflow],
-		fetchExternal:  r.fetchExternalPayload,
+		fetchExternal:  r.fetchExternalPayload, turnPlan: turns,
 	})
 	if replay.err != nil {
 		return nil, queryReplayFailure(replay.err), abandoned
@@ -221,6 +233,24 @@ type queryReport struct {
 }
 
 func (r *Registration) reportQuery(ctx context.Context, task *queryClaim, result []byte, fault *queryFailure) error {
+	var unsupported *unsupportedStagedPatch
+	if fault != nil && errors.As(fault, &unsupported) {
+		request := struct {
+			queryFence
+			RegistrationToken string `json:"registration_token"`
+			Failure           struct {
+				queryFailure
+				ChangeID        string `json:"change_id"`
+				RecordedVersion int    `json:"recorded_version"`
+			} `json:"failure"`
+		}{queryFence: task.queryFence, RegistrationToken: r.token}
+		request.Failure.queryFailure = queryFailure{
+			Type: "worker_incompatibility", Message: "Worker lacks support for this patch.", Reason: unsupportedStagedPatchReason,
+		}
+		request.Failure.ChangeID = unsupported.changeID
+		request.Failure.RecordedVersion = unsupported.version
+		return r.sendQueryReport(ctx, task, "fail", "released", request)
+	}
 	request := queryReport{queryFence: task.queryFence}
 	if fault == nil {
 		err := r.completeQuery(ctx, task, request, result)
