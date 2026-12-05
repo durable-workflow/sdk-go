@@ -6,6 +6,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-05
+
+### Added
+
+- Workers can declare staged changes in `SupportedPatchIDs` and negotiate
+  logical workflow turns with Native Server. Live workers and the offline
+  replayer keep existing patch decisions, including unmarked historical calls.
+- `workflow.CallChildWorkflow` starts a typed child and replays the recorded
+  result or failure. The saga fixture exercises the compensation path and
+  child continuation.
+- Clients can send a signal with an explicit request key and resolve recorded
+  external workflow results. Workers resolve external activity payloads when
+  replaying history.
+
+### Fixed
+
+- A condition settled by an already committed update resumes at its recorded
+  point during cold replay.
+
 ## [0.2.0] - 2026-12-03
 
 ### Added
@@ -68,7 +87,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/durable-workflow/sdk-go/releases/tag/v0.3.0
 [0.2.0]: https://github.com/durable-workflow/sdk-go/releases/tag/v0.2.0
 [0.1.1]: https://github.com/durable-workflow/sdk-go/releases/tag/v0.1.1
 [0.1.0]: https://github.com/durable-workflow/sdk-go/releases/tag/v0.1.0
