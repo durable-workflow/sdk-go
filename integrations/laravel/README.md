@@ -1,7 +1,7 @@
 # Durable Workflow for Laravel Go
 
 This module connects a Laravel Go application to the service-mode Go SDK. It
-uses Laravel Go `v0.1.2` and the published Durable Workflow Go SDK `v0.2.0`.
+uses Laravel Go `v0.1.2` and the published Durable Workflow Go SDK `v0.4.0`.
 The integration requires Go 1.27.
 
 ### Optional installer
@@ -53,6 +53,28 @@ queue. It returns both workflow and run IDs. Save those IDs if a later
 request will send a signal or update. Bind them to that request's client
 with `client.SelectRun[Result](sdk, workflowID, runID)` to address the same run.
 See the [approval example](examples/approval) for the full request flow.
+
+### Signed signal links
+
+Create a confirmation link in a Laravel request, activity, or command using
+the exact workflow and run IDs. Set `APP_KEY` for signing and `APP_URL` for
+links created outside an HTTP request.
+
+```go
+link, err := dwlaravel.SignalURL(ctx, workflowID, runID, approve, input,
+    dwlaravel.Expires(48*time.Hour))
+```
+
+Opening the link displays a confirmation form. Submitting the form twice
+uses the same request ID and records one signal on the selected run. A Server
+that lacks command request keys returns HTTP 501 on submission. Use
+`SignalURLsSupported(ctx)` to check support before generating links.
+
+Anyone with the link can read its input and confirm the signal before expiry.
+Use `ExpiresAt` for an absolute deadline. The input is limited to 2 KiB of
+JSON. Override the confirmation view at
+`resources/views/vendor/durable-workflow/confirm.html`. Set `Config.SignalRoutes`
+to `false` or `DURABLE_WORKFLOW_SIGNAL_ROUTES=false` to disable the routes.
 
 For local development, start `dw server:start-dev` on the default loopback
 address. With `APP_ENV=local`, the integration can use its development

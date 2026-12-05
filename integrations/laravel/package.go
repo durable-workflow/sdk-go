@@ -65,6 +65,9 @@ func (p *integration) Register(app *laravel.Registrar) error {
 		cfg: cfg, registry: p.registry, blocked: blocked, localCredential: localCredential,
 		shutdownTimeout: app.Config().Server.ShutdownTimeout,
 	})
+	if cfg.SignalRoutes {
+		return registerSignalRoutes(app)
+	}
 	return nil
 }
 

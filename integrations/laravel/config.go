@@ -35,6 +35,8 @@ type Config struct {
 	WorkerID           string
 	PollTimeoutSeconds int
 	RequestTimeout     time.Duration
+	// SignalRoutes enables the signed signal confirmation and submission routes.
+	SignalRoutes bool
 	// AllowRuntimeInTests permits explicitly provisioned integration tests to
 	// use their own Server when Laravel is running in the testing environment.
 	AllowRuntimeInTests bool
@@ -65,6 +67,7 @@ func readConfig(env *laravelconfig.Env) Config {
 		WorkerID:           env.String(workerIDVariable, ""),
 		PollTimeoutSeconds: env.Value(pollTimeoutVariable, 5, pollTimeoutSeconds),
 		RequestTimeout:     env.Value(requestTimeoutVariable, 60*time.Second, timeoutSeconds),
+		SignalRoutes:       env.Bool("DURABLE_WORKFLOW_SIGNAL_ROUTES", true),
 	}
 }
 
