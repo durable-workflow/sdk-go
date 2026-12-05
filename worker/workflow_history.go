@@ -19,9 +19,11 @@ type stepEvent struct {
 
 	signalPayload
 	conditionFields
+	childHistory
 	ConditionID          string          `json:"condition_wait_id"`
 	ConditionClockPolicy string          `json:"condition_wait_resolution_clock_policy"`
 	ConditionSignalID    string          `json:"workflow_signal_id"`
+	InputReceiptSequence int             `json:"input_receipt_sequence"`
 	TimerKind            string          `json:"timer_kind"`
 	FireAt               time.Time       `json:"fire_at"`
 	Index                int             `json:"sequence"`
@@ -97,7 +99,7 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, receipt *
 			// The update projection handles outcomes independently of authored
 			// workflow commands.
 			continue
-		case "TimerScheduled", "ActivityScheduled", "SideEffectRecorded", "SignalWaitOpened", "ConditionWaitOpened", "VersionMarkerRecorded":
+		case "TimerScheduled", "ActivityScheduled", "ChildWorkflowScheduled", "SideEffectRecorded", "SignalWaitOpened", "ConditionWaitOpened", "VersionMarkerRecorded":
 			if payload.Index != len(steps)+1 || (len(steps) > 0 && steps[len(steps)-1].resolved.IsZero()) {
 				return nil, errors.New("commands are outside sequential replay order")
 			}
@@ -119,6 +121,13 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, receipt *
 			}
 			if !steps[len(steps)-1].resolved.IsZero() {
 				steps[len(steps)-1].resolvedAt = event.Sequence
+			}
+		case "ChildRunStarted", "ChildRunCompleted", "ChildRunFailed", "ChildRunCancelled", "ChildRunTerminated":
+			if len(steps) == 0 || payload.Index != len(steps) {
+				return nil, errors.New("child event has no matching schedule")
+			}
+			if err := steps[len(steps)-1].recordChild(ctx, event, payload, fetch); err != nil {
+				return nil, err
 			}
 		case "SignalReceived", "MessageCursorAdvanced", "SignalApplied", "ConditionWaitSatisfied":
 			if event.Kind == "MessageCursorAdvanced" && history[i-1].Kind == "UpdateCompleted" {
@@ -176,14 +185,23 @@ func workflowStartLength(history []historyEvent) (int, error) {
 		return 2, nil
 	}
 	if len(history) != 0 && history[0].Kind == "WorkflowStarted" {
-		var successor struct {
-			RunID       string `json:"workflow_run_id"`
-			Predecessor string `json:"continued_from_run_id"`
-			LinkID      string `json:"workflow_link_id"`
+		var start struct {
+			RunID          string `json:"workflow_run_id"`
+			Predecessor    string `json:"continued_from_run_id"`
+			LinkID         string `json:"workflow_link_id"`
+			CallID         string `json:"child_call_id"`
+			ParentRunID    string `json:"parent_workflow_run_id"`
+			ParentInstance string `json:"parent_workflow_instance_id"`
+			ParentSequence int    `json:"parent_sequence"`
 		}
-		if err := json.Unmarshal(history[0].Payload, &successor); err == nil &&
-			successor.RunID != "" && successor.Predecessor != "" && successor.LinkID != "" && successor.RunID != successor.Predecessor {
-			return 1, nil
+		if err := json.Unmarshal(history[0].Payload, &start); err == nil && start.RunID != "" && start.LinkID != "" {
+			if start.Predecessor != "" && start.RunID != start.Predecessor {
+				return 1, nil
+			}
+			if start.ParentRunID != "" && start.ParentRunID != start.RunID && start.ParentInstance != "" &&
+				start.CallID != "" && start.ParentSequence > 0 {
+				return 1, nil
+			}
 		}
 	}
 	return 0, errors.New("workflow history requires a canonical start")
@@ -212,6 +230,9 @@ func recordedStep(event historyEvent, payload stepEvent) (replayStep, error) {
 			return replayStep{}, errors.New("invalid recorded side-effect result")
 		}
 		return recordedSideEffect(event, result)
+	}
+	if kind == "ChildWorkflowScheduled" {
+		return recordedChildStep(payload)
 	}
 	if kind == "TimerScheduled" {
 		if payload.TimerID == "" || payload.Delay <= 0 {
@@ -285,7 +306,7 @@ func (step *replayStep) record(ctx context.Context, event historyEvent, payload 
 		step.resolved = recorded
 		return nil
 	}
-	result, err := decodeActivityHistoryResult(ctx, payload.Result, fetch)
+	result, err := decodeHistoryResult(ctx, payload.Result, fetch)
 	if err != nil {
 		return &workflowHistoryDecodeError{event: kind, sequence: event.Sequence, reason: "payload_type_mismatch", cause: err}
 	}
@@ -297,14 +318,14 @@ func (step *replayStep) record(ctx context.Context, event historyEvent, payload 
 
 type externalPayloadFetch func(context.Context, transport.ExternalPayloadReference) ([]byte, error)
 
-func decodeActivityHistoryResult(ctx context.Context, raw json.RawMessage, fetch externalPayloadFetch) (avro.Value, error) {
+func decodeHistoryResult(ctx context.Context, raw json.RawMessage, fetch externalPayloadFetch) (avro.Value, error) {
 	var envelope struct {
 		avroEnvelope
 		External json.RawMessage `json:"external_payload"`
 		Provider json.RawMessage `json:"external_storage"`
 	}
 	if json.Unmarshal(raw, &envelope) != nil || envelope.Codec != "avro" {
-		return avro.Value{}, errors.New("activity completion requires the Avro codec")
+		return avro.Value{}, errors.New("workflow result requires the Avro codec")
 	}
 	if len(envelope.Provider) != 0 {
 		return avro.Value{}, errors.New("external_payload_unsupported")
@@ -338,6 +359,15 @@ func recordedActivityFailure(event historyEvent, payload stepEvent) (*dw.Activit
 		failure.TimeoutKind = payload.TimeoutKind
 		return failure, nil
 	}
+	cause, err := recordedApplicationFailure(event, payload, "activity")
+	if err != nil {
+		return nil, err
+	}
+	failure.Cause = cause
+	return failure, nil
+}
+
+func recordedApplicationFailure(event historyEvent, payload stepEvent, operation string) (*dw.ApplicationError, error) {
 	kind := payload.ExceptionType
 	if kind == "" {
 		kind = payload.FailureReason
@@ -346,14 +376,14 @@ func recordedActivityFailure(event historyEvent, payload stepEvent) (*dw.Activit
 		kind = payload.ExceptionClass
 	}
 	if kind == "" || payload.Message == "" {
-		return nil, errors.New("activity failure is missing its recorded classification or message")
+		return nil, errors.New(operation + " failure is missing its recorded classification or message")
 	}
 	var details any
 	if raw := payload.Exception.Details; len(raw) != 0 && !bytes.Equal(raw, []byte("null")) {
 		var envelope avroEnvelope
 		if err := json.Unmarshal(raw, &envelope); err != nil || envelope.Codec != "avro" {
 			return nil, &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence,
-				cause: errors.New("activity failure details require an Avro envelope")}
+				cause: errors.New(operation + " failure details require an Avro envelope")}
 		}
 		value, err := avro.DecodeBlob(envelope.Blob)
 		if err != nil {
@@ -361,8 +391,7 @@ func recordedActivityFailure(event historyEvent, payload stepEvent) (*dw.Activit
 		}
 		details = value.Interface()
 	}
-	failure.Cause = &dw.ApplicationError{
+	return &dw.ApplicationError{
 		Type: kind, Message: payload.Message, NonRetryable: payload.NonRetryable, Details: details,
-	}
-	return failure, nil
+	}, nil
 }
