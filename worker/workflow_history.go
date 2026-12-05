@@ -95,6 +95,10 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, receipt *
 			continue
 		}
 		switch event.Kind {
+		case "RepairRequested":
+			// A control-plane repair can replace the delivering task while
+			// leaving the authored commands and their inputs intact.
+			continue
 		case "UpdateAccepted", "UpdateApplied", "UpdateCompleted", "UpdateRejected":
 			// The update projection handles outcomes independently of authored
 			// workflow commands.

@@ -19,6 +19,21 @@ func TestColdReplayDispatchesInputToItsRecordedTurn(t *testing.T) {
 	}{
 		{name: "recorded outcome skips an empty turn"},
 		{
+			name: "a repair record within the resumed turn leaves replay unchanged",
+			change: func(bundle map[string]any) {
+				events := bundle["history_events"].([]any)
+				completion := events[6].(map[string]any)
+				completion["sequence"] = 8
+				bundle["history_events"] = append(events[:6], map[string]any{
+					"type": "RepairRequested", "sequence": 7, "recorded_at": completion["recorded_at"],
+					"payload": map[string]any{"command_type": "repair", "outcome": "repair_dispatched"},
+				}, completion)
+				finalCut := 8
+				bundle["workflow"].(map[string]any)["last_history_sequence"] = finalCut
+				bundle["workflow_task_turns"].([]workflowTaskTurn)[2].HistoryEnd = &finalCut
+			},
+		},
+		{
 			name:   "missing application",
 			change: func(bundle map[string]any) { bundle["workflow_task_turn_inputs"] = []any{} },
 			want:   "has no input application on a later workflow turn",
