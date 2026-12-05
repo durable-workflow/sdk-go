@@ -86,6 +86,7 @@ type Registration struct {
 	updates         map[string]map[string]registeredHandler[workflow.Context]
 	serveUpdates    bool
 	anchorWaits     bool
+	settleOnUpdate  bool
 	turnHistory     bool
 	stagedPatches   bool
 	patchIDs        map[string]struct{}
@@ -180,6 +181,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 				WorkflowTurns               capabilityDeclaration              `json:"workflow_task_turns"`
 				StagedPatches               capabilityDeclaration              `json:"staged_workflow_patches"`
 				ConditionDeadline           bool                               `json:"condition_wait_occurrence_deadline"`
+				UpdateConditionSettlement   bool                               `json:"condition_wait_update_settlement"`
 				ClaimedTaskReadyAge         json.RawMessage                    `json:"claimed_task_ready_age"`
 				CooperativeCancellation     bool                               `json:"cooperative_cancellation"`
 				CancellationAcknowledgement bool                               `json:"activity_cancellation_acknowledgement"`
@@ -253,6 +255,10 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	if serveUpdates {
 		request.Capabilities = append(request.Capabilities, "workflow_updates")
 	}
+	settleOnUpdate := serveUpdates && ad.ServerCapabilities.UpdateConditionSettlement
+	if settleOnUpdate {
+		request.Capabilities = append(request.Capabilities, "condition_wait_update_settlement")
+	}
 	if len(declaration.DefinitionFingerprints) != 0 {
 		request.Capabilities = append(request.Capabilities, "workflow_entry_arguments_validation")
 	}
@@ -297,6 +303,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		updates:         declaration.UpdateHandlers,
 		serveUpdates:    serveUpdates,
 		anchorWaits:     ad.ServerCapabilities.ConditionDeadline,
+		settleOnUpdate:  settleOnUpdate,
 		turnHistory:     turnHistory,
 		stagedPatches:   turnHistory && offerStaged && response.ServerCapabilities.StagedPatches.supportsWorkflowTurns(),
 		patchIDs:        patchIDs,
