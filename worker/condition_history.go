@@ -31,12 +31,13 @@ func (err *UnsupportedConditionClockError) Error() string {
 
 type conditionStep struct {
 	conditionFields
-	timerID   string
-	deadline  time.Time
-	cancelled bool
-	fired     bool
-	stream    string
-	signal    *conditionSignal
+	timerID       string
+	deadline      time.Time
+	cancelled     bool
+	fired         bool
+	updateReceipt int
+	stream        string
+	signal        *conditionSignal
 }
 
 func newConditionStep(payload stepEvent) (replayStep, error) {
@@ -119,16 +120,28 @@ func (step *replayStep) recordConditionSignal(event historyEvent, payload stepEv
 		input.applied = true
 		delete(pending, payload.SignalID)
 	case "ConditionWaitSatisfied":
+		if payload.ConditionID != step.id || payload.Occurrence != wait.Occurrence || payload.Key != wait.Key ||
+			payload.Revision != wait.Revision || payload.TimerID != wait.timerID || !sameConditionSeconds(payload.Timeout, wait.Timeout) {
+			return errors.New("condition satisfaction differs from its open wait")
+		}
+		if payload.InputReceiptSequence != 0 {
+			if payload.InputReceiptSequence < 1 || payload.InputReceiptSequence >= event.Sequence ||
+				event.Recorded.IsZero() || wait.signal != nil || wait.stream != "" ||
+				payload.ConditionSignalID != "" || payload.SignalName != "" {
+				return errors.New("condition satisfaction has conflicting input history")
+			}
+			wait.updateReceipt = payload.InputReceiptSequence
+			step.resolved, step.resolvedAt = event.Recorded, event.Sequence
+			return nil
+		}
 		input := wait.signal
 		if input == nil {
 			// Native can consume a signal through a condition wait without
 			// writing SignalApplied when the run has no captured signal contract.
 			input = pending[payload.ConditionSignalID]
 		}
-		if input == nil || payload.ConditionID != step.id || payload.ConditionSignalID != input.receipt.SignalID ||
-			payload.SignalName != input.receipt.SignalName || wait.stream != "instance:"+input.receipt.WorkflowID ||
-			payload.Occurrence != wait.Occurrence || payload.Key != wait.Key || payload.Revision != wait.Revision || payload.TimerID != wait.timerID ||
-			!sameConditionSeconds(payload.Timeout, wait.Timeout) {
+		if input == nil || payload.ConditionSignalID != input.receipt.SignalID ||
+			payload.SignalName != input.receipt.SignalName || wait.stream != "instance:"+input.receipt.WorkflowID {
 			return errors.New("condition satisfaction differs from its open wait or applied signal")
 		}
 		wait.signal = input

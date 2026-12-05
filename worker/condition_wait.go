@@ -124,6 +124,24 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 			}
 		}
 		step := r.steps[r.cursor]
+		if recorded.updateReceipt != 0 {
+			if len(step.updates) == 0 || step.updates[len(step.updates)-1].accepted.sequence != recorded.updateReceipt {
+				return false, r.conditionMismatch("recorded_command_detail_mismatch", "condition settlement does not match its committed update", source)
+			}
+			if err := r.applyRecordedUpdates(); err != nil {
+				return false, err
+			}
+			ready := r.evaluateCondition(predicate)
+			if r.fault != nil {
+				return false, r.fault
+			}
+			if !ready {
+				return false, r.conditionMismatch("condition_wait_predicate_mismatch", "committed updates no longer satisfy the recorded condition", source)
+			}
+			// Unmarked condition settlements preserve the previous replay clock.
+			r.cursor++
+			return true, nil
+		}
 		if step.resolved.IsZero() {
 			return false, r.yield(nil)
 		}

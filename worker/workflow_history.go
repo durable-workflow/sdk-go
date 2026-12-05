@@ -21,6 +21,7 @@ type stepEvent struct {
 	ConditionID          string          `json:"condition_wait_id"`
 	ConditionClockPolicy string          `json:"condition_wait_resolution_clock_policy"`
 	ConditionSignalID    string          `json:"workflow_signal_id"`
+	InputReceiptSequence int             `json:"input_receipt_sequence"`
 	TimerKind            string          `json:"timer_kind"`
 	FireAt               time.Time       `json:"fire_at"`
 	Index                int             `json:"sequence"`
