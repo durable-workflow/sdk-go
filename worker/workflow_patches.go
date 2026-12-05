@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"unicode/utf8"
 
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
@@ -45,6 +46,45 @@ const (
 const legacyPatchVersion = -1
 const activePatchVersion = 1
 
+type stagedPatchClaim struct {
+	TurnSequence int               `json:"turn_sequence"`
+	States       map[string]string `json:"states"`
+}
+
+func validStagedPatchID(id string) bool {
+	return id != "" && utf8.ValidString(id) && strings.Trim(id, " \t\n\r\v\x00") == id
+}
+
+func (r *Registration) stagedPatchReplay(claim *workflowClaim, projection workflowTurnProjection) (*replayTurnPlan, error) {
+	if claim.PatchState == nil && (claim.Turn == nil || !r.stagedPatches) {
+		return nil, nil
+	}
+	if !r.stagedPatches || claim.Turn == nil || claim.PatchState == nil || claim.PatchState.States == nil ||
+		claim.PatchState.TurnSequence != claim.Turn.Sequence {
+		return nil, errors.New("workflow claim has no valid negotiated staged patch state")
+	}
+	states := make(map[string]stagedPatchState, len(claim.PatchState.States))
+	for id, recorded := range claim.PatchState.States {
+		if !validStagedPatchID(id) {
+			return nil, errors.New("workflow claim has an invalid staged patch ID")
+		}
+		switch recorded {
+		case "unready":
+			continue
+		case "inactive":
+			states[id] = stagedPatchInactive
+		case "active":
+			states[id] = stagedPatchActive
+		default:
+			return nil, errors.New("workflow claim has an invalid staged patch decision")
+		}
+		if _, supported := r.patchIDs[id]; !supported {
+			return nil, errors.New("workflow claim reports readiness for an undeclared patch")
+		}
+	}
+	return &replayTurnPlan{projection: projection, current: claim.Turn, pending: claim.PendingInput, patches: states}, nil
+}
+
 type workflowPatchMarker struct {
 	ChangeID     string `json:"change_id,omitempty"`
 	Version      int    `json:"version,omitempty"`
@@ -65,8 +105,8 @@ func (r *workflowReplay) stagedPatch(changeID string, turn workflowTaskTurn, sta
 	if err := r.canRun(); err != nil {
 		return false, err
 	}
-	if strings.TrimSpace(changeID) == "" {
-		r.fault = errors.New("a staged workflow patch requires a change ID")
+	if !validStagedPatchID(changeID) {
+		r.fault = errors.New("a staged workflow patch requires a nonempty change ID without surrounding whitespace or NUL characters")
 		return false, r.fault
 	}
 	if active, known := r.patchDecisions[changeID]; known {

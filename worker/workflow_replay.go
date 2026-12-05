@@ -186,6 +186,7 @@ type workflowReplay struct {
 	updateContext       workflowcontext.ReadOnlyContext
 	turns               []workflowTaskTurn
 	turnIndex           int
+	patchStates         map[string]stagedPatchState
 }
 
 type replayOptions struct {
@@ -200,7 +201,7 @@ type replayOptions struct {
 	updateID         string
 	runID            string
 	fetchExternal    externalPayloadFetch
-	coldTurns        *workflowTurnProjection
+	turnPlan         *replayTurnPlan
 }
 
 func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch) (replayResult, bool) {
@@ -209,7 +210,7 @@ func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time
 
 func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], options replayOptions) (replayResult, bool) {
 	commands := history
-	if options.coldTurns != nil {
+	if options.turnPlan != nil && options.turnPlan.current == nil {
 		if len(history) == 0 || history[len(history)-1].Kind != "WorkflowCompleted" {
 			return replayResult{err: errors.New("tracked workflow replay requires a recorded completion")}, false
 		}
@@ -233,11 +234,12 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		updateHandlers: options.updateHandlers, claimedUpdate: update,
 		signalHandlers: options.signalHandlers, anchorConditions: options.anchorConditions,
 	}
-	if options.coldTurns != nil {
-		if err := options.coldTurns.bindColdReplay(history, steps); err != nil {
+	if options.turnPlan != nil {
+		if err := options.turnPlan.bind(history, steps); err != nil {
 			return replayResult{err: err}, false
 		}
-		r.turns = options.coldTurns.Turns
+		r.turns = options.turnPlan.projection.Turns
+		r.patchStates = options.turnPlan.patches
 	}
 	defer r.watch.stop()
 	done := make(chan replayResult, 1)
@@ -292,7 +294,7 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 		if len(r.turns) != 0 {
 			turn = r.turns[r.turnIndex]
 		}
-		return r.stagedPatch(id, turn, stagedPatchUnready, source)
+		return r.stagedPatch(id, turn, r.patchStates[id], source)
 	})
 	if len(r.updateHandlers) != 0 || r.claimedUpdate != nil {
 		ctx = workflowcontext.ObserveOperations(ctx, func(view workflowcontext.ReadOnlyContext) { r.updateContext = view })

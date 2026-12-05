@@ -5,17 +5,32 @@ import (
 	"fmt"
 )
 
-// bindColdReplay ties each potential yield to the turn that applies its
+type replayTurnPlan struct {
+	projection workflowTurnProjection
+	current    *workflowTaskTurn
+	pending    *workflowTaskTurnInput
+	patches    map[string]stagedPatchState
+}
+
+// bind ties each potential yield to the turn that applies its
 // outcome. An inline command leaves the workflow in the same turn.
-func (projection workflowTurnProjection) bindColdReplay(history []historyEvent, steps []replayStep) error {
+func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep) error {
+	projection := plan.projection
 	grouped, err := projection.groupInputs(history)
 	if err != nil {
 		return err
 	}
 	lastTurn := len(projection.Turns) - 1
-	if lastTurn < 0 || projection.Turns[lastTurn].HistoryEnd == nil ||
-		*projection.Turns[lastTurn].HistoryEnd != history[len(history)-1].Sequence {
-		return errors.New("tracked workflow replay requires a closed final turn at completion")
+	if lastTurn < 0 || len(history) == 0 {
+		return errors.New("tracked workflow replay requires a recorded turn")
+	}
+	tail := projection.Turns[lastTurn]
+	if plan.current == nil {
+		if tail.HistoryEnd == nil || *tail.HistoryEnd != history[len(history)-1].Sequence {
+			return errors.New("tracked workflow replay requires a closed final turn at completion")
+		}
+	} else if tail.Sequence != plan.current.Sequence || tail.HistoryStart != plan.current.HistoryStart || tail.HistoryEnd != nil {
+		return errors.New("tracked workflow replay does not match the open claim turn")
 	}
 	applications := make(map[int]int)
 	for index, inputs := range grouped {
@@ -23,19 +38,37 @@ func (projection workflowTurnProjection) bindColdReplay(history []historyEvent, 
 			applications[sequence] = index
 		}
 	}
+	if pending := plan.pending; pending != nil {
+		_, applied := applications[pending.HistorySequence]
+		if plan.current == nil || pending.TurnSequence != tail.Sequence ||
+			pending.HistorySequence < 1 || pending.HistorySequence > len(history) || applied {
+			return errors.New("workflow claim has an inconsistent pending input reference")
+		}
+		switch history[pending.HistorySequence-1].Kind {
+		case "TimerFired", "ActivityCompleted", "ActivityFailed", "ActivityTimedOut", "SignalReceived":
+		default:
+			return errors.New("workflow claim pending input does not identify a resume outcome or receipt")
+		}
+		applications[pending.HistorySequence] = lastTurn
+	}
 
 	turnIndex := 0
+	waiting := false
 	for i := range steps {
 		step := &steps[i]
 		turn := projection.Turns[turnIndex]
-		if step.openedAt <= turn.HistoryStart || step.openedAt > *turn.HistoryEnd {
+		if step.openedAt <= turn.HistoryStart || (turn.HistoryEnd != nil && step.openedAt > *turn.HistoryEnd) {
 			return fmt.Errorf("history command at sequence %d lies outside applying workflow turn %d", step.openedAt, turn.Sequence)
 		}
 		if step.patch != nil || step.sideEffect != nil {
 			continue
 		}
+		if plan.current != nil && i == len(steps)-1 && step.resolved.IsZero() {
+			waiting = true
+			break
+		}
 		sequence := step.resolvedAt
-		if step.condition != nil && step.condition.signal != nil {
+		if step.condition != nil && step.condition.signal != nil && step.condition.signal.application != 0 {
 			sequence = step.condition.signal.application
 		}
 		resume, recorded := applications[sequence]
@@ -46,7 +79,7 @@ func (projection workflowTurnProjection) bindColdReplay(history []historyEvent, 
 		step.resumeTurn = resume
 		turnIndex = resume
 	}
-	if len(applications) != 0 || turnIndex != lastTurn {
+	if len(applications) != 0 || (turnIndex != lastTurn && !waiting) {
 		return errors.New("tracked workflow replay did not reach its final turn through recorded input applications")
 	}
 	return nil

@@ -188,13 +188,13 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 	if bundle.Schema != "durable-workflow.v2.history-export" || (bundle.Version != 2 && bundle.Version != 3) {
 		return errors.New("unsupported workflow history export version")
 	}
-	var turns *workflowTurnProjection
+	var turns *replayTurnPlan
 	if bundle.Version == 3 {
-		turns = &workflowTurnProjection{}
-		if err := json.Unmarshal(bundle.Turns, &turns.Turns); err != nil || len(turns.Turns) == 0 {
+		turns = &replayTurnPlan{}
+		if err := json.Unmarshal(bundle.Turns, &turns.projection.Turns); err != nil || len(turns.projection.Turns) == 0 {
 			return errors.New("tracked workflow export requires recorded turns")
 		}
-		if err := json.Unmarshal(bundle.Inputs, &turns.Inputs); err != nil || turns.Inputs == nil {
+		if err := json.Unmarshal(bundle.Inputs, &turns.projection.Inputs); err != nil || turns.projection.Inputs == nil {
 			return errors.New("tracked workflow export requires recorded input applications")
 		}
 	}
@@ -273,7 +273,7 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 	replayed, _ := runWorkflowReplay(execution, history, bundle.Workflow.StartedAt, input, handler, replayOptions{
 		offline: true, updateHandlers: declaration.UpdateHandlers[bundle.Workflow.Type],
 		signalHandlers: declaration.SignalHandlers[bundle.Workflow.Type],
-		fetchExternal:  fetch, coldTurns: turns,
+		fetchExternal:  fetch, turnPlan: turns,
 	})
 	if replayed.err != nil {
 		return replayed.err

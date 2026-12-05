@@ -63,6 +63,9 @@ type workflowClaim struct {
 	Turn           *workflowTaskTurn `json:"workflow_task_turn,omitempty"`
 	EffectiveFlags []string          `json:"effective_sdk_behavior_flags,omitempty"`
 	Clock          replayClock       `json:"replay_clock"`
+
+	PatchState   *stagedPatchClaim      `json:"staged_workflow_patch_state,omitempty"`
+	PendingInput *workflowTaskTurnInput `json:"workflow_task_pending_input,omitempty"`
 }
 
 // RunOneWorkflow polls for one workflow task and cold-replays its history.
@@ -191,6 +194,10 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 	if err != nil {
 		return replayResult{err: err}, false
 	}
+	turns, err := r.stagedPatchReplay(claim, history.workflowTurnProjection)
+	if err != nil {
+		return replayResult{err: err}, false
+	}
 	if err := ctx.Err(); err != nil {
 		return replayResult{err: err}, false
 	}
@@ -199,7 +206,7 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 		watch: watch, payloadLimits: r.payloadLimits, behaviorFlags: flags,
 		updateHandlers: r.updates[claim.Type], updateID: claim.UpdateID, runID: claim.RunID,
 		signalHandlers: r.signals[claim.Type], anchorConditions: r.anchorWaits,
-		fetchExternal: r.fetchExternalPayload,
+		fetchExternal: r.fetchExternalPayload, turnPlan: turns,
 	}
 	if claim.ResumeKind == "workflow_signal" {
 		signal := claim.claimedSignal
