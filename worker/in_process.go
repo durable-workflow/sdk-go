@@ -1,0 +1,190 @@
+package worker
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	dw "go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/names"
+	"go.durable-workflow.com/sdk/internal/workflowcontext"
+)
+
+// InProcessRun contains a typed workflow result and a synthetic history for
+// offline replay with ReplayExport or ReplayDirectory.
+type InProcessRun[Out any] struct {
+	Result  Out
+	History []byte
+}
+
+// RunWorkflowInProcess runs the worker's replay engine with a virtual clock
+// and the caller's activity fakes. Give each parallel test its own Registry.
+// Successful activities with default options and sequential timers are
+// supported. Unsupported commands and failed fakes return an error.
+func RunWorkflowInProcess[In, Out any](
+	ctx context.Context, registry *Registry, ref dw.WorkflowRef[In, Out], input In, startTime time.Time,
+) (InProcessRun[Out], error) {
+	var run InProcessRun[Out]
+	startTime = startTime.UTC()
+	if startTime.IsZero() || startTime.Year() < 1 || startTime.Year() > 9999 {
+		return run, errors.New("in-process workflow requires a serializable start time")
+	}
+	registered, err := registry.declaration()
+	if err != nil {
+		return run, err
+	}
+	workflowType := names.TrimWire(ref.Name())
+	handler, found := registered.WorkflowHandlers[workflowType]
+	if !found {
+		return run, fmt.Errorf("in-process workflow %q is not registered", workflowType)
+	}
+	value, err := avro.ValueOf(input)
+	if err != nil {
+		return run, fmt.Errorf("encode in-process workflow input: %w", err)
+	}
+	frame, err := avro.EncodeValue(value)
+	if err != nil {
+		return run, fmt.Errorf("encode in-process workflow input frame: %w", err)
+	}
+	argumentBlob, err := avro.EncodeBlob(avro.Array(value))
+	if err != nil {
+		return run, fmt.Errorf("encode in-process workflow argument envelope: %w", err)
+	}
+	ctx, cancel := replayExecutionContext(ctx)
+	defer cancel()
+	now := startTime
+	var history inProcessHistory
+	identity := map[string]string{"workflow_type": workflowType}
+	if err := history.record("StartAccepted", now, identity); err != nil {
+		return run, err
+	}
+	if err := history.record("WorkflowStarted", now, identity); err != nil {
+		return run, err
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return run, err
+		}
+		replayed, _ := replayWorkflow(ctx, history.events, startTime, frame, handler, nil)
+		if replayed.err != nil {
+			return run, replayed.err
+		}
+		command := replayed.command
+		if command == nil || len(replayed.prefix) != 0 {
+			return run, errors.New("in-process workflow reached an unsupported wait or command prefix")
+		}
+		switch command.Type {
+		case "start_timer":
+			now, err = history.fireTimer(now, command)
+			if err != nil {
+				return run, err
+			}
+		case "schedule_activity":
+			if err := history.runActivity(ctx, now, command, registered); err != nil {
+				return run, err
+			}
+		case "complete_workflow":
+			result, err := base64.StdEncoding.DecodeString(command.Result.Blob)
+			if err != nil {
+				return run, err
+			}
+			if err := avro.Unmarshal(result, &run.Result); err != nil {
+				return run, fmt.Errorf("decode in-process workflow result: %w", err)
+			}
+			if err := history.record("WorkflowCompleted", now, map[string]*avroEnvelope{"output": command.Result}); err != nil {
+				return run, err
+			}
+			run.History, err = history.export(workflowType, startTime, argumentBlob, command.Result.Blob)
+			return run, err
+		default:
+			return run, fmt.Errorf("in-process workflow does not support command %q", command.Type)
+		}
+	}
+}
+
+type inProcessHistory struct {
+	events     []historyEvent
+	activities []map[string]any
+	timers     []map[string]any
+}
+
+func (history *inProcessHistory) record(kind string, at time.Time, payload any) error {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("record in-process %s: %w", kind, err)
+	}
+	history.events = append(history.events, historyEvent{
+		Sequence: len(history.events) + 1, Kind: kind, Recorded: at, Payload: body,
+	})
+	return nil
+}
+
+func (history *inProcessHistory) fireTimer(at time.Time, command *workflowCommand) (time.Time, error) {
+	fired := at.Add(time.Duration(command.DelaySeconds) * time.Second)
+	if fired.Year() > 9999 {
+		return at, errors.New("in-process workflow timer exceeded the history timestamp range")
+	}
+	timerID := fmt.Sprintf("timer-%d", command.Sequence)
+	fields := map[string]any{
+		"sequence": command.Sequence, "timer_id": timerID, "delay_seconds": command.DelaySeconds, "fire_at": fired,
+	}
+	if err := history.record("TimerScheduled", at, fields); err != nil {
+		return at, err
+	}
+	if err := history.record("TimerFired", fired, fields); err != nil {
+		return at, err
+	}
+	history.timers = append(history.timers, map[string]any{
+		"id": timerID, "sequence": command.Sequence, "status": "fired", "delay_seconds": command.DelaySeconds,
+		"created_at": at, "fire_at": fired, "fired_at": fired,
+	})
+	return fired, nil
+}
+
+func (history *inProcessHistory) runActivity(ctx context.Context, at time.Time, command *workflowCommand, registered registryDeclaration) error {
+	if command.ActivityOptions != (workflowcontext.ActivityOptions{}) {
+		return fmt.Errorf("in-process workflow does not support activity options for %q", command.ActivityType)
+	}
+	handler, found := registered.ActivityHandlers[command.ActivityType]
+	if !found {
+		return fmt.Errorf("no in-process activity fake is registered for %q", command.ActivityType)
+	}
+	arguments, err := json.Marshal(command.Arguments)
+	if err != nil {
+		return err
+	}
+	activityID, attemptID := fmt.Sprintf("activity-%d", command.Sequence), fmt.Sprintf("attempt-%d", command.Sequence)
+	fields := map[string]any{
+		"sequence": command.Sequence, "activity_type": command.ActivityType,
+		"activity_execution_id": activityID,
+	}
+	fields["activity"] = map[string]*avroEnvelope{"arguments": command.Arguments}
+	if err := history.record("ActivityScheduled", at, fields); err != nil {
+		return err
+	}
+	delete(fields, "activity")
+	fields["activity_attempt_id"] = attemptID
+	if err := history.record("ActivityStarted", at, fields); err != nil {
+		return err
+	}
+	result, err := invokeActivity(ctx, handler, &activityClaim{PayloadCodec: "avro", Arguments: arguments})
+	if err != nil {
+		return fmt.Errorf("in-process activity fake %q returned an error: %w", command.ActivityType, err)
+	}
+	resultPayload := avroEnvelope{Codec: "avro", Blob: base64.StdEncoding.EncodeToString(result)}
+	fields["result"] = resultPayload
+	if err := history.record("ActivityCompleted", at, fields); err != nil {
+		return err
+	}
+	history.activities = append(history.activities, map[string]any{
+		"id": activityID, "sequence": command.Sequence, "activity_type": command.ActivityType,
+		"status": "completed", "payload_codec": "avro", "arguments": command.Arguments, "result": resultPayload,
+		"created_at": at, "started_at": at, "closed_at": at, "attempt_count": 1, "current_attempt_id": attemptID,
+		"attempts": []map[string]any{{"id": attemptID, "status": "completed", "started_at": at, "closed_at": at}},
+	})
+	return nil
+}

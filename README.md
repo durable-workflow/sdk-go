@@ -172,6 +172,29 @@ Today that is Go 1.26 and Go 1.27.
 
 ## Development
 
+### In-process workflow tests
+
+Register a workflow and its activity fakes in a fresh `worker.Registry` for
+each test. Run the workflow through the worker's replay engine with an explicit
+start time. Sequential timers jump to their scheduled time on a virtual clock.
+
+```go
+run, err := worker.RunWorkflowInProcess(t.Context(), &registry, flow, input, start)
+if err != nil {
+    t.Fatal(err)
+}
+if err := worker.ReplayExport(t.Context(), &registry, run.History); err != nil {
+    t.Fatal(err)
+}
+```
+
+`run.Result` is the typed result. Save `run.History` to a JSON file for offline
+replay, or collect a directory of histories and pass it to `ReplayDirectory`.
+Successful activities with default options and sequential timers are supported.
+A missing fake, a failed fake, or an unsupported command returns an error.
+
+### Repository checks
+
 ```sh
 gofmt -l .
 go vet ./...
