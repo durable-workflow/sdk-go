@@ -287,11 +287,13 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 	ctx := workflowcontext.WithRuntime(func() time.Time { return r.now }, r.sleep, r.callActivity, r.continueAsNew, r.sideEffect, r.awaitSignal, r.watch.pause)
 	ctx = workflowcontext.WithConditionRuntime(ctx, r.awaitCondition)
 	ctx = workflowcontext.WithChildRuntime(ctx, r.callChildWorkflow)
-	if len(r.turns) != 0 {
-		ctx = workflowcontext.WithPatchRuntime(ctx, func(id string, source workflowcontext.Source) (bool, error) {
-			return r.stagedPatch(id, r.turns[r.turnIndex], stagedPatchUnready, source)
-		})
-	}
+	ctx = workflowcontext.WithPatchRuntime(ctx, func(id string, source workflowcontext.Source) (bool, error) {
+		var turn workflowTaskTurn
+		if len(r.turns) != 0 {
+			turn = r.turns[r.turnIndex]
+		}
+		return r.stagedPatch(id, turn, stagedPatchUnready, source)
+	})
 	if len(r.updateHandlers) != 0 || r.claimedUpdate != nil {
 		ctx = workflowcontext.ObserveOperations(ctx, func(view workflowcontext.ReadOnlyContext) { r.updateContext = view })
 	}

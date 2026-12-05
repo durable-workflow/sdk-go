@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"go.durable-workflow.com/sdk"
-	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	"go.durable-workflow.com/sdk/workflow"
 )
 
@@ -56,20 +55,23 @@ func TestColdReplayDispatchesInputToItsRecordedTurn(t *testing.T) {
 			ref := durableworkflow.Workflow[durableworkflow.Unit, string]("fixture.timer")
 			if err := RegisterWorkflow(&registry, ref, func(ctx workflow.Context, _ durableworkflow.Unit) (string, error) {
 				ran = true
-				source := workflowcontext.Source{File: "timer.go", Line: 17}
-				if patched, err := workflowcontext.PatchDecision(ctx, "legacy-branch", source); patched || err != nil {
+				if workflow.Patched(ctx, "legacy-branch") {
 					return "", errors.New("the earlier turn did not preserve its unmarked branch")
 				}
 				if err := workflow.Sleep(ctx, time.Second); err != nil {
 					return "", err
 				}
-				if patched, err := workflowcontext.PatchDecision(ctx, "legacy-branch", source); patched || err != nil {
+				if workflow.Patched(ctx, "legacy-branch") {
 					return "", errors.New("the resuming turn changed the earlier decision")
 				}
-				if patched, err := workflowcontext.PatchDecision(ctx, "recorded-branch", source); !patched || err != nil {
+				if !workflow.Patched(ctx, "recorded-branch") {
 					return "", errors.New("the resuming turn did not apply its recorded marker")
 				}
-				if patched, err := workflowcontext.PatchDecision(ctx, "unmarked-tail", source); patched || err != nil {
+				workflow.DeprecatePatch(ctx, "retired-branch")
+				if !workflow.Patched(ctx, "retired-branch") {
+					return "", errors.New("deprecating a patch did not retain its recorded decision")
+				}
+				if workflow.Patched(ctx, "unmarked-tail") {
 					return "", errors.New("the last closed turn did not preserve its unmarked tail")
 				}
 				return "same", nil
@@ -90,6 +92,33 @@ func TestColdReplayDispatchesInputToItsRecordedTurn(t *testing.T) {
 	}
 }
 
+func TestReplayExportPreservesLegacyBranchWithoutTurnRecords(t *testing.T) {
+	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	bundle := timerBundle(t, start,
+		timerEvent(3, "TimerScheduled", 1, "timer-1", 1, start),
+		timerEvent(4, "TimerFired", 1, "timer-1", 1, start.Add(time.Second)))
+	var registry Registry
+	ref := durableworkflow.Workflow[durableworkflow.Unit, string]("fixture.timer")
+	if err := RegisterWorkflow(&registry, ref, func(ctx workflow.Context, _ durableworkflow.Unit) (string, error) {
+		if workflow.Patched(ctx, "legacy-branch") {
+			return "", errors.New("legacy replay took the patched branch")
+		}
+		workflow.DeprecatePatch(ctx, "retired-branch")
+		if err := workflow.Sleep(ctx, time.Second); err != nil {
+			return "", err
+		}
+		if workflow.Patched(ctx, "legacy-branch") {
+			return "", errors.New("legacy replay changed its earlier decision")
+		}
+		return "same", nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReplayExport(t.Context(), &registry, bundle); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func trackedTimerBundle(t *testing.T) map[string]any {
 	t.Helper()
 	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
@@ -101,14 +130,18 @@ func trackedTimerBundle(t *testing.T) map[string]any {
 	}
 	events := bundle["history_events"].([]any)
 	completion := events[4].(map[string]any)
-	completion["sequence"] = 6
+	completion["sequence"] = 7
 	marker := map[string]any{
 		"type": "VersionMarkerRecorded", "sequence": 5, "recorded_at": fired.Recorded,
 		"payload": map[string]any{"sequence": 2, "change_id": "recorded-branch", "version": 1, "min_supported": -1, "max_supported": 1},
 	}
-	bundle["history_events"] = append(events[:4], marker, completion)
-	bundle["workflow"].(map[string]any)["last_history_sequence"] = 6
-	firstCut, finalCut := 3, 6
+	retired := map[string]any{
+		"type": "VersionMarkerRecorded", "sequence": 6, "recorded_at": fired.Recorded,
+		"payload": map[string]any{"sequence": 3, "change_id": "retired-branch", "version": 1, "min_supported": -1, "max_supported": 1},
+	}
+	bundle["history_events"] = append(events[:4], marker, retired, completion)
+	bundle["workflow"].(map[string]any)["last_history_sequence"] = 7
+	firstCut, finalCut := 3, 7
 	bundle["schema_version"] = 3
 	bundle["workflow_task_turns"] = []workflowTaskTurn{
 		{Sequence: 1, HistoryStart: 2, HistoryEnd: &firstCut},
