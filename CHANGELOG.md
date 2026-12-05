@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The Go replayer preserves tracked workflow turns when a committed update
+  settles a condition.
+
 ## [0.3.0] - 2026-12-05
 
 ### Added

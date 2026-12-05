@@ -236,22 +236,19 @@ func TestConditionWakeReplaysCommittedUpdateOnce(t *testing.T) {
 	update := bindHandler(RegistrationSite{}, func(ctx workflow.Context, amount int64) (int64, error) {
 		count := ctx.Value(stateKey{}).(*int64)
 		*count += amount
-		return *count, nil
+		return amount, nil
 	})
 	input := workflowUpdateTestInput(t)
-	replayWithTurns := func(events []historyEvent, offline bool, turns *replayTurnPlan) replayResult {
+	replay := func(events []historyEvent, offline bool) replayResult {
 		t.Helper()
 		result, abandoned := runWorkflowReplay(t.Context(), events, start, input, run, replayOptions{
-			runID: "run-1", offline: offline, turnPlan: turns,
+			runID: "run-1", offline: offline,
 			updateHandlers: map[string]registeredHandler[workflow.Context]{"approve": update},
 		})
 		if abandoned {
 			t.Fatalf("condition replay failed: abandoned=%v, result=%+v", abandoned, result)
 		}
 		return result
-	}
-	replay := func(events []historyEvent, offline bool) replayResult {
-		return replayWithTurns(events, offline, nil)
 	}
 	events := []historyEvent{{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"}}
 	opened := replay(events, false)
@@ -281,7 +278,6 @@ func TestConditionWakeReplaysCommittedUpdateOnce(t *testing.T) {
 		t.Fatalf("the recorded settlement accepted a different receipt: %+v", result)
 	}
 	record["input_receipt_sequence"] = 5
-	events = appendConditionFixtureEvent(t, events, "MessageCursorAdvanced", wake, map[string]any{"new_position": 1})
 	events = appendConditionFixtureEvent(t, events, "ConditionWaitSatisfied", wake, record)
 	cancelled := maps.Clone(record)
 	cancelled["timer_kind"] = "condition_timeout"
@@ -300,29 +296,6 @@ func TestConditionWakeReplaysCommittedUpdateOnce(t *testing.T) {
 	var count int64
 	if err := decodeTestResult(finished.command.Result.Blob, &count); err != nil || count != 1 {
 		t.Fatalf("offline replay applied the update %d times: %v", count, err)
-	}
-	events = appendConditionFixtureEvent(t, events, "WorkflowCompleted", wake.Add(time.Second), map[string]any{
-		"output": avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, int64(1))},
-	})
-	firstEnd, updateEnd, settlementEnd, finalEnd := 4, 8, 11, len(events)
-	plan := replayTurnPlan{
-		projection: workflowTurnProjection{
-			Turns: []workflowTaskTurn{
-				{Sequence: 1, HistoryStart: 2, HistoryEnd: &firstEnd},
-				{Sequence: 2, HistoryStart: 5, HistoryEnd: &updateEnd},
-				{Sequence: 3, HistoryStart: 8, HistoryEnd: &settlementEnd},
-				{Sequence: 4, HistoryStart: 12, HistoryEnd: &finalEnd},
-			},
-			Inputs: []workflowTaskTurnInput{
-				{HistorySequence: 6, TurnSequence: 2},
-				{HistorySequence: 12, TurnSequence: 4},
-			},
-		},
-	}
-	tracked := replayWithTurns(events, true, &plan)
-	if tracked.err != nil || tracked.command == nil || tracked.command.Result == nil ||
-		tracked.command.Result.Blob != finished.command.Result.Blob {
-		t.Fatalf("tracked replay did not preserve the recorded update result: %+v", tracked)
 	}
 }
 
@@ -630,4 +603,54 @@ func appendConditionFixtureEvent(t *testing.T, events []historyEvent, kind strin
 		t.Fatal(err)
 	}
 	return append(events, historyEvent{Sequence: len(events) + 1, Kind: kind, Recorded: at, Payload: data})
+}
+
+func TestTrackedConditionUpdateReplayCorpus(t *testing.T) {
+	data, err := os.ReadFile("../testdata/replay-regressions/tracked-condition-settled-by-update.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		workflowTurnProjection
+		History  []historyEvent
+		Expected struct {
+			Command string
+			Result  int64
+		}
+	}
+	if err := json.Unmarshal(data, &fixture); err != nil || len(fixture.History) != 13 {
+		t.Fatalf("invalid tracked condition fixture: %v", err)
+	}
+	type stateKey struct{}
+	type approval struct {
+		Value int64 `json:"value"`
+	}
+	run := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (int64, error) {
+		count := new(int64)
+		ctx = workflow.WithValue(ctx, stateKey{}, count)
+		options := workflow.ConditionOptions{Key: "approval", Revision: "r1", Timeout: 15 * time.Second}
+		ready, err := workflow.AwaitCondition(ctx, options, func() bool { return *count == 1 })
+		if err != nil || !ready {
+			return 0, err
+		}
+		if err := workflow.Sleep(ctx, time.Second); err != nil {
+			return 0, err
+		}
+		return *count, nil
+	})
+	update := bindHandler(RegistrationSite{}, func(ctx workflow.Context, approved approval) (int64, error) {
+		count := ctx.Value(stateKey{}).(*int64)
+		*count += approved.Value
+		return *count, nil
+	})
+	result, abandoned := runWorkflowReplay(t.Context(), fixture.History, fixture.History[1].Recorded,
+		workflowUpdateTestInput(t), run, replayOptions{
+			runID: "run-1", offline: true,
+			turnPlan:       &replayTurnPlan{projection: fixture.workflowTurnProjection},
+			updateHandlers: map[string]registeredHandler[workflow.Context]{"approve": update},
+		})
+	if abandoned || result.err != nil || result.command == nil || result.command.Type != fixture.Expected.Command ||
+		result.command.Result == nil || result.command.Result.Blob != encodeHistoryValue(t, fixture.Expected.Result) {
+		t.Fatalf("tracked condition replay produced command=%+v, abandoned=%t, error=%v", result.command, abandoned, result.err)
+	}
 }
