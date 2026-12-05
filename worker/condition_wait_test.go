@@ -239,10 +239,10 @@ func TestConditionWakeReplaysCommittedUpdateOnce(t *testing.T) {
 		return amount, nil
 	})
 	input := workflowUpdateTestInput(t)
-	replay := func(events []historyEvent, offline bool) replayResult {
+	replay := func(events []historyEvent, wait string, offline bool) replayResult {
 		t.Helper()
 		result, abandoned := runWorkflowReplay(t.Context(), events, start, input, run, replayOptions{
-			runID: "run-1", offline: offline,
+			runID: "run-1", offline: offline, conditionUpdateWait: wait,
 			updateHandlers: map[string]registeredHandler[workflow.Context]{"approve": update},
 		})
 		if abandoned {
@@ -251,7 +251,7 @@ func TestConditionWakeReplaysCommittedUpdateOnce(t *testing.T) {
 		return result
 	}
 	events := []historyEvent{{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"}}
-	opened := replay(events, false)
+	opened := replay(events, "", false)
 	if opened.err != nil || opened.command == nil || opened.command.Type != "open_condition_wait" {
 		t.Fatalf("expected an open condition: %+v", opened)
 	}
@@ -261,20 +261,28 @@ func TestConditionWakeReplaysCommittedUpdateOnce(t *testing.T) {
 		"arguments": avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, []any{int64(1)})},
 	}
 	events = appendConditionFixtureEvent(t, events, "UpdateAccepted", wake, accepted)
-	if stillWaiting := replay(events, false); stillWaiting.err != nil || stillWaiting.command != nil || len(stillWaiting.prefix) != 0 {
+	if stillWaiting := replay(events, "", false); stillWaiting.err != nil || stillWaiting.command != nil || len(stillWaiting.prefix) != 0 {
 		t.Fatalf("an accepted update changed the wait before committing: %+v", stillWaiting)
 	}
 	events = appendConditionFixtureEvent(t, events, "UpdateApplied", wake, accepted)
 	completed := maps.Clone(accepted)
 	completed["result"] = avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, int64(1))}
 	events = appendConditionFixtureEvent(t, events, "UpdateCompleted", wake, completed)
-	if stillWaiting := replay(events, false); stillWaiting.err != nil || stillWaiting.command != nil || len(stillWaiting.prefix) != 0 {
+	if stillWaiting := replay(events, "", false); stillWaiting.err != nil || stillWaiting.command != nil || len(stillWaiting.prefix) != 0 {
 		t.Fatalf("an application without settlement advanced the condition: %+v", stillWaiting)
+	}
+	woken := replay(events, "wait-1", false)
+	if woken.err != nil || woken.command == nil || woken.command.Type != "start_timer" || woken.command.Sequence != 2 {
+		t.Fatalf("condition re-evaluation did not advance: %+v", woken)
+	}
+	if len(woken.prefix) != 1 || woken.prefix[0].Type != "resolve_condition_wait" ||
+		woken.prefix[0].ConditionID != "wait-1" || !woken.prefix[0].Satisfied || woken.prefix[0].InputReceipt != 5 {
+		t.Fatalf("the continuation is missing the condition decision: %+v", woken.prefix)
 	}
 	record["input_receipt_sequence"] = 6
 	unmatched := appendConditionFixtureEvent(t, slices.Clone(events), "ConditionWaitSatisfied", wake, record)
 	var mismatch *ShapeMismatch
-	if result := replay(unmatched, true); !errors.As(result.err, &mismatch) || mismatch.Reason != "recorded_command_detail_mismatch" {
+	if result := replay(unmatched, "", true); !errors.As(result.err, &mismatch) || mismatch.Reason != "recorded_command_detail_mismatch" {
 		t.Fatalf("the recorded settlement accepted a different receipt: %+v", result)
 	}
 	record["input_receipt_sequence"] = 5
@@ -282,14 +290,14 @@ func TestConditionWakeReplaysCommittedUpdateOnce(t *testing.T) {
 	cancelled := maps.Clone(record)
 	cancelled["timer_kind"] = "condition_timeout"
 	events = appendConditionFixtureEvent(t, events, "TimerCancelled", wake, cancelled)
-	if recorded := replay(events, false); recorded.err != nil || recorded.command == nil || recorded.command.Type != "start_timer" ||
+	if recorded := replay(events, "", false); recorded.err != nil || recorded.command == nil || recorded.command.Type != "start_timer" ||
 		recorded.command.Sequence != 2 || len(recorded.prefix) != 0 {
 		t.Fatalf("live replay did not advance from the recorded settlement: %+v", recorded)
 	}
 	next := map[string]any{"sequence": 2, "timer_id": "timer-2", "delay_seconds": 1}
 	events = appendConditionFixtureEvent(t, events, "TimerScheduled", wake, next)
 	events = appendConditionFixtureEvent(t, events, "TimerFired", wake.Add(time.Second), next)
-	finished := replay(events, true)
+	finished := replay(events, "", true)
 	if finished.err != nil || finished.command == nil || finished.command.Type != "complete_workflow" || finished.command.Result == nil {
 		t.Fatalf("offline replay did not finish: %+v", finished)
 	}
