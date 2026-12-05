@@ -7,7 +7,39 @@
     "go"
   ],
   "workflow": {
-    "type": "committed-condition"
+    "type": "committed-condition",
+    "workflow_task_turns": [
+      {
+        "turn_sequence": 1,
+        "history_start_sequence": 2,
+        "history_end_sequence": 4
+      },
+      {
+        "turn_sequence": 2,
+        "history_start_sequence": 5,
+        "history_end_sequence": 8
+      },
+      {
+        "turn_sequence": 3,
+        "history_start_sequence": 8,
+        "history_end_sequence": 11
+      },
+      {
+        "turn_sequence": 4,
+        "history_start_sequence": 12,
+        "history_end_sequence": 13
+      }
+    ],
+    "workflow_task_turn_inputs": [
+      {
+        "history_sequence": 6,
+        "turn_sequence": 2
+      },
+      {
+        "history_sequence": 12,
+        "turn_sequence": 4
+      }
+    ]
   },
   "history": [
     {
@@ -182,38 +214,6 @@
           "blob": "wwHioz3/VYAiNwQC"
         }
       }
-    }
-  ],
-  "workflow_task_turns": [
-    {
-      "turn_sequence": 1,
-      "history_start_sequence": 2,
-      "history_end_sequence": 4
-    },
-    {
-      "turn_sequence": 2,
-      "history_start_sequence": 5,
-      "history_end_sequence": 8
-    },
-    {
-      "turn_sequence": 3,
-      "history_start_sequence": 8,
-      "history_end_sequence": 11
-    },
-    {
-      "turn_sequence": 4,
-      "history_start_sequence": 12,
-      "history_end_sequence": 13
-    }
-  ],
-  "workflow_task_turn_inputs": [
-    {
-      "history_sequence": 6,
-      "turn_sequence": 2
-    },
-    {
-      "history_sequence": 12,
-      "turn_sequence": 4
     }
   ],
   "expected": {

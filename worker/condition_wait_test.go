@@ -611,7 +611,7 @@ func TestTrackedConditionUpdateReplayCorpus(t *testing.T) {
 		t.Fatal(err)
 	}
 	var fixture struct {
-		workflowTurnProjection
+		Workflow workflowTurnProjection
 		History  []historyEvent
 		Expected struct {
 			Command string
@@ -646,7 +646,7 @@ func TestTrackedConditionUpdateReplayCorpus(t *testing.T) {
 	result, abandoned := runWorkflowReplay(t.Context(), fixture.History, fixture.History[1].Recorded,
 		workflowUpdateTestInput(t), run, replayOptions{
 			runID: "run-1", offline: true,
-			turnPlan:       &replayTurnPlan{projection: fixture.workflowTurnProjection},
+			turnPlan:       &replayTurnPlan{projection: fixture.Workflow},
 			updateHandlers: map[string]registeredHandler[workflow.Context]{"approve": update},
 		})
 	if abandoned || result.err != nil || result.command == nil || result.command.Type != fixture.Expected.Command ||
