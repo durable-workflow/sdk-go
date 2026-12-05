@@ -1054,6 +1054,10 @@ states this limit.
 
 ## 6. The first hour
 
+The [runnable Go and PHP example](../integrations/laravel/examples/php-activity)
+uses the published integration and automatic PHP handler discovery. The steps
+below describe the first hour with the planned Laravel Go generators.
+
 The goal is a Laravel Go application whose workflow calls an activity in a Laravel PHP
 application, against a local runtime, in under an hour. Commands that depend on this
 integration are marked *(after release)*. The PHP commands work today.

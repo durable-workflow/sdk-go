@@ -53,6 +53,8 @@ queue. It returns both workflow and run IDs. Save those IDs if a later
 request will send a signal or update. Bind them to that request's client
 with `client.SelectRun[Result](sdk, workflowID, runID)` to address the same run.
 See the [approval example](examples/approval) for the full request flow.
+The [PHP activity example](examples/php-activity) runs a Laravel Go workflow
+and a Laravel PHP activity worker together on the default queue.
 
 ### Signed signal links
 
