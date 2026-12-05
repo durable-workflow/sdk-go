@@ -20,7 +20,23 @@ On protected main, run the [Go release replay workflow](https://github.com/durab
 with the published predecessor before tagging. The workflow tests the
 dispatched commit and retains the histories and receipt. After tagging, run the
 same workflow with the candidate module tag to verify the public downloads.
-Both runs must pass before publishing the GitHub Release.
+
+Before creating the Git tag, verify the source run for the current protected
+main commit. After the tag is pushed and the installed-module run passes,
+publish the preview with the replay evidence.
+
+```sh
+python3 scripts/conformance/release_replay/release.py "$tag" --source-run "$source_run"
+# Tag the verified commit, then dispatch Go release replay with that tag.
+python3 scripts/conformance/release_replay/release.py "$tag" --source-run "$source_run" \
+  --installed-run "$installed_run" --publish-notes "$notes_file"
+```
+
+The release command derives the predecessor from published core previews and
+verifies the exact commits, successful replay jobs, retained archive digests,
+and required case receipts before creating a GitHub prerelease. It attaches the
+verified installed replay archive. Add `--asset FILE` for additional
+qualification evidence. Omit `--publish-notes` to verify both runs read-only.
 
 Each version records an original history. For each direction, a separate
 worker resumes the other version's live run at its recorded checkpoint.
