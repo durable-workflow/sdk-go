@@ -1,0 +1,51 @@
+name: Go release replay
+
+on:
+  workflow_dispatch:
+    inputs:
+      predecessor:
+        description: Published predecessor module tag, such as v0.3.1
+        type: string
+        required: true
+      candidate_tag:
+        description: Published candidate module tag, or empty to test this commit before tagging
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    name: Qualify Go release replay
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Replay both upgrade and rollback directions
+        env:
+          PREDECESSOR: ${{ inputs.predecessor }}
+          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          output="$RUNNER_TEMP/release-replay"
+          if [[ -z "$CANDIDATE_TAG" ]]; then
+            bash scripts/conformance/release_replay/run.sh "$output" "$PREDECESSOR" --source "$GITHUB_SHA"
+            jq -e --arg revision "$GITHUB_SHA" '.candidate.source_revision == $revision' "$output/receipt.json"
+          else
+            bash scripts/conformance/release_replay/run.sh "$output" "$PREDECESSOR" "$CANDIDATE_TAG"
+            revision=$(jq -er '.candidate.source_revision | select(test("^[a-f0-9]{40}$"))' "$output/receipt.json")
+            git merge-base --is-ancestor "$revision" "$GITHUB_SHA"
+          fi
+          tar -C "$output" -czf "$RUNNER_TEMP/go-release-replay.tar.gz" receipt.json cases
+      - name: Keep the replay evidence
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          archive: false
+          if-no-files-found: error
+          path: ${{ runner.temp }}/go-release-replay.tar.gz

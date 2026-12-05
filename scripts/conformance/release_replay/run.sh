@@ -2,22 +2,36 @@
 set -euo pipefail
 umask 077
 
-if [[ $# != 3 || $2 == "$3" ]]; then
-    printf '%s\n' 'Usage: bash run.sh NEW_OUTPUT_DIR PREDECESSOR_TAG CANDIDATE_TAG' >&2
+usage() {
+    printf '%s\n' 'Usage: bash run.sh NEW_OUTPUT_DIR PREDECESSOR_TAG CANDIDATE_TAG' \
+        '       bash run.sh NEW_OUTPUT_DIR PREDECESSOR_TAG --source COMMIT' >&2
     exit 2
+}
+
+source_dir=$(cd -- "$(dirname -- "$0")" && pwd -P)
+candidate_revision=''
+if [[ $# == 4 && $3 == --source && $4 =~ ^[a-f0-9]{40}$ ]]; then
+    repository="$source_dir/../../.."
+    candidate_revision=$(git -C "$repository" rev-parse --verify --end-of-options "$4^{commit}")
+    candidate=candidate-source
+elif [[ $# == 3 && $2 != "$3" ]]; then
+    candidate=$3
+else
+    usage
 fi
-for tag in "$2" "$3"; do
+
+published_tags=("$2")
+if [[ -z "$candidate_revision" ]]; then published_tags+=("$candidate"); fi
+for tag in "${published_tags[@]}"; do
     if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]; then
         printf 'Expected a published Go module tag, got %s\n' "$tag" >&2
         exit 2
     fi
 done
 
-source_dir=$(cd -- "$(dirname -- "$0")" && pwd -P)
 mkdir -- "$1"
 out=$(cd -- "$1" && pwd -P)
 predecessor=$2
-candidate=$3
 module=go.durable-workflow.com/sdk
 go_image=golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5
 server_image=ghcr.io/durable-workflow/server@sha256:3803f4807b3028b7d935a9155c0b1b516ada210affc09a416b2bb7f82df036b4
@@ -34,6 +48,12 @@ for tag in "$predecessor" "$candidate"; do
     mkdir "$out/$tag"
     cp "$source_dir"/{main.go,go.mod,go.sum} "$out/$tag/"
 done
+if [[ -n "$candidate_revision" ]]; then
+    mkdir "$out/candidate-module"
+    git -C "$repository" archive "$candidate_revision" | tar -xf - -C "$out/candidate-module"
+    jq -n --arg path "$module" --arg revision "$candidate_revision" \
+        '{path:$path,source_revision:$revision}' > "$out/$candidate/identity.json"
+fi
 mkdir "$out/cases"
 printf 'Replay evidence: %s\n' "$out"
 
@@ -48,16 +68,20 @@ docker run --rm --init --name "$prefix-build" --cpus 2 --memory 1536m --pids-lim
     for tag in "$@"; do
         (
             cd "$tag"
-            go mod edit -require="$module@$tag"
-            GOPROXY=https://proxy.golang.org GOMODCACHE=/replay-cache/proxy go mod download -json "$module@$tag" > proxy.json
-            GOPROXY=direct GOMODCACHE=/replay-cache/direct go mod download -json "$module@$tag" > direct.json
+            if [[ "$tag" == candidate-source ]]; then
+                go mod edit -require="$module@v0.0.0" -replace="$module=/work/candidate-module"
+            else
+                go mod edit -require="$module@$tag"
+                GOPROXY=https://proxy.golang.org GOMODCACHE=/replay-cache/proxy go mod download -json "$module@$tag" > proxy.json
+                GOPROXY=direct GOMODCACHE=/replay-cache/direct go mod download -json "$module@$tag" > direct.json
+            fi
             GOPROXY=off GOMODCACHE=/replay-cache/proxy go build -mod=readonly -trimpath -o fixture .
             go version -m fixture > build.txt
         )
     done
 ' replay "$module" "$predecessor" "$candidate"
 
-for tag in "$predecessor" "$candidate"; do
+for tag in "${published_tags[@]}"; do
     jq -e --arg name "$module" --arg tag "$tag" --slurpfile direct "$out/$tag/direct.json" '
         .Path == $name and .Version == $tag and
         (.Sum | startswith("h1:")) and .Sum == $direct[0].Sum and
@@ -67,7 +91,17 @@ for tag in "$predecessor" "$candidate"; do
         $1 == "dep" && $2 == name && $3 == tag && $4 == sum { selected++ }
         END { exit(selected != 1) }
     ' "$out/$tag/build.txt"
+    jq '{path:.Path,version:.Version,checksum:.Sum,source_revision:.Origin.Hash}' \
+        "$out/$tag/direct.json" > "$out/$tag/identity.json"
 done
+if [[ -n "$candidate_revision" ]]; then
+    awk -v name="$module" '
+        $1 == "dep" && $2 == name && $3 == "v0.0.0" { dependency = 1; next }
+        dependency && $1 == "=>" && $2 == "/work/candidate-module" { selected++ }
+        { dependency = 0 }
+        END { exit(selected != 1) }
+    ' "$out/$candidate/build.txt"
+fi
 
 server_started=0
 cleanup() {
@@ -185,8 +219,7 @@ jq -e --slurpfile expected "$report" --slurpfile upgrade "${reorder_cases[0]}.li
 printf '%s\n' 'Restarted and offline workers agreed on the shared mismatch in both directions'
 
 jq -n --arg server "$server_image" --arg toolchain "$go_image" \
-    --slurpfile predecessor "$out/$predecessor/direct.json" --slurpfile candidate "$out/$candidate/direct.json" \
-    'def module_identity: {path:.Path, version:.Version, checksum:.Sum, source_revision:.Origin.Hash};
-     {server_image:$server, toolchain_image:$toolchain, predecessor:($predecessor[0]|module_identity),
-      candidate:($candidate[0]|module_identity), families:$ARGS.positional,
+    --slurpfile predecessor "$out/$predecessor/identity.json" --slurpfile candidate "$out/$candidate/identity.json" \
+    '{server_image:$server, toolchain_image:$toolchain, predecessor:$predecessor[0],
+      candidate:$candidate[0], families:$ARGS.positional,
       offline_replay:"passed", live_restart:"passed", reordered_results_after_restart:"passed"}' --args "${families[@]}" > "$out/receipt.json"
