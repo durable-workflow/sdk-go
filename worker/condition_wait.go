@@ -139,6 +139,9 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 				return false, r.conditionMismatch("condition_wait_predicate_mismatch", "committed updates no longer satisfy the recorded condition", source)
 			}
 			// Unmarked condition settlements preserve the previous replay clock.
+			if len(r.turns) != 0 {
+				r.turnIndex = step.resumeTurn
+			}
 			r.cursor++
 			return true, nil
 		}
