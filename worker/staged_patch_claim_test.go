@@ -183,3 +183,67 @@ func TestStagedPatchClaimRefusesAnUnboundSnapshot(t *testing.T) {
 		})
 	}
 }
+
+func TestRunOneWorkflowReleasesUnsupportedRecordedStagedPatch(t *testing.T) {
+	claim := newWorkflowClaimFixture(t)
+	claim.Events = append(claim.Events, historyEvent{
+		Sequence: 3, Kind: "VersionMarkerRecorded", Recorded: claim.Clock.Start,
+		Payload: json.RawMessage(`{"change_id":"earlier","version":-1,"min_supported":-1,"max_supported":1,"staged_workflow_patch":true}`),
+	})
+	claim.LastSequence = 3
+	end := 3
+	claim.Turn = &workflowTaskTurn{Sequence: 2, HistoryStart: 3}
+	claim.Turns = []workflowTaskTurn{{Sequence: 1, HistoryStart: 2, HistoryEnd: &end}, *claim.Turn}
+	claim.Inputs = []workflowTaskTurnInput{}
+	claim.PatchState = &stagedPatchClaim{TurnSequence: 2, States: map[string]string{}}
+	const fixtureRegistration = "0123456789abcdef0123456789abcdef"
+	received := make(chan struct{}, 1)
+
+	worker := newWorkflowTaskHTTPWorker(t, func(workflow.Context, durableworkflow.Unit) (durableworkflow.Unit, error) {
+		t.Error("application callback ran for an unsupported historical patch")
+		return durableworkflow.Unit{}, nil
+	}, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/worker/workflow-tasks/poll":
+			writeWorkflowClaimFixture(w, claim)
+		case "/api/worker/workflow-tasks/task-1/fail":
+			var body struct {
+				workflowFence
+				RegistrationToken string `json:"registration_token"`
+				Failure           struct {
+					workflowTaskFailure
+					ChangeID        string `json:"change_id"`
+					RecordedVersion int    `json:"recorded_version"`
+				} `json:"failure"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.workflowFence != claim.workflowFence ||
+				body.RegistrationToken != fixtureRegistration {
+				t.Error("release did not prove the original claim and registration")
+			}
+			if body.Failure.Type != "worker_incompatibility" || body.Failure.Reason != unsupportedStagedPatchReason ||
+				body.Failure.Message != "Worker lacks support for this patch." || body.Failure.StackTrace != "" ||
+				body.Failure.ChangeID != "earlier" || body.Failure.RecordedVersion != -1 {
+				t.Errorf("incorrect structured release: %+v", body.Failure)
+			}
+			received <- struct{}{}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"task_id": claim.TaskID, "run_id": claim.RunID, "workflow_task_attempt": claim.Attempt,
+				"outcome": "released", "recorded": true, "reason": unsupportedStagedPatchReason,
+			})
+		default:
+			t.Errorf("unexpected route %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}, workflowTurnsProtocol)
+	worker.token = fixtureRegistration
+	worker.stagedPatches = true
+	worker.patchIDs = map[string]struct{}{}
+	if worked, err := worker.RunOneWorkflow(t.Context()); !worked || err != nil {
+		t.Fatalf("releasing workflow claim worked=%t: %v", worked, err)
+	}
+	select {
+	case <-received:
+	default:
+		t.Fatal("missing structured release")
+	}
+}

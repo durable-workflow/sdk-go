@@ -155,6 +155,10 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 		return true, errors.Join(replay.err, err)
 	}
 	if replay.err != nil {
+		var unsupported *unsupportedStagedPatch
+		if errors.As(replay.err, &unsupported) {
+			return true, r.releaseUnsupportedStagedPatch(reportContext, path, claim, unsupported)
+		}
 		return true, errors.Join(replay.err, r.failWorkflowTask(reportContext, path, claim, replay.err))
 	}
 	if replay.command == nil && len(replay.prefix) == 0 {
@@ -193,6 +197,11 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 	flags, err := history.workflowTurnProjection.liveBehaviorFlags(history.Events, claim.Turn, claim.EffectiveFlags)
 	if err != nil {
 		return replayResult{err: err}, false
+	}
+	if r.stagedPatches && claim.Turn != nil {
+		if err := r.checkRecordedStagedPatches(history.Events); err != nil {
+			return replayResult{err: err}, false
+		}
 	}
 	turns, err := r.stagedPatchReplay(claim, history.workflowTurnProjection)
 	if err != nil {
@@ -402,4 +411,42 @@ func (r *Registration) reportWorkflowTaskFailure(ctx context.Context, path strin
 	}
 	var receipt json.RawMessage
 	return r.http.Request(ctx, "fail workflow task", http.MethodPost, path+"/fail", protocolHeader, r.workflowProtocol(), request, &receipt)
+}
+
+func (r *Registration) releaseUnsupportedStagedPatch(ctx context.Context, path string, claim *workflowClaim, patch *unsupportedStagedPatch) error {
+	type incompatibility struct {
+		workflowTaskFailure
+		ChangeID        string `json:"change_id"`
+		RecordedVersion int    `json:"recorded_version"`
+	}
+	request := struct {
+		workflowFence
+		RegistrationToken string          `json:"registration_token"`
+		Failure           incompatibility `json:"failure"`
+	}{
+		workflowFence: claim.workflowFence, RegistrationToken: r.token,
+		Failure: incompatibility{
+			workflowTaskFailure: workflowTaskFailure{
+				Type: "worker_incompatibility", Message: "Worker lacks support for this patch.", Reason: unsupportedStagedPatchReason,
+			},
+			ChangeID: patch.changeID, RecordedVersion: patch.version,
+		},
+	}
+	var receipt struct {
+		TaskID   string `json:"task_id"`
+		RunID    string `json:"run_id"`
+		Attempt  int    `json:"workflow_task_attempt"`
+		Outcome  string `json:"outcome"`
+		Recorded bool   `json:"recorded"`
+		Reason   string `json:"reason"`
+	}
+	const operation = "release workflow task"
+	if err := r.http.Request(ctx, operation, http.MethodPost, path+"/fail", protocolHeader, r.workflowProtocol(), request, &receipt); err != nil {
+		return err
+	}
+	if receipt.TaskID != claim.TaskID || receipt.RunID != claim.RunID || receipt.Attempt != claim.Attempt ||
+		receipt.Outcome != "released" || !receipt.Recorded || receipt.Reason != unsupportedStagedPatchReason {
+		return &transport.Error{Operation: operation, Endpoint: r.http.Endpoint(), Code: "invalid_workflow_release_receipt"}
+	}
+	return nil
 }

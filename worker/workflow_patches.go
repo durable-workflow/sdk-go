@@ -45,6 +45,16 @@ const (
 
 const legacyPatchVersion = -1
 const activePatchVersion = 1
+const unsupportedStagedPatchReason = "unsupported_workflow_patch"
+
+type unsupportedStagedPatch struct {
+	changeID string
+	version  int
+}
+
+func (*unsupportedStagedPatch) Error() string {
+	return "recorded staged workflow patch is unavailable"
+}
 
 type stagedPatchClaim struct {
 	TurnSequence int               `json:"turn_sequence"`
@@ -53,6 +63,27 @@ type stagedPatchClaim struct {
 
 func validStagedPatchID(id string) bool {
 	return id != "" && utf8.ValidString(id) && strings.Trim(id, " \t\n\r\v\x00") == id
+}
+
+func (r *Registration) checkRecordedStagedPatches(events []historyEvent) error {
+	for index, event := range events {
+		if event.Kind != "VersionMarkerRecorded" || event.Sequence != index+1 || event.Recorded.IsZero() {
+			continue
+		}
+		var marker struct {
+			workflowPatchMarker
+			Staged bool `json:"staged_workflow_patch"`
+		}
+		if json.Unmarshal(event.Payload, &marker) != nil || !marker.Staged || !validStagedPatchID(marker.ChangeID) ||
+			marker.MinSupported != legacyPatchVersion || marker.MaxSupported != activePatchVersion ||
+			(marker.Version != legacyPatchVersion && marker.Version != activePatchVersion) {
+			continue
+		}
+		if _, supported := r.patchIDs[marker.ChangeID]; !supported {
+			return &unsupportedStagedPatch{changeID: marker.ChangeID, version: marker.Version}
+		}
+	}
+	return nil
 }
 
 func (r *Registration) stagedPatchReplay(claim *workflowClaim, projection workflowTurnProjection) (*replayTurnPlan, error) {
