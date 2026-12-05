@@ -119,6 +119,7 @@ type workflowCommand struct {
 	Sequence     int           `json:"sequence,omitempty"`
 	DelaySeconds int64         `json:"delay_seconds,omitempty"`
 	ActivityType string        `json:"activity_type,omitempty"`
+	WorkflowType string        `json:"workflow_type,omitempty"`
 	SignalName   string        `json:"signal_name,omitempty"`
 	Arguments    *avroEnvelope `json:"arguments,omitempty"`
 	Result       *avroEnvelope `json:"result,omitempty"`
@@ -133,6 +134,7 @@ type replayStep struct {
 	resolvedAt int
 	updates    []*workflowUpdateOutcome
 	activity   *activityStep
+	child      *childStep
 	sideEffect *sideEffectStep
 	signal     *signalStep
 	condition  *conditionStep
@@ -259,6 +261,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow.Context]) replayResult {
 	ctx := workflowcontext.WithRuntime(func() time.Time { return r.now }, r.sleep, r.callActivity, r.continueAsNew, r.sideEffect, r.awaitSignal, r.watch.pause)
 	ctx = workflowcontext.WithConditionRuntime(ctx, r.awaitCondition)
+	ctx = workflowcontext.WithChildRuntime(ctx, r.callChildWorkflow)
 	if len(r.updateHandlers) != 0 || r.claimedUpdate != nil {
 		ctx = workflowcontext.ObserveOperations(ctx, func(view workflowcontext.ReadOnlyContext) { r.updateContext = view })
 	}
@@ -389,6 +392,9 @@ func (r *workflowReplay) wrongCommand(authored, recorded string, source workflow
 func (step replayStep) kind() string {
 	if step.activity != nil {
 		return "activity"
+	}
+	if step.child != nil {
+		return "child workflow"
 	}
 	if step.sideEffect != nil {
 		return "side effect"
