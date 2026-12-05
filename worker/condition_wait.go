@@ -144,17 +144,16 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 					return false, r.conditionMismatch("condition_wait_predicate_mismatch", "committed updates no longer satisfy the recorded condition", source)
 				}
 				// Unmarked condition settlements preserve the previous replay clock.
-				r.cursor++
-				return true, nil
+				return true, r.advanceAfterUpdates(r.now)
 			}
 			if !ready {
-				return false, r.yield(nil)
+				return false, r.yieldAfterUpdates(nil)
 			}
 			r.prefix = append(r.prefix, workflowCommand{
 				Type: "resolve_condition_wait", ConditionID: step.id, Satisfied: true,
 				InputReceipt: receipt, source: source,
 			})
-			return true, r.advance(r.now)
+			return true, r.advanceAfterUpdates(r.now)
 		}
 		if step.resolved.IsZero() {
 			return false, r.yield(nil)

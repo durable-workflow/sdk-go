@@ -236,19 +236,22 @@ func TestConditionWakeReplaysCommittedUpdateOnce(t *testing.T) {
 	update := bindHandler(RegistrationSite{}, func(ctx workflow.Context, amount int64) (int64, error) {
 		count := ctx.Value(stateKey{}).(*int64)
 		*count += amount
-		return amount, nil
+		return *count, nil
 	})
 	input := workflowUpdateTestInput(t)
-	replay := func(events []historyEvent, wait string, offline bool) replayResult {
+	replayWithTurns := func(events []historyEvent, wait string, offline bool, turns *replayTurnPlan) replayResult {
 		t.Helper()
 		result, abandoned := runWorkflowReplay(t.Context(), events, start, input, run, replayOptions{
-			runID: "run-1", offline: offline, conditionUpdateWait: wait,
+			runID: "run-1", offline: offline, conditionUpdateWait: wait, turnPlan: turns,
 			updateHandlers: map[string]registeredHandler[workflow.Context]{"approve": update},
 		})
 		if abandoned {
 			t.Fatalf("condition replay failed: abandoned=%v, result=%+v", abandoned, result)
 		}
 		return result
+	}
+	replay := func(events []historyEvent, wait string, offline bool) replayResult {
+		return replayWithTurns(events, wait, offline, nil)
 	}
 	events := []historyEvent{{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"}}
 	opened := replay(events, "", false)
@@ -265,6 +268,7 @@ func TestConditionWakeReplaysCommittedUpdateOnce(t *testing.T) {
 		t.Fatalf("an accepted update changed the wait before committing: %+v", stillWaiting)
 	}
 	events = appendConditionFixtureEvent(t, events, "UpdateApplied", wake, accepted)
+	events[len(events)-1].ID = "update-applied"
 	completed := maps.Clone(accepted)
 	completed["result"] = avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, int64(1))}
 	events = appendConditionFixtureEvent(t, events, "UpdateCompleted", wake, completed)
@@ -278,6 +282,27 @@ func TestConditionWakeReplaysCommittedUpdateOnce(t *testing.T) {
 	if len(woken.prefix) != 1 || woken.prefix[0].Type != "resolve_condition_wait" ||
 		woken.prefix[0].ConditionID != "wait-1" || !woken.prefix[0].Satisfied || woken.prefix[0].InputReceipt != 5 {
 		t.Fatalf("the continuation is missing the condition decision: %+v", woken.prefix)
+	}
+	firstEnd, updateEnd := 4, len(events)
+	evaluation := workflowTaskTurn{Sequence: 3, HistoryStart: updateEnd}
+	plan := replayTurnPlan{
+		projection: workflowTurnProjection{
+			Turns: []workflowTaskTurn{
+				{Sequence: 1, HistoryStart: 2, HistoryEnd: &firstEnd},
+				{Sequence: 2, HistoryStart: 5, HistoryEnd: &updateEnd},
+				evaluation,
+			},
+			Inputs: []workflowTaskTurnInput{{HistorySequence: 6, TurnSequence: 2}},
+		},
+		current: &evaluation, conditionUpdateWait: "wait-1", conditionUpdateSource: "update-applied",
+	}
+	if tracked := replayWithTurns(events, "wait-1", false, &plan); tracked.err != nil ||
+		tracked.command == nil || tracked.command.Type != "start_timer" || len(tracked.prefix) != 1 {
+		t.Fatalf("the tracked condition evaluation did not resume: %+v", tracked)
+	}
+	plan.conditionUpdateSource = "different-event"
+	if tracked := replayWithTurns(events, "wait-1", false, &plan); tracked.err == nil || tracked.command != nil {
+		t.Fatalf("the tracked condition evaluation accepted an unrelated source: %+v", tracked)
 	}
 	record["input_receipt_sequence"] = 6
 	unmatched := appendConditionFixtureEvent(t, slices.Clone(events), "ConditionWaitSatisfied", wake, record)

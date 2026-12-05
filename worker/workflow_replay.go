@@ -105,6 +105,7 @@ func (err *workflowPanicError) Error() string {
 }
 
 type historyEvent struct {
+	ID       string          `json:"id"`
 	Sequence int             `json:"sequence"`
 	Kind     string          `json:"event_type"`
 	Recorded time.Time       `json:"recorded_at"`
@@ -465,6 +466,10 @@ func (r *workflowReplay) advance(resolved time.Time) error {
 	if err := r.applyRecordedUpdates(); err != nil {
 		return err
 	}
+	return r.advanceAfterUpdates(resolved)
+}
+
+func (r *workflowReplay) advanceAfterUpdates(resolved time.Time) error {
 	if resolved.Before(r.now) {
 		r.fault = errors.New("command history moved the replay clock backwards")
 		return r.fault
@@ -481,6 +486,10 @@ func (r *workflowReplay) yield(command *workflowCommand) error {
 	if err := r.applyRecordedUpdates(); err != nil {
 		return err
 	}
+	return r.yieldAfterUpdates(command)
+}
+
+func (r *workflowReplay) yieldAfterUpdates(command *workflowCommand) error {
 	if r.claimedUpdate != nil {
 		if command != nil || r.cursor == len(r.steps) {
 			r.fault = errors.New("workflow update requires a recorded open durable wait")

@@ -7,11 +7,22 @@ import (
 )
 
 type replayTurnPlan struct {
-	projection workflowTurnProjection
-	current    *workflowTaskTurn
-	pending    *workflowTaskTurnInput
-	patches    map[string]stagedPatchState
-	readOnly   bool
+	projection            workflowTurnProjection
+	current               *workflowTaskTurn
+	pending               *workflowTaskTurnInput
+	patches               map[string]stagedPatchState
+	readOnly              bool
+	conditionUpdateWait   string
+	conditionUpdateSource string
+}
+
+func (projection workflowTurnProjection) commandTurn(sequence int) int {
+	for index, turn := range projection.Turns {
+		if sequence > turn.HistoryStart && (turn.HistoryEnd == nil || sequence <= *turn.HistoryEnd) {
+			return index
+		}
+	}
+	return -1
 }
 
 // bind ties each potential yield to the turn that applies its
@@ -69,9 +80,39 @@ func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep) erro
 		if step.patch != nil || step.sideEffect != nil {
 			continue
 		}
+		updateTurn := turnIndex
+		updateSourceMatches := false
+		for _, update := range step.updates {
+			applied, recorded := applications[update.appliedAt]
+			if !recorded || applied <= turnIndex || applied < updateTurn {
+				return fmt.Errorf("workflow update at sequence %d has no ordered input application on a later workflow turn", update.appliedAt)
+			}
+			delete(applications, update.appliedAt)
+			updateTurn = applied
+			updateSourceMatches = history[update.appliedAt-1].ID == plan.conditionUpdateSource
+		}
 		if (plan.current != nil || plan.readOnly) && i == len(steps)-1 && step.resolved.IsZero() {
+			if plan.conditionUpdateWait != "" {
+				if plan.current == nil || step.condition == nil || step.id != plan.conditionUpdateWait ||
+					!updateSourceMatches || updateTurn != lastTurn-1 {
+					return errors.New("condition input claim does not follow the committed update for its open wait")
+				}
+				step.resumeTurn = lastTurn
+			}
 			waiting = true
 			break
+		}
+		if step.condition != nil && step.condition.updateReceipt != 0 {
+			if len(step.updates) == 0 || step.updates[len(step.updates)-1].accepted.sequence != step.condition.updateReceipt {
+				return errors.New("condition settlement does not identify its committed update")
+			}
+			resume := projection.commandTurn(step.resolvedAt)
+			if resume < updateTurn || resume <= turnIndex {
+				return errors.New("condition settlement does not follow its committed update turn")
+			}
+			step.resumeTurn = resume
+			turnIndex = resume
+			continue
 		}
 		sequence := step.resolvedAt
 		if step.condition != nil && step.condition.signal != nil && step.condition.signal.application != 0 {
@@ -84,7 +125,7 @@ func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep) erro
 			waiting = true
 			break
 		}
-		if !recorded || resume <= turnIndex {
+		if !recorded || resume <= turnIndex || resume < updateTurn {
 			return fmt.Errorf("history command at sequence %d has no input application on a later workflow turn", step.openedAt)
 		}
 		delete(applications, sequence)

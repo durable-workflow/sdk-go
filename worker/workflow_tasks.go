@@ -83,6 +83,7 @@ type workflowClaim struct {
 	Clock          replayClock       `json:"replay_clock"`
 	OpenWaitID     string            `json:"open_wait_id"`
 	EventType      string            `json:"workflow_event_type"`
+	ResumeSourceID string            `json:"resume_source_id"`
 
 	PatchState   *stagedPatchClaim      `json:"staged_workflow_patch_state,omitempty"`
 	PendingInput *workflowTaskTurnInput `json:"workflow_task_pending_input,omitempty"`
@@ -246,10 +247,14 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 		options.signal = &signal
 	}
 	if r.settleOnUpdate && claim.ResumeKind == "condition_input" && claim.EventType == "UpdateApplied" {
-		if claim.OpenWaitID == "" {
-			return replayResult{err: errors.New("condition input claim is missing its open wait")}, false
+		if claim.OpenWaitID == "" || claim.ResumeSourceID == "" {
+			return replayResult{err: errors.New("condition input claim is missing its open wait or update source")}, false
 		}
 		options.conditionUpdateWait = claim.OpenWaitID
+		if turns != nil {
+			turns.conditionUpdateWait = claim.OpenWaitID
+			turns.conditionUpdateSource = claim.ResumeSourceID
+		}
 	}
 	return runWorkflowReplay(ctx, history.Events, clock.Start, input, handler, options)
 }
