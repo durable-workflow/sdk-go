@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-05
+
+### Added
+
+- Workers can settle a workflow condition from a committed update when Native
+  Server negotiates the capability. The worker records which update satisfied
+  the condition before issuing the next durable command, and replay preserves
+  that decision in ordinary and tracked histories.
+
 ## [0.3.1] - 2026-12-05
 
 ### Fixed
@@ -94,7 +103,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/durable-workflow/sdk-go/releases/tag/v0.4.0
 [0.3.1]: https://github.com/durable-workflow/sdk-go/releases/tag/v0.3.1
 [0.3.0]: https://github.com/durable-workflow/sdk-go/releases/tag/v0.3.0
 [0.2.0]: https://github.com/durable-workflow/sdk-go/releases/tag/v0.2.0
