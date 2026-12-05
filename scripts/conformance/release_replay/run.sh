@@ -22,7 +22,7 @@ module=go.durable-workflow.com/sdk
 go_image=golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5
 server_image=ghcr.io/durable-workflow/server@sha256:3803f4807b3028b7d935a9155c0b1b516ada210affc09a416b2bb7f82df036b4
 prefix="${DW_REPLAY_RESOURCE_PREFIX:-dw-go-release-replay}-$$"
-server="$prefix-server"
+server=''
 environment="$out/runtime.env"
 databases="$out/.replay-storage"
 families=(single-activity signal-wait condition-timeout update-wait)
@@ -85,6 +85,8 @@ mkdir "$databases"
 printf 'DW_AUTH_TOKEN=%s\nDW_ENDPOINT=http://127.0.0.1:8080\n' "$(openssl rand -hex 32)" > "$environment"
 
 start_server() {
+    # Docker may still be removing the prior --rm container after stop returns.
+    server="$prefix-server-$1"
     docker run --rm --detach --init --name "$server" --network none --cpus 1 --memory 512m --pids-limit 120 \
         --user "$(id -u):$(id -g)" --env-file "$environment" -e DB_CONNECTION=sqlite -e "DB_DATABASE=/replay-storage/$1.sqlite" \
         -v "$databases:/replay-storage" --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=64m "$server_image" >/dev/null
