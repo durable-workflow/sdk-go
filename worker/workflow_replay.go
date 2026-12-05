@@ -120,6 +120,9 @@ type workflowCommand struct {
 	DelaySeconds int64         `json:"delay_seconds,omitempty"`
 	ActivityType string        `json:"activity_type,omitempty"`
 	SignalName   string        `json:"signal_name,omitempty"`
+	ConditionID  string        `json:"condition_wait_id,omitempty"`
+	Satisfied    bool          `json:"satisfied,omitempty"`
+	InputReceipt int           `json:"input_receipt_sequence,omitempty"`
 	Arguments    *avroEnvelope `json:"arguments,omitempty"`
 	Result       *avroEnvelope `json:"result,omitempty"`
 	source       workflowcontext.Source
@@ -365,7 +368,12 @@ func (r *workflowReplay) canRun() error {
 }
 
 func (r *workflowReplay) nextSequence() int {
-	return r.cursor + len(r.prefix) + 1
+	authored := len(r.prefix)
+	if authored > 0 && r.prefix[0].Type == "resolve_condition_wait" {
+		// The decision settles the recorded wait's existing sequence.
+		authored--
+	}
+	return r.cursor + authored + 1
 }
 
 func (r *workflowReplay) continueAsNew(arguments string, source workflowcontext.Source) error {

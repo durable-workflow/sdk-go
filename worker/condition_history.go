@@ -31,13 +31,13 @@ func (err *UnsupportedConditionClockError) Error() string {
 
 type conditionStep struct {
 	conditionFields
-	timerID    string
-	deadline   time.Time
-	cancelled  bool
-	fired      bool
-	updateWake bool
-	stream     string
-	signal     *conditionSignal
+	timerID       string
+	deadline      time.Time
+	cancelled     bool
+	fired         bool
+	updateReceipt int
+	stream        string
+	signal        *conditionSignal
 }
 
 func newConditionStep(payload stepEvent) (replayStep, error) {
@@ -124,11 +124,13 @@ func (step *replayStep) recordConditionSignal(event historyEvent, payload stepEv
 			payload.Revision != wait.Revision || payload.TimerID != wait.timerID || !sameConditionSeconds(payload.Timeout, wait.Timeout) {
 			return errors.New("condition satisfaction differs from its open wait")
 		}
-		if payload.ConditionSignalID == "" && payload.SignalName == "" {
-			if event.Recorded.IsZero() || wait.signal != nil || wait.stream != "" {
+		if payload.InputReceiptSequence != 0 {
+			if payload.InputReceiptSequence < 1 || payload.InputReceiptSequence >= event.Sequence ||
+				event.Recorded.IsZero() || wait.signal != nil || wait.stream != "" ||
+				payload.ConditionSignalID != "" || payload.SignalName != "" {
 				return errors.New("condition satisfaction has conflicting input history")
 			}
-			wait.updateWake = true
+			wait.updateReceipt = payload.InputReceiptSequence
 			step.resolved, step.resolvedAt = event.Recorded, event.Sequence
 			return nil
 		}

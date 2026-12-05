@@ -124,9 +124,13 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 			}
 		}
 		step := r.steps[r.cursor]
-		if recorded.updateWake || (step.resolved.IsZero() && step.id == r.conditionUpdateWait) {
+		if recorded.updateReceipt != 0 || (step.resolved.IsZero() && step.id == r.conditionUpdateWait) {
 			if len(step.updates) == 0 {
 				return false, r.conditionMismatch("condition_wait_update_missing", "condition wake has no committed update for this wait", source)
+			}
+			receipt := step.updates[len(step.updates)-1].accepted.sequence
+			if recorded.updateReceipt != 0 && receipt != recorded.updateReceipt {
+				return false, r.conditionMismatch("condition_wait_update_missing", "condition wake does not match its committed update", source)
 			}
 			if err := r.applyRecordedUpdates(); err != nil {
 				return false, err
@@ -135,11 +139,17 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 			if r.fault != nil {
 				return false, r.fault
 			}
-			if !ready && recorded.updateWake {
+			if !ready && recorded.updateReceipt != 0 {
 				return false, r.conditionMismatch("condition_wait_predicate_mismatch", "committed updates no longer satisfy the recorded condition", source)
 			}
 			if !ready {
 				return false, r.yield(nil)
+			}
+			if recorded.updateReceipt == 0 {
+				r.prefix = append(r.prefix, workflowCommand{
+					Type: "resolve_condition_wait", ConditionID: step.id, Satisfied: true,
+					InputReceipt: receipt, source: source,
+				})
 			}
 			return true, r.advance(r.now)
 		}

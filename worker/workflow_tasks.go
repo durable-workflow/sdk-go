@@ -194,7 +194,7 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 		signal.Run = claim.RunID
 		options.signal = &signal
 	}
-	if claim.ResumeKind == "condition_input" && claim.EventType == "UpdateApplied" {
+	if r.settleOnUpdate && claim.ResumeKind == "condition_input" && claim.EventType == "UpdateApplied" {
 		if claim.OpenWaitID == "" {
 			return replayResult{err: errors.New("condition input claim is missing its open wait")}, false
 		}

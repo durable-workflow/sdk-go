@@ -80,6 +80,7 @@ type Registration struct {
 	updates         map[string]map[string]registeredHandler[workflow.Context]
 	serveUpdates    bool
 	anchorWaits     bool
+	settleOnUpdate  bool
 	metrics         metrics.Recorder
 	readyAge        bool
 	payloadLimits   workerPayloadLimits
@@ -157,6 +158,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 				QueryTasks                  bool                               `json:"query_tasks"`
 				WorkflowUpdates             bool                               `json:"workflow_updates"`
 				ConditionDeadline           bool                               `json:"condition_wait_occurrence_deadline"`
+				UpdateConditionSettlement   bool                               `json:"condition_wait_update_settlement"`
 				ClaimedTaskReadyAge         json.RawMessage                    `json:"claimed_task_ready_age"`
 				CooperativeCancellation     bool                               `json:"cooperative_cancellation"`
 				CancellationAcknowledgement bool                               `json:"activity_cancellation_acknowledgement"`
@@ -229,6 +231,10 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	if serveUpdates {
 		request.Capabilities = append(request.Capabilities, "workflow_updates")
 	}
+	settleOnUpdate := serveUpdates && ad.ServerCapabilities.UpdateConditionSettlement
+	if settleOnUpdate {
+		request.Capabilities = append(request.Capabilities, "condition_wait_update_settlement")
+	}
 	if len(declaration.DefinitionFingerprints) != 0 {
 		request.Capabilities = append(request.Capabilities, "workflow_entry_arguments_validation")
 	}
@@ -258,6 +264,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		updates:         declaration.UpdateHandlers,
 		serveUpdates:    serveUpdates,
 		anchorWaits:     ad.ServerCapabilities.ConditionDeadline,
+		settleOnUpdate:  settleOnUpdate,
 		metrics:         config.Metrics,
 		readyAge:        string(ad.ServerCapabilities.ClaimedTaskReadyAge) == "true",
 		payloadLimits:   discovery.Limits,

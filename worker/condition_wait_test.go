@@ -271,11 +271,17 @@ func TestConditionWakeReplaysCommittedUpdateOnce(t *testing.T) {
 	if woken.command == nil || woken.command.Type != "start_timer" || woken.command.Sequence != 2 {
 		t.Fatalf("the committed update did not advance the workflow: %+v", woken)
 	}
+	if len(woken.prefix) != 1 || woken.prefix[0].Type != "resolve_condition_wait" ||
+		woken.prefix[0].ConditionID != "wait-1" || !woken.prefix[0].Satisfied || woken.prefix[0].InputReceipt != 5 {
+		t.Fatalf("the continuation is missing the condition decision: %+v", woken.prefix)
+	}
+	record["input_receipt_sequence"] = 5
 	events = appendConditionFixtureEvent(t, events, "ConditionWaitSatisfied", wake, record)
 	cancelled := maps.Clone(record)
 	cancelled["timer_kind"] = "condition_timeout"
 	events = appendConditionFixtureEvent(t, events, "TimerCancelled", wake, cancelled)
-	if recorded := replay(events, "", true); recorded.command == nil || recorded.command.Type != woken.command.Type || recorded.command.Sequence != woken.command.Sequence {
+	if recorded := replay(events, "", true); recorded.command == nil || recorded.command.Type != woken.command.Type ||
+		recorded.command.Sequence != woken.command.Sequence || len(recorded.prefix) != 0 {
 		t.Fatalf("offline replay disagreed with live wake: %+v", recorded)
 	}
 	next := map[string]any{"sequence": 2, "timer_id": "timer-2", "delay_seconds": 1}
