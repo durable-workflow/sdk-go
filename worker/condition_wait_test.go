@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -212,6 +213,89 @@ func TestCompiledConditionLiveReplayKeepsOccurrenceAndRemainingBudget(t *testing
 	if iteration.err != nil || iteration.command == nil || iteration.command.Type != "open_condition_wait" ||
 		iteration.command.Occurrence != conditionOccurrence(next.Branch, next.Ordinal) || iteration.command.Sequence != 3 {
 		t.Fatalf("next loop pass did not allocate a distinct logical occurrence: %+v", iteration)
+	}
+}
+
+func TestConditionWakeReplaysCommittedUpdateOnce(t *testing.T) {
+	type stateKey struct{}
+	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	wake := start.Add(2 * time.Second)
+	options := workflow.ConditionOptions{Key: "fixture.approval", Revision: "r1", Timeout: 10 * time.Second}
+	run := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (int64, error) {
+		count := new(int64)
+		ctx = workflow.WithValue(ctx, stateKey{}, count)
+		ready, err := workflow.AwaitCondition(ctx, options, func() bool { return *count > 0 })
+		if err != nil || !ready {
+			return 0, err
+		}
+		if err := workflow.Sleep(ctx, time.Second); err != nil {
+			return 0, err
+		}
+		return *count, nil
+	})
+	update := bindHandler(RegistrationSite{}, func(ctx workflow.Context, amount int64) (int64, error) {
+		count := ctx.Value(stateKey{}).(*int64)
+		*count += amount
+		return amount, nil
+	})
+	input := workflowUpdateTestInput(t)
+	replay := func(events []historyEvent, offline bool) replayResult {
+		t.Helper()
+		result, abandoned := runWorkflowReplay(t.Context(), events, start, input, run, replayOptions{
+			runID: "run-1", offline: offline,
+			updateHandlers: map[string]registeredHandler[workflow.Context]{"approve": update},
+		})
+		if abandoned {
+			t.Fatalf("condition replay failed: abandoned=%v, result=%+v", abandoned, result)
+		}
+		return result
+	}
+	events := []historyEvent{{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"}}
+	opened := replay(events, false)
+	if opened.err != nil || opened.command == nil || opened.command.Type != "open_condition_wait" {
+		t.Fatalf("expected an open condition: %+v", opened)
+	}
+	events, record := conditionFixtureOpen(t, events, opened.command, start, start.Add(options.Timeout), "wait-1", "timer-1")
+	accepted := map[string]any{
+		"workflow_run_id": "run-1", "workflow_command_id": "command-1", "update_id": "update-1", "update_name": "approve",
+		"arguments": avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, []any{int64(1)})},
+	}
+	events = appendConditionFixtureEvent(t, events, "UpdateAccepted", wake, accepted)
+	if stillWaiting := replay(events, false); stillWaiting.err != nil || stillWaiting.command != nil || len(stillWaiting.prefix) != 0 {
+		t.Fatalf("an accepted update changed the wait before committing: %+v", stillWaiting)
+	}
+	events = appendConditionFixtureEvent(t, events, "UpdateApplied", wake, accepted)
+	completed := maps.Clone(accepted)
+	completed["result"] = avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, int64(1))}
+	events = appendConditionFixtureEvent(t, events, "UpdateCompleted", wake, completed)
+	if stillWaiting := replay(events, false); stillWaiting.err != nil || stillWaiting.command != nil || len(stillWaiting.prefix) != 0 {
+		t.Fatalf("an application without settlement advanced the condition: %+v", stillWaiting)
+	}
+	record["input_receipt_sequence"] = 6
+	unmatched := appendConditionFixtureEvent(t, slices.Clone(events), "ConditionWaitSatisfied", wake, record)
+	var mismatch *ShapeMismatch
+	if result := replay(unmatched, true); !errors.As(result.err, &mismatch) || mismatch.Reason != "recorded_command_detail_mismatch" {
+		t.Fatalf("the recorded settlement accepted a different receipt: %+v", result)
+	}
+	record["input_receipt_sequence"] = 5
+	events = appendConditionFixtureEvent(t, events, "ConditionWaitSatisfied", wake, record)
+	cancelled := maps.Clone(record)
+	cancelled["timer_kind"] = "condition_timeout"
+	events = appendConditionFixtureEvent(t, events, "TimerCancelled", wake, cancelled)
+	if recorded := replay(events, false); recorded.err != nil || recorded.command == nil || recorded.command.Type != "start_timer" ||
+		recorded.command.Sequence != 2 || len(recorded.prefix) != 0 {
+		t.Fatalf("live replay did not advance from the recorded settlement: %+v", recorded)
+	}
+	next := map[string]any{"sequence": 2, "timer_id": "timer-2", "delay_seconds": 1}
+	events = appendConditionFixtureEvent(t, events, "TimerScheduled", wake, next)
+	events = appendConditionFixtureEvent(t, events, "TimerFired", wake.Add(time.Second), next)
+	finished := replay(events, true)
+	if finished.err != nil || finished.command == nil || finished.command.Type != "complete_workflow" || finished.command.Result == nil {
+		t.Fatalf("offline replay did not finish: %+v", finished)
+	}
+	var count int64
+	if err := decodeTestResult(finished.command.Result.Blob, &count); err != nil || count != 1 {
+		t.Fatalf("offline replay applied the update %d times: %v", count, err)
 	}
 }
 
