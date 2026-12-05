@@ -28,6 +28,7 @@ type Context struct {
 	view         ReadOnlyContext
 	sleep        func(time.Duration, Source) error
 	activity     func(string, string, ActivityOptions, any, Source) error
+	child        func(string, string, any, Source) error
 	continuation func(string, Source) error
 	sideEffect   func(func() (avro.Value, error), any, Source) error
 	awaitSignal  func(string, any, Source) error
@@ -93,6 +94,21 @@ func CallActivity(ctx Context, name, arguments string, options ActivityOptions, 
 	}
 	ctx.observe()
 	return ctx.activity(name, arguments, options, destination, source)
+}
+
+// WithChildRuntime provides the replay-owned child workflow call.
+func WithChildRuntime(ctx Context, call func(string, string, any, Source) error) Context {
+	ctx.child = call
+	return ctx
+}
+
+// CallChildWorkflow dispatches a prepared child workflow argument list.
+func CallChildWorkflow(ctx Context, name, arguments string, destination any, source Source) error {
+	if ctx.child == nil {
+		return errors.New("child workflows require an executing workflow")
+	}
+	ctx.observe()
+	return ctx.child(name, arguments, destination, source)
 }
 
 // ContinueAsNew closes the executing run with prepared successor arguments.

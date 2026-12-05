@@ -3,6 +3,7 @@ package worker
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -10,10 +11,61 @@ import (
 
 	"go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/workflowcontext"
+	"go.durable-workflow.com/sdk/workflow"
 )
 
 const nativeSagaExport = "testdata/native-3.35.0-saga-compensation-export.json"
 const nativeSagaExportSHA256 = "0cb478febd8ebd403fb5b850d9890a7c7be6d6ccb358cdaf5fa23ea0c71bd795"
+
+func TestReplayPublishedNativeSagaAfterChildFailure(t *testing.T) {
+	data, err := os.ReadFile(nativeSagaExport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry := &Registry{}
+	parent := durableworkflow.Workflow[durableworkflow.Unit, map[string]string]("saga-compensation")
+	child := durableworkflow.Workflow[durableworkflow.Unit, string]("release-replay.failing-child")
+	// The published Rust writer used strings for the activity and signal
+	// inputs. Dispatch those exact wire shapes through the shared matcher.
+	callActivity := func(ctx workflow.Context, name, value string) (string, error) {
+		blob, err := avro.EncodeBlob(avro.Array(avro.String(value)))
+		if err != nil {
+			return "", err
+		}
+		var result string
+		err = workflowcontext.CallActivity(ctx, name, blob, workflowcontext.ActivityOptions{}, &result, workflowcontext.Source{})
+		return result, err
+	}
+	err = RegisterWorkflow(registry, parent, func(ctx workflow.Context, _ durableworkflow.Unit) (map[string]string, error) {
+		_, err := workflow.CallChildWorkflow(ctx, child, durableworkflow.Unit{})
+		var failure *durableworkflow.ChildWorkflowError
+		var cause *durableworkflow.ApplicationError
+		if !errors.As(err, &failure) || failure.ClosedReason != "failed" ||
+			!errors.As(err, &cause) || cause.Type != "RustWorkflowError" {
+			return nil, fmt.Errorf("expected the recorded child application failure: %v", err)
+		}
+		result, err := callActivity(ctx, "release-replay.echo", "compensated")
+		if err != nil {
+			return nil, err
+		}
+		var resume string
+		if err := workflowcontext.AwaitSignal(ctx, "resume", &resume, workflowcontext.Source{}); err != nil {
+			return nil, err
+		}
+		result, err = callActivity(ctx, "release-replay.after-checkpoint", result)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"outcome": result}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ReplayExport(t.Context(), registry, data); err != nil {
+		t.Fatal(err)
+	}
+}
 
 type nativeSagaChild struct {
 	CallID     string `json:"child_call_id"`
