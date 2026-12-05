@@ -255,6 +255,18 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 		event.Kind = event.Type
 		history = append(history, event.historyEvent)
 	}
+	start, err := workflowStartLength(history)
+	if err != nil {
+		return err
+	}
+	redrive, err := readRedriveStart(history[start-1])
+	if err != nil {
+		return err
+	}
+	startedAt := bundle.Workflow.StartedAt
+	if redrive != nil {
+		startedAt = redrive.Anchor
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -270,7 +282,7 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 			return body, ref.Verify(body)
 		}
 	}
-	replayed, _ := runWorkflowReplay(execution, history, bundle.Workflow.StartedAt, input, handler, replayOptions{
+	replayed, _ := runWorkflowReplay(execution, history, startedAt, input, handler, replayOptions{
 		offline: true, updateHandlers: declaration.UpdateHandlers[bundle.Workflow.Type],
 		signalHandlers: declaration.SignalHandlers[bundle.Workflow.Type],
 		fetchExternal:  fetch, turnPlan: turns,

@@ -40,9 +40,27 @@ type replayClock struct {
 	Start  time.Time `json:"started_at"`
 }
 
+const redriveReplayClock = "redrive_replayed_started_at"
+
 func (clock replayClock) validFor(runID string) bool {
-	return clock.Schema == "durable-workflow.worker-replay-clock/v1" && clock.Source == "run_started_at" &&
+	return clock.Schema == "durable-workflow.worker-replay-clock/v1" &&
+		(clock.Source == "run_started_at" || clock.Source == redriveReplayClock) &&
 		clock.RunID == runID && !clock.Start.IsZero()
+}
+
+func (clock replayClock) matchesHistory(history []historyEvent) bool {
+	start, err := workflowStartLength(history)
+	if err != nil {
+		return false
+	}
+	redrive, err := readRedriveStart(history[start-1])
+	if err != nil {
+		return false
+	}
+	if redrive == nil {
+		return clock.Source != redriveReplayClock
+	}
+	return clock.Source == redriveReplayClock && clock.RunID == redrive.RunID && clock.Start.Equal(redrive.Anchor)
 }
 
 type workflowClaim struct {
@@ -193,6 +211,9 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 	history, err := r.loadWorkflowHistory(ctx, path, claim)
 	if err != nil {
 		return replayResult{err: err}, false
+	}
+	if !clock.matchesHistory(history.Events) {
+		return replayResult{err: errors.New("workflow history does not match its canonical replay clock")}, false
 	}
 	flags, err := history.workflowTurnProjection.liveBehaviorFlags(history.Events, claim.Turn, claim.EffectiveFlags)
 	if err != nil {

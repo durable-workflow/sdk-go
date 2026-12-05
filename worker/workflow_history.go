@@ -43,7 +43,9 @@ type stepEvent struct {
 	Exception            struct {
 		Details json.RawMessage `json:"details"`
 	} `json:"exception"`
-	Execution activitySchedule `json:"activity"`
+	Execution        activitySchedule `json:"activity"`
+	ReusedFromRunID  string           `json:"reused_from_run_id"`
+	ReusedRecordedAt time.Time        `json:"reused_recorded_at"`
 }
 
 type workflowHistoryDecodeError struct {
@@ -67,6 +69,10 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, receipt *
 	if err != nil {
 		return nil, err
 	}
+	redrive, err := readRedriveStart(history[start-1])
+	if err != nil {
+		return nil, err
+	}
 	var steps []replayStep
 	conditionSignals := make(map[string]*conditionSignal)
 	for i, event := range history {
@@ -79,6 +85,12 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, receipt *
 		var payload stepEvent
 		if err := json.Unmarshal(event.Payload, &payload); err != nil {
 			return nil, errors.New("invalid workflow history payload")
+		}
+		if payload.ReusedFromRunID != "" || !payload.ReusedRecordedAt.IsZero() {
+			if redrive == nil || payload.ReusedFromRunID != redrive.Predecessor || payload.ReusedRecordedAt.IsZero() {
+				return nil, errors.New("reused workflow history has inconsistent redrive provenance")
+			}
+			event.Recorded = payload.ReusedRecordedAt
 		}
 		if event.Kind == "ConditionWaitSatisfied" {
 			if clock := bytes.TrimSpace(payload.ConditionClock); len(clock) != 0 && !bytes.Equal(clock, []byte("null")) {
@@ -209,6 +221,30 @@ func workflowStartLength(history []historyEvent) (int, error) {
 		}
 	}
 	return 0, errors.New("workflow history requires a canonical start")
+}
+
+type redriveStart struct {
+	RecoveryKind string    `json:"recovery_kind"`
+	RunID        string    `json:"workflow_run_id"`
+	Predecessor  string    `json:"continued_from_run_id"`
+	Anchor       time.Time `json:"replayed_started_at"`
+}
+
+func readRedriveStart(event historyEvent) (*redriveStart, error) {
+	if len(event.Payload) == 0 {
+		return nil, nil
+	}
+	var start redriveStart
+	if err := json.Unmarshal(event.Payload, &start); err != nil {
+		return nil, errors.New("invalid workflow start payload")
+	}
+	if start.RecoveryKind != "redrive" {
+		return nil, nil
+	}
+	if start.RunID == "" || start.Predecessor == "" || start.Predecessor == start.RunID || start.Anchor.IsZero() {
+		return nil, errors.New("redriven workflow is missing its replay start")
+	}
+	return &start, nil
 }
 
 func recordedStep(event historyEvent, payload stepEvent) (replayStep, error) {

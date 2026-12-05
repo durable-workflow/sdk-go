@@ -134,6 +134,57 @@ func TestReplayExportPreservesLegacyBranchWithoutTurnRecords(t *testing.T) {
 	}
 }
 
+func TestColdReplayPreservesRedrivenClockAndOutcome(t *testing.T) {
+	original := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	resumed := original.Add(time.Hour)
+	for _, source := range []string{"original", "unrelated"} {
+		t.Run(source, func(t *testing.T) {
+			bundle := trackedTimerBundle(t)
+			bundle["workflow"].(map[string]any)["started_at"] = resumed
+			events := bundle["history_events"].([]any)
+			events[1].(map[string]any)["payload"] = map[string]any{
+				"recovery_kind": "redrive", "workflow_run_id": "successor",
+				"continued_from_run_id": "original", "replayed_started_at": original,
+			}
+			fired := events[3].(map[string]any)
+			outcome := fired["payload"].(map[string]any)
+			outcome["reused_from_run_id"] = source
+			outcome["reused_recorded_at"] = original.Add(time.Second)
+			fired["recorded_at"] = resumed
+			raw, err := json.Marshal(bundle)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var registry Registry
+			ref := durableworkflow.Workflow[durableworkflow.Unit, string]("fixture.timer")
+			if err := RegisterWorkflow(&registry, ref, func(ctx workflow.Context, _ durableworkflow.Unit) (string, error) {
+				if !ctx.Now().Equal(original) {
+					return "", errors.New("redrive used its admission clock")
+				}
+				if err := workflow.Sleep(ctx, time.Second); err != nil {
+					return "", err
+				}
+				if !ctx.Now().Equal(original.Add(time.Second)) {
+					return "", errors.New("redrive changed the original timer outcome time")
+				}
+				if !workflow.Patched(ctx, "recorded-branch") || !workflow.Patched(ctx, "retired-branch") {
+					return "", errors.New("redrive changed the original staged decisions")
+				}
+				return "same", nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			err = ReplayExport(t.Context(), &registry, raw)
+			if source == "original" && err != nil {
+				t.Fatal(err)
+			}
+			if source == "unrelated" && (err == nil || !strings.Contains(err.Error(), "inconsistent redrive provenance")) {
+				t.Fatalf("unrelated redrive provenance returned %v", err)
+			}
+		})
+	}
+}
+
 func trackedTimerBundle(t *testing.T) map[string]any {
 	t.Helper()
 	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)

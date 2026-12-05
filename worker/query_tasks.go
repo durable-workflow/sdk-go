@@ -149,6 +149,9 @@ func (r *Registration) executeQuery(ctx context.Context, task *queryClaim) ([]by
 		return nil, queryReplayFailure(err), false
 	}
 	prefix := task.History
+	if !task.Clock.matchesHistory(prefix) {
+		return nil, queryReplayFailure(errors.New("query history does not match its canonical replay clock")), false
+	}
 	var turns *replayTurnPlan
 	if task.Turns != nil || task.Inputs != nil {
 		if !r.stagedPatches || len(task.Turns) == 0 || task.Inputs == nil {
