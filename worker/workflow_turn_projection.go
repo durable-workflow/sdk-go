@@ -90,6 +90,15 @@ type turnTimerOutcome struct {
 	Step        int    `json:"sequence"`
 }
 
+type turnActivityOutcome struct {
+	ID       string `json:"activity_execution_id"`
+	Step     int    `json:"sequence"`
+	GroupID  string `json:"parallel_group_id"`
+	Activity struct {
+		Local bool `json:"local_activity"`
+	} `json:"activity"`
+}
+
 // groupInputs preserves every logical turn even when its cuts and command
 // cursor equal its predecessor's. Each entry contains portable history
 // references in their original order.
@@ -109,6 +118,8 @@ func (projection workflowTurnProjection) groupInputs(history []historyEvent) ([]
 	failedUpdates := make(map[int]string)
 	scheduledTimers := make(map[string]turnTimerOutcome)
 	firedTimers := make(map[int]turnTimerOutcome)
+	scheduledActivities := make(map[string]int)
+	settledActivities := make(map[int]struct{})
 	for index, event := range history {
 		if event.Sequence != index+1 || event.Kind == "" {
 			return nil, errors.New("logical workflow turns require complete ordered history")
@@ -151,6 +162,20 @@ func (projection workflowTurnProjection) groupInputs(history []historyEvent) ([]
 			} else if scheduledTimers[timer.ID] == timer {
 				firedTimers[event.Sequence] = timer
 				delete(scheduledTimers, timer.ID)
+			}
+		case "ActivityScheduled", "ActivityCompleted", "ActivityFailed", "ActivityTimedOut":
+			var activity turnActivityOutcome
+			if len(event.Payload) != 0 && json.Unmarshal(event.Payload, &activity) != nil {
+				return nil, errors.New("invalid workflow activity outcome payload")
+			}
+			if activity.ID == "" || activity.Step <= 0 || activity.GroupID != "" || activity.Activity.Local {
+				continue
+			}
+			if event.Kind == "ActivityScheduled" {
+				scheduledActivities[activity.ID] = activity.Step
+			} else if scheduledActivities[activity.ID] == activity.Step {
+				settledActivities[event.Sequence] = struct{}{}
+				delete(scheduledActivities, activity.ID)
 			}
 		case "ConditionWaitTimedOut":
 			var condition struct {
@@ -233,7 +258,8 @@ func (projection workflowTurnProjection) groupInputs(history []historyEvent) ([]
 		index := input.TurnSequence - 1
 		if _, found := applications[input.HistorySequence]; !found {
 			timer, fired := firedTimers[input.HistorySequence]
-			if !fired || timer.InputOrder != "" || input.HistorySequence > projection.Turns[index].HistoryStart {
+			_, settledActivity := settledActivities[input.HistorySequence]
+			if (!settledActivity && (!fired || timer.InputOrder != "")) || input.HistorySequence > projection.Turns[index].HistoryStart {
 				return nil, errors.New("workflow input reference does not name a recorded application")
 			}
 		}

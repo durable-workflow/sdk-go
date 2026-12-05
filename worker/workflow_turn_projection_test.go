@@ -268,3 +268,45 @@ func TestWorkflowTurnUsesAnExecutedUpdateFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkflowTurnBindsEarlierActivityOutcome(t *testing.T) {
+	const activity = `{"activity_execution_id":"activity-1","sequence":1}`
+	for _, tc := range []struct {
+		name    string
+		kind    string
+		payload string
+		start   int
+		valid   bool
+	}{
+		{name: "completion", kind: "ActivityCompleted", payload: activity, start: 4, valid: true},
+		{name: "failure", kind: "ActivityFailed", payload: activity, start: 4, valid: true},
+		{name: "timeout", kind: "ActivityTimedOut", payload: activity, start: 4, valid: true},
+		{name: "after the claim cut", kind: "ActivityCompleted", payload: activity, start: 3},
+		{name: "different activity", kind: "ActivityCompleted", payload: `{"activity_execution_id":"other","sequence":1}`, start: 4},
+		{name: "different command", kind: "ActivityCompleted", payload: `{"activity_execution_id":"activity-1","sequence":2}`, start: 4},
+		{name: "retry lacks a terminal outcome", kind: "ActivityRetryScheduled", payload: activity, start: 4},
+		{name: "parallel group", kind: "ActivityCompleted", payload: `{"activity_execution_id":"activity-1","sequence":1,"parallel_group_id":"group"}`, start: 4},
+		{name: "local activity", kind: "ActivityCompleted", payload: `{"activity_execution_id":"activity-1","sequence":1,"activity":{"local_activity":true}}`, start: 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			history := turnFixtureHistory("StartAccepted", "WorkflowStarted", "ActivityScheduled", tc.kind)
+			history[2].Payload, history[3].Payload = json.RawMessage(activity), json.RawMessage(tc.payload)
+			end := 3
+			projection := workflowTurnProjection{
+				Turns: []workflowTaskTurn{
+					{Sequence: 1, HistoryStart: 2, HistoryEnd: &end},
+					{Sequence: 2, HistoryStart: tc.start},
+				},
+				Inputs: []workflowTaskTurnInput{{HistorySequence: 4, TurnSequence: 2}},
+			}
+			grouped, err := projection.groupInputs(history)
+			if tc.valid {
+				if err != nil || !reflect.DeepEqual(grouped, [][]int{nil, {4}}) {
+					t.Fatalf("activity application yielded %v, error %v", grouped, err)
+				}
+			} else if err == nil || grouped != nil {
+				t.Fatalf("invalid activity application yielded %v, error %v", grouped, err)
+			}
+		})
+	}
+}
