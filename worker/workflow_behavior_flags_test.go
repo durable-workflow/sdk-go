@@ -28,6 +28,24 @@ func TestLiveTurnUsesOnlyRecordedEffectiveFlags(t *testing.T) {
 	if err := flags.validate(); !errors.As(err, &unsupported) || unsupported.turn != 2 {
 		t.Fatalf("expected the effective flag to require a compatible worker, got %v", err)
 	}
+	input, err := avro.Marshal(durableworkflow.Unit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	handler := bindHandler(RegistrationSite{}, func(workflow.Context, durableworkflow.Unit) (string, error) {
+		calls++
+		return "completed", nil
+	})
+	result, abandoned := runWorkflowReplay(t.Context(), history, time.Time{}, input, handler, replayOptions{behaviorFlags: flags})
+	if abandoned || !errors.As(result.err, &unsupported) || calls != 0 {
+		t.Fatalf("the recorded activation did not stop unknown-flag replay before the callback: %v, calls=%d", result.err, calls)
+	}
+	flags.known = map[string]struct{}{"go.fixture.future": {}}
+	result, abandoned = runWorkflowReplay(t.Context(), history, time.Time{}, input, handler, replayOptions{behaviorFlags: flags})
+	if abandoned || result.err != nil || result.command == nil || calls != 1 {
+		t.Fatalf("a verified activation occupied a command position: %v, calls=%d", result.err, calls)
+	}
 	if _, err := projection.liveBehaviorFlags(history, &current, nil); err == nil {
 		t.Fatal("a claim omitted the inherited flag")
 	}
@@ -128,5 +146,46 @@ func TestUnsupportedBehaviorFlagDoesNotMaskInvalidHistory(t *testing.T) {
 				t.Fatalf("invalid history must stop before capability refusal or workflow code: %v, calls=%d", result.err, calls)
 			}
 		})
+	}
+}
+
+func TestReplayExportRefusesAnUnknownFlagFromAnEarlierTurn(t *testing.T) {
+	bundle := trackedTimerBundle(t)
+	events := bundle["history_events"].([]any)
+	activation := map[string]any{
+		"type": sdkBehaviorFlagActivation, "recorded_at": events[2].(map[string]any)["recorded_at"],
+		"payload": map[string]any{"schema_version": 1, "turn_sequence": 1,
+			"effective_history_sequence": 4, "added_sdk_behavior_flags": []string{"go.fixture.future"}},
+	}
+	updated := append([]any{}, events[:3]...)
+	updated = append(updated, activation)
+	updated = append(updated, events[3:]...)
+	for index, event := range updated {
+		event.(map[string]any)["sequence"] = index + 1
+	}
+	bundle["history_events"] = updated
+	bundle["workflow"].(map[string]any)["last_history_sequence"] = len(updated)
+	firstEnd, lastEnd := 4, len(updated)
+	bundle["workflow_task_turns"] = []workflowTaskTurn{
+		{Sequence: 1, HistoryStart: 2, HistoryEnd: &firstEnd},
+		{Sequence: 2, HistoryStart: 4, HistoryEnd: &firstEnd},
+		{Sequence: 3, HistoryStart: 5, HistoryEnd: &lastEnd},
+	}
+	bundle["workflow_task_turn_inputs"] = []workflowTaskTurnInput{{HistorySequence: 5, TurnSequence: 3}}
+	raw, err := json.Marshal(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var registry Registry
+	ref := durableworkflow.Workflow[durableworkflow.Unit, string]("fixture.timer")
+	if err := RegisterWorkflow(&registry, ref, func(workflow.Context, durableworkflow.Unit) (string, error) {
+		t.Error("workflow ran with an unknown effective flag")
+		return "", nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var refusal *unsupportedBehaviorFlag
+	if err := ReplayExport(t.Context(), &registry, raw); !errors.As(err, &refusal) || refusal.id != "go.fixture.future" || refusal.turn != 3 {
+		t.Fatalf("cold replay did not report the unknown effective flag: %v", err)
 	}
 }

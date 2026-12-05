@@ -227,7 +227,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		}
 		commands = history[:len(history)-1]
 	}
-	steps, err := collectWorkflowSteps(ctx, commands, options.signal, options.fetchExternal)
+	steps, err := collectWorkflowSteps(ctx, commands, options.signal, options.fetchExternal, options.behaviorFlags)
 	if err != nil {
 		return replayResult{err: err}, false
 	}
