@@ -9,10 +9,11 @@ import (
 )
 
 type conditionSignal struct {
-	receipt  signalPayload
-	at       time.Time
-	sequence int
-	applied  bool
+	receipt     signalPayload
+	at          time.Time
+	sequence    int
+	application int
+	applied     bool
 }
 
 const unsupportedConditionClockReason = "condition_wait_resolution_clock_unsupported"
@@ -117,6 +118,7 @@ func (step *replayStep) recordConditionSignal(event historyEvent, payload stepEv
 			return errors.New("applied condition signal differs from its receipt")
 		}
 		wait.signal = input
+		input.application = event.Sequence
 		input.applied = true
 		delete(pending, payload.SignalID)
 	case "ConditionWaitSatisfied":
@@ -145,6 +147,9 @@ func (step *replayStep) recordConditionSignal(event historyEvent, payload stepEv
 			return errors.New("condition satisfaction differs from its open wait or applied signal")
 		}
 		wait.signal = input
+		if input.application == 0 {
+			input.application = event.Sequence
+		}
 		input.applied = true
 		delete(pending, input.receipt.SignalID)
 		step.resolved, step.resolvedAt = input.at, event.Sequence

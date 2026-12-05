@@ -140,6 +140,8 @@ func replayBundleLimit(options []ReplayOptions) (int64, error) {
 // ReplayExport cold-replays a complete, unredacted history export using the
 // same Registry and ordered command matcher as the worker. The sequential
 // runtime supports ordinary successful runs with remote activities and timers.
+// Tracked exports require closed turns and an application for each durable
+// wait the workflow replays.
 // The default input limit is 64 MiB, configurable with ReplayOptions. Replay
 // uses a 30-second execution deadline when ctx has none. Verify the bundle's
 // integrity before invoking replay if its origin requires validation.
@@ -177,12 +179,24 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 			Output    exportedPayload `json:"output"`
 		} `json:"payloads"`
 		Events []exportedHistoryEvent `json:"history_events"`
+		Turns  json.RawMessage        `json:"workflow_task_turns"`
+		Inputs json.RawMessage        `json:"workflow_task_turn_inputs"`
 	}
 	if err := json.Unmarshal(export, &bundle); err != nil {
 		return err
 	}
-	if bundle.Schema != "durable-workflow.v2.history-export" || bundle.Version != 2 {
+	if bundle.Schema != "durable-workflow.v2.history-export" || (bundle.Version != 2 && bundle.Version != 3) {
 		return errors.New("unsupported workflow history export version")
+	}
+	var turns *replayTurnPlan
+	if bundle.Version == 3 {
+		turns = &replayTurnPlan{}
+		if err := json.Unmarshal(bundle.Turns, &turns.projection.Turns); err != nil || len(turns.projection.Turns) == 0 {
+			return errors.New("tracked workflow export requires recorded turns")
+		}
+		if err := json.Unmarshal(bundle.Inputs, &turns.projection.Inputs); err != nil || turns.projection.Inputs == nil {
+			return errors.New("tracked workflow export requires recorded input applications")
+		}
 	}
 	if !bundle.Complete || bundle.Redaction == nil || bundle.Redaction.Applied || bundle.Workflow.Status != "completed" {
 		return errors.New("workflow replay requires a complete, unredacted successful history export")
@@ -232,10 +246,26 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 	if err != nil {
 		return err
 	}
-	history := make([]historyEvent, 0, len(bundle.Events)-1)
-	for _, event := range bundle.Events[:len(bundle.Events)-1] {
+	events := bundle.Events
+	if turns == nil {
+		events = events[:len(events)-1]
+	}
+	history := make([]historyEvent, 0, len(events))
+	for _, event := range events {
 		event.Kind = event.Type
 		history = append(history, event.historyEvent)
+	}
+	start, err := workflowStartLength(history)
+	if err != nil {
+		return err
+	}
+	redrive, err := readRedriveStart(history[start-1])
+	if err != nil {
+		return err
+	}
+	startedAt := bundle.Workflow.StartedAt
+	if redrive != nil {
+		startedAt = redrive.Anchor
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -252,10 +282,10 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 			return body, ref.Verify(body)
 		}
 	}
-	replayed, _ := runWorkflowReplay(execution, history, bundle.Workflow.StartedAt, input, handler, replayOptions{
+	replayed, _ := runWorkflowReplay(execution, history, startedAt, input, handler, replayOptions{
 		offline: true, updateHandlers: declaration.UpdateHandlers[bundle.Workflow.Type],
 		signalHandlers: declaration.SignalHandlers[bundle.Workflow.Type],
-		fetchExternal:  fetch,
+		fetchExternal:  fetch, turnPlan: turns,
 	})
 	if replayed.err != nil {
 		return replayed.err

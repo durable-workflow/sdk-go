@@ -22,6 +22,9 @@ import (
 const (
 	protocolVersion          = "1.20"
 	protocolHeader           = "X-Durable-Workflow-Protocol-Version"
+	workflowTurnsProtocol    = "1.24"
+	workflowTurnsCapability  = "workflow_task_turns"
+	stagedPatchesCapability  = "staged_workflow_patches"
 	workerPollResponseBudget = 5 * time.Second
 )
 
@@ -56,6 +59,9 @@ type RegistrationConfig struct {
 	WorkflowWarningAfter time.Duration
 	// WorkflowDebugger suppresses slow-code warnings. Lease deadlines still apply.
 	WorkflowDebugger bool
+	// SupportedPatchIDs declares the staged changes this worker can replay.
+	// A nil slice leaves staged patch negotiation disabled.
+	SupportedPatchIDs []string
 	// ShutdownTimeout is the managed worker's grace period for in-flight
 	// callbacks before cancellation. Zero defaults to 20 seconds.
 	ShutdownTimeout time.Duration
@@ -80,6 +86,9 @@ type Registration struct {
 	updates         map[string]map[string]registeredHandler[workflow.Context]
 	serveUpdates    bool
 	anchorWaits     bool
+	turnHistory     bool
+	stagedPatches   bool
+	patchIDs        map[string]struct{}
 	metrics         metrics.Recorder
 	readyAge        bool
 	payloadLimits   workerPayloadLimits
@@ -102,6 +111,10 @@ type capabilityDeclaration struct {
 	MinimumProtocolVersion string `json:"minimum_protocol_version"`
 }
 
+func (declaration capabilityDeclaration) supportsWorkflowTurns() bool {
+	return declaration.Supported && declaration.MinimumProtocolVersion == workflowTurnsProtocol
+}
+
 // Register sends the workflow and activity registry to the Server under protocol 1.20.
 func Register(ctx context.Context, registry *Registry, config RegistrationConfig) (*Registration, error) {
 	const operation = "register worker"
@@ -113,6 +126,14 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	config.TaskQueue = names.TrimWire(config.TaskQueue)
 	if !names.Valid(config.WorkerID) || !names.Valid(config.TaskQueue) {
 		return nil, errors.New("worker ID and task queue must be UTF-8 names of 1 to 255 bytes")
+	}
+	patchIDs := make(map[string]struct{}, len(config.SupportedPatchIDs))
+	for _, id := range config.SupportedPatchIDs {
+		_, duplicate := patchIDs[id]
+		if !validStagedPatchID(id) || duplicate {
+			return nil, errors.New("supported patch IDs must be unique nonempty IDs without surrounding whitespace or NUL characters")
+		}
+		patchIDs[id] = struct{}{}
 	}
 	var pollTimeout *int
 	if config.PollTimeoutSeconds != nil {
@@ -156,6 +177,8 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 			ServerCapabilities struct {
 				QueryTasks                  bool                               `json:"query_tasks"`
 				WorkflowUpdates             bool                               `json:"workflow_updates"`
+				WorkflowTurns               capabilityDeclaration              `json:"workflow_task_turns"`
+				StagedPatches               capabilityDeclaration              `json:"staged_workflow_patches"`
 				ConditionDeadline           bool                               `json:"condition_wait_occurrence_deadline"`
 				ClaimedTaskReadyAge         json.RawMessage                    `json:"claimed_task_ready_age"`
 				CooperativeCancellation     bool                               `json:"cooperative_cancellation"`
@@ -206,6 +229,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		ActivitySlots          int                              `json:"max_concurrent_activity_tasks"`
 		WorkflowCommands       map[string]commandContract       `json:"workflow_command_contracts,omitempty"`
 		CapabilityManifest     map[string]capabilityDeclaration `json:"capability_manifest"`
+		SupportedPatchIDs      *[]string                        `json:"supported_patch_ids,omitempty"`
 	}{
 		WorkerID:               config.WorkerID,
 		TaskQueue:              config.TaskQueue,
@@ -235,13 +259,27 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	if cooperativeActivity {
 		request.Capabilities = append(request.Capabilities, "cooperative_cancellation")
 	}
+	offerTurns := workflowSlots > 0 && ad.ServerCapabilities.WorkflowTurns.supportsWorkflowTurns()
+	if offerTurns {
+		request.CapabilityManifest[workflowTurnsCapability] = capabilityDeclaration{Supported: true, MinimumProtocolVersion: workflowTurnsProtocol}
+	}
+	offerStaged := offerTurns && config.SupportedPatchIDs != nil && ad.ServerCapabilities.StagedPatches.supportsWorkflowTurns()
+	if offerStaged {
+		request.CapabilityManifest[stagedPatchesCapability] = capabilityDeclaration{Supported: true, MinimumProtocolVersion: workflowTurnsProtocol}
+		request.SupportedPatchIDs = &config.SupportedPatchIDs
+	}
 	var response struct {
-		Registered bool   `json:"registered"`
-		WorkerID   string `json:"worker_id"`
-		Namespace  string `json:"namespace"`
-		TaskQueue  string `json:"task_queue"`
-		Runtime    string `json:"runtime"`
-		Token      string `json:"registration_token"`
+		Registered         bool   `json:"registered"`
+		WorkerID           string `json:"worker_id"`
+		Namespace          string `json:"namespace"`
+		TaskQueue          string `json:"task_queue"`
+		Runtime            string `json:"runtime"`
+		Token              string `json:"registration_token"`
+		ProtocolVersion    string `json:"protocol_version"`
+		ServerCapabilities struct {
+			WorkflowTurns capabilityDeclaration `json:"workflow_task_turns"`
+			StagedPatches capabilityDeclaration `json:"staged_workflow_patches"`
+		} `json:"server_capabilities"`
 	}
 	if err := httpClient.Request(ctx, operation, http.MethodPost, "/api/worker/register", protocolHeader, protocolVersion, request, &response); err != nil {
 		return nil, err
@@ -250,6 +288,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		!strings.EqualFold(response.Namespace, httpClient.Namespace()) || response.Runtime != "go" || !registrationTokenPattern.MatchString(response.Token) {
 		return nil, &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "invalid_registration_receipt"}
 	}
+	turnHistory := offerTurns && response.ProtocolVersion == workflowTurnsProtocol && response.ServerCapabilities.WorkflowTurns.supportsWorkflowTurns()
 	registered := &Registration{
 		http: httpClient, workerID: response.WorkerID, taskQueue: response.TaskQueue, pollTimeout: pollTimeout, token: response.Token,
 		activities: declaration.ActivityHandlers, workflows: declaration.WorkflowHandlers,
@@ -258,6 +297,9 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		updates:         declaration.UpdateHandlers,
 		serveUpdates:    serveUpdates,
 		anchorWaits:     ad.ServerCapabilities.ConditionDeadline,
+		turnHistory:     turnHistory,
+		stagedPatches:   turnHistory && offerStaged && response.ServerCapabilities.StagedPatches.supportsWorkflowTurns(),
+		patchIDs:        patchIDs,
 		metrics:         config.Metrics,
 		readyAge:        string(ad.ServerCapabilities.ClaimedTaskReadyAge) == "true",
 		payloadLimits:   discovery.Limits,

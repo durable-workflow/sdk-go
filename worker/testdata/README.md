@@ -58,6 +58,16 @@ The full child-failure replay and Go-produced live capture are tracked in
 The SHA-256 is `081d98ec6f5f6e3812f81ddbe8d2589d75e7c6e457c580dc6631d7857594516a`.
 The client and worker tests read the exact retained bytes.
 
+## Workflow task turns
+
+`workflow-task-turn-v1-vectors.json` copies Workflow's
+[merged vectors](https://github.com/durable-workflow/workflow/blob/f19cf62f5a46670f5efb4adadd5d91e085db28a8/resources/protocol/workflow-task-turn-v1-vectors.json).
+The SHA-256 is `aa0270e989c6a5f8ffe638024d6fe6ae04af29d40331d8c05a5687e3caa7707e`.
+The normalized replay tests group `SignalApplied` and `UpdateApplied` events
+by the applying turn ordinal. They also cover a signal-linked
+`ConditionWaitSatisfied` when that signal has no separate `SignalApplied`.
+The live claim and export adapter depends on the versioned producer.
+
 ## Payload decode recovery
 
 `payload-decode-recovery-v1.json` is the exact five-case baseline from

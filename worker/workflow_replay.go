@@ -112,6 +112,7 @@ type historyEvent struct {
 }
 
 type workflowCommand struct {
+	workflowPatchMarker
 	updateCommand
 	conditionFields
 	workflowcontext.ActivityOptions
@@ -129,13 +130,16 @@ type workflowCommand struct {
 type replayStep struct {
 	id         string
 	delay      int64
+	historySeq int
 	resolved   time.Time
 	openedAt   int
 	resolvedAt int
+	resumeTurn int
 	updates    []*workflowUpdateOutcome
 	activity   *activityStep
 	child      *childStep
 	sideEffect *sideEffectStep
+	patch      *workflowPatchMarker
 	signal     *signalStep
 	condition  *conditionStep
 }
@@ -170,6 +174,7 @@ type workflowReplay struct {
 	offline             bool
 	payloadLimits       workerPayloadLimits
 	sideEffectBytes     int
+	patchDecisions      map[string]bool
 	computingSideEffect bool
 	evaluatingCondition bool
 	nextCondition       uint64
@@ -179,6 +184,9 @@ type workflowReplay struct {
 	signalHandlers      map[string]registeredHandler[workflow.Context]
 	claimedUpdate       *acceptedWorkflowUpdate
 	updateContext       workflowcontext.ReadOnlyContext
+	turns               []workflowTaskTurn
+	turnIndex           int
+	patchStates         map[string]stagedPatchState
 }
 
 type replayOptions struct {
@@ -186,12 +194,14 @@ type replayOptions struct {
 	offline          bool
 	signal           *claimedSignal
 	payloadLimits    workerPayloadLimits
+	behaviorFlags    *replayBehaviorFlags
 	updateHandlers   map[string]registeredHandler[workflow.Context]
 	signalHandlers   map[string]registeredHandler[workflow.Context]
 	anchorConditions bool
 	updateID         string
 	runID            string
 	fetchExternal    externalPayloadFetch
+	turnPlan         *replayTurnPlan
 }
 
 func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch) (replayResult, bool) {
@@ -199,12 +209,27 @@ func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time
 }
 
 func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], options replayOptions) (replayResult, bool) {
-	steps, err := collectWorkflowSteps(ctx, history, options.signal, options.fetchExternal)
+	commands := history
+	if options.turnPlan != nil && options.turnPlan.readOnly && len(history) != 0 {
+		switch history[len(history)-1].Kind {
+		case "WorkflowCompleted", "WorkflowFailed", "WorkflowContinuedAsNew", "WorkflowTerminated", "WorkflowTimedOut", "WorkflowCancelled":
+			commands = history[:len(history)-1]
+		}
+	} else if options.turnPlan != nil && options.turnPlan.current == nil {
+		if len(history) == 0 || history[len(history)-1].Kind != "WorkflowCompleted" {
+			return replayResult{err: errors.New("tracked workflow replay requires a recorded completion")}, false
+		}
+		commands = history[:len(history)-1]
+	}
+	steps, err := collectWorkflowSteps(ctx, commands, options.signal, options.fetchExternal)
 	if err != nil {
 		return replayResult{err: err}, false
 	}
-	update, err := bindWorkflowUpdates(history, steps, options.runID, options.updateID)
+	update, err := bindWorkflowUpdates(commands, steps, options.runID, options.updateID)
 	if err != nil {
+		return replayResult{err: err}, false
+	}
+	if err := options.behaviorFlags.validate(); err != nil {
 		return replayResult{err: err}, false
 	}
 	r := workflowReplay{
@@ -213,6 +238,13 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		watch: options.watch, offline: options.offline, payloadLimits: options.payloadLimits,
 		updateHandlers: options.updateHandlers, claimedUpdate: update,
 		signalHandlers: options.signalHandlers, anchorConditions: options.anchorConditions,
+	}
+	if options.turnPlan != nil {
+		if err := options.turnPlan.bind(history, steps); err != nil {
+			return replayResult{err: err}, false
+		}
+		r.turns = options.turnPlan.projection.Turns
+		r.patchStates = options.turnPlan.patches
 	}
 	defer r.watch.stop()
 	done := make(chan replayResult, 1)
@@ -262,6 +294,13 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 	ctx := workflowcontext.WithRuntime(func() time.Time { return r.now }, r.sleep, r.callActivity, r.continueAsNew, r.sideEffect, r.awaitSignal, r.watch.pause)
 	ctx = workflowcontext.WithConditionRuntime(ctx, r.awaitCondition)
 	ctx = workflowcontext.WithChildRuntime(ctx, r.callChildWorkflow)
+	ctx = workflowcontext.WithPatchRuntime(ctx, func(id string, source workflowcontext.Source) (bool, error) {
+		var turn workflowTaskTurn
+		if len(r.turns) != 0 {
+			turn = r.turns[r.turnIndex]
+		}
+		return r.stagedPatch(id, turn, r.patchStates[id], source)
+	})
 	if len(r.updateHandlers) != 0 || r.claimedUpdate != nil {
 		ctx = workflowcontext.ObserveOperations(ctx, func(view workflowcontext.ReadOnlyContext) { r.updateContext = view })
 	}
@@ -399,6 +438,9 @@ func (step replayStep) kind() string {
 	if step.sideEffect != nil {
 		return "side effect"
 	}
+	if step.patch != nil {
+		return "version marker"
+	}
 	if step.signal != nil {
 		return "signal"
 	}
@@ -415,6 +457,9 @@ func (r *workflowReplay) advance(resolved time.Time) error {
 	if resolved.Before(r.now) {
 		r.fault = errors.New("command history moved the replay clock backwards")
 		return r.fault
+	}
+	if len(r.turns) != 0 {
+		r.turnIndex = r.steps[r.cursor].resumeTurn
 	}
 	r.cursor++
 	r.now = resolved

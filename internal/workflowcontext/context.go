@@ -33,6 +33,7 @@ type Context struct {
 	sideEffect   func(func() (avro.Value, error), any, Source) error
 	awaitSignal  func(string, any, Source) error
 	condition    func(Condition, func() bool, ReadOnlyContext, Source) (bool, error)
+	patch        func(string, Source) (bool, error)
 	pause        func() func()
 	atOperation  func(ReadOnlyContext)
 }

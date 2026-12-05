@@ -80,6 +80,20 @@ func TestQueryReadsTheClockAtItsHistoryCut(t *testing.T) {
 			}
 		})
 	}
+	t.Run("tracked timer receipt awaiting application", func(t *testing.T) {
+		claim := *task
+		end := 3
+		claim.Turns = []workflowTaskTurn{{Sequence: 1, HistoryStart: 2, HistoryEnd: &end}}
+		claim.Inputs = []workflowTaskTurnInput{}
+		worker.stagedPatches = true
+		frame, fault, abandoned := worker.executeQuery(ctx, &claim)
+		if fault != nil || abandoned {
+			t.Fatalf("query replay failed: %v, abandoned=%t", fault, abandoned)
+		}
+		if got := base64.StdEncoding.EncodeToString(frame); got != encodeHistoryValue(t, start.Format(time.RFC3339Nano)) {
+			t.Fatal("query advanced past a receipt awaiting its workflow turn")
+		}
+	})
 }
 
 func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {

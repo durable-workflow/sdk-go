@@ -20,7 +20,15 @@ type workflowFence struct {
 	Attempt    int    `json:"workflow_task_attempt"`
 }
 
+func (r *Registration) workflowProtocol() string {
+	if r.turnHistory {
+		return workflowTurnsProtocol
+	}
+	return protocolVersion
+}
+
 type workflowHistoryPage struct {
+	workflowTurnProjection
 	Events []historyEvent `json:"history_events"`
 	Next   string         `json:"next_history_page_token"`
 }
@@ -32,27 +40,50 @@ type replayClock struct {
 	Start  time.Time `json:"started_at"`
 }
 
+const redriveReplayClock = "redrive_replayed_started_at"
+
 func (clock replayClock) validFor(runID string) bool {
-	return clock.Schema == "durable-workflow.worker-replay-clock/v1" && clock.Source == "run_started_at" &&
+	return clock.Schema == "durable-workflow.worker-replay-clock/v1" &&
+		(clock.Source == "run_started_at" || clock.Source == redriveReplayClock) &&
 		clock.RunID == runID && !clock.Start.IsZero()
+}
+
+func (clock replayClock) matchesHistory(history []historyEvent) bool {
+	start, err := workflowStartLength(history)
+	if err != nil {
+		return false
+	}
+	redrive, err := readRedriveStart(history[start-1])
+	if err != nil {
+		return false
+	}
+	if redrive == nil {
+		return clock.Source != redriveReplayClock
+	}
+	return clock.Source == redriveReplayClock && clock.RunID == redrive.RunID && clock.Start.Equal(redrive.Anchor)
 }
 
 type workflowClaim struct {
 	workflowFence
 	workflowHistoryPage
 	claimedSignal
-	TaskID       string          `json:"task_id"`
-	Kind         string          `json:"task_kind"`
-	RunID        string          `json:"run_id"`
-	Type         string          `json:"workflow_type"`
-	UpdateID     string          `json:"workflow_update_id"`
-	LeaseExpires time.Time       `json:"lease_expires_at"`
-	PayloadCodec string          `json:"payload_codec"`
-	Arguments    json.RawMessage `json:"arguments"`
-	ReadyAgeMS   json.RawMessage `json:"ready_age_ms"`
-	Cancellation json.RawMessage `json:"cancellation_request"`
-	LastSequence int             `json:"last_history_sequence"`
-	Clock        replayClock     `json:"replay_clock"`
+	TaskID         string            `json:"task_id"`
+	Kind           string            `json:"task_kind"`
+	RunID          string            `json:"run_id"`
+	Type           string            `json:"workflow_type"`
+	UpdateID       string            `json:"workflow_update_id"`
+	LeaseExpires   time.Time         `json:"lease_expires_at"`
+	PayloadCodec   string            `json:"payload_codec"`
+	Arguments      json.RawMessage   `json:"arguments"`
+	ReadyAgeMS     json.RawMessage   `json:"ready_age_ms"`
+	Cancellation   json.RawMessage   `json:"cancellation_request"`
+	LastSequence   int               `json:"last_history_sequence"`
+	Turn           *workflowTaskTurn `json:"workflow_task_turn,omitempty"`
+	EffectiveFlags []string          `json:"effective_sdk_behavior_flags,omitempty"`
+	Clock          replayClock       `json:"replay_clock"`
+
+	PatchState   *stagedPatchClaim      `json:"staged_workflow_patch_state,omitempty"`
+	PendingInput *workflowTaskTurnInput `json:"workflow_task_pending_input,omitempty"`
 }
 
 // RunOneWorkflow polls for one workflow task and cold-replays its history.
@@ -91,7 +122,7 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 		Task *workflowClaim `json:"task"`
 	}
 	pollStart := time.Now()
-	err = r.pollTransport().Request(pollContext, "poll workflow", http.MethodPost, workflowTaskPath+"/poll", protocolHeader, protocolVersion, poll, &response)
+	err = r.pollTransport().Request(pollContext, "poll workflow", http.MethodPost, workflowTaskPath+"/poll", protocolHeader, r.workflowProtocol(), poll, &response)
 	r.recordPoll(pollContext, "workflow", pollStart, response.Task != nil, err)
 	if err != nil {
 		return false, err
@@ -104,7 +135,7 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 		task.workflow = claim
 	}
 	if claim.TaskID == "" || claim.Kind != "workflow" || claim.RunID == "" || claim.Attempt < 1 ||
-		claim.LeaseOwner != r.workerID || claim.LeaseExpires.IsZero() {
+		claim.LeaseOwner != r.workerID || claim.LeaseExpires.IsZero() || (claim.Turn != nil && !r.turnHistory) {
 		return true, &transport.Error{Operation: "poll workflow", Endpoint: r.http.Endpoint(), Code: "invalid_workflow_claim"}
 	}
 	if err := pollContext.Err(); err != nil {
@@ -142,6 +173,10 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 		return true, errors.Join(replay.err, err)
 	}
 	if replay.err != nil {
+		var unsupported *unsupportedStagedPatch
+		if errors.As(replay.err, &unsupported) {
+			return true, r.releaseUnsupportedStagedPatch(reportContext, path, claim, unsupported)
+		}
 		return true, errors.Join(replay.err, r.failWorkflowTask(reportContext, path, claim, replay.err))
 	}
 	if replay.command == nil && len(replay.prefix) == 0 {
@@ -177,49 +212,101 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 	if err != nil {
 		return replayResult{err: err}, false
 	}
+	if !clock.matchesHistory(history.Events) {
+		return replayResult{err: errors.New("workflow history does not match its canonical replay clock")}, false
+	}
+	flags, err := history.workflowTurnProjection.liveBehaviorFlags(history.Events, claim.Turn, claim.EffectiveFlags)
+	if err != nil {
+		return replayResult{err: err}, false
+	}
+	if r.stagedPatches && claim.Turn != nil {
+		if err := r.checkRecordedStagedPatches(history.Events); err != nil {
+			return replayResult{err: err}, false
+		}
+	}
+	turns, err := r.stagedPatchReplay(claim, history.workflowTurnProjection)
+	if err != nil {
+		return replayResult{err: err}, false
+	}
 	if err := ctx.Err(); err != nil {
 		return replayResult{err: err}, false
 	}
 	watch := newWorkflowWatch(ctx, r.logger, r.warningAfter, claim.Type, claim.RunID)
 	options := replayOptions{
-		watch: watch, payloadLimits: r.payloadLimits,
+		watch: watch, payloadLimits: r.payloadLimits, behaviorFlags: flags,
 		updateHandlers: r.updates[claim.Type], updateID: claim.UpdateID, runID: claim.RunID,
 		signalHandlers: r.signals[claim.Type], anchorConditions: r.anchorWaits,
-		fetchExternal: r.fetchExternalPayload,
+		fetchExternal: r.fetchExternalPayload, turnPlan: turns,
 	}
 	if claim.ResumeKind == "workflow_signal" {
 		signal := claim.claimedSignal
 		signal.Run = claim.RunID
 		options.signal = &signal
 	}
-	return runWorkflowReplay(ctx, history, clock.Start, input, handler, options)
+	return runWorkflowReplay(ctx, history.Events, clock.Start, input, handler, options)
 }
 
 func (r *Registration) fetchExternalPayload(ctx context.Context, ref transport.ExternalPayloadReference) ([]byte, error) {
 	return r.http.FetchExternalPayload(ctx, r.externalPayload, ref)
 }
 
-func (r *Registration) loadWorkflowHistory(ctx context.Context, path string, claim *workflowClaim) ([]historyEvent, error) {
-	history := claim.Events
+func (r *Registration) loadWorkflowHistory(ctx context.Context, path string, claim *workflowClaim) (workflowHistoryPage, error) {
+	var history workflowHistoryPage
+	if err := history.appendPage(claim.workflowHistoryPage, claim); err != nil {
+		return workflowHistoryPage{}, err
+	}
 	for next := claim.Next; next != ""; {
 		request := struct {
 			workflowFence
 			Token string `json:"next_history_page_token"`
 		}{workflowFence: claim.workflowFence, Token: next}
-		var page workflowHistoryPage
-		if err := r.http.Request(ctx, "get workflow history page", http.MethodPost, path+"/history", protocolHeader, protocolVersion, request, &page); err != nil {
-			return nil, err
+		var page struct {
+			workflowHistoryPage
+			TaskID       string `json:"task_id"`
+			Attempt      int    `json:"workflow_task_attempt"`
+			LastSequence *int   `json:"last_history_sequence"`
 		}
-		if len(page.Events) == 0 || len(page.Events) > claim.LastSequence-len(history) || page.Next == next {
-			return nil, errors.New("workflow history pagination did not advance within the claim")
+		if err := r.http.Request(ctx, "get workflow history page", http.MethodPost, path+"/history", protocolHeader, r.workflowProtocol(), request, &page); err != nil {
+			return workflowHistoryPage{}, err
 		}
-		history = append(history, page.Events...)
+		if claim.Turn != nil && (page.TaskID != claim.TaskID || page.Attempt != claim.Attempt ||
+			page.LastSequence == nil || *page.LastSequence != claim.LastSequence) {
+			return workflowHistoryPage{}, errors.New("workflow history page changed the claim snapshot")
+		}
+		if len(page.Events)+len(page.Turns)+len(page.Inputs) == 0 || page.Next == next {
+			return workflowHistoryPage{}, errors.New("workflow history pagination did not advance within the claim")
+		}
+		if err := history.appendPage(page.workflowHistoryPage, claim); err != nil {
+			return workflowHistoryPage{}, err
+		}
 		next = page.Next
 	}
-	if len(history) != claim.LastSequence {
-		return nil, errors.New("workflow history does not reach the end of the claim")
+	if len(history.Events) != claim.LastSequence {
+		return workflowHistoryPage{}, errors.New("workflow history does not reach the end of the claim")
 	}
 	return history, nil
+}
+
+func (history *workflowHistoryPage) appendPage(page workflowHistoryPage, claim *workflowClaim) error {
+	if len(page.Events) > claim.LastSequence-len(history.Events) {
+		return errors.New("workflow history pagination did not advance within the claim")
+	}
+	if claim.Turn == nil {
+		if page.Turns != nil || page.Inputs != nil {
+			return errors.New("workflow history projection requires a live turn")
+		}
+	} else {
+		if page.Turns == nil || page.Inputs == nil {
+			return errors.New("workflow history page is missing logical turn records")
+		}
+		if len(page.Turns) > claim.Turn.Sequence-len(history.Turns) || len(page.Inputs) > claim.LastSequence-len(history.Inputs) {
+			return errors.New("workflow history page crossed a logical claim boundary")
+		}
+	}
+	history.Events = append(history.Events, page.Events...)
+	history.Turns = append(history.Turns, page.Turns...)
+	history.Inputs = append(history.Inputs, page.Inputs...)
+	return nil
 }
 
 func (r *Registration) completeWorkflowTask(ctx context.Context, path string, claim *workflowClaim, replay replayResult) error {
@@ -258,7 +345,7 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 		Recorded bool   `json:"recorded"`
 	}
 	const operation = "complete workflow task"
-	if err := r.http.Request(ctx, operation, http.MethodPost, path+"/complete", protocolHeader, protocolVersion, body, &receipt); err != nil {
+	if err := r.http.Request(ctx, operation, http.MethodPost, path+"/complete", protocolHeader, r.workflowProtocol(), body, &receipt); err != nil {
 		return err
 	}
 	if receipt.TaskID != claim.TaskID || receipt.RunID != claim.RunID || receipt.Attempt != claim.Attempt || receipt.Outcome != "completed" || !receipt.Recorded {
@@ -344,5 +431,43 @@ func (r *Registration) reportWorkflowTaskFailure(ctx context.Context, path strin
 		Failure:       failure,
 	}
 	var receipt json.RawMessage
-	return r.http.Request(ctx, "fail workflow task", http.MethodPost, path+"/fail", protocolHeader, protocolVersion, request, &receipt)
+	return r.http.Request(ctx, "fail workflow task", http.MethodPost, path+"/fail", protocolHeader, r.workflowProtocol(), request, &receipt)
+}
+
+func (r *Registration) releaseUnsupportedStagedPatch(ctx context.Context, path string, claim *workflowClaim, patch *unsupportedStagedPatch) error {
+	type incompatibility struct {
+		workflowTaskFailure
+		ChangeID        string `json:"change_id"`
+		RecordedVersion int    `json:"recorded_version"`
+	}
+	request := struct {
+		workflowFence
+		RegistrationToken string          `json:"registration_token"`
+		Failure           incompatibility `json:"failure"`
+	}{
+		workflowFence: claim.workflowFence, RegistrationToken: r.token,
+		Failure: incompatibility{
+			workflowTaskFailure: workflowTaskFailure{
+				Type: "worker_incompatibility", Message: "Worker lacks support for this patch.", Reason: unsupportedStagedPatchReason,
+			},
+			ChangeID: patch.changeID, RecordedVersion: patch.version,
+		},
+	}
+	var receipt struct {
+		TaskID   string `json:"task_id"`
+		RunID    string `json:"run_id"`
+		Attempt  int    `json:"workflow_task_attempt"`
+		Outcome  string `json:"outcome"`
+		Recorded bool   `json:"recorded"`
+		Reason   string `json:"reason"`
+	}
+	const operation = "release workflow task"
+	if err := r.http.Request(ctx, operation, http.MethodPost, path+"/fail", protocolHeader, r.workflowProtocol(), request, &receipt); err != nil {
+		return err
+	}
+	if receipt.TaskID != claim.TaskID || receipt.RunID != claim.RunID || receipt.Attempt != claim.Attempt ||
+		receipt.Outcome != "released" || !receipt.Recorded || receipt.Reason != unsupportedStagedPatchReason {
+		return &transport.Error{Operation: operation, Endpoint: r.http.Endpoint(), Code: "invalid_workflow_release_receipt"}
+	}
+	return nil
 }
