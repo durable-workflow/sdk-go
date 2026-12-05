@@ -83,7 +83,7 @@ func TestStagedPatchHandlesAnInactiveClaimAndRecordedVersion(t *testing.T) {
 		{Sequence: 3, Kind: "VersionMarkerRecorded", Recorded: start,
 			Payload: json.RawMessage(`{"sequence":1,"change_id":"invoice-retry-order","version":-1,"min_supported":-1,"max_supported":1}`)},
 	}
-	steps, err := collectWorkflowSteps(t.Context(), history, nil, nil)
+	steps, err := collectWorkflowSteps(t.Context(), history, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

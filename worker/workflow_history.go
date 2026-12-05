@@ -64,7 +64,7 @@ func (err *workflowHistoryDecodeError) Unwrap() error {
 }
 
 // collectWorkflowSteps projects sequential commands from canonical history.
-func collectWorkflowSteps(ctx context.Context, history []historyEvent, receipt *claimedSignal, fetch externalPayloadFetch) ([]replayStep, error) {
+func collectWorkflowSteps(ctx context.Context, history []historyEvent, receipt *claimedSignal, fetch externalPayloadFetch, flags *replayBehaviorFlags) ([]replayStep, error) {
 	start, err := workflowStartLength(history)
 	if err != nil {
 		return nil, err
@@ -75,6 +75,12 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, receipt *
 	}
 	var steps []replayStep
 	conditionSignals := make(map[string]*conditionSignal)
+	flagPositions := make(map[int]struct{})
+	if flags != nil {
+		for _, activation := range flags.activations {
+			flagPositions[activation.effectiveHistoryFrom] = struct{}{}
+		}
+	}
 	for i, event := range history {
 		if event.Sequence != i+1 {
 			return nil, errors.New("workflow history sequence is incomplete or reordered")
@@ -107,6 +113,11 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, receipt *
 			continue
 		}
 		switch event.Kind {
+		case sdkBehaviorFlagActivation:
+			if _, bound := flagPositions[event.Sequence]; !bound {
+				return nil, errors.New("SDK behavior flag activation has no validated workflow turn")
+			}
+			continue
 		case "RepairRequested":
 			// A control-plane repair can replace the delivering task while
 			// leaving the authored commands and their inputs intact.
