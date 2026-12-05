@@ -1,13 +1,26 @@
 # Published Go SDK replay
 
 The fixture exercises the shared single-activity, signal-wait,
-condition-timeout and update-wait families on a pinned Native Server image. Run it with Bash,
-Docker, jq, OpenSSL and Python 3.10 or later with SQLite support. Use two
-distinct published Go module tags and a new output directory.
+condition-timeout and update-wait families on a pinned Native Server image.
+Run it with Bash, Docker, jq, OpenSSL, and Python 3.10 or later with SQLite
+support. Use a new output directory.
 
 ```sh
 bash scripts/conformance/release_replay/run.sh ./replay-evidence v0.1.1 v0.2.0
 ```
+
+To qualify a release before tagging, compare the published predecessor with the
+exact candidate commit. The runner builds a Git archive of that commit.
+
+```sh
+bash scripts/conformance/release_replay/run.sh ./source-evidence v0.3.1 --source "$(git rev-parse HEAD)"
+```
+
+On protected main, run the [Go release replay workflow](https://github.com/durable-workflow/sdk-go/actions/workflows/release-replay.yml)
+with the published predecessor before tagging. The workflow tests the
+dispatched commit and retains the histories and receipt. After tagging, run the
+same workflow with the candidate module tag to verify the public downloads.
+Both runs must pass before publishing the GitHub Release.
 
 Each version records an original history. For each direction, a separate
 worker resumes the other version's live run at its recorded checkpoint.
