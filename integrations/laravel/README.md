@@ -29,7 +29,7 @@ forwards more than one shutdown signal.
 Install the preview in the Laravel application's Go module:
 
 ```sh
-go get go.durable-workflow.com/sdk/integrations/laravel@v0.2.0
+go get go.durable-workflow.com/sdk/integrations/laravel@v0.4.0
 ```
 
 Add the integration package to your application's bootstrap options, passing a
