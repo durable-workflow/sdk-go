@@ -637,3 +637,82 @@ func appendConditionFixtureEvent(t *testing.T, events []historyEvent, kind strin
 	}
 	return append(events, historyEvent{Sequence: len(events) + 1, Kind: kind, Recorded: at, Payload: data})
 }
+
+func TestTrackedConditionUpdateReplayCorpus(t *testing.T) {
+	for _, name := range []string{"tracked-condition-settled-by-update", "tracked-condition-evaluation-after-update"} {
+		t.Run(name, func(t *testing.T) { checkTrackedConditionReplay(t, name) })
+	}
+}
+
+func checkTrackedConditionReplay(t *testing.T, name string) {
+	t.Helper()
+	data, err := os.ReadFile("../testdata/replay-regressions/" + name + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Workflow struct {
+			workflowTurnProjection
+			ConditionUpdateWait   string `json:"condition_update_wait"`
+			ConditionUpdateSource string `json:"condition_update_source"`
+		}
+		History  []historyEvent
+		Expected struct {
+			Command          string
+			Sequence         int
+			Result           *int64
+			ConditionReceipt int `json:"condition_receipt"`
+		}
+	}
+	if err := json.Unmarshal(data, &fixture); err != nil || len(fixture.History) < 2 || len(fixture.Workflow.Turns) == 0 {
+		t.Fatalf("invalid tracked condition fixture: %v", err)
+	}
+	type stateKey struct{}
+	type approval struct {
+		Value int64 `json:"value"`
+	}
+	run := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (int64, error) {
+		count := new(int64)
+		ctx = workflow.WithValue(ctx, stateKey{}, count)
+		options := workflow.ConditionOptions{Key: "approval", Revision: "r1", Timeout: 15 * time.Second}
+		ready, err := workflow.AwaitCondition(ctx, options, func() bool { return *count == 1 })
+		if err != nil || !ready {
+			return 0, err
+		}
+		if err := workflow.Sleep(ctx, time.Second); err != nil {
+			return 0, err
+		}
+		return *count, nil
+	})
+	update := bindHandler(RegistrationSite{}, func(ctx workflow.Context, approved approval) (int64, error) {
+		count := ctx.Value(stateKey{}).(*int64)
+		*count += approved.Value
+		return *count, nil
+	})
+	plan := &replayTurnPlan{projection: fixture.Workflow.workflowTurnProjection}
+	author := fixture.Workflow.ConditionUpdateWait != ""
+	if author {
+		plan.current = &plan.projection.Turns[len(plan.projection.Turns)-1]
+		plan.conditionUpdateWait = fixture.Workflow.ConditionUpdateWait
+		plan.conditionUpdateSource = fixture.Workflow.ConditionUpdateSource
+	}
+	result, abandoned := runWorkflowReplay(t.Context(), fixture.History, fixture.History[1].Recorded,
+		workflowUpdateTestInput(t), run, replayOptions{
+			runID: "run-1", offline: !author, turnPlan: plan,
+			conditionUpdateWait: fixture.Workflow.ConditionUpdateWait,
+			updateHandlers:      map[string]registeredHandler[workflow.Context]{"approve": update},
+		})
+	if abandoned || result.err != nil || result.command == nil || result.command.Type != fixture.Expected.Command {
+		t.Fatalf("tracked condition replay produced command=%+v, abandoned=%t, error=%v", result.command, abandoned, result.err)
+	}
+	if fixture.Expected.Result != nil &&
+		(result.command.Result == nil || result.command.Result.Blob != encodeHistoryValue(t, *fixture.Expected.Result)) {
+		t.Fatalf("tracked condition replay produced result %+v", result.command.Result)
+	}
+	if author && (result.command.Sequence != fixture.Expected.Sequence ||
+		len(result.prefix) != 1 || result.prefix[0].Type != "resolve_condition_wait" ||
+		result.prefix[0].ConditionID != fixture.Workflow.ConditionUpdateWait ||
+		!result.prefix[0].Satisfied || result.prefix[0].InputReceipt != fixture.Expected.ConditionReceipt) {
+		t.Fatalf("tracked condition evaluation produced prefix=%+v, command=%+v", result.prefix, result.command)
+	}
+}
