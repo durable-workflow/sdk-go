@@ -42,6 +42,7 @@ type stepEvent struct {
 	TimeoutKind          string          `json:"timeout_kind"`
 	Exception            struct {
 		Details json.RawMessage `json:"details"`
+		Causes  json.RawMessage `json:"causes"`
 	} `json:"exception"`
 	Execution        activitySchedule `json:"activity"`
 	ReusedFromRunID  string           `json:"reused_from_run_id"`
@@ -344,6 +345,9 @@ func (step *replayStep) record(ctx context.Context, event historyEvent, payload 
 		// activity nor advances the workflow's replay clock.
 		return nil
 	case "ActivityRetryScheduled":
+		if _, err := recordedActivityCauses(event, payload.Exception.Causes); err != nil {
+			return err
+		}
 		if activity.attempt != "" {
 			activity.previousAttempt = activity.attempt
 			activity.attempt = ""
@@ -416,6 +420,10 @@ func recordedActivityFailure(event historyEvent, payload stepEvent) (*dw.Activit
 		return nil, err
 	}
 	failure.Cause = cause
+	failure.Causes, err = recordedActivityCauses(event, payload.Exception.Causes)
+	if err != nil {
+		return nil, err
+	}
 	return failure, nil
 }
 

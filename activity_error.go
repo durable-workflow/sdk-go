@@ -11,6 +11,15 @@ type ActivityError struct {
 	// TimeoutKind is the recorded deadline kind for a terminal timeout.
 	TimeoutKind string
 	Cause       *ApplicationError
+	// Causes contains the recorded portable causes in immediate-first order.
+	// Cause holds the top-level type, retry decision, and details.
+	Causes []ActivityFailureCause
+}
+
+// ActivityFailureCause is a descriptive cause retained for a remote failure.
+type ActivityFailureCause struct {
+	Type    string
+	Message string
 }
 
 func (*ActivityError) Error() string { return "workflow activity failed" }

@@ -28,6 +28,32 @@ type exportedPayload struct {
 	Data      json.RawMessage `json:"data"`
 }
 
+type exportedHistoryBundle struct {
+	Schema     string          `json:"schema"`
+	Version    int             `json:"schema_version"`
+	Complete   bool            `json:"history_complete"`
+	ReplayBody json.RawMessage `json:"replay_body"`
+	Workflow   struct {
+		Type          string    `json:"workflow_type"`
+		Status        string    `json:"status"`
+		RunID         string    `json:"run_id"`
+		SourceRuntime string    `json:"source_runtime"`
+		StartedAt     time.Time `json:"started_at"`
+		Last          int       `json:"last_history_sequence"`
+	} `json:"workflow"`
+	Redaction *struct {
+		Applied bool `json:"applied"`
+	} `json:"redaction"`
+	Payloads struct {
+		Codec     string          `json:"codec"`
+		Arguments exportedPayload `json:"arguments"`
+		Output    exportedPayload `json:"output"`
+	} `json:"payloads"`
+	Events []exportedHistoryEvent `json:"history_events"`
+	Turns  json.RawMessage        `json:"workflow_task_turns"`
+	Inputs json.RawMessage        `json:"workflow_task_turn_inputs"`
+}
+
 const defaultReplayBundleLimit = 64 << 20
 const defaultReplayTimeout = 30 * time.Second
 
@@ -43,6 +69,8 @@ type ReplayOptions struct {
 	// predicates for this offline replay. Each binding matches one occurrence
 	// and its recorded fingerprint.
 	ConditionBindings []ReplayConditionBinding
+	// SigningKey verifies a signed portable history export before execution.
+	SigningKey string
 }
 
 // ReplayConditionBinding identifies the same condition in two workflow
@@ -162,8 +190,9 @@ func replayBundleLimit(options []ReplayOptions) (int64, error) {
 // Tracked exports require closed turns and an application for each durable
 // wait the workflow replays.
 // The default input limit is 64 MiB, configurable with ReplayOptions. Replay
-// uses a 30-second execution deadline when ctx has none. Verify the bundle's
-// integrity before invoking replay if its origin requires validation.
+// uses a 30-second execution deadline when ctx has none. Portable revision 1
+// exports are verified before replay and require SigningKey when signed. For
+// legacy exports, verify integrity separately when the origin requires it.
 func ReplayExport(ctx context.Context, registry *Registry, export []byte, options ...ReplayOptions) error {
 	limit, err := replayBundleLimit(options)
 	if err != nil {
@@ -179,37 +208,13 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	var bundle struct {
-		Schema   string `json:"schema"`
-		Version  int    `json:"schema_version"`
-		Complete bool   `json:"history_complete"`
-		Workflow struct {
-			Type          string    `json:"workflow_type"`
-			Status        string    `json:"status"`
-			SourceRuntime string    `json:"source_runtime"`
-			StartedAt     time.Time `json:"started_at"`
-			Last          int       `json:"last_history_sequence"`
-		} `json:"workflow"`
-		Redaction *struct {
-			Applied bool `json:"applied"`
-		} `json:"redaction"`
-		Payloads struct {
-			Codec     string          `json:"codec"`
-			Arguments exportedPayload `json:"arguments"`
-			Output    exportedPayload `json:"output"`
-		} `json:"payloads"`
-		Events []exportedHistoryEvent `json:"history_events"`
-		Turns  json.RawMessage        `json:"workflow_task_turns"`
-		Inputs json.RawMessage        `json:"workflow_task_turn_inputs"`
-	}
-	if err := json.Unmarshal(export, &bundle); err != nil {
+	bundle, portable, err := decodeReplayExport(export, options)
+	if err != nil {
 		return err
 	}
-	if bundle.Schema != "durable-workflow.v2.history-export" || (bundle.Version != 2 && bundle.Version != 3) {
-		return errors.New("unsupported workflow history export version")
-	}
+	tracked := bundle.Version == 3 || (portable && (bundle.Turns != nil || bundle.Inputs != nil))
 	var turns *replayTurnPlan
-	if bundle.Version == 3 {
+	if tracked {
 		turns = &replayTurnPlan{}
 		if err := json.Unmarshal(bundle.Turns, &turns.projection.Turns); err != nil || len(turns.projection.Turns) == 0 {
 			return errors.New("tracked workflow export requires recorded turns")
@@ -218,13 +223,13 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 			return errors.New("tracked workflow export requires recorded input applications")
 		}
 	}
-	if !bundle.Complete || bundle.Redaction == nil || bundle.Redaction.Applied {
+	if !portable && (!bundle.Complete || bundle.Redaction == nil || bundle.Redaction.Applied) {
 		return errors.New("workflow replay requires a complete, unredacted history export")
 	}
 	if len(bundle.Events) < 2 || bundle.Workflow.Last != len(bundle.Events) {
 		return errors.New("workflow history export is incomplete")
 	}
-	if bundle.Version == 2 && bundle.Workflow.SourceRuntime == "embedded" {
+	if !tracked && bundle.Workflow.SourceRuntime == "embedded" {
 		for i := range bundle.Events {
 			if err := readEmbeddedAvro(&bundle.Events[i]); err != nil {
 				return fmt.Errorf("embedded history event %d (%s): %w", bundle.Events[i].Sequence, bundle.Events[i].Type, err)
@@ -238,7 +243,6 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 	var outputBlob string
 	var recordedOutput avro.Value
 	var recordedFailure *failure.Application
-	var err error
 	switch {
 	case bundle.Workflow.Status == "completed" && terminal.Type == "WorkflowCompleted":
 		outputBlob, recordedOutput, err = readExportCompletion(terminal, bundle.Payloads.Output)
@@ -315,6 +319,10 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 		}
 	}
 	var conditionBindings []ReplayConditionBinding
+	var runID string
+	if portable {
+		runID = bundle.Workflow.RunID
+	}
 	if len(options) == 1 {
 		for _, binding := range options[0].ConditionBindings {
 			if binding.WorkflowType == bundle.Workflow.Type {
@@ -326,6 +334,7 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 		offline: true, behaviorFlags: flags, updateHandlers: declaration.UpdateHandlers[bundle.Workflow.Type],
 		signalHandlers: declaration.SignalHandlers[bundle.Workflow.Type],
 		fetchExternal:  fetch, turnPlan: turns, conditionBindings: conditionBindings, readConditionClock: true,
+		runID: runID,
 	})
 	source := workflowcontext.Source{File: handler.site.File, Line: handler.site.Line}
 	if recordedFailure != nil {
