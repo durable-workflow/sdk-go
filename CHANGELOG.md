@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-06
+
+### Added
+
+- A managed workflow can return an `ApplicationError` to record a terminal
+  workflow failure with its type, message, retry decision and Avro details.
+  Parents can resume after a failed child and run compensation. Offline
+  replay verifies the classified outcome in ordinary and tracked histories.
+
 ## [0.7.0] - 2026-12-06
 
 ### Added
