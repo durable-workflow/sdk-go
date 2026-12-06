@@ -10,6 +10,8 @@ type replayTurnPlan struct {
 	projection            workflowTurnProjection
 	current               *workflowTaskTurn
 	pending               *workflowTaskTurnInput
+	cancellation          *cancellationReplay
+	cancellationWake      bool
 	patches               map[string]stagedPatchState
 	readOnly              bool
 	conditionUpdateWait   string
@@ -103,10 +105,18 @@ func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep) erro
 			if err := step.bindCoalescedCancellationInput(applications, resume); err != nil {
 				return err
 			}
+			if err := plan.bindPendingCancellationSignal(step, applications, resume); err != nil {
+				return err
+			}
 			step.resumeTurn, turnIndex = resume, resume
 			continue
 		}
 		if (plan.current != nil || plan.readOnly) && i == len(steps)-1 && step.resolved.IsZero() {
+			if plan.cancellation != nil && plan.cancellation.delivery == 0 {
+				if err := plan.bindPendingCancellationSignal(step, applications, lastTurn); err != nil {
+					return err
+				}
+			}
 			if plan.conditionUpdateWait != "" {
 				if plan.current == nil || step.condition == nil || step.id != plan.conditionUpdateWait ||
 					!updateSourceMatches || updateTurn != lastTurn-1 {
@@ -147,6 +157,13 @@ func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep) erro
 		step.resumeTurn = resume
 		turnIndex = resume
 	}
+	// Completing a durable prefix can release a pending cancellation onto
+	// the next turn without any ordinary input application.
+	if plan.cancellationWake && len(steps) != 0 && !waiting && turnIndex+1 == lastTurn &&
+		projection.Turns[turnIndex].HistoryEnd != nil && *projection.Turns[turnIndex].HistoryEnd == tail.HistoryStart {
+		steps[len(steps)-1].resumeTurn = lastTurn
+		turnIndex = lastTurn
+	}
 	if len(applications) != 0 || (turnIndex != lastTurn && !waiting) {
 		return errors.New("tracked workflow replay did not reach its final turn through recorded input applications")
 	}
@@ -166,5 +183,19 @@ func (step replayStep) bindCoalescedCancellationInput(applications map[int]int, 
 			return errors.New("coalesced cancellation signal has no recorded application")
 		}
 	}
+	return nil
+}
+
+// A tracked claim may already carry the signal that woke it. Preserve that
+// tentative receipt for Server completion while cancellation controls the callback.
+func (plan replayTurnPlan) bindPendingCancellationSignal(step *replayStep, applications map[int]int, turn int) error {
+	pending := plan.pending
+	if pending == nil || step.signal == nil || pending.HistorySequence != step.signal.receiptSequence {
+		return nil
+	}
+	if applied, ok := applications[pending.HistorySequence]; !ok || applied != turn {
+		return errors.New("pending cancellation signal belongs to a different turn")
+	}
+	delete(applications, pending.HistorySequence)
 	return nil
 }

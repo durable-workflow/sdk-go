@@ -238,7 +238,7 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 	if !clock.validFor(claim.RunID) {
 		return replayResult{err: errors.New("workflow task requires a canonical replay clock"), skipReport: hasCancellation}, false
 	}
-	if hasCancellation && (!r.workflowCancellation || claim.Turn != nil || claim.UpdateID != "") {
+	if hasCancellation && (!r.workflowCancellation || claim.UpdateID != "") {
 		return replayResult{err: errors.New("workflow claim requires a negotiated cooperative cancellation reader"), skipReport: true}, false
 	}
 	if claim.UpdateID != "" && !r.serveUpdates {
@@ -252,36 +252,63 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 	if err != nil {
 		return replayResult{err: err, skipReport: hasCancellation}, false
 	}
-	if !clock.matchesHistory(history.Events) {
-		return replayResult{err: errors.New("workflow history does not match its canonical replay clock"), skipReport: hasCancellation}, false
+	replay := func(history workflowHistoryPage, cancel *cancellationReplay) (replayResult, bool) {
+		if !clock.matchesHistory(history.Events) {
+			return replayResult{err: errors.New("workflow history does not match its canonical replay clock"), skipReport: hasCancellation}, false
+		}
+		if err := ctx.Err(); err != nil {
+			return replayResult{err: err, skipReport: hasCancellation}, false
+		}
+		options, err := r.claimReplayOptions(claim, history, cancel)
+		if err != nil {
+			return replayResult{err: err, skipReport: hasCancellation}, false
+		}
+		options.watch = newWorkflowWatch(ctx, r.logger, r.warningAfter, claim.Type, claim.RunID)
+		return runWorkflowReplay(ctx, history.Events, clock.Start, input, handler, options)
 	}
+	if hasCancellation {
+		return r.replayCancellationClaim(ctx, path, claim, history, replay)
+	}
+	return replay(history, nil)
+}
+
+func (r *Registration) claimReplayOptions(claim *workflowClaim, history workflowHistoryPage, cancel *cancellationReplay) (replayOptions, error) {
 	flags, err := history.workflowTurnProjection.liveBehaviorFlags(history.Events, claim.Turn, claim.EffectiveFlags)
 	if err != nil {
-		return replayResult{err: err, skipReport: hasCancellation}, false
+		return replayOptions{}, err
 	}
 	if r.stagedPatches && claim.Turn != nil {
 		if err := r.checkRecordedStagedPatches(history.Events); err != nil {
-			return replayResult{err: err, skipReport: hasCancellation}, false
+			return replayOptions{}, err
 		}
 	}
 	turns, err := r.stagedPatchReplay(claim, history.workflowTurnProjection)
 	if err != nil {
-		return replayResult{err: err, skipReport: hasCancellation}, false
+		return replayOptions{}, err
 	}
 	if turns == nil && history.workflowTurnProjection.hasChildInputs(history.Events, claim.PendingInput) {
 		if !r.childTurnInputs || claim.Turn == nil {
-			return replayResult{err: errors.New("workflow claim requires negotiated plain child inputs")}, false
+			return replayOptions{}, errors.New("workflow claim requires negotiated plain child inputs")
 		}
 		turns = &replayTurnPlan{projection: history.workflowTurnProjection, current: claim.Turn, pending: claim.PendingInput}
 	}
-	if err := ctx.Err(); err != nil {
-		return replayResult{err: err, skipReport: hasCancellation}, false
+	if cancel != nil && claim.Turn != nil {
+		if turns == nil {
+			turns = &replayTurnPlan{projection: history.workflowTurnProjection, current: claim.Turn, pending: claim.PendingInput}
+		}
+		turns.cancellation = cancel
+		if claim.ResumeKind == "cancellation_request" {
+			if claim.ResumeSourceID != cancel.cause.RequestID {
+				return replayOptions{}, errors.New("workflow cancellation wake identifies a different request")
+			}
+			turns.cancellationWake = cancel.delivery == 0 && claim.PendingInput == nil
+		}
 	}
 	options := replayOptions{
 		payloadLimits: r.payloadLimits, behaviorFlags: flags,
 		updateHandlers: r.updates[claim.Type], updateID: claim.UpdateID, runID: claim.RunID,
 		signalHandlers: r.signals[claim.Type], anchorConditions: r.anchorWaits,
-		fetchExternal: r.fetchExternalPayload, turnPlan: turns,
+		fetchExternal: r.fetchExternalPayload, turnPlan: turns, cancellation: cancel,
 	}
 	if r.logger != nil {
 		options.logger = r.logger.With((&claimedTask{workflow: claim}).attrs()...)
@@ -289,14 +316,14 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 			options.logger = options.logger.With("trace_id", claim.traceParent[3:35], "trace_parent_span_id", claim.traceParent[36:52])
 		}
 	}
-	if claim.ResumeKind == "workflow_signal" && !hasCancellation {
+	if claim.ResumeKind == "workflow_signal" && cancel == nil {
 		signal := claim.claimedSignal
 		signal.Run = claim.RunID
 		options.signal = &signal
 	}
 	if r.settleOnUpdate && claim.ResumeKind == "condition_input" && claim.EventType == "UpdateApplied" {
 		if claim.OpenWaitID == "" || claim.ResumeSourceID == "" {
-			return replayResult{err: errors.New("condition input claim is missing its open wait or update source")}, false
+			return replayOptions{}, errors.New("condition input claim is missing its open wait or update source")
 		}
 		options.conditionUpdateWait = claim.OpenWaitID
 		if turns != nil {
@@ -304,15 +331,7 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 			turns.conditionUpdateSource = claim.ResumeSourceID
 		}
 	}
-	if hasCancellation {
-		return r.replayCancellationClaim(ctx, path, claim, history.Events, func(events []historyEvent, cancel *cancellationReplay) (replayResult, bool) {
-			options.cancellation = cancel
-			options.watch = newWorkflowWatch(ctx, r.logger, r.warningAfter, claim.Type, claim.RunID)
-			return runWorkflowReplay(ctx, events, clock.Start, input, handler, options)
-		})
-	}
-	options.watch = newWorkflowWatch(ctx, r.logger, r.warningAfter, claim.Type, claim.RunID)
-	return runWorkflowReplay(ctx, history.Events, clock.Start, input, handler, options)
+	return options, nil
 }
 
 func (r *Registration) fetchExternalPayload(ctx context.Context, ref transport.ExternalPayloadReference) ([]byte, error) {
