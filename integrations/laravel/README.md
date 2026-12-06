@@ -107,7 +107,28 @@ old command to exit before starting a replacement.
 | `DURABLE_WORKFLOW_WORKER_ID` | Generated per worker process |
 
 The worker requests the configured poll timeout within Server limits and keeps
-at least five extra seconds to receive the response. Tests can opt in to their
-own development Server through `Config.AllowRuntimeInTests`. Run
+at least five extra seconds to receive the response.
+
+### Test workflow starts in Laravel requests
+
+Install `go.durable-workflow.com/sdk/integrations/laravel/dwlaraveltest` with
+an integration version containing the fake. Give it the Laravel test client
+for an app that registers `dwlaravel.New`.
+
+```go
+app := laraveltest.New(t, bootstrap.Options())
+workflows := dwlaraveltest.New(t, app)
+workflows.SetResult(durable.Checkout, durable.Receipt{OrderID: 42})
+
+app.PostJSON("/api/orders/42/checkout", nil).AssertCreated()
+workflows.AssertStarted(durable.Checkout, func(input durable.CheckoutInput) bool {
+    return input.OrderID == 42
+})
+```
+
+The fake records starts and serves configured results to the app's typed
+client. It accepts starts and selected-run result reads. Other SDK operations
+return an error. Use `Config.AllowRuntimeInTests` with a test Server to
+exercise the worker or other control-plane operations. Run
 `DW_TEST_DEV_SERVER=1 go test -race ./...` to exercise the Laravel command and
 the published core together on the pinned development Server.
