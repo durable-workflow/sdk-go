@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"os"
@@ -253,15 +254,18 @@ func TestCompiledConditionLiveReplayKeepsOccurrenceAndRemainingBudget(t *testing
 		})
 	}
 	registeredSignal := bindHandler(RegistrationSite{}, func(ctx workflow.Context, value bool) (durableworkflow.Unit, error) {
+		ctx.Logger().Info("apply signal", "value", value)
 		state := ctx.Value(key).(*bool)
 		*state = value
 		return durableworkflow.Unit{}, nil
 	})
 	startHistory := []historyEvent{{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"}}
+	var logs capturedRecords
 	replay := func(history []historyEvent, handler registeredHandler[workflow.Context], claim *claimedSignal) replayResult {
 		t.Helper()
 		result, abandoned := runWorkflowReplay(t.Context(), history, start, arg, handler, replayOptions{
 			anchorConditions: true, signal: claim, offline: claim == nil,
+			logger:         slog.New(captureHandler{store: &logs}),
 			signalHandlers: map[string]registeredHandler[workflow.Context]{"adjust": registeredSignal},
 		})
 		if abandoned {
@@ -324,6 +328,10 @@ func TestCompiledConditionLiveReplayKeepsOccurrenceAndRemainingBudget(t *testing
 		!reflect.DeepEqual(live.command, offline.command) {
 		t.Fatalf("applied true wake diverged: live %+v, offline %+v", live, offline)
 	}
+	if len(logs.records) != 2 || logs.records[0]["value"] != "false" || logs.records[1]["value"] != "true" {
+		t.Fatalf("signal logs = %v, want one record per live input", logs.records)
+	}
+
 	loop := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (bool, error) {
 		var state bool
 		ctx = workflow.WithValue(ctx, key, &state)

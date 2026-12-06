@@ -247,6 +247,9 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 		signalHandlers: r.signals[claim.Type], anchorConditions: r.anchorWaits,
 		fetchExternal: r.fetchExternalPayload, turnPlan: turns,
 	}
+	if r.logger != nil {
+		options.logger = r.logger.With((&claimedTask{workflow: claim}).attrs()...)
+	}
 	if claim.ResumeKind == "workflow_signal" {
 		signal := claim.claimedSignal
 		signal.Run = claim.RunID

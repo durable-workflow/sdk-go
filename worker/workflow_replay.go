@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"runtime/debug"
 	"time"
@@ -194,9 +195,12 @@ type workflowReplay struct {
 	turns               []workflowTaskTurn
 	turnIndex           int
 	patchStates         map[string]stagedPatchState
+	logHandler          slog.Handler
+	logGate             *workflowLogGate
 }
 
 type replayOptions struct {
+	logger              *slog.Logger
 	watch               *workflowWatch
 	offline             bool
 	signal              *claimedSignal
@@ -257,6 +261,11 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		r.turns = options.turnPlan.projection.Turns
 		r.patchStates = options.turnPlan.patches
 	}
+	if options.logger != nil && !options.offline && (options.turnPlan == nil || !options.turnPlan.readOnly) {
+		r.logHandler = options.logger.Handler()
+		r.logGate = &workflowLogGate{task: ctx}
+		r.refreshWorkflowLogging()
+	}
 	defer r.watch.stop()
 	done := make(chan replayResult, 1)
 	go func() {
@@ -273,6 +282,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 			case value != nil:
 				result = replayResult{err: &workflowPanicError{value: value, stack: string(debug.Stack())}}
 			}
+			r.stopWorkflowLogging()
 			done <- result
 		}()
 		result = r.invoke(input, handler)
@@ -303,6 +313,9 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 
 func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow.Context]) replayResult {
 	ctx := workflowcontext.WithRuntime(func() time.Time { return r.now }, r.sleep, r.callActivity, r.continueAsNew, r.sideEffect, r.awaitSignal, r.watch.pause)
+	if r.logHandler != nil {
+		ctx = workflowcontext.WithLogger(ctx, r.logGate.logger(r.logHandler))
+	}
 	ctx = workflowcontext.WithConditionRuntime(ctx, r.awaitCondition)
 	ctx = workflowcontext.WithChildRuntime(ctx, r.callChildWorkflow)
 	ctx = workflowcontext.WithPatchRuntime(ctx, func(id string, source workflowcontext.Source) (bool, error) {
@@ -481,8 +494,8 @@ func (r *workflowReplay) advanceAfterUpdates(resolved time.Time) error {
 	if len(r.turns) != 0 {
 		r.turnIndex = r.steps[r.cursor].resumeTurn
 	}
-	r.cursor++
 	r.now = resolved
+	r.advanceReplayCursor()
 	return nil
 }
 
@@ -501,8 +514,9 @@ func (r *workflowReplay) yieldAfterUpdates(command *workflowCommand) error {
 		}
 		// The input belongs to the caller. Refuse this update on the
 		// original fence while allowing the workflow to continue.
-		command, _ = r.applyWorkflowUpdate(*r.claimedUpdate, r.payloadLimits.payload())
+		command, _ = r.applyWorkflowUpdate(*r.claimedUpdate, r.payloadLimits.payload(), true)
 	}
+	r.stopWorkflowLogging()
 	r.suspended = true
 	select {
 	case r.yielded <- command:

@@ -56,7 +56,7 @@ func (r *workflowReplay) sideEffect(callback func() (avro.Value, error), destina
 		return r.fault
 	}
 	// The marker is synchronous within its turn and does not advance the clock.
-	r.cursor++
+	r.advanceReplayCursor()
 	return nil
 }
 

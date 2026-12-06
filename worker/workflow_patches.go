@@ -182,6 +182,6 @@ func (r *workflowReplay) applyRecordedPatch(marker *workflowPatchMarker, source 
 			"version_marker_incompatible_range", "recorded patch does not support the staged version range", source)
 		return false, r.fault
 	}
-	r.cursor++
+	r.advanceReplayCursor()
 	return r.rememberPatch(marker.ChangeID, marker.Version == activePatchVersion), nil
 }
