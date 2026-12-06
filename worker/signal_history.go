@@ -103,6 +103,9 @@ func (r *workflowReplay) awaitSignal(name string, destination any, source workfl
 			"signal_wait_identity_mismatch", "workflow changed the signal name", source)
 		return r.fault
 	}
+	if step.cancellation != nil {
+		return r.replayCancellation(step.cancellation)
+	}
 	if step.resolved.IsZero() {
 		return r.yield(nil)
 	}

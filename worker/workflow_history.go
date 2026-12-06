@@ -75,6 +75,7 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 		return nil, err
 	}
 	var steps []replayStep
+	var timerCancelled bool
 	conditionSignals := make(map[string]*conditionSignal)
 	flagPositions := make(map[int]struct{})
 	if flags := options.behaviorFlags; flags != nil {
@@ -104,6 +105,30 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 				return nil, &UnsupportedConditionClockError{Sequence: event.Sequence}
 			}
 		}
+		if cancellation := options.cancellation; cancellation != nil {
+			switch event.Sequence {
+			case cancellation.request:
+				continue
+			case cancellation.delivery:
+				if err := cancellation.bind(steps, timerCancelled); err != nil {
+					return nil, err
+				}
+				continue
+			}
+			if event.Kind == "TimerCancelled" && payload.TimerKind == "" {
+				if timerCancelled {
+					return nil, errors.New("workflow cancellation repeats its recorded timer cancellation")
+				}
+				if err := cancellation.checkTimer(event, payload, steps); err != nil {
+					return nil, err
+				}
+				timerCancelled = true
+				continue
+			}
+			if timerCancelled && event.Kind == "TimerFired" && payload.Index == cancellation.operation {
+				return nil, errors.New("workflow timer fired after its recorded cancellation")
+			}
+		}
 		if payload.TimerKind == "condition_timeout" {
 			if len(steps) == 0 || payload.Index != len(steps) {
 				return nil, errors.New("condition timer event has no matching wait sequence")
@@ -128,6 +153,14 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 			// workflow commands.
 			continue
 		case "TimerScheduled", "ActivityScheduled", "ChildWorkflowScheduled", "SideEffectRecorded", "SignalWaitOpened", "ConditionWaitOpened", "VersionMarkerRecorded":
+			if len(steps) != 0 {
+				previous := &steps[len(steps)-1]
+				// A cancelled wait can be followed by durable cleanup work.
+				// Keep the wait open until then to validate a coalesced signal.
+				if previous.cancellation != nil && previous.resolved.IsZero() {
+					previous.resolved, previous.resolvedAt = previous.cancellation.at, previous.cancellation.delivery
+				}
+			}
 			if payload.Index != len(steps)+1 || (len(steps) > 0 && steps[len(steps)-1].resolved.IsZero()) {
 				return nil, errors.New("commands are outside sequential replay order")
 			}
@@ -291,7 +324,7 @@ func recordedStep(event historyEvent, payload stepEvent, readConditionClock bool
 		if payload.TimerID == "" || payload.Delay <= 0 {
 			return replayStep{}, errors.New("invalid timer schedule")
 		}
-		return replayStep{id: payload.TimerID, delay: payload.Delay}, nil
+		return replayStep{id: payload.TimerID, delay: payload.Delay, timerFireAt: payload.FireAt}, nil
 	}
 	args := payload.Execution.Arguments
 	if payload.ActivityID == "" || payload.Activity == "" || args.Codec != "avro" || args.Blob == "" {

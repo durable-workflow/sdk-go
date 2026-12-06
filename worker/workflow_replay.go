@@ -107,11 +107,12 @@ func (err *workflowPanicError) Error() string {
 }
 
 type historyEvent struct {
-	ID       string          `json:"id"`
-	Sequence int             `json:"sequence"`
-	Kind     string          `json:"event_type"`
-	Recorded time.Time       `json:"recorded_at"`
-	Payload  json.RawMessage `json:"payload"`
+	ID        string          `json:"id"`
+	CommandID string          `json:"workflow_command_id,omitempty"`
+	Sequence  int             `json:"sequence"`
+	Kind      string          `json:"event_type"`
+	Recorded  time.Time       `json:"recorded_at"`
+	Payload   json.RawMessage `json:"payload"`
 }
 
 type workflowCommand struct {
@@ -135,20 +136,22 @@ type workflowCommand struct {
 }
 
 type replayStep struct {
-	id         string
-	delay      int64
-	historySeq int
-	resolved   time.Time
-	openedAt   int
-	resolvedAt int
-	resumeTurn int
-	updates    []*workflowUpdateOutcome
-	activity   *activityStep
-	child      *childStep
-	sideEffect *sideEffectStep
-	patch      *workflowPatchMarker
-	signal     *signalStep
-	condition  *conditionStep
+	id           string
+	delay        int64
+	historySeq   int
+	resolved     time.Time
+	openedAt     int
+	resolvedAt   int
+	resumeTurn   int
+	updates      []*workflowUpdateOutcome
+	activity     *activityStep
+	child        *childStep
+	sideEffect   *sideEffectStep
+	patch        *workflowPatchMarker
+	signal       *signalStep
+	condition    *conditionStep
+	cancellation *cancellationReplay
+	timerFireAt  time.Time
 }
 
 type activityStep struct {
@@ -199,6 +202,8 @@ type workflowReplay struct {
 	patchStates         map[string]stagedPatchState
 	logHandler          slog.Handler
 	logGate             *workflowLogGate
+	cancellation        *cancellationReplay
+	cancellationApplied bool
 }
 
 type replayOptions struct {
@@ -218,6 +223,7 @@ type replayOptions struct {
 	runID               string
 	fetchExternal       externalPayloadFetch
 	turnPlan            *replayTurnPlan
+	cancellation        *cancellationReplay
 }
 
 func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch) (replayResult, bool) {
@@ -260,6 +266,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		updateHandlers: options.updateHandlers, claimedUpdate: update,
 		signalHandlers: options.signalHandlers, anchorConditions: options.anchorConditions,
 		conditionUpdateWait: options.conditionUpdateWait, conditionBindings: options.conditionBindings,
+		cancellation: options.cancellation,
 	}
 	if options.turnPlan != nil {
 		if err := options.turnPlan.bind(history, steps); err != nil {
@@ -339,6 +346,9 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 	if r.fault != nil || r.suspended {
 		return replayResult{}
 	}
+	if r.cancellation != nil && !r.cancellationApplied {
+		return replayResult{err: errors.New("workflow did not reach its recorded cancellation boundary")}
+	}
 	if err != nil {
 		return replayResult{err: err, workflowReturnedError: r.cursor == len(r.steps) && r.claimedUpdate == nil}
 	}
@@ -376,6 +386,9 @@ func (r *workflowReplay) sleep(duration time.Duration, source workflowcontext.So
 		r.fault = shapeMismatch(r.cursor+1, fmt.Sprintf("timer with %ds delay", delay), fmt.Sprintf("timer with %ds delay", step.delay),
 			"timer_delay_mismatch", "workflow changed delay", source)
 		return r.fault
+	}
+	if step.cancellation != nil {
+		return r.replayCancellation(step.cancellation)
 	}
 	if step.resolved.IsZero() {
 		return r.yield(nil)
