@@ -127,7 +127,7 @@ workflows.AssertStarted(durable.Checkout, func(input durable.CheckoutInput) bool
 })
 ```
 
-The fake records starts, signals, and queries. It serves configured results
+The fake records starts, signals, queries, and updates. It serves configured results
 to the app's typed client. Use `AssertSignalSent` with an optional typed input
 predicate, `AssertSignalNotSent`, or `Signals` to inspect the selected run.
 Start a run with the fake before testing its signals. Signed confirmation routes
@@ -136,6 +136,10 @@ record one signal after repeated submissions of the same link.
 Configure a query answer with `SetQueryResult`. Use `AssertQueried` to check
 the typed input or `Queries` to inspect the target. Queries use the current
 run and return an error when the fake has no answer configured for the query.
+
+Configure an update answer with `SetUpdateResult` and use `AssertUpdated` or
+`Updates` to inspect the admission. The fake stores the answer at admission.
+Repeating the same request key and input returns the same update ID and result.
 
 Other SDK operations return an error. Use `Config.AllowRuntimeInTests` with a test Server to
 exercise the worker or other control-plane operations. Run
