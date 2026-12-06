@@ -6,6 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-06
+
+### Added
+
+- Workflow, signal, and update callbacks can use `ctx.Logger()` to log with
+  workflow run and task identity through the worker logger. The SDK suppresses
+  historical replay records, including those from derived loggers.
+- Managed workers report available workflow and activity slots at the Server's
+  heartbeat interval. A long poll leaves its slot available until a claim arrives.
+
 ## [0.6.4] - 2026-12-06
 
 ### Added
