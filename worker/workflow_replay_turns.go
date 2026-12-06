@@ -173,13 +173,19 @@ func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep) erro
 // A coalesced signal is still applied by the Server on completion. Its
 // application stays on this turn even though cancellation resumes the callback.
 func (step replayStep) bindCoalescedCancellationInput(applications map[int]int, turn int) error {
-	if sequence := step.resolvedAt; sequence != 0 && sequence != step.cancellation.delivery {
+	sequence := step.resolvedAt
+	requiresSignalApplication := step.signal != nil
+	if step.condition != nil && step.condition.signal != nil && step.condition.signal.applied {
+		sequence = step.condition.signal.application
+		requiresSignalApplication = true
+	}
+	if sequence != 0 && sequence != step.cancellation.delivery {
 		if applied, recorded := applications[sequence]; recorded {
 			if applied != turn {
 				return errors.New("coalesced cancellation input belongs to a different turn")
 			}
 			delete(applications, sequence)
-		} else if step.signal != nil {
+		} else if requiresSignalApplication {
 			return errors.New("coalesced cancellation signal has no recorded application")
 		}
 	}
@@ -190,7 +196,16 @@ func (step replayStep) bindCoalescedCancellationInput(applications map[int]int, 
 // tentative receipt for Server completion while cancellation controls the callback.
 func (plan replayTurnPlan) bindPendingCancellationSignal(step *replayStep, applications map[int]int, turn int) error {
 	pending := plan.pending
-	if pending == nil || step.signal == nil || pending.HistorySequence != step.signal.receiptSequence {
+	if pending == nil {
+		return nil
+	}
+	var receipt int
+	if step.signal != nil {
+		receipt = step.signal.receiptSequence
+	} else if step.condition != nil && step.condition.signal != nil {
+		receipt = step.condition.signal.sequence
+	}
+	if pending.HistorySequence != receipt {
 		return nil
 	}
 	if applied, ok := applications[pending.HistorySequence]; !ok || applied != turn {

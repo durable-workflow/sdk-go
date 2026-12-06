@@ -116,7 +116,8 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 				}
 				continue
 			}
-			if event.Kind == "TimerCancelled" && payload.TimerKind == "" {
+			if event.Kind == "TimerCancelled" && (payload.TimerKind == "" ||
+				(payload.TimerKind == "condition_timeout" && event.CommandID == cancellation.cause.RequestID)) {
 				if timerCancelled {
 					return nil, errors.New("workflow cancellation repeats its recorded timer cancellation")
 				}
@@ -232,11 +233,19 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 	}
 	if receipt := options.signal; receipt != nil {
 		if len(steps) == 0 {
+			if options.cancellation != nil {
+				return steps, nil
+			}
 			return nil, errors.New("signal claim does not have an open wait")
 		}
 		step := &steps[len(steps)-1]
 		if step.condition != nil {
-			return steps, step.acceptConditionSignal(receipt, conditionSignals)
+			cancel := options.cancellation
+			resolvesWait := cancel == nil || (cancel.delivery != 0 && step.cancellation == nil)
+			return steps, step.acceptConditionSignal(receipt, conditionSignals, resolvesWait)
+		}
+		if options.cancellation != nil {
+			return steps, nil
 		}
 		if err := step.acceptClaimedSignal(receipt); err != nil {
 			return nil, err

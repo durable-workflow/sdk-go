@@ -317,7 +317,7 @@ func (r *Registration) claimReplayOptions(claim *workflowClaim, history workflow
 			options.logger = options.logger.With("trace_id", claim.traceParent[3:35], "trace_parent_span_id", claim.traceParent[36:52])
 		}
 	}
-	if claim.ResumeKind == "workflow_signal" && cancel == nil {
+	if claim.ResumeKind == "workflow_signal" {
 		signal := claim.claimedSignal
 		signal.Run = claim.RunID
 		options.signal = &signal

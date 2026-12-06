@@ -23,7 +23,7 @@ type cancellationBoundary struct {
 
 func (boundary cancellationBoundary) supported() bool {
 	switch boundary.Kind {
-	case "timer", "signal", "activity":
+	case "timer", "signal", "activity", "condition":
 		return boundary.Operation > 0
 	default:
 		return false
@@ -191,11 +191,14 @@ func (cancel *cancellationReplay) bind(steps []replayStep, timerCancelled bool) 
 		return nil, errors.New("workflow cancellation does not follow the recorded command order")
 	}
 	step := &steps[len(steps)-1]
-	if step.kind() != cancel.Kind || (step.resolvedAt != 0 && step.resolvedAt < cancel.request) {
+	if step.cancellationKind() != cancel.Kind || (step.resolvedAt != 0 && step.resolvedAt < cancel.request) {
 		return nil, errors.New("workflow cancellation delivery does not match its pending operation")
 	}
 	if cancel.Kind == "timer" && !timerCancelled && step.resolvedAt == 0 {
 		return nil, errors.New("workflow cancellation did not settle its recorded timer")
+	}
+	if wait := step.condition; wait != nil && wait.Timeout != nil && !timerCancelled && !wait.fired && !wait.cancelled {
+		return nil, errors.New("workflow cancellation did not settle its recorded condition timeout")
 	}
 	if step.activity != nil {
 		if err := step.validateActivityStop(); err != nil {
@@ -207,20 +210,30 @@ func (cancel *cancellationReplay) bind(steps []replayStep, timerCancelled bool) 
 }
 
 func (cancel *cancellationReplay) checkTimer(event historyEvent, payload stepEvent, steps []replayStep) error {
-	if cancel.Kind != "timer" || event.Sequence <= cancel.request || event.Sequence >= cancel.delivery ||
+	if event.Sequence <= cancel.request || event.Sequence >= cancel.delivery ||
 		event.CommandID != cancel.cause.RequestID || payload.Index != cancel.Operation || len(steps) != cancel.Operation ||
-		payload.TimerKind != "" || event.Recorded.IsZero() || event.Recorded.After(cancel.at) {
+		event.Recorded.IsZero() || event.Recorded.After(cancel.at) {
 		return errors.New("timer cancellation is outside its recorded delivery boundary")
 	}
 	if _, err := decodeHistoryJSON(event.Payload); err != nil {
 		return err
 	}
 	step := &steps[len(steps)-1]
-	if step.kind() != "timer" || step.id != payload.TimerID || step.delay != payload.Delay ||
+	if cancel.Kind == "condition" && payload.TimerKind == "condition_timeout" {
+		return step.validateCancelledConditionTimeout(payload)
+	}
+	if cancel.Kind != "timer" || payload.TimerKind != "" || step.kind() != "timer" || step.id != payload.TimerID || step.delay != payload.Delay ||
 		step.timerFireAt.IsZero() || !step.timerFireAt.Equal(payload.FireAt) || step.resolvedAt != 0 {
 		return errors.New("timer cancellation differs from its recorded schedule")
 	}
 	return nil
+}
+
+func (step replayStep) cancellationKind() string {
+	if step.condition != nil {
+		return "condition"
+	}
+	return step.kind()
 }
 
 func (r *workflowReplay) cancellationBeforeSchedule(kind string, source workflowcontext.Source) error {
@@ -242,7 +255,7 @@ func (r *workflowReplay) cancellationAtWait(step replayStep) error {
 		return r.replayCancellation(step.cancellation)
 	}
 	if r.cancellation != nil && (step.resolvedAt == 0 || step.resolvedAt >= r.cancellation.request) {
-		return r.requestCancellation(step.kind())
+		return r.requestCancellation(step.cancellationKind())
 	}
 	return nil
 }
