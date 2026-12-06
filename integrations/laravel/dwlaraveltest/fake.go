@@ -33,13 +33,15 @@ type Start struct {
 	Arguments    []avro.Value
 }
 
-// Fake records workflow starts and signals, and serves results configured by the test.
+// Fake records workflow requests and serves results configured by the test.
 type Fake struct {
-	t       testing.TB
-	mu      sync.Mutex
-	starts  []Start
-	signals []Signal
-	results map[string]string
+	t            testing.TB
+	mu           sync.Mutex
+	starts       []Start
+	signals      []Signal
+	queries      []Query
+	results      map[string]string
+	queryResults map[string]string
 }
 
 // New installs a fake on an application created with APP_ENV=testing.
@@ -51,7 +53,7 @@ func New(t testing.TB, app interface{ Context() context.Context }) *Fake {
 	if !slot.Allowed {
 		t.Fatal("dwlaraveltest: New requires APP_ENV=testing")
 	}
-	fake := &Fake{t: t, results: make(map[string]string)}
+	fake := &Fake{t: t, results: make(map[string]string), queryResults: make(map[string]string)}
 	sdk, err := client.New(client.Config{
 		Endpoint: "https://durable-workflow.invalid", Namespace: slot.Namespace,
 		HTTPClient: &http.Client{Transport: roundTripFunc(fake.roundTrip)},
@@ -79,17 +81,24 @@ func (f *Fake) Starts() []Start {
 // SetResult supplies the successful result for runs of ref.
 func (f *Fake) SetResult[In, Out any](ref dw.WorkflowRef[In, Out], result Out) {
 	f.t.Helper()
+	name := names.TrimWire(ref.Name())
+	blob := f.encodeResult(name, result)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.results[name] = blob
+}
+
+func (f *Fake) encodeResult(name string, result any) string {
+	f.t.Helper()
 	value, err := avro.ValueOf(result)
 	if err != nil {
-		f.t.Fatalf("dwlaraveltest: encode result for %q: %v", ref.Name(), err)
+		f.t.Fatalf("dwlaraveltest: encode result for %q: %v", name, err)
 	}
 	blob, err := avro.EncodeBlob(value)
 	if err != nil {
-		f.t.Fatalf("dwlaraveltest: encode result for %q: %v", ref.Name(), err)
+		f.t.Fatalf("dwlaraveltest: encode result for %q: %v", name, err)
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.results[names.TrimWire(ref.Name())] = blob
+	return blob
 }
 
 // AssertStarted checks that ref was started with input matching every predicate.
@@ -177,21 +186,31 @@ func (f *Fake) roundTrip(request *http.Request) (*http.Response, error) {
 		})
 	}
 	if suffix, found := strings.CutPrefix(request.URL.EscapedPath(), "/api/workflows/"); found {
-		parts := strings.Split(suffix, "/")
-		if len(parts) >= 3 && parts[1] == "runs" {
-			// EscapedPath supplies valid escapes even for a signal name with slashes.
-			workflowID, _ := url.PathUnescape(parts[0])
-			runID, _ := url.PathUnescape(parts[2])
-			switch {
-			case request.Method == http.MethodGet && len(parts) == 3:
-				return f.result(workflowID, runID)
-			case request.Method == http.MethodPost && request.Body != nil && len(parts) == 5 && parts[3] == "signal":
-				name, _ := url.PathUnescape(parts[4])
+		return f.runRequest(request, suffix)
+	}
+	return nil, fmt.Errorf("dwlaraveltest: unsupported request %s %s", request.Method, path)
+}
+
+func (f *Fake) runRequest(request *http.Request, suffix string) (*http.Response, error) {
+	parts := strings.Split(suffix, "/")
+	if len(parts) >= 3 && parts[1] == "runs" {
+		// EscapedPath supplies valid escapes even for operation names with slashes.
+		workflowID, _ := url.PathUnescape(parts[0])
+		runID, _ := url.PathUnescape(parts[2])
+		switch {
+		case request.Method == http.MethodGet && len(parts) == 3:
+			return f.result(workflowID, runID)
+		case request.Method == http.MethodPost && request.Body != nil && len(parts) == 5:
+			name, _ := url.PathUnescape(parts[4])
+			switch parts[3] {
+			case "signal":
 				return f.signal(request.Body, workflowID, runID, name)
+			case "query":
+				return f.query(request.Body, workflowID, runID, name)
 			}
 		}
 	}
-	return nil, fmt.Errorf("dwlaraveltest: unsupported request %s %s", request.Method, path)
+	return nil, fmt.Errorf("dwlaraveltest: unsupported request %s %s", request.Method, request.URL.Path)
 }
 
 type inputEnvelope struct {
@@ -209,6 +228,42 @@ func (input inputEnvelope) arguments() ([]avro.Value, error) {
 		return nil, fmt.Errorf("dwlaraveltest: workflow arguments must be an Avro array")
 	}
 	return arguments, nil
+}
+
+func (input inputEnvelope) singleArgument(operation string) (avro.Value, error) {
+	arguments, err := input.arguments()
+	if err != nil {
+		return avro.Value{}, err
+	}
+	if len(arguments) != 1 {
+		return avro.Value{}, fmt.Errorf("dwlaraveltest: a %s requires one input argument", operation)
+	}
+	return arguments[0], nil
+}
+
+func matchesInput[In any](value avro.Value, predicates []func(In) bool) (bool, error) {
+	if len(predicates) == 0 {
+		return true, nil
+	}
+	var input In
+	if err := value.Decode(&input); err != nil {
+		return false, err
+	}
+	return !slices.ContainsFunc(predicates, func(predicate func(In) bool) bool { return !predicate(input) }), nil
+}
+
+// currentRunRefusal checks a command target while the fake is locked.
+func (f *Fake) currentRunRefusal(workflowID, runID string) (int, string) {
+	for _, start := range slices.Backward(f.starts) {
+		if start.WorkflowID != workflowID {
+			continue
+		}
+		if start.RunID == runID {
+			return 0, ""
+		}
+		return http.StatusConflict, "historical_run_command_rejected"
+	}
+	return http.StatusNotFound, "instance_not_found"
 }
 
 func (f *Fake) start(body io.Reader) (*http.Response, error) {

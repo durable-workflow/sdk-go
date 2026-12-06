@@ -82,10 +82,10 @@ func TestFakeRetainsKeyedSignalOnTheOriginalRun(t *testing.T) {
 		t.Fatalf("signal retry = %+v, %v, want retained command %q", retry, err, first.CommandID)
 	}
 	_, err = client.SignalWithRequestID(ctx, original, approve, approvalInput{Amount: 43}, "approve-42")
-	assertSignalError(t, err, "request_id_conflict")
+	assertClientError(t, err, "request_id_conflict")
 	_, err = client.SignalWithRequestID(ctx, current, approve, input, "approve-42")
-	assertSignalError(t, err, "request_id_conflict")
-	assertSignalError(t, client.Signal(ctx, original, approve, input), "historical_run_command_rejected")
+	assertClientError(t, err, "request_id_conflict")
+	assertClientError(t, client.Signal(ctx, original, approve, input), "historical_run_command_rejected")
 	if err := client.Signal(ctx, current, approve, input); err != nil {
 		t.Fatal(err)
 	}
@@ -95,10 +95,10 @@ func TestFakeRetainsKeyedSignalOnTheOriginalRun(t *testing.T) {
 	}
 }
 
-func assertSignalError(t *testing.T, err error, want string) {
+func assertClientError(t *testing.T, err error, want string) {
 	t.Helper()
 	var sdkError *client.Error
 	if !errors.As(err, &sdkError) || sdkError.Code != want {
-		t.Fatalf("signal error = %v, want %q", err, want)
+		t.Fatalf("client error = %v, want %q", err, want)
 	}
 }

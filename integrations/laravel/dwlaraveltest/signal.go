@@ -39,15 +39,12 @@ func (f *Fake) AssertSignalSent[In any](ref dw.SignalRef[In], predicates ...func
 		if signal.Name != name {
 			continue
 		}
-		if len(predicates) == 0 {
-			return
-		}
-		var input In
-		if err := signal.Input.Decode(&input); err != nil {
+		matched, err := matchesInput(signal.Input, predicates)
+		if err != nil {
 			f.t.Errorf("dwlaraveltest: decode signal %q: %v", ref.Name(), err)
 			return
 		}
-		if !slices.ContainsFunc(predicates, func(predicate func(In) bool) bool { return !predicate(input) }) {
+		if matched {
 			return
 		}
 	}
@@ -74,14 +71,11 @@ func (f *Fake) signal(body io.Reader, workflowID, runID, name string) (*http.Res
 	if err := json.NewDecoder(body).Decode(&request); err != nil {
 		return nil, fmt.Errorf("dwlaraveltest: decode workflow signal: %w", err)
 	}
-	arguments, err := request.Input.arguments()
+	input, err := request.Input.singleArgument("signal")
 	if err != nil {
 		return nil, err
 	}
-	if len(arguments) != 1 {
-		return nil, fmt.Errorf("dwlaraveltest: a signal requires one input argument")
-	}
-	signal := Signal{Name: name, WorkflowID: workflowID, RunID: runID, RequestID: request.RequestID, Input: arguments[0]}
+	signal := Signal{Name: name, WorkflowID: workflowID, RunID: runID, RequestID: request.RequestID, Input: input}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	retained := slices.IndexFunc(f.signals, func(admitted Signal) bool {
@@ -94,18 +88,8 @@ func (f *Fake) signal(body io.Reader, workflowID, runID, name string) (*http.Res
 		}
 		return signalResponse(admitted, true)
 	}
-	currentRun := ""
-	for _, start := range slices.Backward(f.starts) {
-		if start.WorkflowID == workflowID {
-			currentRun = start.RunID
-			break
-		}
-	}
-	if currentRun == "" {
-		return jsonResponse(http.StatusNotFound, map[string]string{"code": "instance_not_found"})
-	}
-	if currentRun != runID {
-		return jsonResponse(http.StatusConflict, map[string]string{"code": "historical_run_command_rejected"})
+	if status, code := f.currentRunRefusal(workflowID, runID); status != 0 {
+		return jsonResponse(status, map[string]string{"code": code})
 	}
 	signal.CommandID = "fake-signal-" + strconv.Itoa(len(f.signals)+1)
 	f.signals = append(f.signals, signal)
