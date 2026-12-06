@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,11 +32,12 @@ type Start struct {
 	Arguments    []avro.Value
 }
 
-// Fake records workflow starts and serves results configured by the test.
+// Fake records workflow starts and signals, and serves results configured by the test.
 type Fake struct {
 	t       testing.TB
 	mu      sync.Mutex
 	starts  []Start
+	signals []Signal
 	results map[string]string
 }
 
@@ -163,38 +165,62 @@ func (f *Fake) roundTrip(request *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	path := request.URL.Path
-	if request.Method == http.MethodPost && path == "/api/workflows" && request.Body != nil {
+	switch {
+	case request.Method == http.MethodPost && path == "/api/workflows" && request.Body != nil:
 		return f.start(request.Body)
+	case request.Method == http.MethodGet && path == "/api/cluster/info":
+		return jsonResponse(http.StatusOK, map[string]any{
+			"capabilities": map[string]bool{"command_request_keys": true},
+		})
 	}
-	if request.Method == http.MethodGet && strings.HasPrefix(path, "/api/workflows/") {
-		parts := strings.Split(path, "/")
-		if len(parts) == 6 && parts[4] == "runs" {
-			return f.result(parts[3], parts[5])
+	if suffix, found := strings.CutPrefix(request.URL.EscapedPath(), "/api/workflows/"); found {
+		parts := strings.Split(suffix, "/")
+		if len(parts) >= 3 && parts[1] == "runs" {
+			// EscapedPath supplies valid escapes even for a signal name with slashes.
+			workflowID, _ := url.PathUnescape(parts[0])
+			runID, _ := url.PathUnescape(parts[2])
+			switch {
+			case request.Method == http.MethodGet && len(parts) == 3:
+				return f.result(workflowID, runID)
+			case request.Method == http.MethodPost && request.Body != nil && len(parts) == 5 && parts[3] == "signal":
+				name, _ := url.PathUnescape(parts[4])
+				return f.signal(request.Body, workflowID, runID, name)
+			}
 		}
 	}
 	return nil, fmt.Errorf("dwlaraveltest: unsupported request %s %s", request.Method, path)
 }
 
-func (f *Fake) start(body io.Reader) (*http.Response, error) {
-	var request struct {
-		WorkflowType string `json:"workflow_type"`
-		WorkflowID   string `json:"workflow_id"`
-		TaskQueue    string `json:"task_queue"`
-		Input        struct {
-			Codec string `json:"codec"`
-			Blob  string `json:"blob"`
-		} `json:"input"`
-	}
-	if err := json.NewDecoder(body).Decode(&request); err != nil {
-		return nil, fmt.Errorf("dwlaraveltest: decode workflow start: %w", err)
-	}
-	value, err := avro.DecodeBlob(request.Input.Blob)
+type inputEnvelope struct {
+	Codec string `json:"codec"`
+	Blob  string `json:"blob"`
+}
+
+func (input inputEnvelope) arguments() ([]avro.Value, error) {
+	value, err := avro.DecodeBlob(input.Blob)
 	if err != nil {
 		return nil, fmt.Errorf("dwlaraveltest: decode workflow arguments: %w", err)
 	}
 	arguments, ok := value.Items()
-	if !ok || request.Input.Codec != "avro" {
+	if !ok || input.Codec != "avro" {
 		return nil, fmt.Errorf("dwlaraveltest: workflow arguments must be an Avro array")
+	}
+	return arguments, nil
+}
+
+func (f *Fake) start(body io.Reader) (*http.Response, error) {
+	var request struct {
+		WorkflowType string        `json:"workflow_type"`
+		WorkflowID   string        `json:"workflow_id"`
+		TaskQueue    string        `json:"task_queue"`
+		Input        inputEnvelope `json:"input"`
+	}
+	if err := json.NewDecoder(body).Decode(&request); err != nil {
+		return nil, fmt.Errorf("dwlaraveltest: decode workflow start: %w", err)
+	}
+	arguments, err := request.Input.arguments()
+	if err != nil {
+		return nil, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()

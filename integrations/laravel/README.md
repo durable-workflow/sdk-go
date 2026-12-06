@@ -127,9 +127,13 @@ workflows.AssertStarted(durable.Checkout, func(input durable.CheckoutInput) bool
 })
 ```
 
-The fake records starts and serves configured results to the app's typed
-client. It accepts starts and selected-run result reads. Other SDK operations
-return an error. Use `Config.AllowRuntimeInTests` with a test Server to
+The fake records starts and signals, and serves configured selected-run results
+to the app's typed client. Use `AssertSignalSent` with an optional typed input
+predicate, `AssertSignalNotSent`, or `Signals` to inspect the selected run.
+Start a run with the fake before testing its signals. Signed confirmation routes
+record one signal after repeated submissions of the same link.
+
+Other SDK operations return an error. Use `Config.AllowRuntimeInTests` with a test Server to
 exercise the worker or other control-plane operations. Run
 `DW_TEST_DEV_SERVER=1 go test -race ./...` to exercise the Laravel command and
 the published core together on the pinned development Server.
