@@ -14,6 +14,7 @@ import (
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/transport"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
+	"go.durable-workflow.com/sdk/worker/internal/failure"
 )
 
 type exportedHistoryEvent struct {
@@ -156,7 +157,8 @@ func replayBundleLimit(options []ReplayOptions) (int64, error) {
 
 // ReplayExport cold-replays a complete, unredacted history export using the
 // same Registry and ordered command matcher as the worker. The sequential
-// runtime supports ordinary successful runs with remote activities and timers.
+// runtime supports ordinary runs with remote activities and timers, including
+// classified workflow failures in version 2 exports.
 // Tracked exports require closed turns and an application for each durable
 // wait the workflow replays.
 // The default input limit is 64 MiB, configurable with ReplayOptions. Replay
@@ -215,31 +217,28 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 			return errors.New("tracked workflow export requires recorded input applications")
 		}
 	}
-	if !bundle.Complete || bundle.Redaction == nil || bundle.Redaction.Applied || bundle.Workflow.Status != "completed" {
-		return errors.New("workflow replay requires a complete, unredacted successful history export")
+	if !bundle.Complete || bundle.Redaction == nil || bundle.Redaction.Applied {
+		return errors.New("workflow replay requires a complete, unredacted history export")
 	}
 	if len(bundle.Events) < 2 || bundle.Workflow.Last != len(bundle.Events) {
 		return errors.New("workflow history export is incomplete")
 	}
 	terminal := bundle.Events[len(bundle.Events)-1]
-	if terminal.Type != "WorkflowCompleted" || terminal.Sequence != bundle.Workflow.Last {
-		return errors.New("workflow history export is missing its recorded completion")
-	}
-	var completed struct {
-		Output avroEnvelope `json:"output"`
+	if terminal.Sequence != bundle.Workflow.Last {
+		return errors.New("workflow history export is missing its recorded outcome")
 	}
 	var outputBlob string
-	if err := json.Unmarshal(bundle.Payloads.Output.Data, &outputBlob); err != nil {
-		return err
+	var recordedOutput avro.Value
+	var recordedFailure *failure.Application
+	var err error
+	switch {
+	case bundle.Workflow.Status == "completed" && terminal.Type == "WorkflowCompleted":
+		outputBlob, recordedOutput, err = readExportCompletion(terminal, bundle.Payloads.Output)
+	case turns == nil && bundle.Workflow.Status == "failed" && terminal.Type == "WorkflowFailed":
+		recordedFailure, err = readExportFailure(terminal, bundle.Payloads.Output)
+	default:
+		return errors.New("workflow history export has an unsupported run outcome")
 	}
-	if err := json.Unmarshal(terminal.Payload, &completed); err != nil {
-		return err
-	}
-	if !bundle.Payloads.Output.Available || bundle.Payloads.Output.Codec != "avro" ||
-		completed.Output.Codec != "avro" || outputBlob == "" || outputBlob != completed.Output.Blob {
-		return errors.New("workflow history export has an inconsistent Avro completion")
-	}
-	recordedOutput, err := avro.DecodeBlob(outputBlob)
 	if err != nil {
 		return err
 	}
@@ -320,10 +319,13 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 		signalHandlers: declaration.SignalHandlers[bundle.Workflow.Type],
 		fetchExternal:  fetch, turnPlan: turns, conditionBindings: conditionBindings, readConditionClock: true,
 	})
+	source := workflowcontext.Source{File: handler.site.File, Line: handler.site.Line}
+	if recordedFailure != nil {
+		return matchExportFailure(replayed, recordedFailure, bundle.Workflow.Last, source)
+	}
 	if replayed.err != nil {
 		return replayed.err
 	}
-	source := workflowcontext.Source{File: handler.site.File, Line: handler.site.Line}
 	if replayed.command == nil {
 		return shapeMismatch(bundle.Workflow.Last, "complete_workflow", "workflow completion",
 			"recorded_command_mismatch", "workflow suspended before replaying its completion", source)
@@ -344,6 +346,84 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 		}
 	}
 	return nil
+}
+
+func readExportCompletion(terminal exportedHistoryEvent, output exportedPayload) (string, avro.Value, error) {
+	var completed struct {
+		Output avroEnvelope `json:"output"`
+	}
+	if err := json.Unmarshal(terminal.Payload, &completed); err != nil {
+		return "", avro.Value{}, err
+	}
+	var blob string
+	if err := json.Unmarshal(output.Data, &blob); err != nil {
+		return "", avro.Value{}, err
+	}
+	if !output.Available || output.Codec != "avro" || completed.Output.Codec != "avro" || blob == "" || blob != completed.Output.Blob {
+		return "", avro.Value{}, errors.New("workflow history export has an inconsistent Avro completion")
+	}
+	value, err := avro.DecodeBlob(blob)
+	return blob, value, err
+}
+
+func readExportFailure(terminal exportedHistoryEvent, output exportedPayload) (*failure.Application, error) {
+	var event struct {
+		Type         string `json:"exception_type"`
+		Message      string `json:"message"`
+		NonRetryable *bool  `json:"non_retryable"`
+		Exception    struct {
+			Details *failure.Details `json:"details"`
+		} `json:"exception"`
+	}
+	if err := json.Unmarshal(terminal.Payload, &event); err != nil {
+		return nil, err
+	}
+	if output.Available || output.Codec != "" || (len(output.Data) != 0 && string(output.Data) != "null") ||
+		event.Type == "" || event.Message == "" || event.NonRetryable == nil {
+		return nil, errors.New("workflow history export is missing a consistent classified failure")
+	}
+	details := event.Exception.Details
+	if details != nil {
+		if details.Codec != "avro" {
+			return nil, errors.New("workflow failure details require the Avro codec")
+		}
+		if _, err := avro.DecodeBlob(details.Blob); err != nil {
+			return nil, err
+		}
+	}
+	return &failure.Application{Type: event.Type, Message: event.Message, NonRetryable: *event.NonRetryable, Details: details}, nil
+}
+
+func matchExportFailure(replayed replayResult, recorded *failure.Application, sequence int, source workflowcontext.Source) error {
+	if replayed.err != nil && !replayed.workflowReturnedError {
+		return replayed.err
+	}
+	actual, classified, err := failure.ReportApplication(replayed.err)
+	if err != nil {
+		return err
+	}
+	if !classified || len(replayed.prefix) != 0 {
+		return shapeMismatch(sequence, "workflow failure", "different workflow outcome", "recorded_command_mismatch",
+			"workflow did not return a classified failure at its recorded outcome", source)
+	}
+	if actual.Type != recorded.Type || actual.Message != recorded.Message || actual.NonRetryable != recorded.NonRetryable ||
+		!sameFailureDetails(actual.Details, recorded.Details) {
+		return shapeMismatch(sequence, "workflow failure", "workflow failure", "recorded_command_detail_mismatch",
+			"workflow failure differs from its recorded outcome", source)
+	}
+	return nil
+}
+
+func sameFailureDetails(left, right *failure.Details) bool {
+	if left == nil || right == nil {
+		return left == right
+	}
+	if left.Blob == right.Blob {
+		return true
+	}
+	first, firstErr := avro.DecodeBlob(left.Blob)
+	second, secondErr := avro.DecodeBlob(right.Blob)
+	return firstErr == nil && secondErr == nil && first.Equal(second)
 }
 
 func replayExecutionContext(ctx context.Context) (context.Context, context.CancelFunc) {

@@ -107,3 +107,56 @@ func TestInProcessExecutionReportsAnActivityFakeError(t *testing.T) {
 		t.Fatalf("failed fake returned history=%v, err=%v", run.History != nil, err)
 	}
 }
+
+func TestInProcessExecutionExportsClassifiedWorkflowFailure(t *testing.T) {
+	ref := dw.Workflow[dw.Unit, string]("test.classified-failure")
+	classified := &dw.ApplicationError{
+		Type: "fixture.declined", Message: "declined", Details: map[string]int64{"balance": 7},
+	}
+	outcome := &dw.ApplicationError{
+		Type: "fixture.wrapper", Message: "wrapped", NonRetryable: true, Cause: classified,
+	}
+	register := func(result error, wait bool) *worker.Registry {
+		t.Helper()
+		var registry worker.Registry
+		if err := worker.RegisterWorkflow(&registry, ref, func(ctx workflow.Context, _ dw.Unit) (string, error) {
+			if wait {
+				if err := workflow.Sleep(ctx, 2*time.Hour); err != nil {
+					return "", err
+				}
+			}
+			return "", result
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return &registry
+	}
+	registry := register(outcome, true)
+	run, err := worker.RunWorkflowInProcess(t.Context(), registry, ref, dw.Unit{}, time.Unix(0, 0))
+	if !errors.Is(err, outcome) || run.Result != "" || len(run.History) == 0 {
+		t.Fatalf("failed workflow returned result=%q history=%d bytes err=%v", run.Result, len(run.History), err)
+	}
+	directory := t.TempDir()
+	if err := os.WriteFile(filepath.Join(directory, "failed.json"), run.History, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.ReplayDirectory(t.Context(), registry, os.DirFS(directory)); err != nil {
+		t.Fatal(err)
+	}
+	for _, control := range []struct {
+		name string
+		err  error
+		wait bool
+	}{
+		{"changed retry decision", classified, true},
+		{"changed details", &dw.ApplicationError{Type: classified.Type, Message: classified.Message, NonRetryable: true, Details: map[string]int64{"balance": 8}}, true},
+		{"different terminal outcome", nil, true},
+		{"unconsumed timer", outcome, false},
+	} {
+		t.Run(control.name, func(t *testing.T) {
+			if err := worker.ReplayExport(t.Context(), register(control.err, control.wait), run.History); err == nil {
+				t.Fatal("replay accepted a different failure path")
+			}
+		})
+	}
+}
