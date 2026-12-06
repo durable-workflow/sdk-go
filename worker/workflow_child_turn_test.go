@@ -2,6 +2,7 @@ package worker
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,19 @@ import (
 	dw "go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/workflow"
 )
+
+func childTurnHistoryEvent(t *testing.T, kind string, seq, runNumber int, at time.Time) historyEvent {
+	t.Helper()
+	payload, err := json.Marshal(map[string]any{
+		"sequence": 1, "workflow_link_id": "child-link", "child_call_id": "child-link",
+		"child_workflow_instance_id": "child-instance", "child_workflow_run_id": "child-run",
+		"child_workflow_type": "fixture.child", "child_run_number": runNumber,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return historyEvent{Kind: kind, Sequence: seq, Recorded: at, Payload: payload}
+}
 
 func TestReplayTrackedPlainChild(t *testing.T) {
 	var registry Registry
@@ -46,20 +60,9 @@ func TestReplayTrackedPlainChild(t *testing.T) {
 			start := time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC)
 			finished := start.Add(time.Second)
 			childBlob := encodeHistoryValue(t, "same")
-			childEvent := func(kind string, seq, runNumber int, at time.Time) historyEvent {
-				payload, err := json.Marshal(map[string]any{
-					"sequence": 1, "workflow_link_id": "child-link", "child_call_id": "child-link",
-					"child_workflow_instance_id": "child-instance", "child_workflow_run_id": "child-run",
-					"child_workflow_type": "fixture.child", "child_run_number": runNumber,
-				})
-				if err != nil {
-					t.Fatal(err)
-				}
-				return historyEvent{Kind: kind, Sequence: seq, Recorded: at, Payload: payload}
-			}
-			scheduled := childEvent("ChildWorkflowScheduled", 3, 0, start)
-			started := childEvent("ChildRunStarted", 4, 1, start)
-			result := childEvent("ChildRunCompleted", 5, 1, finished)
+			scheduled := childTurnHistoryEvent(t, "ChildWorkflowScheduled", 3, 0, start)
+			started := childTurnHistoryEvent(t, "ChildRunStarted", 4, 1, start)
+			result := childTurnHistoryEvent(t, "ChildRunCompleted", 5, 1, finished)
 			var bundle, resultPayload map[string]any
 			if err := json.Unmarshal(timerResultBundle(t, start, scheduled, started, childBlob), &bundle); err != nil {
 				t.Fatal(err)
@@ -99,6 +102,49 @@ func TestReplayTrackedPlainChild(t *testing.T) {
 				t.Fatalf("replay error = %v, want %q", err, test.want)
 			}
 		})
+	}
+}
+
+func TestClaimWithPlainChildInputDoesNotRequireStagedPatches(t *testing.T) {
+	claim := newWorkflowClaimFixture(t)
+	start := claim.Clock.Start
+	outcome := childTurnHistoryEvent(t, "ChildRunCompleted", 5, 1, start.Add(time.Second))
+	var payload map[string]any
+	if err := json.Unmarshal(outcome.Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	payload["child_status"], payload["closed_reason"] = "completed", "completed"
+	payload["result"] = avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, "same")}
+	var err error
+	outcome.Payload, err = json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim.Events = append(claim.Events, childTurnHistoryEvent(t, "ChildWorkflowScheduled", 3, 0, start),
+		childTurnHistoryEvent(t, "ChildRunStarted", 4, 1, start), outcome)
+	end := 4
+	claim.LastSequence = 5
+	claim.Turn = &workflowTaskTurn{Sequence: 2, HistoryStart: 5}
+	claim.Turns = []workflowTaskTurn{{Sequence: 1, HistoryStart: 2, HistoryEnd: &end}, *claim.Turn}
+	claim.Inputs = []workflowTaskTurnInput{}
+	claim.PendingInput = &workflowTaskTurnInput{HistorySequence: 5, TurnSequence: 2}
+	called := false
+	worker := newWorkflowTaskHTTPWorker(t, func(ctx workflow.Context, input dw.Unit) (string, error) {
+		called = true
+		return workflow.CallChildWorkflow(ctx, dw.Workflow[dw.Unit, string]("fixture.child"), input)
+	}, func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected request %s", r.URL.Path)
+		w.WriteHeader(http.StatusNotFound)
+	}, workflowTurnsProtocol)
+	if result, _ := worker.replayClaim(t.Context(), "/api/worker/workflow-tasks/task-1", &claim); result.err == nil || called {
+		t.Fatalf("unacknowledged child inputs reached workflow code: %v", result.err)
+	}
+	worker.childTurnInputs = true
+	replayed, abandoned := worker.replayClaim(t.Context(), "/api/worker/workflow-tasks/task-1", &claim)
+	if abandoned || !called || replayed.err != nil || replayed.command == nil ||
+		replayed.command.Type != "complete_workflow" || replayed.command.Result == nil ||
+		replayed.command.Result.Blob != encodeHistoryValue(t, "same") {
+		t.Fatalf("child input did not complete workflow replay: %+v", replayed)
 	}
 }
 

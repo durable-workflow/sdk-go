@@ -131,12 +131,27 @@ type turnActivityOutcome struct {
 	} `json:"activity"`
 }
 
+func isChildTerminalEvent(kind string) bool {
+	switch kind {
+	case "ChildRunCompleted", "ChildRunFailed", "ChildRunCancelled", "ChildRunTerminated":
+		return true
+	default:
+		return false
+	}
+}
+
+func (projection workflowTurnProjection) hasChildInputs(history []historyEvent, pending *workflowTaskTurnInput) bool {
+	isChildInput := func(input workflowTaskTurnInput) bool {
+		sequence := input.HistorySequence
+		return sequence > 0 && sequence <= len(history) && isChildTerminalEvent(history[sequence-1].Kind)
+	}
+	return pending != nil && isChildInput(*pending) || slices.ContainsFunc(projection.Inputs, isChildInput)
+}
+
 // A plain child result wakes the next turn after its terminal event was
 // recorded. Grouped children use a separate barrier or selection decision.
 func (projection workflowTurnProjection) acceptsChildInput(event historyEvent, turnIndex int) bool {
-	switch event.Kind {
-	case "ChildRunCompleted", "ChildRunFailed", "ChildRunCancelled", "ChildRunTerminated":
-	default:
+	if !isChildTerminalEvent(event.Kind) {
 		return false
 	}
 	if turnIndex < 1 || event.Sequence > projection.Turns[turnIndex].HistoryStart {
