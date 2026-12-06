@@ -169,6 +169,11 @@ identity. Keep handlers fast and use log levels only for observability.
 Ordinary loggers can repeat messages during a workflow replay. A live task
 that is retried before its progress commits can also emit its logs again.
 
+A managed worker running through `Worker.Run` reports free workflow and
+activity slots at the heartbeat interval returned by Server. Waiting for a
+claim leaves the slot available. Executing or reporting a claimed task
+occupies the slot.
+
 ## Metrics
 
 Set `client.Config.Metrics` or `worker.RegistrationConfig.Metrics` to a

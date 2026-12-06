@@ -79,6 +79,7 @@ type Registration struct {
 	workerID        string
 	taskQueue       string
 	pollTimeout     *int
+	heartbeatEvery  time.Duration
 	token           string
 	activities      map[string]registeredHandler[context.Context]
 	workflows       map[string]registeredHandler[workflow.Context]
@@ -102,6 +103,8 @@ type Registration struct {
 	workflowSlot    chan struct{}
 	querySlot       chan struct{}
 	closing         atomic.Bool
+	activityBusy    atomic.Bool
+	workflowBusy    atomic.Bool
 	activityRetired bool
 	workflowRetired bool
 	queryRetired    bool
@@ -289,6 +292,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		Runtime            string `json:"runtime"`
 		Token              string `json:"registration_token"`
 		ProtocolVersion    string `json:"protocol_version"`
+		HeartbeatSeconds   int    `json:"heartbeat_interval_seconds"`
 		ServerCapabilities struct {
 			WorkflowTurns   capabilityDeclaration `json:"workflow_task_turns"`
 			ChildTurnInputs capabilityDeclaration `json:"plain_child_turn_inputs"`
@@ -302,10 +306,18 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		!strings.EqualFold(response.Namespace, httpClient.Namespace()) || response.Runtime != "go" || !registrationTokenPattern.MatchString(response.Token) {
 		return nil, &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "invalid_registration_receipt"}
 	}
+	// An older receipt can omit the cadence. Start a heartbeat only when
+	// the registration supplies one within the supported range.
+	var heartbeatEvery time.Duration
+	if response.HeartbeatSeconds > 0 && response.HeartbeatSeconds <= 3600 {
+		heartbeatEvery = time.Duration(response.HeartbeatSeconds) * time.Second
+	}
+
 	turnHistory := offerTurns && response.ProtocolVersion == workflowTurnsProtocol && response.ServerCapabilities.WorkflowTurns.supportsWorkflowTurns()
 	registered := &Registration{
 		http: httpClient, workerID: response.WorkerID, taskQueue: response.TaskQueue, pollTimeout: pollTimeout, token: response.Token,
-		activities: declaration.ActivityHandlers, workflows: declaration.WorkflowHandlers,
+		heartbeatEvery: heartbeatEvery,
+		activities:     declaration.ActivityHandlers, workflows: declaration.WorkflowHandlers,
 		queries:         declaration.QueryHandlers,
 		signals:         declaration.SignalHandlers,
 		updates:         declaration.UpdateHandlers,

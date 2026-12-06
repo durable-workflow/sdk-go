@@ -1,0 +1,69 @@
+package worker
+
+import (
+	"context"
+	"net/http"
+	"time"
+
+	"go.durable-workflow.com/sdk/internal/transport"
+)
+
+const workerHeartbeatPath = "/api/worker/heartbeat"
+
+type workerTaskSlots struct {
+	WorkflowAvailable int `json:"workflow_available"`
+	ActivityAvailable int `json:"activity_available"`
+}
+
+func (r *Registration) availableTaskSlots() workerTaskSlots {
+	var slots workerTaskSlots
+	if len(r.workflows) > 0 && !r.workflowBusy.Load() {
+		slots.WorkflowAvailable = cap(r.workflowSlot)
+	}
+	if len(r.activities) > 0 && !r.activityBusy.Load() {
+		slots.ActivityAvailable = cap(r.activitySlot)
+	}
+	return slots
+}
+
+func (r *Registration) runWorkerHeartbeats(ctx context.Context) {
+	timer := time.NewTimer(r.heartbeatEvery)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			requestCtx, cancel := context.WithTimeout(ctx, r.heartbeatEvery)
+			err := r.reportWorkerSlots(requestCtx)
+			cancel()
+			if ctx.Err() != nil {
+				return
+			}
+			if err != nil {
+				attrs := append([]any{"worker_id", r.workerID}, failureAttrs(err)...)
+				r.logger.WarnContext(ctx, "Go worker heartbeat failed", attrs...)
+			}
+			timer.Reset(r.heartbeatEvery)
+		}
+	}
+}
+
+func (r *Registration) reportWorkerSlots(ctx context.Context) error {
+	const operation = "report worker slots"
+	request := struct {
+		WorkerID string          `json:"worker_id"`
+		Slots    workerTaskSlots `json:"task_slots"`
+	}{WorkerID: r.workerID, Slots: r.availableTaskSlots()}
+	var response struct {
+		WorkerID     string `json:"worker_id"`
+		Acknowledged bool   `json:"acknowledged"`
+	}
+	if err := r.http.Request(ctx, operation, http.MethodPost, workerHeartbeatPath, protocolHeader, protocolVersion, request, &response); err != nil {
+		return err
+	}
+	if !response.Acknowledged || response.WorkerID != r.workerID {
+		return &transport.Error{Operation: operation, Endpoint: r.http.Endpoint(), Code: "invalid_worker_heartbeat_receipt"}
+	}
+	return nil
+}

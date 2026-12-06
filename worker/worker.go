@@ -148,6 +148,19 @@ func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, s
 		}
 	}()
 
+	if r.heartbeatEvery > 0 {
+		heartbeatCtx, cancelHeartbeat := context.WithCancel(ctx)
+		heartbeatDone := make(chan struct{})
+		go func() {
+			defer close(heartbeatDone)
+			r.runWorkerHeartbeats(heartbeatCtx)
+		}()
+		defer func() {
+			cancelHeartbeat()
+			<-heartbeatDone
+		}()
+	}
+
 	results := make(chan error, 3)
 	pollers := 0
 	if len(r.workflows) > 0 {
