@@ -1,0 +1,19 @@
+package workflow
+
+import (
+	"time"
+
+	"go.durable-workflow.com/sdk/internal/workflowcontext"
+)
+
+type Context = workflowcontext.Context
+type ReadOnlyContext = workflowcontext.ReadOnlyContext
+type ConditionOptions struct{}
+
+func Sleep(Context, time.Duration) error { return nil }
+func SideEffect[T any](_ Context, callback func() (T, error)) (T, error) {
+	return callback()
+}
+func AwaitCondition(_ Context, _ ConditionOptions, predicate func() bool) (bool, error) {
+	return predicate(), nil
+}
