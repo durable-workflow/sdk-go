@@ -23,16 +23,18 @@ func (history inProcessHistory) export(workflowType string, startedAt time.Time,
 	capturedAt := history.events[len(history.events)-1].Recorded
 	identity := sha256.Sum256([]byte(startedAt.Format(time.RFC3339Nano) + "\x00" + workflowType + "\x00" + arguments))
 	runID := fmt.Sprintf("in-process-%x", identity[:16])
-	status := "completed"
-	output := map[string]any{"available": true, "codec": "avro", "data": result}
+	status := "running"
+	var closedAt any
+	output := map[string]any{"available": false, "codec": nil, "data": nil}
 	failures := []map[string]any{}
-	outputEntry := inProcessPayloadEntry("payloads.output.data", fingerprint)
+	outputEntry := inProcessMissingPayloadEntry("payloads.output.data")
+	if result != "" {
+		status, closedAt = "completed", capturedAt
+		output = map[string]any{"available": true, "codec": "avro", "data": result}
+		outputEntry = inProcessPayloadEntry("payloads.output.data", fingerprint)
+	}
 	if failed != nil {
-		status = "failed"
-		output = map[string]any{"available": false, "codec": nil, "data": nil}
-		outputEntry = map[string]any{
-			"path": "payloads.output.data", "codec": "avro", "available": false, "redacted": false, "diagnostic": "payload_missing",
-		}
+		status, closedAt = "failed", capturedAt
 		fields := map[string]any{
 			"source_kind": "workflow_run", "source_id": runID, "failure_category": "application",
 			"exception_class": "ApplicationError", "message": failed.Message, "non_retryable": failed.NonRetryable,
@@ -65,20 +67,24 @@ func (history inProcessHistory) export(workflowType string, startedAt time.Time,
 		inProcessPayloadEntry("payloads.arguments.data", fingerprint),
 		outputEntry,
 	}
-	for index := range history.activities {
+	for index, activity := range history.activities {
 		for _, field := range []string{"arguments", "result"} {
 			path := fmt.Sprintf("activities.%d.%s", index, field)
-			payloads = append(payloads, inProcessPayloadEntry(path, fingerprint))
+			entry := inProcessMissingPayloadEntry(path)
+			if activity[field] != nil {
+				entry = inProcessPayloadEntry(path, fingerprint)
+			}
+			payloads = append(payloads, entry)
 		}
 	}
 	bundle := map[string]any{
-		"schema": "durable-workflow.v2.history-export", "schema_version": 2, "history_complete": true,
+		"schema": "durable-workflow.v2.history-export", "schema_version": 2, "history_complete": closedAt != nil,
 		"exported_at": capturedAt,
 		"redaction":   map[string]bool{"applied": false},
 		"workflow": map[string]any{
 			"instance_id": runID, "run_id": runID, "workflow_type": workflowType, "status": status,
 			"source_runtime": "go", "source_process_class": "in_process_test",
-			"started_at": startedAt, "closed_at": capturedAt, "last_history_sequence": len(events),
+			"started_at": startedAt, "closed_at": closedAt, "last_history_sequence": len(events),
 			"memo": []any{}, "memo_payload": avroEnvelope{Codec: "avro", Blob: memo},
 		},
 		"payloads": map[string]any{
@@ -121,6 +127,12 @@ func inProcessPayloadEntry(path, fingerprint string) map[string]any {
 		"path": path, "codec": "avro", "available": true, "redacted": false,
 		"encoding": "base64-avro-single-object", "avro_framing": "single_object", "avro_prefix_hex": "c301",
 		"writer_schema": avro.SchemaJSON, "writer_schema_fingerprint": "crc64-avro:" + fingerprint,
+	}
+}
+
+func inProcessMissingPayloadEntry(path string) map[string]any {
+	return map[string]any{
+		"path": path, "codec": "avro", "available": false, "redacted": false, "diagnostic": "payload_missing",
 	}
 }
 

@@ -2,9 +2,11 @@ package worker_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -82,8 +84,12 @@ func TestInProcessExecutionRejectsAnUnsupportedCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	run, err := worker.RunWorkflowInProcess(t.Context(), &registry, ref, dw.Unit{}, time.Unix(0, 0))
-	if err == nil || !strings.Contains(err.Error(), "continue_as_new") || run.History != nil {
-		t.Fatalf("unsupported command returned history=%v, err=%v", run.History != nil, err)
+	if err == nil || !strings.Contains(err.Error(), "continue_as_new") {
+		t.Fatalf("unsupported command returned err=%v", err)
+	}
+	stoppedHistory(t, run.History, "StartAccepted", "WorkflowStarted")
+	if err := worker.ReplayExport(t.Context(), &registry, run.History); err == nil || !strings.Contains(err.Error(), "complete") {
+		t.Fatalf("offline replay accepted a stopped history: %v", err)
 	}
 }
 
@@ -98,14 +104,75 @@ func TestInProcessExecutionReportsAnActivityFakeError(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := worker.RegisterWorkflow(&registry, ref, func(ctx workflow.Context, input dw.Unit) (string, error) {
+		if err := workflow.Sleep(ctx, time.Hour); err != nil {
+			return "", err
+		}
 		return workflow.CallActivity(ctx, fake, input)
 	}); err != nil {
 		t.Fatal(err)
 	}
 	run, err := worker.RunWorkflowInProcess(t.Context(), &registry, ref, dw.Unit{}, time.Unix(0, 0))
-	if !errors.Is(err, failure) || run.History != nil {
-		t.Fatalf("failed fake returned history=%v, err=%v", run.History != nil, err)
+	if !errors.Is(err, failure) {
+		t.Fatalf("failed fake returned err=%v", err)
 	}
+	activities := stoppedHistory(t, run.History, "StartAccepted", "WorkflowStarted", "TimerScheduled", "TimerFired", "ActivityScheduled", "ActivityStarted").Activities
+	if len(activities) != 1 || activities[0].Status != "running" || string(activities[0].Result) != "null" ||
+		len(activities[0].Attempts) != 1 || activities[0].Attempts[0].Status != "running" {
+		t.Fatalf("failed fake fabricated an activity outcome: %+v", activities)
+	}
+}
+
+func TestInProcessExecutionCanceledBeforeStart(t *testing.T) {
+	ctx, stop := context.WithCancel(t.Context())
+	stop()
+	var registry worker.Registry
+	ref := dw.Workflow[dw.Unit, dw.Unit]("test.canceled-before-start")
+	if err := worker.RegisterWorkflow(&registry, ref, func(workflow.Context, dw.Unit) (dw.Unit, error) {
+		t.Error("workflow started with a canceled context")
+		return dw.Unit{}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	run, err := worker.RunWorkflowInProcess(ctx, &registry, ref, dw.Unit{}, time.Unix(0, 0))
+	if err != context.Canceled || run.History != nil {
+		t.Fatalf("pre-start cancellation returned history=%v, err=%v", run.History != nil, err)
+	}
+}
+
+type stoppedBundle struct {
+	Complete bool `json:"history_complete"`
+	Workflow struct {
+		Status string     `json:"status"`
+		Closed *time.Time `json:"closed_at"`
+		Last   int        `json:"last_history_sequence"`
+	} `json:"workflow"`
+	Events []struct {
+		Kind string `json:"type"`
+	} `json:"history_events"`
+	Activities []struct {
+		Status   string          `json:"status"`
+		Result   json.RawMessage `json:"result"`
+		Attempts []struct {
+			Status string `json:"status"`
+		} `json:"attempts"`
+	} `json:"activities"`
+}
+
+func stoppedHistory(t *testing.T, history []byte, kinds ...string) stoppedBundle {
+	t.Helper()
+	var bundle stoppedBundle
+	if err := json.Unmarshal(history, &bundle); err != nil {
+		t.Fatal(err)
+	}
+	var actual []string
+	for _, event := range bundle.Events {
+		actual = append(actual, event.Kind)
+	}
+	if bundle.Complete || bundle.Workflow.Closed != nil || bundle.Workflow.Status != "running" ||
+		bundle.Workflow.Last != len(kinds) || !slices.Equal(actual, kinds) {
+		t.Fatalf("invalid stopped history: complete=%v workflow=%+v events=%v", bundle.Complete, bundle.Workflow, actual)
+	}
+	return bundle
 }
 
 func TestInProcessExecutionExportsClassifiedWorkflowFailure(t *testing.T) {

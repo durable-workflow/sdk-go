@@ -209,7 +209,9 @@ When the workflow returns an `ApplicationError`, the harness returns that
 error and a failed history. Replaying it verifies the recorded failure type,
 message, retry decision, and details.
 Successful activities with default options and sequential timers are supported.
-A missing fake, a failed fake, or an unsupported command returns an error.
+A missing fake, a failed fake, or an unsupported command returns an error with
+the incomplete history recorded so far. Save that prefix for inspection.
+Offline replay requires a complete history.
 
 ### Repository checks
 
