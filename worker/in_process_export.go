@@ -1,14 +1,11 @@
 package worker
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
-	"unicode/utf16"
 
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/worker/internal/failure"
@@ -136,7 +133,6 @@ func inProcessMissingPayloadEntry(path string) map[string]any {
 	}
 }
 
-// A test export uses only integral JSON numbers and fixed ASCII object keys.
 // Decode the payload objects before hashing so their keys are sorted with the
 // same JSON encoder used for the rest of the bundle.
 func inProcessHistoryChecksum(bundle map[string]any) (string, error) {
@@ -144,30 +140,13 @@ func inProcessHistoryChecksum(bundle map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var decoded any
-	decoder := json.NewDecoder(bytes.NewReader(wire))
-	decoder.UseNumber()
-	if err := decoder.Decode(&decoded); err != nil {
+	decoded, err := decodeHistoryJSON(wire)
+	if err != nil {
 		return "", err
 	}
-	var sorted bytes.Buffer
-	encoder := json.NewEncoder(&sorted)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(decoded); err != nil {
+	canonical, err := encodeHistoryCanonicalJSON(decoded)
+	if err != nil {
 		return "", err
 	}
-
-	var canonical strings.Builder
-	for _, char := range strings.TrimSuffix(sorted.String(), "\n") {
-		switch {
-		case char < 128:
-			canonical.WriteRune(char)
-		case char <= 0xffff:
-			fmt.Fprintf(&canonical, "\\u%04x", char)
-		default:
-			high, low := utf16.EncodeRune(char)
-			fmt.Fprintf(&canonical, "\\u%04x\\u%04x", high, low)
-		}
-	}
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(canonical.String()))), nil
+	return fmt.Sprintf("%x", sha256.Sum256(canonical)), nil
 }
