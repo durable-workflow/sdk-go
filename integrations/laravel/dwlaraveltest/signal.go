@@ -10,6 +10,7 @@ import (
 
 	dw "go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/names"
 )
 
 // Signal is a signal admitted by the fake for one workflow run.
@@ -33,8 +34,9 @@ func (f *Fake) Signals() []Signal {
 // AssertSignalSent checks for a signal matching ref and every input predicate.
 func (f *Fake) AssertSignalSent[In any](ref dw.SignalRef[In], predicates ...func(In) bool) {
 	f.t.Helper()
+	name := names.TrimWire(ref.Name())
 	for _, signal := range f.Signals() {
-		if signal.Name != ref.Name() {
+		if signal.Name != name {
 			continue
 		}
 		if len(predicates) == 0 {
@@ -55,8 +57,9 @@ func (f *Fake) AssertSignalSent[In any](ref dw.SignalRef[In], predicates ...func
 // AssertSignalNotSent checks that the application admitted no signal of ref.
 func (f *Fake) AssertSignalNotSent[In any](ref dw.SignalRef[In]) {
 	f.t.Helper()
+	name := names.TrimWire(ref.Name())
 	for _, signal := range f.Signals() {
-		if signal.Name == ref.Name() {
+		if signal.Name == name {
 			f.t.Errorf("dwlaraveltest: unexpected signal %q to run %q", ref.Name(), signal.RunID)
 			return
 		}

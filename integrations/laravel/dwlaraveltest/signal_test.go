@@ -21,7 +21,7 @@ type approvalInput struct {
 	Proof  []byte `json:"proof"`
 }
 
-var approve = dw.Signal[approvalInput]("order/approve")
+var approve = dw.Signal[approvalInput]("\u00a0order/approve ")
 
 func TestFakeRecordsSignedConfirmationOnlyOnce(t *testing.T) {
 	t.Parallel()

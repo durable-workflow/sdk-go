@@ -23,7 +23,7 @@ type checkoutResult struct {
 	Receipt string `json:"receipt"`
 }
 
-var checkout = dw.Workflow[checkoutInput, checkoutResult]("orders.checkout")
+var checkout = dw.Workflow[checkoutInput, checkoutResult]("\u00a0orders.checkout ")
 var refund = dw.Workflow[checkoutInput, checkoutResult]("orders.refund")
 
 func checkoutApplication(t *testing.T) *laraveltest.Client {

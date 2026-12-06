@@ -20,6 +20,7 @@ import (
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/client"
 	"go.durable-workflow.com/sdk/integrations/laravel/internal/testclient"
+	"go.durable-workflow.com/sdk/internal/names"
 	laravel "go.laravel.com"
 )
 
@@ -88,14 +89,15 @@ func (f *Fake) SetResult[In, Out any](ref dw.WorkflowRef[In, Out], result Out) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.results[ref.Name()] = blob
+	f.results[names.TrimWire(ref.Name())] = blob
 }
 
 // AssertStarted checks that ref was started with input matching every predicate.
 func (f *Fake) AssertStarted[In, Out any](ref dw.WorkflowRef[In, Out], predicates ...func(In) bool) {
 	f.t.Helper()
+	name := names.TrimWire(ref.Name())
 	for _, start := range f.Starts() {
-		if start.WorkflowType != ref.Name() {
+		if start.WorkflowType != name {
 			continue
 		}
 		if len(predicates) == 0 {
@@ -126,9 +128,10 @@ func (f *Fake) AssertStarted[In, Out any](ref dw.WorkflowRef[In, Out], predicate
 // AssertStartedTimes checks the number of starts of ref.
 func (f *Fake) AssertStartedTimes[In, Out any](ref dw.WorkflowRef[In, Out], want int) {
 	f.t.Helper()
+	name := names.TrimWire(ref.Name())
 	got := 0
 	for _, start := range f.Starts() {
-		if start.WorkflowType == ref.Name() {
+		if start.WorkflowType == name {
 			got++
 		}
 	}
