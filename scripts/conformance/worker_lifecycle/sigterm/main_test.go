@@ -61,6 +61,39 @@ func TestDrainReceiptRequiresOriginalAttemptCompletion(t *testing.T) {
 	}
 }
 
+func TestTerminalReceiptRequiresRetainedFailureAndRetryPolicy(t *testing.T) {
+	const start = `{"type":"ActivityStarted","payload":{"activity_execution_id":"a","activity_attempt_id":"attempt","attempt_number":1,"task":{"lease_owner":"owner"}}}`
+	const failure = `{"type":"ActivityFailed","payload":{"activity_execution_id":"a","activity_attempt_id":"attempt","exception_type":"ledger.closed","non_retryable":true,"activity":{"retry_policy":{"max_attempts":2,"non_retryable_error_types":[]}}}}`
+	terminal := terminalCase{
+		policy:   retryPolicy{MaxAttempts: 2, ExcludedTypes: []string{}},
+		expected: failureClass{Type: "ledger.closed", NonRetryable: true},
+	}
+	for _, test := range []struct{ name, event, want string }{
+		{"original failure", failure, ""},
+		{"unclassified", strings.Replace(failure, `"non_retryable":true`, `"non_retryable":false`, 1), "retry decision"},
+		{"single attempt", strings.Replace(failure, `"max_attempts":2`, `"max_attempts":1`, 1), "unexpected activity retry policy"},
+		{"retry scheduled", failure + `,{"type":"ActivityRetryScheduled"}`, "ActivityRetryScheduled"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.WriteString(w, `{"history_complete":true,"history_events":[`+start+","+test.event+`]}`)
+			}))
+			defer runtime.Close()
+			var out bytes.Buffer
+			err := terminal.writeReceipt(t.Context(), &out, runtime.URL, "", "workflow", "run", "owner", drainReceipt{})
+			if test.want != "" {
+				if err == nil || !strings.Contains(err.Error(), test.want) || out.Len() != 0 {
+					t.Fatalf("writeReceipt produced %q and %v, want only %q", out.String(), err, test.want)
+				}
+				return
+			}
+			if err != nil || !strings.Contains(out.String(), `"kind":"failed","exception_type":"ledger.closed","non_retryable":true`) {
+				t.Fatalf("writeReceipt produced %q and %v", out.String(), err)
+			}
+		})
+	}
+}
+
 func TestSDKBuildInfoIdentifiesPublicModuleAndRedactsReplacementPath(t *testing.T) {
 	const sdkPath = "go.durable-workflow.com/sdk"
 	info := &debug.BuildInfo{
