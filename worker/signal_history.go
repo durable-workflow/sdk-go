@@ -129,16 +129,27 @@ func (step *replayStep) acceptClaimedSignal(claim *claimedSignal) error {
 }
 
 func singleSignalInput(arguments avroEnvelope) (avro.Value, error) {
-	if arguments.Codec != "avro" {
-		return avro.Value{}, errors.New("signal arguments require the Avro codec")
-	}
-	value, err := avro.DecodeBlob(arguments.Blob)
+	items, err := signalArguments(arguments)
 	if err != nil {
 		return avro.Value{}, err
 	}
-	items, ok := value.Items()
-	if !ok || len(items) != 1 {
+	if len(items) != 1 {
 		return avro.Value{}, errors.New("Go signals require exactly one input argument")
 	}
 	return items[0], nil
+}
+
+func signalArguments(arguments avroEnvelope) ([]avro.Value, error) {
+	if arguments.Codec != "avro" {
+		return nil, errors.New("signal arguments require the Avro codec")
+	}
+	value, err := avro.DecodeBlob(arguments.Blob)
+	if err != nil {
+		return nil, err
+	}
+	items, ok := value.Items()
+	if !ok {
+		return nil, errors.New("signal arguments must be an Avro array")
+	}
+	return items, nil
 }

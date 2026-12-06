@@ -89,6 +89,21 @@ repair.
 [Prototype qualification on Native 3.33.2](https://github.com/durable-workflow/sdk-go/pull/44#issuecomment-7372306827)
 · [Shared recovery fixture](https://github.com/durable-workflow/.github/blob/afec7cb95c7221f576f566da006c22a60ac82bdb/conformance/payloads/update-argument-decode-recovery-v1.json)
 
+### Offline condition replay
+
+The offline replayer uses the recorded task-start resolution time after a
+condition succeeds. The signal handler and a predicate that remains false
+see the previous workflow clock. A signal or update satisfaction without a
+resolution timestamp retains the previous clock.
+
+When replaying a history produced by another SDK with an equivalent Go
+workflow, supply a `worker.ReplayConditionBinding` in
+`ReplayOptions.ConditionBindings` for each foreign predicate identity. Match
+the workflow type, condition key, authored Go revision, and zero-based call
+ordinal to the recorded fingerprint and occurrence ID. Confirm that the two
+predicates are equivalent before binding them. Bindings apply only to offline
+replay.
+
 ## Goals
 
 These rules guide the SDK. The [qualification plan](https://github.com/durable-workflow/sdk-go/issues/1)

@@ -182,6 +182,7 @@ type workflowReplay struct {
 	computingSideEffect bool
 	evaluatingCondition bool
 	nextCondition       uint64
+	conditionBindings   []ReplayConditionBinding
 	anchorConditions    bool
 	conditionUpdateWait string
 	prefix              []workflowCommand
@@ -204,6 +205,8 @@ type replayOptions struct {
 	signalHandlers      map[string]registeredHandler[workflow.Context]
 	anchorConditions    bool
 	conditionUpdateWait string
+	conditionBindings   []ReplayConditionBinding
+	readConditionClock  bool
 	updateID            string
 	runID               string
 	fetchExternal       externalPayloadFetch
@@ -227,7 +230,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		}
 		commands = history[:len(history)-1]
 	}
-	steps, err := collectWorkflowSteps(ctx, commands, options.signal, options.fetchExternal, options.behaviorFlags)
+	steps, err := collectWorkflowSteps(ctx, commands, options)
 	if err != nil {
 		return replayResult{err: err}, false
 	}
@@ -244,7 +247,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		watch: options.watch, offline: options.offline, payloadLimits: options.payloadLimits,
 		updateHandlers: options.updateHandlers, claimedUpdate: update,
 		signalHandlers: options.signalHandlers, anchorConditions: options.anchorConditions,
-		conditionUpdateWait: options.conditionUpdateWait,
+		conditionUpdateWait: options.conditionUpdateWait, conditionBindings: options.conditionBindings,
 	}
 	if options.turnPlan != nil {
 		if err := options.turnPlan.bind(history, steps); err != nil {

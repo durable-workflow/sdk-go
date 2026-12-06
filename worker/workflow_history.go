@@ -64,7 +64,7 @@ func (err *workflowHistoryDecodeError) Unwrap() error {
 }
 
 // collectWorkflowSteps projects sequential commands from canonical history.
-func collectWorkflowSteps(ctx context.Context, history []historyEvent, receipt *claimedSignal, fetch externalPayloadFetch, flags *replayBehaviorFlags) ([]replayStep, error) {
+func collectWorkflowSteps(ctx context.Context, history []historyEvent, options replayOptions) ([]replayStep, error) {
 	start, err := workflowStartLength(history)
 	if err != nil {
 		return nil, err
@@ -76,7 +76,7 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, receipt *
 	var steps []replayStep
 	conditionSignals := make(map[string]*conditionSignal)
 	flagPositions := make(map[int]struct{})
-	if flags != nil {
+	if flags := options.behaviorFlags; flags != nil {
 		for _, activation := range flags.activations {
 			flagPositions[activation.effectiveHistoryFrom] = struct{}{}
 		}
@@ -98,7 +98,7 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, receipt *
 			}
 			event.Recorded = payload.ReusedRecordedAt
 		}
-		if event.Kind == "ConditionWaitSatisfied" {
+		if event.Kind == "ConditionWaitSatisfied" && !options.readConditionClock {
 			if clock := bytes.TrimSpace(payload.ConditionClock); len(clock) != 0 && !bytes.Equal(clock, []byte("null")) {
 				return nil, &UnsupportedConditionClockError{Sequence: event.Sequence}
 			}
@@ -130,7 +130,7 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, receipt *
 			if payload.Index != len(steps)+1 || (len(steps) > 0 && steps[len(steps)-1].resolved.IsZero()) {
 				return nil, errors.New("commands are outside sequential replay order")
 			}
-			step, err := recordedStep(event, payload)
+			step, err := recordedStep(event, payload, options.readConditionClock)
 			if err != nil {
 				return nil, err
 			}
@@ -143,7 +143,7 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, receipt *
 			if len(steps) == 0 || payload.Index != len(steps) {
 				return nil, errors.New("workflow event has no matching schedule")
 			}
-			if err := steps[len(steps)-1].record(ctx, event, payload, fetch); err != nil {
+			if err := steps[len(steps)-1].record(ctx, event, payload, options.fetchExternal); err != nil {
 				return nil, err
 			}
 			if !steps[len(steps)-1].resolved.IsZero() {
@@ -153,7 +153,7 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, receipt *
 			if len(steps) == 0 || payload.Index != len(steps) {
 				return nil, errors.New("child event has no matching schedule")
 			}
-			if err := steps[len(steps)-1].recordChild(ctx, event, payload, fetch); err != nil {
+			if err := steps[len(steps)-1].recordChild(ctx, event, payload, options.fetchExternal); err != nil {
 				return nil, err
 			}
 		case "SignalReceived", "MessageCursorAdvanced", "SignalApplied", "ConditionWaitSatisfied":
@@ -191,7 +191,7 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, receipt *
 			return nil, errors.New("recorded timed condition is missing its timer schedule")
 		}
 	}
-	if receipt != nil {
+	if receipt := options.signal; receipt != nil {
 		if len(steps) == 0 {
 			return nil, errors.New("signal claim does not have an open wait")
 		}
@@ -258,13 +258,14 @@ func readRedriveStart(event historyEvent) (*redriveStart, error) {
 	return &start, nil
 }
 
-func recordedStep(event historyEvent, payload stepEvent) (replayStep, error) {
+func recordedStep(event historyEvent, payload stepEvent, readConditionClock bool) (replayStep, error) {
 	kind := event.Kind
 	if kind == "VersionMarkerRecorded" {
 		return recordedPatchMarker(event, &payload.workflowPatchMarker)
 	}
 	if kind == "ConditionWaitOpened" {
-		if payload.ConditionClockPolicy != "" {
+		if payload.ConditionClockPolicy != "" &&
+			(!readConditionClock || payload.ConditionClockPolicy != "task_start_v1" || payload.Occurrence == "") {
 			return replayStep{}, &UnsupportedConditionClockError{Sequence: event.Sequence}
 		}
 		return newConditionStep(payload)

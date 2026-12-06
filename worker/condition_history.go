@@ -1,6 +1,8 @@
 package worker
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -34,11 +36,32 @@ type conditionStep struct {
 	conditionFields
 	timerID       string
 	deadline      time.Time
+	clock         time.Time
 	cancelled     bool
 	fired         bool
 	updateReceipt int
 	stream        string
 	signal        *conditionSignal
+}
+
+func recordedConditionClock(event historyEvent, value json.RawMessage) (time.Time, error) {
+	raw := bytes.TrimSpace(value)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return time.Time{}, nil
+	}
+	var clock struct {
+		Schema     string `json:"schema"`
+		ResolvedAt string `json:"resolved_at"`
+	}
+	if err := json.Unmarshal(raw, &clock); err != nil || clock.Schema != "durable-workflow.condition-wait-resolution-clock/v1" {
+		return time.Time{}, &UnsupportedConditionClockError{Sequence: event.Sequence}
+	}
+	const format = "2006-01-02T15:04:05.000000Z"
+	at, err := time.Parse(format, clock.ResolvedAt)
+	if err != nil || at.IsZero() || at.Format(format) != clock.ResolvedAt {
+		return time.Time{}, &UnsupportedConditionClockError{Sequence: event.Sequence}
+	}
+	return at, nil
 }
 
 func newConditionStep(payload stepEvent) (replayStep, error) {
@@ -106,9 +129,19 @@ func (step *replayStep) recordConditionSignal(event historyEvent, payload stepEv
 			payload.CommandID != input.receipt.CommandID || payload.Value.Codec != "avro" {
 			return errors.New("applied condition signal does not match its receipt")
 		}
-		received, err := singleSignalInput(input.receipt.Arguments)
+		arguments, err := signalArguments(input.receipt.Arguments)
 		if err != nil {
 			return &workflowHistoryDecodeError{event: "SignalReceived", sequence: input.sequence, reason: "payload_type_mismatch", cause: err}
+		}
+		// Native records true as the application value for a signal with no
+		// arguments. The registered handler still receives its unit input.
+		received := avro.Bool(true)
+		switch len(arguments) {
+		case 1:
+			received = arguments[0]
+		case 0:
+		default:
+			return errors.New("Go condition signals support at most one input argument")
 		}
 		applied, err := avro.DecodeBlob(payload.Value.Blob)
 		if err != nil {
@@ -126,6 +159,10 @@ func (step *replayStep) recordConditionSignal(event historyEvent, payload stepEv
 			payload.Revision != wait.Revision || payload.TimerID != wait.timerID || !sameConditionSeconds(payload.Timeout, wait.Timeout) {
 			return errors.New("condition satisfaction differs from its open wait")
 		}
+		clock, err := recordedConditionClock(event, payload.ConditionClock)
+		if err != nil {
+			return err
+		}
 		if payload.InputReceiptSequence != 0 {
 			if payload.InputReceiptSequence < 1 || payload.InputReceiptSequence >= event.Sequence ||
 				event.Recorded.IsZero() || wait.signal != nil || wait.stream != "" ||
@@ -133,6 +170,7 @@ func (step *replayStep) recordConditionSignal(event historyEvent, payload stepEv
 				return errors.New("condition satisfaction has conflicting input history")
 			}
 			wait.updateReceipt = payload.InputReceiptSequence
+			wait.clock = clock
 			step.resolved, step.resolvedAt = event.Recorded, event.Sequence
 			return nil
 		}
@@ -147,6 +185,7 @@ func (step *replayStep) recordConditionSignal(event historyEvent, payload stepEv
 			return errors.New("condition satisfaction differs from its open wait or applied signal")
 		}
 		wait.signal = input
+		wait.clock = clock
 		if input.application == 0 {
 			input.application = event.Sequence
 		}

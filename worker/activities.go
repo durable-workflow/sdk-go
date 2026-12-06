@@ -247,6 +247,10 @@ func decodeHandlerArgument(codec string, arguments json.RawMessage, allowEmptyUn
 		}
 		blob = envelope.Blob
 	}
+	return decodeArgumentBlob(blob, allowEmptyUnit)
+}
+
+func decodeArgumentBlob(blob string, allowEmptyUnit bool) ([]byte, error) {
 	value, err := avro.DecodeBlob(blob)
 	if err != nil {
 		return nil, err
