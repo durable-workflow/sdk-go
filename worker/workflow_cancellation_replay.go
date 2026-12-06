@@ -10,26 +10,46 @@ import (
 	"go.durable-workflow.com/sdk/workflow"
 )
 
-const cancellationContextSchema = "durable-workflow.cancellation-context/v1"
+const (
+	cancellationContextSchema  = "durable-workflow.cancellation-context/v1"
+	cancellationRequestedEvent = "CooperativeCancellationRequested"
+	cancellationDeliveredEvent = "CooperativeCancellationDelivered"
+)
+
+type cancellationBoundary struct {
+	Operation int    `json:"sequence"`
+	Kind      string `json:"call_kind"`
+}
+
+func (boundary cancellationBoundary) supported() bool {
+	return boundary.Operation > 0 && (boundary.Kind == "timer" || boundary.Kind == "signal")
+}
 
 type cancellationReplay struct {
-	cause     *workflow.CancellationError
-	request   int
-	delivery  int
-	operation int
-	kind      string
-	at        time.Time
+	cause    *workflow.CancellationError
+	request  int
+	delivery int
+	cancellationBoundary
+	at           time.Time
+	deliveryID   string
+	deliveryTask cancellationTask
+}
+
+type cancellationTask struct {
+	ID         string `json:"id"`
+	Attempt    int    `json:"attempt_count"`
+	LeaseOwner string `json:"lease_owner"`
 }
 
 type cancellationHistoryEvent struct {
-	RunID      string          `json:"workflow_run_id"`
-	CommandID  string          `json:"workflow_command_id"`
-	Context    json.RawMessage `json:"cancellation"`
-	Operation  int             `json:"sequence"`
-	Kind       string          `json:"call_kind"`
-	Span       *int            `json:"sequence_span"`
-	Member     *int            `json:"operation_sequence"`
-	MemberSpan *int            `json:"operation_sequence_span"`
+	RunID     string           `json:"workflow_run_id"`
+	CommandID string           `json:"workflow_command_id"`
+	Context   json.RawMessage  `json:"cancellation"`
+	Task      cancellationTask `json:"task"`
+	cancellationBoundary
+	Span       *int `json:"sequence_span"`
+	Member     *int `json:"operation_sequence"`
+	MemberSpan *int `json:"operation_sequence_span"`
 	Cleanup    struct {
 		ID         string    `json:"request_id"`
 		Outcome    string    `json:"outcome"`
@@ -40,52 +60,100 @@ type cancellationHistoryEvent struct {
 	} `json:"cancellation_cleanup"`
 }
 
-func readCancellationReplay(bundle *exportedHistoryBundle, terminal exportedHistoryEvent) (*cancellationReplay, error) {
+func readCancellationReplay(bundle *exportedHistoryBundle, history []historyEvent, terminal historyEvent) (*cancellationReplay, error) {
 	if output := bundle.Payloads.Output; output.Available || output.Codec != "" ||
 		(len(output.Data) != 0 && string(output.Data) != "null") {
 		return nil, errors.New("cancelled workflow export has an unexpected output")
 	}
-	run := bundle.Workflow.RunID
-	if run == "" {
-		return nil, errors.New("cancelled workflow export requires a run identity")
+	cancel, err := readCancellationHistory(history, bundle.Workflow.RunID)
+	if err != nil {
+		return nil, err
 	}
-	var request, delivery exportedHistoryEvent
-	for _, event := range bundle.Events[:len(bundle.Events)-1] {
-		switch event.Type {
-		case "CooperativeCancellationRequested":
-			if request.Sequence != 0 {
-				return nil, errors.New("cancelled workflow history repeats its cancellation request")
-			}
-			request = event
-		case "CooperativeCancellationDelivered":
-			if request.Sequence == 0 || delivery.Sequence != 0 {
-				return nil, errors.New("cancelled workflow history has an unordered or duplicate delivery")
-			}
-			delivery = event
-		}
-	}
-	if request.Sequence < 1 || delivery.Sequence <= request.Sequence || delivery.Sequence >= terminal.Sequence ||
-		delivery.ID == "" || request.Recorded.IsZero() || delivery.Recorded.Before(request.Recorded) ||
-		request.ID == "" || terminal.Recorded.Before(delivery.Recorded) {
+	if cancel == nil || cancel.delivery == 0 || terminal.Sequence <= cancel.delivery || terminal.Recorded.Before(cancel.at) {
 		return nil, errors.New("cancelled workflow history is missing its recorded delivery")
 	}
+	closed, err := decodeCancellationEvent(terminal, bundle.Workflow.RunID)
+	if err != nil {
+		return nil, err
+	}
+	cleanup := closed.Cleanup
+	cause := cancel.cause
+	if closed.CommandID != cause.RequestID || cleanup.Outcome != "completed" || cleanup.ID != cause.RequestID ||
+		cleanup.Delivery != cancel.deliveryID || cleanup.Operation != cancel.Operation ||
+		!cleanup.Deadline.Equal(cause.CleanupDeadline) || cleanup.FinishedAt.Before(cancel.at) ||
+		!cleanup.FinishedAt.Before(cause.CleanupDeadline) || terminal.Recorded.Before(cleanup.FinishedAt) {
+		return nil, errors.New("workflow cancellation outcome does not confirm the recorded delivery")
+	}
+	return cancel, nil
+}
 
-	var requested, delivered, closed cancellationHistoryEvent
-	for _, item := range []struct {
-		event  exportedHistoryEvent
-		target *cancellationHistoryEvent
-	}{{request, &requested}, {delivery, &delivered}, {terminal, &closed}} {
-		if _, err := decodeHistoryJSON(item.event.Payload); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(item.event.Payload, item.target); err != nil {
-			return nil, errors.New("invalid recorded workflow cancellation")
-		}
-		if item.target.RunID != run || item.target.CommandID == "" || item.target.CommandID != item.event.CommandID {
-			return nil, errors.New("workflow cancellation event does not match its run or command")
+func readCancellationHistory(history []historyEvent, runID string) (*cancellationReplay, error) {
+	var cancel *cancellationReplay
+	var requestContext any
+	var requestRecorded time.Time
+	for _, event := range history {
+		switch event.Kind {
+		case cancellationRequestedEvent:
+			if cancel != nil {
+				return nil, errors.New("workflow history repeats its cancellation request")
+			}
+			payload, err := decodeCancellationEvent(event, runID)
+			if err != nil {
+				return nil, err
+			}
+			cause, err := recordedCancellationCause(payload, event.Recorded)
+			if err != nil {
+				return nil, err
+			}
+			requestContext, err = decodeHistoryJSON(payload.Context)
+			if err != nil {
+				return nil, err
+			}
+			cancel = &cancellationReplay{cause: cause, request: event.Sequence}
+			requestRecorded = event.Recorded
+		case cancellationDeliveredEvent:
+			if cancel == nil || cancel.delivery != 0 || event.Sequence <= cancel.request {
+				return nil, errors.New("workflow history has an unordered or duplicate cancellation delivery")
+			}
+			payload, err := decodeCancellationEvent(event, runID)
+			if err != nil {
+				return nil, err
+			}
+			context, err := decodeHistoryJSON(payload.Context)
+			if err != nil || payload.CommandID != cancel.cause.RequestID || !reflect.DeepEqual(requestContext, context) {
+				return nil, errors.New("workflow cancellation context changed at delivery")
+			}
+			if !payload.supported() || (payload.Span != nil && *payload.Span != 1) ||
+				payload.Member != nil || (payload.MemberSpan != nil && *payload.MemberSpan != 1) {
+				return nil, errors.New("workflow cancellation has an unsupported operation boundary")
+			}
+			if event.Recorded.Before(requestRecorded) || !event.Recorded.Before(cancel.cause.CleanupDeadline) {
+				return nil, errors.New("workflow cancellation delivery is outside its recorded budget")
+			}
+			cancel.delivery, cancel.deliveryID, cancel.at = event.Sequence, event.ID, event.Recorded
+			cancel.cancellationBoundary = payload.cancellationBoundary
+			cancel.deliveryTask = payload.Task
 		}
 	}
+	return cancel, nil
+}
 
+func decodeCancellationEvent(event historyEvent, runID string) (cancellationHistoryEvent, error) {
+	var payload cancellationHistoryEvent
+	if _, err := decodeHistoryJSON(event.Payload); err != nil {
+		return payload, err
+	}
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return payload, errors.New("invalid recorded workflow cancellation")
+	}
+	if runID == "" || payload.RunID != runID || payload.CommandID == "" || payload.CommandID != event.CommandID ||
+		event.ID == "" || event.Sequence < 1 || event.Recorded.IsZero() {
+		return payload, errors.New("workflow cancellation event does not match its run or command")
+	}
+	return payload, nil
+}
+
+func recordedCancellationCause(payload cancellationHistoryEvent, at time.Time) (*workflow.CancellationError, error) {
 	var context struct {
 		Schema      string    `json:"schema"`
 		ID          string    `json:"request_id"`
@@ -93,68 +161,44 @@ func readCancellationReplay(bundle *exportedHistoryBundle, terminal exportedHist
 		RequestedAt time.Time `json:"requested_at"`
 		Deadline    time.Time `json:"cleanup_deadline_at"`
 	}
-	if err := json.Unmarshal(requested.Context, &context); err != nil ||
-		context.Schema != cancellationContextSchema || context.ID == "" ||
-		context.RequestedAt.IsZero() || !context.Deadline.After(context.RequestedAt) ||
-		delivery.Recorded.Before(context.RequestedAt) || !delivery.Recorded.Before(context.Deadline) {
+	if err := json.Unmarshal(payload.Context, &context); err != nil ||
+		context.Schema != cancellationContextSchema || context.ID == "" || context.ID != payload.CommandID ||
+		context.RequestedAt.IsZero() || at.Before(context.RequestedAt) || !context.Deadline.After(context.RequestedAt) {
 		return nil, errors.New("workflow cancellation has an invalid recorded context")
 	}
-	if requested.CommandID != context.ID || delivered.CommandID != context.ID || closed.CommandID != context.ID {
-		return nil, errors.New("workflow cancellation request, delivery and outcome identify different commands")
-	}
-	before, err := decodeHistoryJSON(requested.Context)
-	if err != nil {
-		return nil, err
-	}
-	after, err := decodeHistoryJSON(delivered.Context)
-	if err != nil || !reflect.DeepEqual(before, after) {
-		return nil, errors.New("workflow cancellation context changed at delivery")
-	}
-	if delivered.Operation < 1 || (delivered.Span != nil && *delivered.Span != 1) ||
-		delivered.Member != nil || (delivered.MemberSpan != nil && *delivered.MemberSpan != 1) {
-		return nil, errors.New("workflow cancellation does not identify one sequential operation")
-	}
-	switch delivered.Kind {
-	case "timer", "signal":
-	default:
-		return nil, errors.New("workflow cancellation has an unsupported operation boundary")
-	}
-
-	cleanup := closed.Cleanup
-	if cleanup.Outcome != "completed" || cleanup.ID != context.ID || cleanup.Delivery != delivery.ID ||
-		cleanup.Operation != delivered.Operation || !cleanup.Deadline.Equal(context.Deadline) ||
-		cleanup.FinishedAt.Before(delivery.Recorded) || !cleanup.FinishedAt.Before(context.Deadline) ||
-		terminal.Recorded.Before(cleanup.FinishedAt) {
-		return nil, errors.New("workflow cancellation outcome does not confirm the recorded delivery")
-	}
-	return &cancellationReplay{
-		cause: &workflow.CancellationError{
-			RequestID: context.ID, Reason: context.Reason,
-			RequestedAt: context.RequestedAt, CleanupDeadline: context.Deadline,
-		},
-		request: request.Sequence, delivery: delivery.Sequence,
-		operation: delivered.Operation, kind: delivered.Kind, at: delivery.Recorded,
+	return &workflow.CancellationError{
+		RequestID: context.ID, Reason: context.Reason,
+		RequestedAt: context.RequestedAt, CleanupDeadline: context.Deadline,
 	}, nil
 }
 
-func (cancel *cancellationReplay) bind(steps []replayStep, timerCancelled bool) error {
-	if len(steps) != cancel.operation {
-		return errors.New("workflow cancellation does not identify an already recorded wait")
+func (cancel *cancellationReplay) bind(steps []replayStep, timerCancelled bool) ([]replayStep, error) {
+	if len(steps)+1 == cancel.Operation && !timerCancelled {
+		if len(steps) != 0 && steps[len(steps)-1].resolved.IsZero() {
+			return nil, errors.New("workflow cancellation skipped an earlier pending operation")
+		}
+		return append(steps, replayStep{
+			cancellation: cancel, cancelledBeforeSchedule: true,
+			openedAt: cancel.delivery, resolvedAt: cancel.delivery, resolved: cancel.at,
+		}), nil
+	}
+	if len(steps) != cancel.Operation {
+		return nil, errors.New("workflow cancellation does not follow the recorded command order")
 	}
 	step := &steps[len(steps)-1]
-	if step.kind() != cancel.kind || (step.resolvedAt != 0 && step.resolvedAt < cancel.request) {
-		return errors.New("workflow cancellation delivery does not match its pending operation")
+	if step.kind() != cancel.Kind || (step.resolvedAt != 0 && step.resolvedAt < cancel.request) {
+		return nil, errors.New("workflow cancellation delivery does not match its pending operation")
 	}
-	if cancel.kind == "timer" && !timerCancelled && step.resolvedAt == 0 {
-		return errors.New("workflow cancellation did not settle its recorded timer")
+	if cancel.Kind == "timer" && !timerCancelled && step.resolvedAt == 0 {
+		return nil, errors.New("workflow cancellation did not settle its recorded timer")
 	}
 	step.cancellation = cancel
-	return nil
+	return steps, nil
 }
 
 func (cancel *cancellationReplay) checkTimer(event historyEvent, payload stepEvent, steps []replayStep) error {
-	if cancel.kind != "timer" || event.Sequence <= cancel.request || event.Sequence >= cancel.delivery ||
-		event.CommandID != cancel.cause.RequestID || payload.Index != cancel.operation || len(steps) != cancel.operation ||
+	if cancel.Kind != "timer" || event.Sequence <= cancel.request || event.Sequence >= cancel.delivery ||
+		event.CommandID != cancel.cause.RequestID || payload.Index != cancel.Operation || len(steps) != cancel.Operation ||
 		payload.TimerKind != "" || event.Recorded.IsZero() || event.Recorded.After(cancel.at) {
 		return errors.New("timer cancellation is outside its recorded delivery boundary")
 	}
@@ -167,6 +211,42 @@ func (cancel *cancellationReplay) checkTimer(event historyEvent, payload stepEve
 		return errors.New("timer cancellation differs from its recorded schedule")
 	}
 	return nil
+}
+
+func (r *workflowReplay) cancellationBeforeSchedule(kind string, source workflowcontext.Source) error {
+	if r.cursor == len(r.steps) {
+		return r.requestCancellation(kind)
+	}
+	step := r.steps[r.cursor]
+	if !step.cancelledBeforeSchedule {
+		return nil
+	}
+	if step.kind() != kind {
+		return r.wrongCommand(kind, step.kind(), source)
+	}
+	return r.replayCancellation(step.cancellation)
+}
+
+func (r *workflowReplay) cancellationAtWait(step replayStep) error {
+	if step.cancellation != nil {
+		return r.replayCancellation(step.cancellation)
+	}
+	if r.cancellation != nil && (step.resolvedAt == 0 || step.resolvedAt >= r.cancellation.request) {
+		return r.requestCancellation(step.kind())
+	}
+	return nil
+}
+
+func (r *workflowReplay) requestCancellation(kind string) error {
+	if r.cancellation == nil || r.cancellation.delivery != 0 {
+		return nil
+	}
+	// A newly authored prefix must commit before the Server can acknowledge
+	// a cancellation at a later operation. The next claim can replay it.
+	if len(r.prefix) == 0 {
+		r.cancellationIntent = &cancellationBoundary{Operation: r.nextSequence(), Kind: kind}
+	}
+	return r.yield(nil)
 }
 
 func (r *workflowReplay) replayCancellation(cancel *cancellationReplay) error {

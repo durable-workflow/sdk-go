@@ -117,6 +117,10 @@ type Registration struct {
 	logger          *slog.Logger
 	workflowTrace   func(context.Context, WorkflowTrace) func()
 	traceCapability tracewire.Capability
+
+	// Keep the registration offer off until all supported waits and tracked
+	// claims can replay cooperative cancellation.
+	workflowCancellation bool
 }
 
 type capabilityDeclaration struct {

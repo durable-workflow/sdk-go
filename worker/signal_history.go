@@ -89,6 +89,9 @@ func (r *workflowReplay) awaitSignal(name string, destination any, source workfl
 	if err := r.canRun(); err != nil {
 		return err
 	}
+	if err := r.cancellationBeforeSchedule("signal", source); err != nil {
+		return err
+	}
 	if r.cursor == len(r.steps) {
 		return r.yield(&workflowCommand{
 			Type: "open_signal_wait", Sequence: r.nextSequence(), SignalName: name, source: source,
@@ -103,8 +106,8 @@ func (r *workflowReplay) awaitSignal(name string, destination any, source workfl
 			"signal_wait_identity_mismatch", "workflow changed the signal name", source)
 		return r.fault
 	}
-	if step.cancellation != nil {
-		return r.replayCancellation(step.cancellation)
+	if err := r.cancellationAtWait(step); err != nil {
+		return err
 	}
 	if step.resolved.IsZero() {
 		return r.yield(nil)

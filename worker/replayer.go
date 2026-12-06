@@ -241,6 +241,15 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 	if terminal.Sequence != bundle.Workflow.Last {
 		return errors.New("workflow history export is missing its recorded outcome")
 	}
+	events := bundle.Events
+	if turns == nil {
+		events = events[:len(events)-1]
+	}
+	history := make([]historyEvent, 0, len(events))
+	for _, event := range events {
+		event.Kind = event.Type
+		history = append(history, event.historyEvent)
+	}
 	var outputBlob string
 	var recordedOutput avro.Value
 	var recordedFailure *failure.Application
@@ -254,7 +263,7 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 		if tracked {
 			return errors.New("tracked workflow cancellation replay is unsupported")
 		}
-		recordedCancellation, err = readCancellationReplay(bundle, terminal)
+		recordedCancellation, err = readCancellationReplay(bundle, history, terminal.historyEvent)
 	default:
 		return errors.New("workflow history export has an unsupported run outcome")
 	}
@@ -281,15 +290,6 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 	input, err := decodeHandlerArgument(bundle.Payloads.Codec, bundle.Payloads.Arguments.Data, handler.unitInput)
 	if err != nil {
 		return err
-	}
-	events := bundle.Events
-	if turns == nil {
-		events = events[:len(events)-1]
-	}
-	history := make([]historyEvent, 0, len(events))
-	for _, event := range events {
-		event.Kind = event.Type
-		history = append(history, event.historyEvent)
 	}
 	var flags *replayBehaviorFlags
 	if turns != nil {

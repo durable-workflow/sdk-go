@@ -110,7 +110,8 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 			case cancellation.request:
 				continue
 			case cancellation.delivery:
-				if err := cancellation.bind(steps, timerCancelled); err != nil {
+				steps, err = cancellation.bind(steps, timerCancelled)
+				if err != nil {
 					return nil, err
 				}
 				continue
@@ -125,7 +126,7 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 				timerCancelled = true
 				continue
 			}
-			if timerCancelled && event.Kind == "TimerFired" && payload.Index == cancellation.operation {
+			if timerCancelled && event.Kind == "TimerFired" && payload.Index == cancellation.Operation {
 				return nil, errors.New("workflow timer fired after its recorded cancellation")
 			}
 		}
