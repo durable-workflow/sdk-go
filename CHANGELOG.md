@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-06
+
+### Fixed
+
+- `RunWorkflowInProcess` returns a portable history when a workflow returns a
+  classified application error. Offline replay verifies the recorded failure
+  type, message, retry decision, and details.
+
 ## [0.6.0] - 2026-12-06
 
 ### Added
