@@ -6,9 +6,11 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"go.durable-workflow.com/sdk/internal/transport"
+	"go.durable-workflow.com/sdk/worker/internal/failure"
 )
 
 const workflowTaskPath = "/api/worker/workflow-tasks"
@@ -183,6 +185,20 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 		if errors.As(replay.err, &unsupported) {
 			return true, r.releaseUnsupportedStagedPatch(reportContext, path, claim, unsupported)
 		}
+		if replay.workflowReturnedError {
+			report, classified, err := reportWorkflowApplicationFailure(replay.err)
+			if err == nil && classified {
+				replay.command = &workflowCommand{
+					Type:          "fail_workflow",
+					Exception:     &report,
+					updateCommand: updateCommand{NonRetryable: &report.NonRetryable},
+				}
+				return true, errors.Join(replay.err, r.completeWorkflowTask(reportContext, path, claim, replay))
+			}
+			if err != nil {
+				replay.err = errors.Join(replay.err, err)
+			}
+		}
 		return true, errors.Join(replay.err, r.failWorkflowTask(reportContext, path, claim, replay.err))
 	}
 	if replay.command == nil && len(replay.prefix) == 0 {
@@ -334,6 +350,21 @@ func (history *workflowHistoryPage) appendPage(page workflowHistoryPage, claim *
 	return nil
 }
 
+func reportWorkflowApplicationFailure(err error) (failure.Application, bool, error) {
+	report, classified, err := failure.ReportApplication(err)
+	if err != nil || !classified {
+		return report, classified, err
+	}
+	// The Server trims these fields when it commits the failure.
+	const serverWhitespace = " \t\n\r\v\x00"
+	report.Type = strings.Trim(report.Type, serverWhitespace)
+	report.Message = strings.Trim(report.Message, serverWhitespace)
+	if report.Type == "" || report.Message == "" {
+		return report, true, errors.New("workflow application failure requires a type and message")
+	}
+	return report, true, nil
+}
+
 func (r *Registration) completeWorkflowTask(ctx context.Context, path string, claim *workflowClaim, replay replayResult) error {
 	request := struct {
 		workflowFence
@@ -343,7 +374,7 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 		request.Commands = append(request.Commands, *replay.command)
 	}
 	var body any = request
-	if len(replay.prefix) != 0 || claim.UpdateID != "" {
+	if len(replay.prefix) != 0 || claim.UpdateID != "" || (replay.command != nil && replay.command.Exception != nil) {
 		frame, err := json.Marshal(request)
 		if err != nil {
 			return err

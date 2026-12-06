@@ -14,6 +14,7 @@ import (
 	"go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
+	"go.durable-workflow.com/sdk/worker/internal/failure"
 	"go.durable-workflow.com/sdk/workflow"
 )
 
@@ -118,17 +119,18 @@ type workflowCommand struct {
 	updateCommand
 	conditionFields
 	workflowcontext.ActivityOptions
-	Type         string        `json:"type"`
-	Sequence     int           `json:"sequence,omitempty"`
-	DelaySeconds int64         `json:"delay_seconds,omitempty"`
-	ActivityType string        `json:"activity_type,omitempty"`
-	WorkflowType string        `json:"workflow_type,omitempty"`
-	SignalName   string        `json:"signal_name,omitempty"`
-	ConditionID  string        `json:"condition_wait_id,omitempty"`
-	Satisfied    bool          `json:"satisfied,omitempty"`
-	InputReceipt int           `json:"input_receipt_sequence,omitempty"`
-	Arguments    *avroEnvelope `json:"arguments,omitempty"`
-	Result       *avroEnvelope `json:"result,omitempty"`
+	Type         string               `json:"type"`
+	Sequence     int                  `json:"sequence,omitempty"`
+	DelaySeconds int64                `json:"delay_seconds,omitempty"`
+	ActivityType string               `json:"activity_type,omitempty"`
+	WorkflowType string               `json:"workflow_type,omitempty"`
+	SignalName   string               `json:"signal_name,omitempty"`
+	ConditionID  string               `json:"condition_wait_id,omitempty"`
+	Satisfied    bool                 `json:"satisfied,omitempty"`
+	InputReceipt int                  `json:"input_receipt_sequence,omitempty"`
+	Arguments    *avroEnvelope        `json:"arguments,omitempty"`
+	Result       *avroEnvelope        `json:"result,omitempty"`
+	Exception    *failure.Application `json:"exception,omitempty"`
 	source       workflowcontext.Source
 }
 
@@ -230,10 +232,15 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 			commands = history[:len(history)-1]
 		}
 	} else if options.turnPlan != nil && options.turnPlan.current == nil {
-		if len(history) == 0 || history[len(history)-1].Kind != "WorkflowCompleted" {
-			return replayResult{err: errors.New("tracked workflow replay requires a recorded completion")}, false
+		if len(history) == 0 {
+			return replayResult{err: errors.New("tracked workflow replay requires a recorded outcome")}, false
 		}
-		commands = history[:len(history)-1]
+		switch history[len(history)-1].Kind {
+		case "WorkflowCompleted", "WorkflowFailed":
+			commands = history[:len(history)-1]
+		default:
+			return replayResult{err: errors.New("tracked workflow replay requires a recorded outcome")}, false
+		}
 	}
 	steps, err := collectWorkflowSteps(ctx, commands, options)
 	if err != nil {

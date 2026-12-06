@@ -234,7 +234,7 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 	switch {
 	case bundle.Workflow.Status == "completed" && terminal.Type == "WorkflowCompleted":
 		outputBlob, recordedOutput, err = readExportCompletion(terminal, bundle.Payloads.Output)
-	case turns == nil && bundle.Workflow.Status == "failed" && terminal.Type == "WorkflowFailed":
+	case bundle.Workflow.Status == "failed" && terminal.Type == "WorkflowFailed":
 		recordedFailure, err = readExportFailure(terminal, bundle.Payloads.Output)
 	default:
 		return errors.New("workflow history export has an unsupported run outcome")
@@ -398,7 +398,7 @@ func matchExportFailure(replayed replayResult, recorded *failure.Application, se
 	if replayed.err != nil && !replayed.workflowReturnedError {
 		return replayed.err
 	}
-	actual, classified, err := failure.ReportApplication(replayed.err)
+	actual, classified, err := reportWorkflowApplicationFailure(replayed.err)
 	if err != nil {
 		return err
 	}

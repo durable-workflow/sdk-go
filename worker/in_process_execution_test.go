@@ -210,6 +210,27 @@ func TestInProcessExecutionExportsClassifiedWorkflowFailure(t *testing.T) {
 	if err := worker.ReplayDirectory(t.Context(), registry, os.DirFS(directory)); err != nil {
 		t.Fatal(err)
 	}
+	trackedRegistry := register(outcome, false)
+	tracked, err := worker.RunWorkflowInProcess(t.Context(), trackedRegistry, ref, dw.Unit{}, time.Unix(0, 0))
+	if !errors.Is(err, outcome) {
+		t.Fatalf("expected the classified failure, got %v", err)
+	}
+	var bundle map[string]any
+	if err := json.Unmarshal(tracked.History, &bundle); err != nil {
+		t.Fatal(err)
+	}
+	bundle["schema_version"] = 3
+	bundle["workflow_task_turns"] = []map[string]int{{
+		"turn_sequence": 1, "history_start_sequence": 2, "history_end_sequence": 3,
+	}}
+	bundle["workflow_task_turn_inputs"] = []any{}
+	data, err := json.Marshal(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.ReplayExport(t.Context(), trackedRegistry, data); err != nil {
+		t.Fatalf("replay tracked terminal failure: %v", err)
+	}
 	for _, control := range []struct {
 		name string
 		err  error
