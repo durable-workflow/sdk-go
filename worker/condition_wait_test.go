@@ -95,6 +95,12 @@ func TestReplayPublishedNativeConditionExport(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if err := RegisterSignal(&registry, ref, durableworkflow.Signal[durableworkflow.Unit]("resume"), func(ctx workflow.Context, _ durableworkflow.Unit) error {
+		*ctx.Value(stateKey{}).(*bool) = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if err := ReplayExport(t.Context(), &registry, data); err != nil {
 		t.Fatal(err)
 	}
@@ -102,6 +108,127 @@ func TestReplayPublishedNativeConditionExport(t *testing.T) {
 	if want := []time.Time{entry, entry, entry}; !reflect.DeepEqual(reads, want) {
 		t.Fatalf("replay clock before the wait, on false wake, and after satisfaction = %v, want %v", reads, want)
 	}
+
+	var bundle map[string]json.RawMessage
+	if err := json.Unmarshal(data, &bundle); err != nil {
+		t.Fatal(err)
+	}
+	var events []struct {
+		exportedHistoryEvent
+		Fields map[string]any `json:"payload"`
+	}
+	if err := json.Unmarshal(bundle["history_events"], &events); err != nil {
+		t.Fatal(err)
+	}
+	binding := ReplayConditionBinding{
+		WorkflowType: ref.Name(), Key: "fixture.ready", GoRevision: "r1",
+		RecordedFingerprint: "test:foreign:r1", RecordedOccurrence: "foreign:condition:0",
+	}
+	for index := range events {
+		event := &events[index]
+		if event.Fields["condition_wait_occurrence_id"] != nil {
+			event.Fields["condition_wait_occurrence_id"] = binding.RecordedOccurrence
+			event.Fields["condition_definition_fingerprint"] = binding.RecordedFingerprint
+		}
+		if event.Type == "ConditionWaitOpened" {
+			event.Fields["condition_wait_resolution_clock_policy"] = "task_start_v1"
+		}
+		if event.Type == "ConditionWaitSatisfied" {
+			// The task-start value differs from both receipt and insertion times.
+			instant := "2026-12-03T09:25:34.411000Z"
+			if event.Sequence == 15 {
+				instant = "2026-12-03T09:25:34.572000Z"
+			}
+			event.Fields["condition_wait_resolution_clock"] = map[string]string{
+				"schema": "durable-workflow.condition-wait-resolution-clock/v1", "resolved_at": instant,
+			}
+		}
+	}
+	events[11].Fields["signal_name"] = "resume"
+	events[11].Fields["arguments"] = avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, []any{})}
+	events[13].Fields["signal_name"] = "resume"
+	events[13].Fields["value"] = avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, true)}
+	events[14].Fields["signal_name"] = "resume"
+	marshal := func() []byte {
+		t.Helper()
+		raw, err := json.Marshal(events)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bundle["history_events"] = raw
+		raw, err = json.Marshal(bundle)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	compatible := marshal()
+	t.Run("recorded clock and explicit identity", func(t *testing.T) {
+		reads = nil
+		if err := ReplayExport(t.Context(), &registry, compatible, ReplayOptions{
+			ConditionBindings: []ReplayConditionBinding{binding},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		resolved := time.Date(2026, 12, 3, 9, 25, 34, 572000000, time.UTC)
+		if want := []time.Time{entry, entry, resolved}; !reflect.DeepEqual(reads, want) {
+			t.Fatalf("replay clocks = %v, want %v", reads, want)
+		}
+	})
+	t.Run("foreign identity without a binding", func(t *testing.T) {
+		err := ReplayExport(t.Context(), &registry, compatible)
+		var mismatch *ShapeMismatch
+		if !errors.As(err, &mismatch) || mismatch.Reason != "condition_wait_occurrence_history_mismatch" {
+			t.Fatalf("foreign identity error = %v", err)
+		}
+	})
+	t.Run("changed predicate under the same occurrence", func(t *testing.T) {
+		changed := binding
+		changed.GoRevision = "r2"
+		if err := ReplayExport(t.Context(), &registry, compatible, ReplayOptions{
+			ConditionBindings: []ReplayConditionBinding{changed},
+		}); err == nil {
+			t.Fatal("replay accepted an unrelated predicate revision")
+		}
+	})
+	t.Run("wrong application value for a unit signal", func(t *testing.T) {
+		candidate := events[13].Fields["value"]
+		events[13].Fields["value"] = avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, false)}
+		t.Cleanup(func() { events[13].Fields["value"] = candidate })
+		err := ReplayExport(t.Context(), &registry, marshal(), ReplayOptions{
+			ConditionBindings: []ReplayConditionBinding{binding},
+		})
+		if err == nil || !strings.Contains(err.Error(), "applied condition signal differs from its receipt") {
+			t.Fatalf("incorrect application value error = %v", err)
+		}
+	})
+	t.Run("marked wait without a resolution timestamp", func(t *testing.T) {
+		clock := events[14].Fields["condition_wait_resolution_clock"]
+		delete(events[14].Fields, "condition_wait_resolution_clock")
+		t.Cleanup(func() { events[14].Fields["condition_wait_resolution_clock"] = clock })
+		reads = nil
+		err := ReplayExport(t.Context(), &registry, marshal(), ReplayOptions{
+			ConditionBindings: []ReplayConditionBinding{binding},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := []time.Time{entry, entry, entry}; !reflect.DeepEqual(reads, want) {
+			t.Fatalf("replay clocks = %v, want %v", reads, want)
+		}
+	})
+	t.Run("unknown clock", func(t *testing.T) {
+		events[14].Fields["condition_wait_resolution_clock"] = map[string]string{
+			"schema": "durable-workflow.condition-wait-resolution-clock/v2", "resolved_at": "2026-12-03T09:25:34.572000Z",
+		}
+		err := ReplayExport(t.Context(), &registry, marshal(), ReplayOptions{
+			ConditionBindings: []ReplayConditionBinding{binding},
+		})
+		var clock *UnsupportedConditionClockError
+		if !errors.As(err, &clock) || clock.Sequence != 15 {
+			t.Fatalf("unknown clock error = %v", err)
+		}
+	})
 }
 
 func TestCompiledConditionLiveReplayKeepsOccurrenceAndRemainingBudget(t *testing.T) {

@@ -133,6 +133,38 @@ func TestReplayExportMatchesLiveCommandsAndReportsAuthoredLine(t *testing.T) {
 	}
 }
 
+func TestReplayExportMatchesResultWithDifferentAvroMapOrder(t *testing.T) {
+	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	// The Python export encoded outcome before after. Go encodes after first.
+	const recorded = "wwHioz3/VYAiNw4EDm91dGNvbWUKEmhlbGxvIEFkYQphZnRlcg4CIGFmdGVyLWNoZWNrcG9pbnQKEmhlbGxvIEFkYQAA"
+	bundle := timerResultBundle(t, start, timerEvent(3, "TimerScheduled", 1, "timer-1", 1, start),
+		timerEvent(4, "TimerFired", 1, "timer-1", 1, start.Add(time.Second)), recorded)
+	type output struct {
+		Outcome string   `json:"outcome"`
+		After   []string `json:"after"`
+	}
+	ref := durableworkflow.Workflow[durableworkflow.Unit, output]("fixture.timer")
+	for _, name := range []string{"Ada", "Grace"} {
+		var registry Registry
+		result := output{Outcome: "hello " + name, After: []string{"after-checkpoint", "hello Ada"}}
+		if err := RegisterWorkflow(&registry, ref, func(ctx workflow.Context, _ durableworkflow.Unit) (output, error) {
+			return result, workflow.Sleep(ctx, time.Second)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		err := ReplayExport(t.Context(), &registry, bundle)
+		if name == "Ada" && err != nil {
+			t.Fatal(err)
+		}
+		if name == "Grace" {
+			var mismatch *ShapeMismatch
+			if !errors.As(err, &mismatch) || mismatch.Reason != "recorded_command_detail_mismatch" {
+				t.Fatalf("changed map result error = %v", err)
+			}
+		}
+	}
+}
+
 func TestReplayDirectoryNamesTheFirstDivergingExport(t *testing.T) {
 	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 	ref := durableworkflow.Workflow[durableworkflow.Unit, string]("fixture.timer")
@@ -275,8 +307,12 @@ func TestReplayExecutionDeadline(t *testing.T) {
 
 func timerBundle(t *testing.T, start time.Time, scheduled, fired historyEvent) []byte {
 	t.Helper()
+	return timerResultBundle(t, start, scheduled, fired, encodeHistoryValue(t, "same"))
+}
+
+func timerResultBundle(t *testing.T, start time.Time, scheduled, fired historyEvent, result string) []byte {
+	t.Helper()
 	arguments := encodeHistoryValue(t, []any{durableworkflow.Unit{}})
-	result := encodeHistoryValue(t, "same")
 	event := func(typ string, seq int, at time.Time, payload any) map[string]any {
 		return map[string]any{"type": typ, "sequence": seq, "recorded_at": at, "payload": payload}
 	}

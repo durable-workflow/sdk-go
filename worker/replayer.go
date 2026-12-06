@@ -38,6 +38,23 @@ type ReplayOptions struct {
 	// results, keyed by runtime reference ID. Keep the map and its slices
 	// unchanged while replay runs. Replay does not make network requests.
 	ExternalPayloads map[string][]byte
+	// ConditionBindings associate recorded predicates with equivalent Go
+	// predicates for this offline replay. Each binding matches one occurrence
+	// and its recorded fingerprint.
+	ConditionBindings []ReplayConditionBinding
+}
+
+// ReplayConditionBinding identifies the same condition in two workflow
+// implementations. GoOccurrence is the zero-based ordinal of the call to
+// workflow.AwaitCondition, including calls that resolve immediately.
+// GoRevision is the revision passed to workflow.AwaitCondition.
+type ReplayConditionBinding struct {
+	WorkflowType        string
+	Key                 string
+	GoRevision          string
+	GoOccurrence        uint64
+	RecordedFingerprint string
+	RecordedOccurrence  string
 }
 
 // ExportTooLarge reports an export that exceeds the configured byte limit.
@@ -222,7 +239,8 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 		completed.Output.Codec != "avro" || outputBlob == "" || outputBlob != completed.Output.Blob {
 		return errors.New("workflow history export has an inconsistent Avro completion")
 	}
-	if _, err := avro.DecodeBlob(outputBlob); err != nil {
+	recordedOutput, err := avro.DecodeBlob(outputBlob)
+	if err != nil {
 		return err
 	}
 	if !bundle.Payloads.Arguments.Available {
@@ -289,10 +307,18 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 			return body, ref.Verify(body)
 		}
 	}
+	var conditionBindings []ReplayConditionBinding
+	if len(options) == 1 {
+		for _, binding := range options[0].ConditionBindings {
+			if binding.WorkflowType == bundle.Workflow.Type {
+				conditionBindings = append(conditionBindings, binding)
+			}
+		}
+	}
 	replayed, _ := runWorkflowReplay(execution, history, startedAt, input, handler, replayOptions{
 		offline: true, behaviorFlags: flags, updateHandlers: declaration.UpdateHandlers[bundle.Workflow.Type],
 		signalHandlers: declaration.SignalHandlers[bundle.Workflow.Type],
-		fetchExternal:  fetch, turnPlan: turns,
+		fetchExternal:  fetch, turnPlan: turns, conditionBindings: conditionBindings, readConditionClock: true,
 	})
 	if replayed.err != nil {
 		return replayed.err
@@ -307,8 +333,15 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 			"recorded_command_mismatch", "workflow emitted a new command before its recorded completion", replayed.command.source)
 	}
 	if replayed.command.Result.Blob != outputBlob {
-		return shapeMismatch(bundle.Workflow.Last, "workflow result", "workflow result",
-			"recorded_command_detail_mismatch", "workflow result differs from its recorded completion", source)
+		// Writers can encode equivalent Avro maps in different key orders.
+		output, err := avro.DecodeBlob(replayed.command.Result.Blob)
+		if err != nil {
+			return err
+		}
+		if !output.Equal(recordedOutput) {
+			return shapeMismatch(bundle.Workflow.Last, "workflow result", "workflow result",
+				"recorded_command_detail_mismatch", "workflow result differs from its recorded completion", source)
+		}
 	}
 	return nil
 }

@@ -8,7 +8,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
@@ -62,7 +61,8 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 	if err := r.canRun(); err != nil {
 		return false, err
 	}
-	fields, err := makeCondition(options, conditionOccurrence(nil, r.nextCondition))
+	ordinal := r.nextCondition
+	fields, err := makeCondition(options, conditionOccurrence(nil, ordinal))
 	if predicate == nil {
 		err = errors.New("condition requires a predicate")
 	}
@@ -72,11 +72,23 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 	}
 	r.nextCondition++
 	var deadline time.Time
+	var wakeClock time.Time
 	first := true
 	for {
 		var recorded *conditionStep
 		if r.cursor < len(r.steps) {
 			recorded = r.steps[r.cursor].condition
+		}
+		if first && recorded != nil {
+			for _, binding := range r.conditionBindings {
+				if binding.GoOccurrence == ordinal && binding.Key == options.Key &&
+					binding.GoRevision == options.Revision && recorded.Key == binding.Key &&
+					recorded.Revision == binding.RecordedFingerprint &&
+					recorded.Occurrence == binding.RecordedOccurrence {
+					fields.Revision, fields.Occurrence = recorded.Revision, recorded.Occurrence
+					break
+				}
+			}
 		}
 		if first && recorded != nil && (recorded.Occurrence == fields.Occurrence || recorded.Occurrence == "") {
 			// A replay selects its recorded policy. Negotiation only controls
@@ -97,6 +109,12 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 		if satisfied {
 			if continues {
 				return false, r.conditionMismatch("condition_wait_predicate_mismatch", "predicate resolved before a recorded condition open", source)
+			}
+			if !wakeClock.IsZero() {
+				if wakeClock.Before(r.now) {
+					return false, r.conditionMismatch("condition_wait_resolution_clock_invalid", "recorded condition resolution moved the replay clock backwards", source)
+				}
+				r.now = wakeClock
 			}
 			return true, nil
 		}
@@ -143,8 +161,11 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 				if !ready {
 					return false, r.conditionMismatch("condition_wait_predicate_mismatch", "committed updates no longer satisfy the recorded condition", source)
 				}
-				// Unmarked condition settlements preserve the previous replay clock.
-				return true, r.advanceAfterUpdates(r.now)
+				clock := recorded.clock
+				if clock.IsZero() {
+					clock = r.now
+				}
+				return true, r.advanceAfterUpdates(clock)
 			}
 			if !ready {
 				return false, r.yieldAfterUpdates(nil)
@@ -168,8 +189,8 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 			satisfied := r.evaluateCondition(predicate)
 			return satisfied, r.fault
 		}
-		// Unmarked signal wakes retain the previous replay clock. Receipt
-		// time accounts only for the remaining timeout on a reopen.
+		// Signal handlers and false wakes see the previous clock. A recorded
+		// resolution advances time only when the predicate becomes true.
 		if err := r.advance(r.now); err != nil {
 			return false, err
 		}
@@ -177,6 +198,7 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 			r.fault = err
 			return false, err
 		}
+		wakeClock = recorded.clock
 		fields.Timeout = remainingConditionTime(deadline, recorded.signal.at, options.Timeout)
 		first = false
 	}
@@ -236,17 +258,19 @@ func (r *workflowReplay) applyConditionSignal(signal *conditionSignal, view work
 		return &conditionSignalFault{reason: "signal_handler_unavailable", sequence: signal.sequence,
 			message: "Go workflow signal handler is not registered"}
 	}
-	input, err := singleSignalInput(signal.receipt.Arguments)
-	if err == nil {
+	var err error
+	if signal.receipt.Arguments.Codec != "avro" {
+		err = errors.New("signal arguments require the Avro codec")
+	} else {
 		var frame []byte
-		frame, err = avro.Marshal(input)
+		frame, err = decodeArgumentBlob(signal.receipt.Arguments.Blob, handler.unitInput)
 		if err == nil {
 			err = r.executeConditionSignal(handler, view, frame)
+			if err == nil {
+				return nil
+			}
 			var inputError *handlerInputError
 			if !errors.As(err, &inputError) {
-				if err == nil {
-					return nil
-				}
 				fault := &conditionSignalFault{reason: "signal_handler_failed", message: "Go workflow signal handler failed",
 					sequence: signal.sequence, cause: err}
 				if signal.applied {
