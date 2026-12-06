@@ -20,6 +20,21 @@ Counters use unit `1` and all four histograms use seconds.
 The histograms suggest boundaries from 5 milliseconds through 10 minutes.
 An application can override the boundaries through an OpenTelemetry SDK View.
 
+## Metric labels
+
+| Instrument | Unit | Labels |
+| --- | --- | --- |
+| `durable_workflow_client_requests` | Count | `method`, `route`, `plane`, `status_code`, `outcome` |
+| `durable_workflow_client_request_duration_seconds` | Seconds | `method`, `route`, `plane`, `status_code`, `outcome` |
+| `durable_workflow_worker_polls` | Count | `task_kind`, `task_queue`, `outcome` |
+| `durable_workflow_worker_poll_duration_seconds` | Seconds | `task_kind`, `task_queue`, `outcome` |
+| `durable_workflow_worker_tasks` | Count | `task_kind`, `task_queue`, `outcome` |
+| `durable_workflow_worker_task_duration_seconds` | Seconds | `task_kind`, `task_queue`, `outcome` |
+| `durable_workflow_worker_task_schedule_to_start_seconds` | Seconds | `task_kind`, `task_queue` |
+
+Changing an instrument's label names or set of labels is a breaking change
+for dashboards and alert queries. The `route` label uses a route template.
+
 Run `go test -race ./...` in this module to verify instrument registration
 and context propagation. See the
 [OpenTelemetry Go instrumentation guide](https://opentelemetry.io/docs/languages/go/instrumentation/).
