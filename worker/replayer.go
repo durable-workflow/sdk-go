@@ -184,10 +184,11 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 		Version  int    `json:"schema_version"`
 		Complete bool   `json:"history_complete"`
 		Workflow struct {
-			Type      string    `json:"workflow_type"`
-			Status    string    `json:"status"`
-			StartedAt time.Time `json:"started_at"`
-			Last      int       `json:"last_history_sequence"`
+			Type          string    `json:"workflow_type"`
+			Status        string    `json:"status"`
+			SourceRuntime string    `json:"source_runtime"`
+			StartedAt     time.Time `json:"started_at"`
+			Last          int       `json:"last_history_sequence"`
 		} `json:"workflow"`
 		Redaction *struct {
 			Applied bool `json:"applied"`
@@ -222,6 +223,13 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 	}
 	if len(bundle.Events) < 2 || bundle.Workflow.Last != len(bundle.Events) {
 		return errors.New("workflow history export is incomplete")
+	}
+	if bundle.Version == 2 && bundle.Workflow.SourceRuntime == "embedded" {
+		for i := range bundle.Events {
+			if err := readEmbeddedAvro(&bundle.Events[i]); err != nil {
+				return fmt.Errorf("embedded history event %d (%s): %w", bundle.Events[i].Sequence, bundle.Events[i].Type, err)
+			}
+		}
 	}
 	terminal := bundle.Events[len(bundle.Events)-1]
 	if terminal.Sequence != bundle.Workflow.Last {
