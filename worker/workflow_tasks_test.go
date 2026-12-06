@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/transport"
 	"go.durable-workflow.com/sdk/workflow"
 )
@@ -408,6 +409,64 @@ func TestRunOneWorkflowKeepsAuthoredDiagnosticOutOfFailureMessage(t *testing.T) 
 	worked, err := worker.RunOneWorkflow(t.Context())
 	if !worked || !errors.Is(err, authoredFailure) {
 		t.Fatalf("unexpected worker result, worked=%v fault=%v", worked, err)
+	}
+}
+
+func TestRunOneWorkflowCommitsReturnedApplicationFailure(t *testing.T) {
+	claim := newWorkflowClaimFixture(t)
+	cause := &durableworkflow.ApplicationError{
+		Type: " fixture.declined ", Message: " declined ", Details: int64(7),
+	}
+	authored := &durableworkflow.ApplicationError{
+		Type: "fixture.wrapper", Message: "wrapped", NonRetryable: true, Cause: cause,
+	}
+	var completed atomic.Bool
+	worker := newWorkflowTaskHTTPWorker(t, func(workflow.Context, durableworkflow.Unit) (string, error) {
+		return "", authored
+	}, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case workflowTaskPath + "/poll":
+			writeWorkflowClaimFixture(w, claim)
+		case workflowFixturePath + "/complete":
+			var request struct {
+				workflowFence
+				Commands []workflowCommand `json:"commands"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+				t.Error(err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if request.workflowFence != claim.workflowFence || len(request.Commands) != 1 {
+				t.Errorf("unexpected completion: %+v", request)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			command := request.Commands[0]
+			if command.Type != "fail_workflow" || command.NonRetryable == nil || !*command.NonRetryable ||
+				command.Exception == nil || command.Exception.Type != "fixture.declined" ||
+				command.Exception.Message != "declined" || command.Exception.Details == nil {
+				t.Errorf("unexpected terminal command: %+v", command)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			details := command.Exception.Details
+			value, err := avro.DecodeBlob(details.Blob)
+			if err != nil || details.Codec != "avro" || !value.Equal(avro.Long(7)) {
+				t.Errorf("terminal failure details: %v, %v", value, err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			completed.Store(true)
+			_, _ = io.WriteString(w, `{"task_id":"task-1","run_id":"run-1","workflow_task_attempt":2,"outcome":"completed","recorded":true}`)
+		default:
+			t.Errorf("unexpected workflow request %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	worked, err := worker.RunOneWorkflow(t.Context())
+	if !worked || !completed.Load() || !errors.Is(err, authored) {
+		t.Fatalf("unexpected worker result, worked=%v completed=%v fault=%v", worked, completed.Load(), err)
 	}
 }
 

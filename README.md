@@ -131,6 +131,9 @@ records the test evidence and the conditions for leaving preview.
   offline replayer share one matcher and one registry.
 - Payload decode failures, replay drift and workflow panics are recoverable
   task failures.
+- A workflow handler that returns an `ApplicationError` records a workflow
+  failure with its type, message, retry decision and Avro details.
+  `RunOneWorkflow` also returns the original Go error.
 
 **Go-native and light.**
 
