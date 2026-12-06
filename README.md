@@ -143,8 +143,8 @@ records the test evidence and the conditions for leaving preview.
   and details. Go errors retain a local cause. Non-retryable is honoured
   anywhere in a wrap chain.
 - Concrete client and handle types. Interfaces exist only for extension points.
-- Testing helpers, the static analyzer and OpenTelemetry live in separate
-  modules.
+- Testing helpers, the [workflow vet analyzer](analyzer), and OpenTelemetry live
+  in separate modules.
 - No protobuf, gRPC or MD5.
 - Tests run on the worker's own engine and against `dw server:start-dev`, not
   on a separate simulator.

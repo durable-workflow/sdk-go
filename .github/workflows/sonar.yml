@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Measure core and workflowtest coverage
+      - name: Measure core, workflowtest and analyzer coverage
         env:
           # Keep the Go 1.26 coverage spans that Sonar uses for core history.
           GOTOOLCHAIN: go1.26.11
@@ -41,6 +41,8 @@ jobs:
           mkdir -p "$DW_TEST_EXAMPLE_COVERAGE_DIR"
           (cd workflowtest && DW_TEST_DEV_SERVER=1 go test -count=1 -covermode=atomic -coverprofile=../workflowtest-coverage.out ./...)
           tail -n +2 workflowtest-coverage.out >> coverage.out
+          (cd analyzer && go test -count=1 -covermode=atomic -coverprofile=../analyzer-coverage.out ./...)
+          tail -n +2 analyzer-coverage.out >> coverage.out
           go tool covdata textfmt -i="$DW_TEST_EXAMPLE_COVERAGE_DIR" -o=example-coverage.out
           tail -n +2 example-coverage.out >> coverage.out
       - name: Measure Laravel coverage

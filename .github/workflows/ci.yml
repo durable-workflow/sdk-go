@@ -45,6 +45,7 @@ jobs:
           test "$(go list -m)" = go.durable-workflow.com/sdk
           test "$(cd otel && go list -m)" = go.durable-workflow.com/sdk/otel
           test "$(cd workflowtest && go list -m)" = go.durable-workflow.com/sdk/workflowtest
+          test "$(cd analyzer && go list -m)" = go.durable-workflow.com/sdk/analyzer
       - name: Check formatting
         run: |
           unformatted="$(gofmt -l .)"
@@ -57,6 +58,20 @@ jobs:
         run: go vet ./...
       - name: Test with the race detector
         run: go test -race -count=1 ./...
+      - name: Verify the workflow vet analyzer
+        working-directory: analyzer
+        run: |
+          go mod verify
+          go vet ./...
+          go test -race -count=1 ./...
+          go build -o "$RUNNER_TEMP/workflowcheck" ./cmd/workflowcheck
+          cd ..
+          go vet -vettool="$RUNNER_TEMP/workflowcheck" ./examples/firstworkflow
+          if go vet -vettool="$RUNNER_TEMP/workflowcheck" ./metrics > "$RUNNER_TEMP/workflowcheck-empty.log" 2>&1; then
+            echo "workflowcheck accepted a package without workflow functions" >&2
+            exit 1
+          fi
+          grep -F "workflowcheck found no workflow functions" "$RUNNER_TEMP/workflowcheck-empty.log"
       - name: Verify the workflow test helpers
         working-directory: workflowtest
         env:
