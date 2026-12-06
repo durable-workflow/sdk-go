@@ -61,10 +61,13 @@ func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep) erro
 			pending.HistorySequence < 1 || pending.HistorySequence > len(history) || applied {
 			return errors.New("workflow claim has an inconsistent pending input reference")
 		}
-		switch history[pending.HistorySequence-1].Kind {
+		event := history[pending.HistorySequence-1]
+		switch event.Kind {
 		case "TimerFired", "ActivityCompleted", "ActivityFailed", "ActivityTimedOut", "SignalReceived":
 		default:
-			return errors.New("workflow claim pending input does not identify a resume outcome or receipt")
+			if !projection.acceptsChildInput(event, lastTurn) {
+				return errors.New("workflow claim pending input does not identify a resume outcome or receipt")
+			}
 		}
 		applications[pending.HistorySequence] = lastTurn
 	}
