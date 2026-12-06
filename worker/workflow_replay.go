@@ -164,6 +164,7 @@ type activityStep struct {
 	result          avro.Value
 	resultSequence  int
 	failure         *durableworkflow.ActivityError
+	stop            *activityStopHistory
 }
 
 type replayResult struct {
@@ -208,6 +209,8 @@ type workflowReplay struct {
 	cancellation        *cancellationReplay
 	cancellationApplied bool
 	cancellationIntent  *cancellationBoundary
+
+	activityCancellationPolicies bool
 }
 
 type replayOptions struct {
@@ -228,6 +231,8 @@ type replayOptions struct {
 	fetchExternal       externalPayloadFetch
 	turnPlan            *replayTurnPlan
 	cancellation        *cancellationReplay
+
+	activityCancellationPolicies bool
 }
 
 func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch) (replayResult, bool) {
@@ -275,7 +280,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		updateHandlers: options.updateHandlers, claimedUpdate: update,
 		signalHandlers: options.signalHandlers, anchorConditions: options.anchorConditions,
 		conditionUpdateWait: options.conditionUpdateWait, conditionBindings: options.conditionBindings,
-		cancellation: options.cancellation,
+		cancellation: options.cancellation, activityCancellationPolicies: options.activityCancellationPolicies,
 	}
 	if options.turnPlan != nil {
 		if err := options.turnPlan.bind(history, steps); err != nil {
@@ -414,7 +419,14 @@ func (r *workflowReplay) callActivity(name, arguments string, options workflowco
 	if err := r.canRun(); err != nil {
 		return err
 	}
+	if err := r.cancellationBeforeSchedule("activity", source); err != nil {
+		return err
+	}
 	if r.cursor == len(r.steps) {
+		if options.CancellationPolicy != "" && !r.activityCancellationPolicies && !r.offline {
+			r.fault = errors.New("activity cancellation policy requires a negotiated cooperative worker")
+			return r.fault
+		}
 		return r.yield(&workflowCommand{
 			Type: "schedule_activity", Sequence: r.nextSequence(), ActivityType: name,
 			Arguments: &avroEnvelope{Codec: "avro", Blob: arguments}, ActivityOptions: options, source: source,
@@ -429,6 +441,9 @@ func (r *workflowReplay) callActivity(name, arguments string, options workflowco
 		r.fault = shapeMismatch(r.cursor+1, "activity", "activity", "activity_identity_mismatch",
 			"workflow changed the activity type, arguments, or options", source)
 		return r.fault
+	}
+	if err := r.cancellationAtWait(step); err != nil {
+		return err
 	}
 	if step.resolved.IsZero() {
 		return r.yield(nil)

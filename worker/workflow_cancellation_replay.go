@@ -22,7 +22,12 @@ type cancellationBoundary struct {
 }
 
 func (boundary cancellationBoundary) supported() bool {
-	return boundary.Operation > 0 && (boundary.Kind == "timer" || boundary.Kind == "signal")
+	switch boundary.Kind {
+	case "timer", "signal", "activity":
+		return boundary.Operation > 0
+	default:
+		return false
+	}
 }
 
 type cancellationReplay struct {
@@ -191,6 +196,11 @@ func (cancel *cancellationReplay) bind(steps []replayStep, timerCancelled bool) 
 	}
 	if cancel.Kind == "timer" && !timerCancelled && step.resolvedAt == 0 {
 		return nil, errors.New("workflow cancellation did not settle its recorded timer")
+	}
+	if step.activity != nil {
+		if err := step.validateActivityStop(); err != nil {
+			return nil, err
+		}
 	}
 	step.cancellation = cancel
 	return steps, nil

@@ -2,8 +2,9 @@ package workflowcontext
 
 // ActivityOptions contains the wire fields authored with a remote activity.
 type ActivityOptions struct {
-	TaskQueue   string               `json:"queue,omitempty"`
-	RetryPolicy *ActivityRetryPolicy `json:"retry_policy,omitempty"`
+	TaskQueue          string               `json:"queue,omitempty"`
+	RetryPolicy        *ActivityRetryPolicy `json:"retry_policy,omitempty"`
+	CancellationPolicy string               `json:"cancellation_policy,omitempty"`
 	ActivityTimeouts
 }
 

@@ -309,6 +309,7 @@ func (r *Registration) claimReplayOptions(claim *workflowClaim, history workflow
 		updateHandlers: r.updates[claim.Type], updateID: claim.UpdateID, runID: claim.RunID,
 		signalHandlers: r.signals[claim.Type], anchorConditions: r.anchorWaits,
 		fetchExternal: r.fetchExternalPayload, turnPlan: turns, cancellation: cancel,
+		activityCancellationPolicies: r.workflowCancellation,
 	}
 	if r.logger != nil {
 		options.logger = r.logger.With((&claimedTask{workflow: claim}).attrs()...)

@@ -187,9 +187,9 @@ func replayBundleLimit(options []ReplayOptions) (int64, error) {
 // same Registry and ordered command matcher as the worker. The sequential
 // runtime supports ordinary runs with remote activities and timers, including
 // classified workflow failures and completed cooperative cancellation cleanup
-// at a recorded timer or signal wait.
-// Tracked exports require closed turns and an application for each durable
-// wait the workflow replays.
+// at a recorded timer, signal, or remote activity wait.
+// Tracked exports require closed turns and durable evidence for each resumed
+// wait the workflow replays, including recorded cancellation deliveries.
 // The default input limit is 64 MiB, configurable with ReplayOptions. Replay
 // uses a 30-second execution deadline when ctx has none. Portable revision 1
 // exports are verified before replay and require SigningKey when signed. For

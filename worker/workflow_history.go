@@ -174,6 +174,10 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 				step.resolvedAt = event.Sequence
 			}
 			steps = append(steps, step)
+		case "ActivityCancelled", "ActivityCancellationAcknowledged":
+			if err := recordActivityStop(event, payload, steps, options.cancellation); err != nil {
+				return nil, err
+			}
 		case "TimerFired", "ActivityStarted", "ActivityHeartbeatRecorded", "ActivityRetryScheduled", "ActivityCompleted", "ActivityFailed", "ActivityTimedOut":
 			if len(steps) == 0 || payload.Index != len(steps) {
 				return nil, errors.New("workflow event has no matching schedule")
@@ -349,7 +353,7 @@ func (step *replayStep) record(ctx context.Context, event historyEvent, payload 
 		return nil
 	}
 	activity := step.activity
-	if activity == nil || payload.ActivityID != step.id || payload.Activity != activity.name {
+	if activity == nil || activity.stop != nil || payload.ActivityID != step.id || payload.Activity != activity.name {
 		return errors.New("activity lifecycle event differs from its schedule")
 	}
 	if kind == "ActivityStarted" {
