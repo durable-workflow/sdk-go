@@ -50,7 +50,7 @@ func New(t testing.TB, app interface{ Context() context.Context }) *Fake {
 	}
 	fake := &Fake{t: t, results: make(map[string]string)}
 	sdk, err := client.New(client.Config{
-		Endpoint: "http://durable-workflow.invalid", Namespace: slot.Namespace,
+		Endpoint: "https://durable-workflow.invalid", Namespace: slot.Namespace,
 		HTTPClient: &http.Client{Transport: roundTripFunc(fake.roundTrip)},
 	})
 	if err != nil {

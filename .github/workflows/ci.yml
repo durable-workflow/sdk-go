@@ -47,8 +47,15 @@ jobs:
           test "$(cd workflowtest && go list -m)" = go.durable-workflow.com/sdk/workflowtest
           test "$(cd analyzer && go list -m)" = go.durable-workflow.com/sdk/analyzer
       - name: Check formatting
+        env:
+          GO_MATRIX_VERSION: ${{ matrix.go }}
         run: |
-          unformatted="$(gofmt -l .)"
+          if [ "$GO_MATRIX_VERSION" = '1.26' ]; then
+            # Laravel is a separate Go 1.27 module and uses generic methods.
+            unformatted="$(git ls-files -z -- '*.go' ':(exclude)integrations/laravel/**' | xargs -0 -r gofmt -l)"
+          else
+            unformatted="$(gofmt -l .)"
+          fi
           if [ -n "$unformatted" ]; then
             echo "gofmt reports unformatted files:" >&2
             echo "$unformatted" >&2
