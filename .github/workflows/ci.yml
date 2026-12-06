@@ -64,7 +64,7 @@ jobs:
           go mod verify
           go vet ./...
           go test -race -count=1 ./...
-          go build -o "$RUNNER_TEMP/workflowcheck" ./cmd/workflowcheck
+          go build -buildvcs=false -o "$RUNNER_TEMP/workflowcheck" ./cmd/workflowcheck
           cd ..
           go vet -vettool="$RUNNER_TEMP/workflowcheck" ./examples/firstworkflow
           if go vet -vettool="$RUNNER_TEMP/workflowcheck" ./metrics > "$RUNNER_TEMP/workflowcheck-empty.log" 2>&1; then
