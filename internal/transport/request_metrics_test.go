@@ -27,6 +27,7 @@ func TestMetricRouteTemplatesContainNoRequestValues(t *testing.T) {
 		{"/api/workflows/order-alpha/runs/run-alpha/request-cancellation", "/workflows/{workflow_id}/runs/{run_id}/request-cancellation"},
 		{"/api/workflows/order-alpha/updates/update-alpha", "/workflows/{workflow_id}/updates/{update_id}"},
 		{"/api/worker/register", "/worker/register"},
+		{"/api/worker/heartbeat", "/worker/heartbeat"},
 		{"/api/worker/registrations/worker-alpha/deregister", "/worker/registrations/{worker_id}/deregister"},
 		{"/api/worker/workflow-tasks/poll", "/worker/workflow-tasks/poll"},
 		{"/api/worker/workflow-tasks/task-alpha/history", "/worker/workflow-tasks/{task_id}/history"},

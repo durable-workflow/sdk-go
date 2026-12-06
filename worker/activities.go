@@ -96,6 +96,9 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 		return true, errors.Join(context.DeadlineExceeded, ErrActivityWorkerLost)
 	}
 
+	r.activityBusy.Store(true)
+	defer func() { r.activityBusy.Store(r.activityRetired) }()
+
 	handler, registered := r.activities[claim.Type]
 	executionContext, endExecution := claim.executionContext(taskContext, r.renewActivity)
 	defer endExecution()

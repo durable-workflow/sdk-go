@@ -145,6 +145,9 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 		return true, err
 	}
 
+	r.workflowBusy.Store(true)
+	defer func() { r.workflowBusy.Store(r.workflowRetired) }()
+
 	taskContext, cancel := context.WithDeadline(taskParent, claim.LeaseExpires)
 	defer cancel()
 	if r.metrics != nil && taskContext.Err() == nil {
