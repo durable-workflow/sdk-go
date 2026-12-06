@@ -13,6 +13,7 @@ import (
 
 	"go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/internal/names"
+	"go.durable-workflow.com/sdk/internal/tracewire"
 )
 
 // UpdateOptions configures admission of a workflow update.
@@ -118,9 +119,10 @@ func StartUpdate[In, Out, RunOut any](ctx context.Context, h *Handle[RunOut], re
 		return nil, err
 	}
 	body := struct {
-		RequestID string          `json:"request_id"`
-		Input     payloadEnvelope `json:"input"`
-	}{RequestID: requestID, Input: payload}
+		RequestID string              `json:"request_id"`
+		Input     payloadEnvelope     `json:"input"`
+		Trace     *tracewire.Envelope `json:"observability_context,omitempty"`
+	}{RequestID: requestID, Input: payload, Trace: h.client.traceContext(ctx, "update")}
 	path := "/api/workflows/" + url.PathEscape(h.WorkflowID) + "/runs/" + url.PathEscape(h.RunID) +
 		"/update/" + url.PathEscape(name)
 	var receipt updateReceipt

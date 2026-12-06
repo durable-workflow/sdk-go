@@ -134,7 +134,7 @@ func (c *HTTP) WrapError(operation, code string, cause error) *Error {
 // Request sends a JSON request. The caller selects the protocol header and version.
 // An output with DecodeRefusal(int, []byte) can receive a bounded JSON refusal
 // body before Request returns the transport error.
-func (c *HTTP) Request(ctx context.Context, operation, method, path, header, version string, body, output any) (err error) {
+func (c *HTTP) Request(ctx context.Context, operation, method, path, header, version string, body, output any, extras ...Header) (err error) {
 	var status int
 	if c.metrics != nil {
 		start := time.Now()
@@ -166,6 +166,9 @@ func (c *HTTP) Request(ctx context.Context, operation, method, path, header, ver
 	if header != "" {
 		request.Header.Set(header, version)
 	}
+	for _, extra := range extras {
+		request.Header.Set(extra.Name, extra.Value)
+	}
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
@@ -177,6 +180,12 @@ func (c *HTTP) Request(ctx context.Context, operation, method, path, header, ver
 	status = response.StatusCode
 	defer response.Body.Close()
 	return c.decodeResponse(operation, response, output)
+}
+
+// Header adds a header to one request.
+type Header struct {
+	Name  string
+	Value string
 }
 
 func (c *HTTP) newRequest(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) {

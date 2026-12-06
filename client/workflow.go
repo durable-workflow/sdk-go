@@ -13,6 +13,7 @@ import (
 	"go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/names"
+	"go.durable-workflow.com/sdk/internal/tracewire"
 	"go.durable-workflow.com/sdk/internal/transport"
 )
 
@@ -105,15 +106,17 @@ func start[Out any](ctx context.Context, c *Client, name string, options StartOp
 		return nil, err
 	}
 	body := struct {
-		WorkflowID   string          `json:"workflow_id"`
-		WorkflowType string          `json:"workflow_type"`
-		TaskQueue    string          `json:"task_queue"`
-		Input        payloadEnvelope `json:"input"`
+		WorkflowID   string              `json:"workflow_id"`
+		WorkflowType string              `json:"workflow_type"`
+		TaskQueue    string              `json:"task_queue"`
+		Input        payloadEnvelope     `json:"input"`
+		Trace        *tracewire.Envelope `json:"observability_context,omitempty"`
 	}{
 		WorkflowID:   options.WorkflowID,
 		WorkflowType: name,
 		TaskQueue:    options.TaskQueue,
 		Input:        input,
+		Trace:        c.traceContext(ctx, "start"),
 	}
 
 	var result struct {

@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Clients can forward an explicit W3C trace parent on supported workflow
+  operations. Native workers can opt into run origins and command trace links
+  on live workflow claims. Historical replay keeps its logging behavior.
+
 ## [0.8.1] - 2026-12-06
 
 ### Fixed

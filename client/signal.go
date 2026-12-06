@@ -11,6 +11,7 @@ import (
 
 	"go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/internal/names"
+	"go.durable-workflow.com/sdk/internal/tracewire"
 )
 
 // SignalReceipt identifies an admitted signal. Retained reports that the Server
@@ -78,9 +79,10 @@ func sendSignal[In, Out any](ctx context.Context, h *Handle[Out], ref durablewor
 		}
 	}
 	request := struct {
-		Input     payloadEnvelope `json:"input"`
-		RequestID string          `json:"request_id,omitempty"`
-	}{Input: payload, RequestID: requestID}
+		Input     payloadEnvelope     `json:"input"`
+		RequestID string              `json:"request_id,omitempty"`
+		Trace     *tracewire.Envelope `json:"observability_context,omitempty"`
+	}{Input: payload, RequestID: requestID, Trace: h.client.traceContext(ctx, "signal")}
 	path := "/api/workflows/" + url.PathEscape(h.WorkflowID) + "/runs/" + url.PathEscape(h.RunID) + "/signal/" + url.PathEscape(name)
 	var receipt struct {
 		CommandID      string `json:"command_id"`

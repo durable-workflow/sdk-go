@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"go.durable-workflow.com/sdk/internal/tracewire"
 	"go.durable-workflow.com/sdk/internal/transport"
 	"go.durable-workflow.com/sdk/worker/internal/failure"
 )
@@ -86,6 +87,9 @@ type workflowClaim struct {
 	OpenWaitID     string            `json:"open_wait_id"`
 	EventType      string            `json:"workflow_event_type"`
 	ResumeSourceID string            `json:"resume_source_id"`
+	TraceOrigin    json.RawMessage   `json:"observability_context"`
+	TraceLinks     json.RawMessage   `json:"observability_links"`
+	traceParent    string
 
 	PatchState   *stagedPatchClaim      `json:"staged_workflow_patch_state,omitempty"`
 	PendingInput *workflowTaskTurnInput `json:"workflow_task_pending_input,omitempty"`
@@ -119,15 +123,21 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 	}
 
 	poll := struct {
-		WorkerID       string `json:"worker_id"`
-		TaskQueue      string `json:"task_queue"`
-		TimeoutSeconds int    `json:"timeout_seconds"`
+		WorkerID          string `json:"worker_id"`
+		TaskQueue         string `json:"task_queue"`
+		TimeoutSeconds    int    `json:"timeout_seconds"`
+		RegistrationToken string `json:"registration_token,omitempty"`
 	}{WorkerID: r.workerID, TaskQueue: r.taskQueue, TimeoutSeconds: r.pollTimeoutSeconds()}
+	var headers []transport.Header
+	if r.workflowTrace != nil {
+		poll.RegistrationToken = r.token
+		headers = append(headers, transport.Header{Name: tracewire.PollHeader, Value: tracewire.PollValue})
+	}
 	var response struct {
 		Task *workflowClaim `json:"task"`
 	}
 	pollStart := time.Now()
-	err = r.pollTransport().Request(pollContext, "poll workflow", http.MethodPost, workflowTaskPath+"/poll", protocolHeader, r.workflowProtocol(), poll, &response)
+	err = r.pollTransport().Request(pollContext, "poll workflow", http.MethodPost, workflowTaskPath+"/poll", protocolHeader, r.workflowProtocol(), poll, &response, headers...)
 	r.recordPoll(pollContext, "workflow", pollStart, response.Task != nil, err)
 	if err != nil {
 		return false, err
@@ -152,6 +162,10 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 
 	taskContext, cancel := context.WithDeadline(taskParent, claim.LeaseExpires)
 	defer cancel()
+	taskContext, finishTrace := r.traceClaim(taskContext, claim)
+	if finishTrace != nil {
+		defer endWorkflowTrace(finishTrace)
+	}
 	if r.metrics != nil && taskContext.Err() == nil {
 		r.recordReadyAge(taskContext, "workflow", claim.ReadyAgeMS)
 		taskStart := time.Now()
@@ -268,6 +282,9 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 	}
 	if r.logger != nil {
 		options.logger = r.logger.With((&claimedTask{workflow: claim}).attrs()...)
+		if claim.traceParent != "" {
+			options.logger = options.logger.With("trace_id", claim.traceParent[3:35], "trace_parent_span_id", claim.traceParent[36:52])
+		}
 	}
 	if claim.ResumeKind == "workflow_signal" {
 		signal := claim.claimedSignal
