@@ -172,6 +172,20 @@ identity. Keep handlers fast and use log levels only for observability.
 Ordinary loggers can repeat messages during a workflow replay. A live task
 that is retried before its progress commits can also emit its logs again.
 
+For trace correlation, pass `tracecontext.WithTraceParent(ctx, traceParent)`
+to a client operation using the `go.durable-workflow.com/sdk/tracecontext`
+package. The client sends a version 00 W3C trace parent only for a supported
+operation. Native Server 3.40.0 advertises start, signal, and update when
+`DW_OBSERVABILITY_CONTEXT_ENABLED=true`. The PHP carrier profile also accepts
+cancellation. A failed discovery leaves the operation available.
+
+Set `worker.RegistrationConfig.StartWorkflowTrace` to opt into Native
+workflow claim traces. The callback receives the run's trace parent and any
+signal or update trace link for the current claim. Return a function to end
+the trace when the task finishes. Live workflow logs include the origin's
+trace and parent span identifiers. Keep the callback short and use it to
+report telemetry through the application's tracing library.
+
 A managed worker running through `Worker.Run` reports free workflow and
 activity slots at the heartbeat interval returned by Server. Waiting for a
 claim leaves the slot available. Executing or reporting a claimed task

@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"time"
 	"unicode/utf8"
+
+	"go.durable-workflow.com/sdk/internal/tracewire"
 )
 
 // CancellationOptions configures a cooperative cancellation request.
@@ -40,9 +42,13 @@ func (h *Handle[Out]) RequestCancellation(ctx context.Context, options Cancellat
 		return CancellationReceipt{}, errors.New("cancellation cleanup timeout must be whole seconds within one hour")
 	}
 	request := struct {
-		Reason         string `json:"reason,omitempty"`
-		CleanupSeconds int64  `json:"cleanup_timeout_seconds,omitempty"`
-	}{Reason: options.Reason, CleanupSeconds: int64(options.CleanupTimeout / time.Second)}
+		Reason         string              `json:"reason,omitempty"`
+		CleanupSeconds int64               `json:"cleanup_timeout_seconds,omitempty"`
+		Trace          *tracewire.Envelope `json:"observability_context,omitempty"`
+	}{
+		Reason: options.Reason, CleanupSeconds: int64(options.CleanupTimeout / time.Second),
+		Trace: h.client.traceContext(ctx, "cancel"),
+	}
 	path := "/api/workflows/" + url.PathEscape(h.WorkflowID) + "/runs/" +
 		url.PathEscape(h.RunID) + "/request-cancellation"
 	var response struct {

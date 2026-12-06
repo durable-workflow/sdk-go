@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"go.durable-workflow.com/sdk/internal/names"
+	"go.durable-workflow.com/sdk/internal/tracewire"
 	"go.durable-workflow.com/sdk/internal/transport"
 	"go.durable-workflow.com/sdk/metrics"
 	"go.durable-workflow.com/sdk/workflow"
@@ -70,6 +71,10 @@ type RegistrationConfig struct {
 	// Metrics is configured independently for the worker. Leave the interface
 	// nil to disable observations. A typed nil still implements the interface.
 	Metrics metrics.Recorder
+	// StartWorkflowTrace enables trace context for ordinary workflow claims.
+	// The callback may return a function to end the trace after the task is
+	// processed. Both callbacks run synchronously and should return promptly.
+	StartWorkflowTrace func(context.Context, WorkflowTrace) func()
 }
 
 // Registration holds the Server's fence for one worker incarnation.
@@ -110,6 +115,8 @@ type Registration struct {
 	queryRetired    bool
 	warningAfter    time.Duration
 	logger          *slog.Logger
+	workflowTrace   func(context.Context, WorkflowTrace) func()
+	traceCapability tracewire.Capability
 }
 
 type capabilityDeclaration struct {
@@ -192,6 +199,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 				CooperativeCancellation     bool                               `json:"cooperative_cancellation"`
 				CancellationAcknowledgement bool                               `json:"activity_cancellation_acknowledgement"`
 				ActivityLeaseRenewal        bool                               `json:"activity_lease_renewal"`
+				Observability               json.RawMessage                    `json:"observability_context"`
 				ExternalPayload             transport.ExternalPayloadTransport `json:"runtime_external_payload_transport"`
 				FencedDeregistration        struct {
 					Supported bool `json:"supported"`
@@ -340,6 +348,13 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	}
 	if pollTimeout != nil {
 		registered.pollHTTP = httpClient.WithMinimumTimeout(time.Duration(*pollTimeout)*time.Second + workerPollResponseBudget)
+	}
+	if config.StartWorkflowTrace != nil && workflowSlots > 0 {
+		var capability tracewire.Capability
+		if json.Unmarshal(ad.ServerCapabilities.Observability, &capability) == nil && capability.SupportsWorkflowClaims() {
+			registered.workflowTrace = config.StartWorkflowTrace
+			registered.traceCapability = capability
+		}
 	}
 	if config.OnRegistered != nil {
 		names := HandlerTypes{Workflows: declaration.Workflows, Activities: declaration.Activities}
