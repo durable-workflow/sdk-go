@@ -6,6 +6,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-06
+
+### Added
+
+- Offline replay can read historical `task_start_v1` condition waits. It uses
+  the recorded resolution time after the predicate succeeds. Workflows ported
+  to Go can use `worker.ReplayConditionBinding` to match a specific foreign
+  predicate fingerprint and occurrence to its Go implementation.
+
+### Fixed
+
+- Offline replay accepts Native signal application markers for unit inputs
+  and equivalent Avro result maps with different encoded key orders.
+
 ## [0.5.0] - 2026-12-05
 
 ### Added
