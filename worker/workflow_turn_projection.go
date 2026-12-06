@@ -131,6 +131,30 @@ type turnActivityOutcome struct {
 	} `json:"activity"`
 }
 
+// A plain child result wakes the next turn after its terminal event was
+// recorded. Grouped children use a separate barrier or selection decision.
+func (projection workflowTurnProjection) acceptsChildInput(event historyEvent, turnIndex int) bool {
+	switch event.Kind {
+	case "ChildRunCompleted", "ChildRunFailed", "ChildRunCancelled", "ChildRunTerminated":
+	default:
+		return false
+	}
+	if turnIndex < 1 || event.Sequence > projection.Turns[turnIndex].HistoryStart {
+		return false
+	}
+	priorEnd := projection.Turns[turnIndex-1].HistoryEnd
+	if priorEnd == nil || event.Sequence <= *priorEnd {
+		return false
+	}
+	var payload struct {
+		CallID string          `json:"child_call_id"`
+		RunID  string          `json:"child_workflow_run_id"`
+		Group  json.RawMessage `json:"parallel_group_id"`
+	}
+	return json.Unmarshal(event.Payload, &payload) == nil && payload.CallID != "" &&
+		payload.RunID != "" && len(payload.Group) == 0
+}
+
 // groupInputs preserves every logical turn even when its cuts and command
 // cursor equal its predecessor's. Each entry contains portable history
 // references in their original order.
@@ -291,7 +315,9 @@ func (projection workflowTurnProjection) groupInputs(history []historyEvent) ([]
 		if _, found := applications[input.HistorySequence]; !found {
 			timer, fired := firedTimers[input.HistorySequence]
 			_, settledActivity := settledActivities[input.HistorySequence]
-			if (!settledActivity && (!fired || timer.InputOrder != "")) || input.HistorySequence > projection.Turns[index].HistoryStart {
+			plainWake := (settledActivity || fired && timer.InputOrder == "") &&
+				input.HistorySequence <= projection.Turns[index].HistoryStart
+			if !plainWake && !projection.acceptsChildInput(history[input.HistorySequence-1], index) {
 				return nil, errors.New("workflow input reference does not name a recorded application")
 			}
 		}
