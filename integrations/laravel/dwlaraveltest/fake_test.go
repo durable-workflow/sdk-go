@@ -37,6 +37,7 @@ func checkoutApplication(t *testing.T) *laraveltest.Client {
 		Packages: []laravel.Package{dwlaravel.New(nil)},
 		Routes: laravel.Routes{API: func(router *routing.Router, _ *config.Config) {
 			router.Post("/checkout/balance", checkoutUpdateHandler)
+			router.Post("/checkout/cancel", checkoutCancellationHandler)
 			router.Post("/checkout", func(request *web.Request) *web.Response {
 				var input checkoutInput
 				if err := request.JSONInto(&input); err != nil {

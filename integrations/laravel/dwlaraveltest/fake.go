@@ -41,6 +41,7 @@ type Fake struct {
 	signals       []Signal
 	queries       []Query
 	updates       []recordedUpdate
+	cancellations []Cancellation
 	results       map[string]string
 	queryResults  map[string]string
 	updateResults map[string]string
@@ -206,6 +207,9 @@ func (f *Fake) runRequest(request *http.Request, suffix string) (*http.Response,
 			return f.result(workflowID, identity)
 		case request.Method == http.MethodGet && len(parts) == 3 && parts[1] == "updates":
 			return f.updateResult(workflowID, identity)
+		case request.Method == http.MethodPost && request.Body != nil && len(parts) == 4 &&
+			parts[1] == "runs" && parts[3] == "request-cancellation":
+			return f.requestCancellation(request.Body, workflowID, identity)
 		case request.Method == http.MethodPost && request.Body != nil && len(parts) == 5 && parts[1] == "runs":
 			name, _ := url.PathUnescape(parts[4])
 			switch parts[3] {
