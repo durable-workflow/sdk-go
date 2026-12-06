@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-06
+
+### Added
+
+- Go workers negotiate plain child workflow inputs when Native Server
+  advertises support. Workers can use the recorded child input on workflow
+  and query replay without opting into staged patches.
+
 ## [0.6.3] - 2026-12-06
 
 ### Fixed
