@@ -130,7 +130,7 @@ func (s *scan) inspect(current block) {
 				s.report(node.OpPos, "channel communication can block workflow replay")
 			}
 		case *ast.RangeStmt:
-			s.checkRange(node)
+			s.checkRange(node, current.mode)
 		case *ast.CallExpr:
 			s.checkCall(node, current.mode)
 		case *ast.Ident:
@@ -144,15 +144,20 @@ func (s *scan) inspect(current block) {
 	})
 }
 
-func (s *scan) checkRange(loop *ast.RangeStmt) {
+func (s *scan) checkRange(loop *ast.RangeStmt, mode executionMode) {
 	const mapOrder = "map iteration order can change during workflow replay; sort the keys first"
 	if typ := s.pass.TypesInfo.TypeOf(loop.X); typ != nil {
 		switch typ.Underlying().(type) {
 		case *types.Map:
-			s.report(loop.For, mapOrder)
+			if mode != recordedObservation {
+				s.report(loop.For, mapOrder)
+			}
 		case *types.Chan:
 			s.report(loop.For, "ranging over a channel can block workflow replay")
 		}
+	}
+	if mode == recordedObservation {
+		return
 	}
 	if call, ok := ast.Unparen(loop.X).(*ast.CallExpr); ok {
 		callee := typeutil.StaticCallee(s.pass.TypesInfo, call)

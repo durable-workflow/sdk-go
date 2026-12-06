@@ -42,6 +42,10 @@ func workflow(ctx Context, input map[string]string, mailbox chan int) error {
 
 	_, _ = durable.SideEffect(ctx, currentTime)
 	_, _ = durable.SideEffect(ctx, func() (time.Time, error) {
+		for range input {
+		}
+		for range maps.Keys(input) {
+		}
 		_ = rand.Reader
 		_, _ = rand.Read(make([]byte, 8))
 		_ = os.Getenv("QUEUE")
