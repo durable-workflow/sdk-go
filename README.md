@@ -186,6 +186,20 @@ the trace when the task finishes. Live workflow logs include the origin's
 trace and parent span identifiers. Keep the callback short and use it to
 report telemetry through the application's tracing library.
 
+## Cooperative cancellation
+
+Use `handle.RequestCancellation` to request workflow cleanup. A supported
+workflow wait returns a `*workflow.CancellationError`. Return that error after
+cleanup. `workflow.CallActivityWithOptions` and
+`workflow.CallChildWorkflowWithOptions` let the parent choose whether to wait
+for the activity or child to stop.
+
+Go workflow workers opt in when the Server advertises and confirms
+`workflow_cancellation_turn_release`. Workers that also run activities require
+`activity_cancellation_acknowledgement`.
+
+## Worker slots
+
 A managed worker running through `Worker.Run` reports free workflow and
 activity slots at the heartbeat interval returned by Server. Waiting for a
 claim leaves the slot available. Executing or reporting a claimed task

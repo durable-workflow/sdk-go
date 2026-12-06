@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -123,6 +124,17 @@ type Registration struct {
 	workflowCancellation bool
 }
 
+type workerCancellationCapabilities struct {
+	CooperativeCancellation         bool `json:"cooperative_cancellation"`
+	CancellationAcknowledgement     bool `json:"activity_cancellation_acknowledgement"`
+	WorkflowCancellationTurnRelease bool `json:"workflow_cancellation_turn_release"`
+}
+
+func (capabilities workerCancellationCapabilities) supportsWorkflowCancellation(hasActivities bool) bool {
+	return capabilities.CooperativeCancellation && capabilities.WorkflowCancellationTurnRelease &&
+		(!hasActivities || capabilities.CancellationAcknowledgement)
+}
+
 type capabilityDeclaration struct {
 	Supported              bool   `json:"supported"`
 	MinimumProtocolVersion string `json:"minimum_protocol_version"`
@@ -192,20 +204,19 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		WorkerProtocol struct {
 			Version            string `json:"version"`
 			ServerCapabilities struct {
-				QueryTasks                  bool                               `json:"query_tasks"`
-				WorkflowUpdates             bool                               `json:"workflow_updates"`
-				WorkflowTurns               capabilityDeclaration              `json:"workflow_task_turns"`
-				ChildTurnInputs             capabilityDeclaration              `json:"plain_child_turn_inputs"`
-				StagedPatches               capabilityDeclaration              `json:"staged_workflow_patches"`
-				ConditionDeadline           bool                               `json:"condition_wait_occurrence_deadline"`
-				UpdateConditionSettlement   bool                               `json:"condition_wait_update_settlement"`
-				ClaimedTaskReadyAge         json.RawMessage                    `json:"claimed_task_ready_age"`
-				CooperativeCancellation     bool                               `json:"cooperative_cancellation"`
-				CancellationAcknowledgement bool                               `json:"activity_cancellation_acknowledgement"`
-				ActivityLeaseRenewal        bool                               `json:"activity_lease_renewal"`
-				Observability               json.RawMessage                    `json:"observability_context"`
-				ExternalPayload             transport.ExternalPayloadTransport `json:"runtime_external_payload_transport"`
-				FencedDeregistration        struct {
+				workerCancellationCapabilities
+				QueryTasks                bool                               `json:"query_tasks"`
+				WorkflowUpdates           bool                               `json:"workflow_updates"`
+				WorkflowTurns             capabilityDeclaration              `json:"workflow_task_turns"`
+				ChildTurnInputs           capabilityDeclaration              `json:"plain_child_turn_inputs"`
+				StagedPatches             capabilityDeclaration              `json:"staged_workflow_patches"`
+				ConditionDeadline         bool                               `json:"condition_wait_occurrence_deadline"`
+				UpdateConditionSettlement bool                               `json:"condition_wait_update_settlement"`
+				ClaimedTaskReadyAge       json.RawMessage                    `json:"claimed_task_ready_age"`
+				ActivityLeaseRenewal      bool                               `json:"activity_lease_renewal"`
+				Observability             json.RawMessage                    `json:"observability_context"`
+				ExternalPayload           transport.ExternalPayloadTransport `json:"runtime_external_payload_transport"`
+				FencedDeregistration      struct {
 					Supported bool `json:"supported"`
 				} `json:"worker_deregistration_fencing"`
 			} `json:"server_capabilities"`
@@ -237,6 +248,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	// every served task family can handle cancellation.
 	cooperativeActivity := activitySlots > 0 && workflowSlots == 0 && ad.ServerCapabilities.CooperativeCancellation &&
 		ad.ServerCapabilities.CancellationAcknowledgement
+	cooperativeWorkflow := workflowSlots > 0 && ad.ServerCapabilities.supportsWorkflowCancellation(activitySlots > 0)
 	request := struct {
 		WorkerID               string                           `json:"worker_id"`
 		TaskQueue              string                           `json:"task_queue"`
@@ -280,7 +292,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	if len(declaration.DefinitionFingerprints) != 0 {
 		request.Capabilities = append(request.Capabilities, "workflow_entry_arguments_validation")
 	}
-	if cooperativeActivity {
+	if cooperativeActivity || cooperativeWorkflow {
 		request.Capabilities = append(request.Capabilities, "cooperative_cancellation")
 	}
 	offerTurns := workflowSlots > 0 && ad.ServerCapabilities.WorkflowTurns.supportsWorkflowTurns()
@@ -297,15 +309,17 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		request.SupportedPatchIDs = &config.SupportedPatchIDs
 	}
 	var response struct {
-		Registered         bool   `json:"registered"`
-		WorkerID           string `json:"worker_id"`
-		Namespace          string `json:"namespace"`
-		TaskQueue          string `json:"task_queue"`
-		Runtime            string `json:"runtime"`
-		Token              string `json:"registration_token"`
-		ProtocolVersion    string `json:"protocol_version"`
-		HeartbeatSeconds   int    `json:"heartbeat_interval_seconds"`
+		Registered         bool     `json:"registered"`
+		WorkerID           string   `json:"worker_id"`
+		Namespace          string   `json:"namespace"`
+		TaskQueue          string   `json:"task_queue"`
+		Runtime            string   `json:"runtime"`
+		Token              string   `json:"registration_token"`
+		ProtocolVersion    string   `json:"protocol_version"`
+		Capabilities       []string `json:"capabilities"`
+		HeartbeatSeconds   int      `json:"heartbeat_interval_seconds"`
 		ServerCapabilities struct {
+			workerCancellationCapabilities
 			WorkflowTurns   capabilityDeclaration `json:"workflow_task_turns"`
 			ChildTurnInputs capabilityDeclaration `json:"plain_child_turn_inputs"`
 			StagedPatches   capabilityDeclaration `json:"staged_workflow_patches"`
@@ -330,23 +344,24 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		http: httpClient, workerID: response.WorkerID, taskQueue: response.TaskQueue, pollTimeout: pollTimeout, token: response.Token,
 		heartbeatEvery: heartbeatEvery,
 		activities:     declaration.ActivityHandlers, workflows: declaration.WorkflowHandlers,
-		queries:         declaration.QueryHandlers,
-		signals:         declaration.SignalHandlers,
-		updates:         declaration.UpdateHandlers,
-		serveUpdates:    serveUpdates,
-		anchorWaits:     ad.ServerCapabilities.ConditionDeadline,
-		settleOnUpdate:  settleOnUpdate,
-		turnHistory:     turnHistory,
-		childTurnInputs: turnHistory && offerChildInputs && response.ServerCapabilities.ChildTurnInputs.supportsWorkflowTurns(),
-		stagedPatches:   turnHistory && offerStaged && response.ServerCapabilities.StagedPatches.supportsWorkflowTurns(),
-		patchIDs:        patchIDs,
-		metrics:         config.Metrics,
-		readyAge:        string(ad.ServerCapabilities.ClaimedTaskReadyAge) == "true",
-		payloadLimits:   discovery.Limits,
-		externalPayload: ad.ServerCapabilities.ExternalPayload,
-		observeActivity: cooperativeActivity,
-		renewActivity:   activitySlots > 0 && ad.ServerCapabilities.ActivityLeaseRenewal,
-		activitySlot:    make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1),
+		queries:              declaration.QueryHandlers,
+		signals:              declaration.SignalHandlers,
+		updates:              declaration.UpdateHandlers,
+		serveUpdates:         serveUpdates,
+		anchorWaits:          ad.ServerCapabilities.ConditionDeadline,
+		settleOnUpdate:       settleOnUpdate,
+		turnHistory:          turnHistory,
+		childTurnInputs:      turnHistory && offerChildInputs && response.ServerCapabilities.ChildTurnInputs.supportsWorkflowTurns(),
+		stagedPatches:        turnHistory && offerStaged && response.ServerCapabilities.StagedPatches.supportsWorkflowTurns(),
+		patchIDs:             patchIDs,
+		metrics:              config.Metrics,
+		readyAge:             string(ad.ServerCapabilities.ClaimedTaskReadyAge) == "true",
+		payloadLimits:        discovery.Limits,
+		externalPayload:      ad.ServerCapabilities.ExternalPayload,
+		observeActivity:      activitySlots > 0 && (cooperativeActivity || cooperativeWorkflow),
+		workflowCancellation: cooperativeWorkflow,
+		renewActivity:        activitySlots > 0 && ad.ServerCapabilities.ActivityLeaseRenewal,
+		activitySlot:         make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1),
 		querySlot:    make(chan struct{}, 1),
 		warningAfter: warningAfter, logger: logger,
 	}
@@ -360,13 +375,19 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 			registered.traceCapability = capability
 		}
 	}
-	if config.OnRegistered != nil {
+	var registrationErr error
+	if cooperativeWorkflow && (!supportsWorkerProtocol(response.ProtocolVersion) ||
+		!slices.Contains(response.Capabilities, "cooperative_cancellation") ||
+		!response.ServerCapabilities.supportsWorkflowCancellation(activitySlots > 0)) {
+		registrationErr = &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "workflow_cancellation_registration_mismatch"}
+	} else if config.OnRegistered != nil {
 		names := HandlerTypes{Workflows: declaration.Workflows, Activities: declaration.Activities}
-		if err := notifyRegistration(config.OnRegistered, names); err != nil {
-			closeContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), workerDeregisterBudget)
-			defer cancel()
-			return nil, errors.Join(err, registered.Deregister(closeContext))
-		}
+		registrationErr = notifyRegistration(config.OnRegistered, names)
+	}
+	if registrationErr != nil {
+		closeContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), workerDeregisterBudget)
+		defer cancel()
+		return nil, errors.Join(registrationErr, registered.Deregister(closeContext))
 	}
 	return registered, nil
 }
