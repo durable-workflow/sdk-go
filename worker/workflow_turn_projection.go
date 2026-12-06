@@ -147,9 +147,12 @@ func (projection workflowTurnProjection) acceptsChildInput(event historyEvent, t
 		return false
 	}
 	var payload struct {
-		Group json.RawMessage `json:"parallel_group_id"`
+		CallID string          `json:"child_call_id"`
+		RunID  string          `json:"child_workflow_run_id"`
+		Group  json.RawMessage `json:"parallel_group_id"`
 	}
-	return json.Unmarshal(event.Payload, &payload) == nil && len(payload.Group) == 0
+	return json.Unmarshal(event.Payload, &payload) == nil && payload.CallID != "" &&
+		payload.RunID != "" && len(payload.Group) == 0
 }
 
 // groupInputs preserves every logical turn even when its cuts and command

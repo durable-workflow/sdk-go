@@ -106,7 +106,7 @@ func TestTrackedChildPendingInputBindsToOpenTurn(t *testing.T) {
 	for _, outcome := range []string{"ChildRunCompleted", "ChildRunFailed", "ChildRunCancelled", "ChildRunTerminated", "ChildRunStarted"} {
 		t.Run(outcome, func(t *testing.T) {
 			history := turnFixtureHistory("StartAccepted", "WorkflowStarted", "ChildWorkflowScheduled", "ChildRunStarted", outcome)
-			history[4].Payload = json.RawMessage(`{"child_call_id":"child-link"}`)
+			history[4].Payload = json.RawMessage(`{"child_call_id":"child-link","child_workflow_run_id":"child-run"}`)
 			firstEnd := 4
 			current := workflowTaskTurn{Sequence: 2, HistoryStart: 5}
 			plan := replayTurnPlan{
@@ -127,9 +127,13 @@ func TestTrackedChildPendingInputBindsToOpenTurn(t *testing.T) {
 			if err != nil || step[0].resumeTurn != 1 {
 				t.Fatalf("resume turn = %d, error = %v", step[0].resumeTurn, err)
 			}
-			history[4].Payload = json.RawMessage(`{"parallel_group_id":"group"}`)
+			history[4].Payload = json.RawMessage(`{"child_call_id":"child-link","child_workflow_run_id":"child-run","parallel_group_id":"group"}`)
 			if err := plan.bind(history, step); err == nil {
 				t.Fatal("grouped outcome was accepted as a plain child's pending input")
+			}
+			history[4].Payload = json.RawMessage(`{"child_call_id":"child-link"}`)
+			if err := plan.bind(history, step); err == nil {
+				t.Fatal("outcome without a child run was accepted as a pending input")
 			}
 		})
 	}
