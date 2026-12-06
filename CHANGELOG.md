@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-06
+
 ### Added
 
 - Clients can forward an explicit W3C trace parent on supported workflow
@@ -196,7 +198,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/durable-workflow/sdk-go/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/durable-workflow/sdk-go/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/durable-workflow/sdk-go/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/durable-workflow/sdk-go/compare/v0.6.4...v0.7.0
