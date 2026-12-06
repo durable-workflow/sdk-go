@@ -15,9 +15,10 @@ import (
 	"go.durable-workflow.com/sdk/worker/internal/failure"
 )
 
-// InProcessRun contains a typed workflow result and a synthetic history for
-// offline replay with ReplayExport or ReplayDirectory. A classified workflow
-// failure has a history and leaves Result at its zero value.
+// InProcessRun contains a typed workflow result and a synthetic history. Complete
+// histories support ReplayExport and ReplayDirectory. If execution stops before
+// the workflow finishes, History contains the recorded prefix for inspection.
+// Result is meaningful only when a workflow completes successfully.
 type InProcessRun[Out any] struct {
 	Result  Out
 	History []byte
@@ -27,11 +28,10 @@ type InProcessRun[Out any] struct {
 // and the caller's activity fakes. Give each parallel test its own Registry.
 // Successful activities with default options and sequential timers are
 // supported. A classified error returned by the workflow includes its failed
-// history. Unsupported commands and failed fakes return only an error.
+// history. Errors after the workflow starts also return the history recorded so far.
 func RunWorkflowInProcess[In, Out any](
 	ctx context.Context, registry *Registry, ref dw.WorkflowRef[In, Out], input In, startTime time.Time,
-) (InProcessRun[Out], error) {
-	var run InProcessRun[Out]
+) (run InProcessRun[Out], runErr error) {
 	startTime = startTime.UTC()
 	if startTime.IsZero() || startTime.Year() < 1 || startTime.Year() > 9999 {
 		return run, errors.New("in-process workflow requires a serializable start time")
@@ -57,6 +57,9 @@ func RunWorkflowInProcess[In, Out any](
 	if err != nil {
 		return run, fmt.Errorf("encode in-process workflow argument envelope: %w", err)
 	}
+	if err := ctx.Err(); err != nil {
+		return run, err
+	}
 	ctx, cancel := replayExecutionContext(ctx)
 	defer cancel()
 	now := startTime
@@ -68,6 +71,17 @@ func RunWorkflowInProcess[In, Out any](
 	if err := history.record("WorkflowStarted", now, identity); err != nil {
 		return run, err
 	}
+	defer func() {
+		if runErr == nil || run.History != nil || history.events[len(history.events)-1].Kind == "WorkflowCompleted" {
+			return
+		}
+		prefix, err := history.export(workflowType, startTime, argumentBlob, "", nil)
+		if err != nil {
+			runErr = errors.Join(runErr, err)
+			return
+		}
+		run.History = prefix
+	}()
 	for {
 		if err := ctx.Err(); err != nil {
 			return run, err
@@ -188,6 +202,14 @@ func (history *inProcessHistory) runActivity(ctx context.Context, at time.Time, 
 	if err := history.record("ActivityStarted", at, fields); err != nil {
 		return err
 	}
+	attempt := map[string]any{"id": attemptID, "status": "running", "started_at": at, "closed_at": nil}
+	activity := map[string]any{
+		"id": activityID, "sequence": command.Sequence, "activity_type": command.ActivityType,
+		"status": "running", "payload_codec": "avro", "arguments": command.Arguments, "result": nil,
+		"created_at": at, "started_at": at, "closed_at": nil, "attempt_count": 1, "current_attempt_id": attemptID,
+		"attempts": []map[string]any{attempt},
+	}
+	history.activities = append(history.activities, activity)
 	result, err := invokeActivity(ctx, handler, &activityClaim{PayloadCodec: "avro", Arguments: arguments})
 	if err != nil {
 		return fmt.Errorf("in-process activity fake %q returned an error: %w", command.ActivityType, err)
@@ -197,11 +219,7 @@ func (history *inProcessHistory) runActivity(ctx context.Context, at time.Time, 
 	if err := history.record("ActivityCompleted", at, fields); err != nil {
 		return err
 	}
-	history.activities = append(history.activities, map[string]any{
-		"id": activityID, "sequence": command.Sequence, "activity_type": command.ActivityType,
-		"status": "completed", "payload_codec": "avro", "arguments": command.Arguments, "result": resultPayload,
-		"created_at": at, "started_at": at, "closed_at": at, "attempt_count": 1, "current_attempt_id": attemptID,
-		"attempts": []map[string]any{{"id": attemptID, "status": "completed", "started_at": at, "closed_at": at}},
-	})
+	activity["status"], activity["result"], activity["closed_at"] = "completed", resultPayload, at
+	attempt["status"], attempt["closed_at"] = "completed", at
 	return nil
 }
