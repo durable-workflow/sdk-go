@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-06
+
+### Fixed
+
+- Live workers and offline replay can read the recorded terminal outcome of a
+  plain child workflow on the turn that applies it. A history with this
+  application requires a compatible reader. Native Server enables this
+  producer only in its qualification fixture.
+
 ## [0.6.2] - 2026-12-06
 
 ### Fixed
