@@ -35,13 +35,15 @@ type Start struct {
 
 // Fake records workflow requests and serves results configured by the test.
 type Fake struct {
-	t            testing.TB
-	mu           sync.Mutex
-	starts       []Start
-	signals      []Signal
-	queries      []Query
-	results      map[string]string
-	queryResults map[string]string
+	t             testing.TB
+	mu            sync.Mutex
+	starts        []Start
+	signals       []Signal
+	queries       []Query
+	updates       []recordedUpdate
+	results       map[string]string
+	queryResults  map[string]string
+	updateResults map[string]string
 }
 
 // New installs a fake on an application created with APP_ENV=testing.
@@ -53,7 +55,9 @@ func New(t testing.TB, app interface{ Context() context.Context }) *Fake {
 	if !slot.Allowed {
 		t.Fatal("dwlaraveltest: New requires APP_ENV=testing")
 	}
-	fake := &Fake{t: t, results: make(map[string]string), queryResults: make(map[string]string)}
+	fake := &Fake{
+		t: t, results: make(map[string]string), queryResults: make(map[string]string), updateResults: make(map[string]string),
+	}
 	sdk, err := client.New(client.Config{
 		Endpoint: "https://durable-workflow.invalid", Namespace: slot.Namespace,
 		HTTPClient: &http.Client{Transport: roundTripFunc(fake.roundTrip)},
@@ -182,7 +186,7 @@ func (f *Fake) roundTrip(request *http.Request) (*http.Response, error) {
 		return f.start(request.Body)
 	case request.Method == http.MethodGet && path == "/api/cluster/info":
 		return jsonResponse(http.StatusOK, map[string]any{
-			"capabilities": map[string]bool{"command_request_keys": true},
+			"capabilities": map[string]bool{"command_request_keys": true, "update_outcome_reads": true},
 		})
 	}
 	if suffix, found := strings.CutPrefix(request.URL.EscapedPath(), "/api/workflows/"); found {
@@ -193,20 +197,24 @@ func (f *Fake) roundTrip(request *http.Request) (*http.Response, error) {
 
 func (f *Fake) runRequest(request *http.Request, suffix string) (*http.Response, error) {
 	parts := strings.Split(suffix, "/")
-	if len(parts) >= 3 && parts[1] == "runs" {
+	if len(parts) >= 3 {
 		// EscapedPath supplies valid escapes even for operation names with slashes.
 		workflowID, _ := url.PathUnescape(parts[0])
-		runID, _ := url.PathUnescape(parts[2])
+		identity, _ := url.PathUnescape(parts[2])
 		switch {
-		case request.Method == http.MethodGet && len(parts) == 3:
-			return f.result(workflowID, runID)
-		case request.Method == http.MethodPost && request.Body != nil && len(parts) == 5:
+		case request.Method == http.MethodGet && len(parts) == 3 && parts[1] == "runs":
+			return f.result(workflowID, identity)
+		case request.Method == http.MethodGet && len(parts) == 3 && parts[1] == "updates":
+			return f.updateResult(workflowID, identity)
+		case request.Method == http.MethodPost && request.Body != nil && len(parts) == 5 && parts[1] == "runs":
 			name, _ := url.PathUnescape(parts[4])
 			switch parts[3] {
 			case "signal":
-				return f.signal(request.Body, workflowID, runID, name)
+				return f.signal(request.Body, workflowID, identity, name)
 			case "query":
-				return f.query(request.Body, workflowID, runID, name)
+				return f.query(request.Body, workflowID, identity, name)
+			case "update":
+				return f.update(request.Body, workflowID, identity, name)
 			}
 		}
 	}
