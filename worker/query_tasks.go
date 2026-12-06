@@ -154,7 +154,8 @@ func (r *Registration) executeQuery(ctx context.Context, task *queryClaim) ([]by
 	}
 	var turns *replayTurnPlan
 	if task.Turns != nil || task.Inputs != nil {
-		if !r.stagedPatches || len(task.Turns) == 0 || task.Inputs == nil {
+		childInputs := r.childTurnInputs && task.workflowTurnProjection.hasChildInputs(prefix, nil)
+		if (!r.stagedPatches && !childInputs) || len(task.Turns) == 0 || task.Inputs == nil {
 			return nil, queryReplayFailure(errors.New("query requires a negotiated logical turn snapshot")), false
 		}
 		if err := r.checkRecordedStagedPatches(prefix); err != nil {

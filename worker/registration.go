@@ -24,6 +24,7 @@ const (
 	protocolHeader           = "X-Durable-Workflow-Protocol-Version"
 	workflowTurnsProtocol    = "1.24"
 	workflowTurnsCapability  = "workflow_task_turns"
+	childTurnInputCapability = "plain_child_turn_inputs"
 	stagedPatchesCapability  = "staged_workflow_patches"
 	workerPollResponseBudget = 5 * time.Second
 )
@@ -88,6 +89,7 @@ type Registration struct {
 	anchorWaits     bool
 	settleOnUpdate  bool
 	turnHistory     bool
+	childTurnInputs bool
 	stagedPatches   bool
 	patchIDs        map[string]struct{}
 	metrics         metrics.Recorder
@@ -179,6 +181,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 				QueryTasks                  bool                               `json:"query_tasks"`
 				WorkflowUpdates             bool                               `json:"workflow_updates"`
 				WorkflowTurns               capabilityDeclaration              `json:"workflow_task_turns"`
+				ChildTurnInputs             capabilityDeclaration              `json:"plain_child_turn_inputs"`
 				StagedPatches               capabilityDeclaration              `json:"staged_workflow_patches"`
 				ConditionDeadline           bool                               `json:"condition_wait_occurrence_deadline"`
 				UpdateConditionSettlement   bool                               `json:"condition_wait_update_settlement"`
@@ -269,6 +272,10 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	if offerTurns {
 		request.CapabilityManifest[workflowTurnsCapability] = capabilityDeclaration{Supported: true, MinimumProtocolVersion: workflowTurnsProtocol}
 	}
+	offerChildInputs := offerTurns && ad.ServerCapabilities.ChildTurnInputs.supportsWorkflowTurns()
+	if offerChildInputs {
+		request.CapabilityManifest[childTurnInputCapability] = request.CapabilityManifest[workflowTurnsCapability]
+	}
 	offerStaged := offerTurns && config.SupportedPatchIDs != nil && ad.ServerCapabilities.StagedPatches.supportsWorkflowTurns()
 	if offerStaged {
 		request.CapabilityManifest[stagedPatchesCapability] = capabilityDeclaration{Supported: true, MinimumProtocolVersion: workflowTurnsProtocol}
@@ -283,8 +290,9 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		Token              string `json:"registration_token"`
 		ProtocolVersion    string `json:"protocol_version"`
 		ServerCapabilities struct {
-			WorkflowTurns capabilityDeclaration `json:"workflow_task_turns"`
-			StagedPatches capabilityDeclaration `json:"staged_workflow_patches"`
+			WorkflowTurns   capabilityDeclaration `json:"workflow_task_turns"`
+			ChildTurnInputs capabilityDeclaration `json:"plain_child_turn_inputs"`
+			StagedPatches   capabilityDeclaration `json:"staged_workflow_patches"`
 		} `json:"server_capabilities"`
 	}
 	if err := httpClient.Request(ctx, operation, http.MethodPost, "/api/worker/register", protocolHeader, protocolVersion, request, &response); err != nil {
@@ -305,6 +313,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		anchorWaits:     ad.ServerCapabilities.ConditionDeadline,
 		settleOnUpdate:  settleOnUpdate,
 		turnHistory:     turnHistory,
+		childTurnInputs: turnHistory && offerChildInputs && response.ServerCapabilities.ChildTurnInputs.supportsWorkflowTurns(),
 		stagedPatches:   turnHistory && offerStaged && response.ServerCapabilities.StagedPatches.supportsWorkflowTurns(),
 		patchIDs:        patchIDs,
 		metrics:         config.Metrics,

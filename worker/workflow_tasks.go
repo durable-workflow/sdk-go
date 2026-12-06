@@ -231,6 +231,12 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 	if err != nil {
 		return replayResult{err: err}, false
 	}
+	if turns == nil && history.workflowTurnProjection.hasChildInputs(history.Events, claim.PendingInput) {
+		if !r.childTurnInputs || claim.Turn == nil {
+			return replayResult{err: errors.New("workflow claim requires negotiated plain child inputs")}, false
+		}
+		turns = &replayTurnPlan{projection: history.workflowTurnProjection, current: claim.Turn, pending: claim.PendingInput}
+	}
 	if err := ctx.Err(); err != nil {
 		return replayResult{err: err}, false
 	}

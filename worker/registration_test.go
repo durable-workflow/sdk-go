@@ -26,10 +26,15 @@ func TestWorkflowTurnProtocolRequiresRegistrationAcknowledgement(t *testing.T) {
 		name                       string
 		discovery, acknowledgement bool
 		selected                   string
+		childDiscovery, childAck   bool
 	}{
 		{name: "confirmed", discovery: true, acknowledgement: true, selected: workflowTurnsProtocol},
 		{name: "unconfirmed", discovery: true, selected: protocolVersion},
 		{name: "unsolicited acknowledgement", acknowledgement: true, selected: protocolVersion},
+		{name: "child inputs confirmed", discovery: true, acknowledgement: true, selected: workflowTurnsProtocol, childDiscovery: true, childAck: true},
+		{name: "child inputs unconfirmed", discovery: true, acknowledgement: true, selected: workflowTurnsProtocol, childDiscovery: true},
+		{name: "child inputs unsolicited", discovery: true, acknowledgement: true, selected: workflowTurnsProtocol, childAck: true},
+		{name: "child inputs need workflow turns", selected: protocolVersion, childDiscovery: true, childAck: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var registry Registry
@@ -47,20 +52,29 @@ func TestWorkflowTurnProtocolRequiresRegistrationAcknowledgement(t *testing.T) {
 					if test.discovery {
 						capabilities[workflowTurnsCapability] = capability
 					}
+					if test.childDiscovery {
+						capabilities[childTurnInputCapability] = capability
+					}
 					_ = json.NewEncoder(w).Encode(map[string]any{"worker_protocol": map[string]any{"version": protocolVersion, "server_capabilities": capabilities}})
 				case "/api/worker/register":
 					var offer struct {
 						Manifest map[string]capabilityDeclaration `json:"capability_manifest"`
 					}
 					if err := json.NewDecoder(r.Body).Decode(&offer); err != nil || r.Header.Get(protocolHeader) != protocolVersion ||
-						offer.Manifest[workflowTurnsCapability].supportsWorkflowTurns() != test.discovery {
+						offer.Manifest[workflowTurnsCapability].supportsWorkflowTurns() != test.discovery ||
+						offer.Manifest[childTurnInputCapability].supportsWorkflowTurns() != (test.discovery && test.childDiscovery) {
 						t.Errorf("incorrect turn capability offer: %+v, %v", offer, err)
 					}
 					receipt := workerReceipt()
+					reply := make(map[string]any)
 					if test.acknowledgement {
 						receipt["protocol_version"] = workflowTurnsProtocol
-						receipt["server_capabilities"] = map[string]any{workflowTurnsCapability: capability}
+						reply[workflowTurnsCapability] = capability
 					}
+					if test.childAck {
+						reply[childTurnInputCapability] = capability
+					}
+					receipt["server_capabilities"] = reply
 					w.WriteHeader(http.StatusCreated)
 					_ = json.NewEncoder(w).Encode(receipt)
 				default:
@@ -77,6 +91,9 @@ func TestWorkflowTurnProtocolRequiresRegistrationAcknowledgement(t *testing.T) {
 			}
 			if got := registration.workflowProtocol(); got != test.selected {
 				t.Fatalf("registration selected protocol %s, want %s", got, test.selected)
+			}
+			if want := test.discovery && test.acknowledgement && test.childDiscovery && test.childAck; registration.childTurnInputs != want {
+				t.Fatalf("child input acknowledgement = %v, want %v", registration.childTurnInputs, want)
 			}
 		})
 	}
