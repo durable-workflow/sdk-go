@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-06
+
+### Fixed
+
+- An in-process test that stops after workflow start returns its recorded
+  history along with the error. The history is marked incomplete and keeps
+  any recorded activity attempts for inspection.
+
 ## [0.6.1] - 2026-12-06
 
 ### Fixed
