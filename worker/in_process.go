@@ -12,10 +12,12 @@ import (
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/names"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
+	"go.durable-workflow.com/sdk/worker/internal/failure"
 )
 
 // InProcessRun contains a typed workflow result and a synthetic history for
-// offline replay with ReplayExport or ReplayDirectory.
+// offline replay with ReplayExport or ReplayDirectory. A classified workflow
+// failure has a history and leaves Result at its zero value.
 type InProcessRun[Out any] struct {
 	Result  Out
 	History []byte
@@ -24,7 +26,8 @@ type InProcessRun[Out any] struct {
 // RunWorkflowInProcess runs the worker's replay engine with a virtual clock
 // and the caller's activity fakes. Give each parallel test its own Registry.
 // Successful activities with default options and sequential timers are
-// supported. Unsupported commands and failed fakes return an error.
+// supported. A classified error returned by the workflow includes its failed
+// history. Unsupported commands and failed fakes return only an error.
 func RunWorkflowInProcess[In, Out any](
 	ctx context.Context, registry *Registry, ref dw.WorkflowRef[In, Out], input In, startTime time.Time,
 ) (InProcessRun[Out], error) {
@@ -71,6 +74,20 @@ func RunWorkflowInProcess[In, Out any](
 		}
 		replayed, _ := replayWorkflow(ctx, history.events, startTime, frame, handler, nil)
 		if replayed.err != nil {
+			if !replayed.workflowReturnedError || len(replayed.prefix) != 0 {
+				return run, replayed.err
+			}
+			report, classified, err := failure.ReportApplication(replayed.err)
+			if err != nil {
+				return run, errors.Join(replayed.err, err)
+			}
+			if !classified {
+				return run, replayed.err
+			}
+			run.History, err = history.export(workflowType, startTime, argumentBlob, "", &report)
+			if err != nil {
+				return run, errors.Join(replayed.err, err)
+			}
 			return run, replayed.err
 		}
 		command := replayed.command
@@ -98,7 +115,7 @@ func RunWorkflowInProcess[In, Out any](
 			if err := history.record("WorkflowCompleted", now, map[string]*avroEnvelope{"output": command.Result}); err != nil {
 				return run, err
 			}
-			run.History, err = history.export(workflowType, startTime, argumentBlob, command.Result.Blob)
+			run.History, err = history.export(workflowType, startTime, argumentBlob, command.Result.Blob, nil)
 			return run, err
 		default:
 			return run, fmt.Errorf("in-process workflow does not support command %q", command.Type)

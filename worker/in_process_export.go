@@ -11,9 +11,10 @@ import (
 	"unicode/utf16"
 
 	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/worker/internal/failure"
 )
 
-func (history inProcessHistory) export(workflowType string, startedAt time.Time, arguments, result string) ([]byte, error) {
+func (history inProcessHistory) export(workflowType string, startedAt time.Time, arguments, result string, failed *failure.Application) ([]byte, error) {
 	fingerprint := hex.EncodeToString(avro.SchemaFingerprint[:])
 	memo, err := avro.EncodeBlob(avro.Map(nil))
 	if err != nil {
@@ -22,6 +23,35 @@ func (history inProcessHistory) export(workflowType string, startedAt time.Time,
 	capturedAt := history.events[len(history.events)-1].Recorded
 	identity := sha256.Sum256([]byte(startedAt.Format(time.RFC3339Nano) + "\x00" + workflowType + "\x00" + arguments))
 	runID := fmt.Sprintf("in-process-%x", identity[:16])
+	status := "completed"
+	output := map[string]any{"available": true, "codec": "avro", "data": result}
+	failures := []map[string]any{}
+	outputEntry := inProcessPayloadEntry("payloads.output.data", fingerprint)
+	if failed != nil {
+		status = "failed"
+		output = map[string]any{"available": false, "codec": nil, "data": nil}
+		outputEntry = map[string]any{
+			"path": "payloads.output.data", "codec": "avro", "available": false, "redacted": false, "diagnostic": "payload_missing",
+		}
+		fields := map[string]any{
+			"source_kind": "workflow_run", "source_id": runID, "failure_category": "application",
+			"exception_class": "ApplicationError", "message": failed.Message, "non_retryable": failed.NonRetryable,
+		}
+		row := map[string]any{
+			"id": runID + "-failure", "propagation_kind": "terminal", "handled": false,
+			"file": nil, "line": 0, "trace_preview": nil, "created_at": capturedAt, "updated_at": capturedAt,
+		}
+		for key, value := range fields {
+			row[key] = value
+		}
+		failures = append(failures, row)
+		fields["exception_type"] = failed.Type
+		fields["exception"] = failed
+		fields["failure_id"] = row["id"]
+		if err := history.record("WorkflowFailed", capturedAt, fields); err != nil {
+			return nil, err
+		}
+	}
 
 	events := make([]map[string]any, len(history.events))
 	for index, event := range history.events {
@@ -33,7 +63,7 @@ func (history inProcessHistory) export(workflowType string, startedAt time.Time,
 	payloads := []map[string]any{
 		inProcessPayloadEntry("workflow.memo_payload", fingerprint),
 		inProcessPayloadEntry("payloads.arguments.data", fingerprint),
-		inProcessPayloadEntry("payloads.output.data", fingerprint),
+		outputEntry,
 	}
 	for index := range history.activities {
 		for _, field := range []string{"arguments", "result"} {
@@ -46,7 +76,7 @@ func (history inProcessHistory) export(workflowType string, startedAt time.Time,
 		"exported_at": capturedAt,
 		"redaction":   map[string]bool{"applied": false},
 		"workflow": map[string]any{
-			"instance_id": runID, "run_id": runID, "workflow_type": workflowType, "status": "completed",
+			"instance_id": runID, "run_id": runID, "workflow_type": workflowType, "status": status,
 			"source_runtime": "go", "source_process_class": "in_process_test",
 			"started_at": startedAt, "closed_at": capturedAt, "last_history_sequence": len(events),
 			"memo": []any{}, "memo_payload": avroEnvelope{Codec: "avro", Blob: memo},
@@ -54,7 +84,7 @@ func (history inProcessHistory) export(workflowType string, startedAt time.Time,
 		"payloads": map[string]any{
 			"codec":     "avro",
 			"arguments": map[string]any{"available": true, "data": arguments},
-			"output":    map[string]any{"available": true, "codec": "avro", "data": result},
+			"output":    output,
 		},
 		"history_events": events,
 		"commands":       []any{},
@@ -63,7 +93,7 @@ func (history inProcessHistory) export(workflowType string, startedAt time.Time,
 		"tasks":          []any{},
 		"activities":     append([]map[string]any{}, history.activities...),
 		"timers":         append([]map[string]any{}, history.timers...),
-		"failures":       []any{},
+		"failures":       failures,
 		"links":          map[string]any{"parents": []any{}, "children": []any{}},
 		"codec_schemas": map[string]any{"avro": map[string]any{
 			"encoding": "base64-avro-single-object", "framing": "single_object",

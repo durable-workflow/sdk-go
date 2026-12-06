@@ -160,10 +160,11 @@ type activityStep struct {
 }
 
 type replayResult struct {
-	command *workflowCommand
-	prefix  []workflowCommand
-	err     error
-	clock   time.Time
+	command               *workflowCommand
+	prefix                []workflowCommand
+	err                   error
+	workflowReturnedError bool
+	clock                 time.Time
 }
 
 type workflowReplay struct {
@@ -319,7 +320,7 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 		return replayResult{}
 	}
 	if err != nil {
-		return replayResult{err: err}
+		return replayResult{err: err, workflowReturnedError: r.cursor == len(r.steps) && r.claimedUpdate == nil}
 	}
 	if r.cursor != len(r.steps) {
 		site := workflowcontext.Source{File: handler.site.File, Line: handler.site.Line}
