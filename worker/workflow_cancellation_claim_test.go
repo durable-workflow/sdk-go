@@ -14,6 +14,42 @@ import (
 	"go.durable-workflow.com/sdk/workflow"
 )
 
+func TestDescendantCancellationBindsItsOwnAcceptanceTime(t *testing.T) {
+	rootAt := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+	acceptedAt := rootAt.Add(40 * time.Millisecond)
+	deadline := rootAt.Add(time.Minute)
+	context := map[string]any{
+		"schema": cancellationContextSchema, "request_id": "child-request", "root_request_id": "root-request",
+		"parent_request_id": "parent-request", "requested_at": rootAt, "cleanup_deadline_at": deadline,
+	}
+	command := map[string]any{
+		"id": "child-request", "type": "request_cancellation", "resolved_run_id": "child-run", "accepted_at": acceptedAt,
+	}
+	event := historyEvent{
+		ID: "child-cancellation", CommandID: "child-request", Sequence: 4,
+		Kind: cancellationRequestedEvent, Recorded: acceptedAt.Add(time.Millisecond),
+	}
+	var err error
+	event.Payload, err = json.Marshal(map[string]any{
+		"workflow_run_id": "child-run", "workflow_command_id": "child-request", "command": command, "cancellation": context,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	observation := cancellationObservation{ID: "child-request", RequestedAt: acceptedAt, Deadline: deadline}
+	cancel, err := observation.readHistory([]historyEvent{event}, "child-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cancel.cause.RequestedAt.Equal(rootAt) || cancel.rootID != "root-request" {
+		t.Fatal("descendant lost its inherited cancellation context")
+	}
+	observation.RequestedAt = rootAt
+	if _, err := observation.readHistory([]historyEvent{event}, "child-run"); err == nil {
+		t.Fatal("descendant claim accepted the root request time in place of its own acceptance")
+	}
+}
+
 func TestWorkflowCancellationUsesCanonicalDeliveryOnTheClaim(t *testing.T) {
 	tests := []struct {
 		name             string

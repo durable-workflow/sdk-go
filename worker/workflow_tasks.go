@@ -303,13 +303,18 @@ func (r *Registration) claimReplayOptions(claim *workflowClaim, history workflow
 			}
 			turns.cancellationWake = cancel.delivery == 0 && claim.PendingInput == nil
 		}
+		if claim.ResumeKind == "child_workflow_run" && cancel.delivery == 0 && claim.PendingInput == nil {
+			turns.cancellationChild = &childCancellationWake{
+				runID: claim.ResumeSourceID, openWaitID: claim.OpenWaitID, eventKind: claim.EventType,
+			}
+		}
 	}
 	options := replayOptions{
 		payloadLimits: r.payloadLimits, behaviorFlags: flags,
 		updateHandlers: r.updates[claim.Type], updateID: claim.UpdateID, runID: claim.RunID,
 		signalHandlers: r.signals[claim.Type], anchorConditions: r.anchorWaits,
 		fetchExternal: r.fetchExternalPayload, turnPlan: turns, cancellation: cancel,
-		activityCancellationPolicies: r.workflowCancellation,
+		cooperativeCancellation: r.workflowCancellation,
 	}
 	if r.logger != nil {
 		options.logger = r.logger.With((&claimedTask{workflow: claim}).attrs()...)

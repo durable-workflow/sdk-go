@@ -119,20 +119,23 @@ type workflowCommand struct {
 	workflowPatchMarker
 	updateCommand
 	conditionFields
-	workflowcontext.ActivityOptions
-	Type         string               `json:"type"`
-	Sequence     int                  `json:"sequence,omitempty"`
-	DelaySeconds int64                `json:"delay_seconds,omitempty"`
-	ActivityType string               `json:"activity_type,omitempty"`
-	WorkflowType string               `json:"workflow_type,omitempty"`
-	SignalName   string               `json:"signal_name,omitempty"`
-	ConditionID  string               `json:"condition_wait_id,omitempty"`
-	Satisfied    bool                 `json:"satisfied,omitempty"`
-	InputReceipt int                  `json:"input_receipt_sequence,omitempty"`
-	Arguments    *avroEnvelope        `json:"arguments,omitempty"`
-	Result       *avroEnvelope        `json:"result,omitempty"`
-	Exception    *failure.Application `json:"exception,omitempty"`
-	source       workflowcontext.Source
+	workflowcontext.ActivityTimeouts
+	TaskQueue          string                               `json:"queue,omitempty"`
+	RetryPolicy        *workflowcontext.ActivityRetryPolicy `json:"retry_policy,omitempty"`
+	CancellationPolicy string                               `json:"cancellation_policy,omitempty"`
+	Type               string                               `json:"type"`
+	Sequence           int                                  `json:"sequence,omitempty"`
+	DelaySeconds       int64                                `json:"delay_seconds,omitempty"`
+	ActivityType       string                               `json:"activity_type,omitempty"`
+	WorkflowType       string                               `json:"workflow_type,omitempty"`
+	SignalName         string                               `json:"signal_name,omitempty"`
+	ConditionID        string                               `json:"condition_wait_id,omitempty"`
+	Satisfied          bool                                 `json:"satisfied,omitempty"`
+	InputReceipt       int                                  `json:"input_receipt_sequence,omitempty"`
+	Arguments          *avroEnvelope                        `json:"arguments,omitempty"`
+	Result             *avroEnvelope                        `json:"result,omitempty"`
+	Exception          *failure.Application                 `json:"exception,omitempty"`
+	source             workflowcontext.Source
 }
 
 type replayStep struct {
@@ -210,7 +213,7 @@ type workflowReplay struct {
 	cancellationApplied bool
 	cancellationIntent  *cancellationBoundary
 
-	activityCancellationPolicies bool
+	cooperativeCancellation bool
 }
 
 type replayOptions struct {
@@ -232,7 +235,7 @@ type replayOptions struct {
 	turnPlan            *replayTurnPlan
 	cancellation        *cancellationReplay
 
-	activityCancellationPolicies bool
+	cooperativeCancellation bool
 }
 
 func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch) (replayResult, bool) {
@@ -280,7 +283,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		updateHandlers: options.updateHandlers, claimedUpdate: update,
 		signalHandlers: options.signalHandlers, anchorConditions: options.anchorConditions,
 		conditionUpdateWait: options.conditionUpdateWait, conditionBindings: options.conditionBindings,
-		cancellation: options.cancellation, activityCancellationPolicies: options.activityCancellationPolicies,
+		cancellation: options.cancellation, cooperativeCancellation: options.cooperativeCancellation,
 	}
 	if options.turnPlan != nil {
 		if err := options.turnPlan.bind(history, steps); err != nil {
@@ -423,13 +426,15 @@ func (r *workflowReplay) callActivity(name, arguments string, options workflowco
 		return err
 	}
 	if r.cursor == len(r.steps) {
-		if options.CancellationPolicy != "" && !r.activityCancellationPolicies && !r.offline {
+		if options.CancellationPolicy != "" && !r.cooperativeCancellation && !r.offline {
 			r.fault = errors.New("activity cancellation policy requires a negotiated cooperative worker")
 			return r.fault
 		}
 		return r.yield(&workflowCommand{
 			Type: "schedule_activity", Sequence: r.nextSequence(), ActivityType: name,
-			Arguments: &avroEnvelope{Codec: "avro", Blob: arguments}, ActivityOptions: options, source: source,
+			Arguments: &avroEnvelope{Codec: "avro", Blob: arguments}, TaskQueue: options.TaskQueue,
+			ActivityTimeouts: options.ActivityTimeouts, RetryPolicy: options.RetryPolicy,
+			CancellationPolicy: options.CancellationPolicy, source: source,
 		})
 	}
 	step := r.steps[r.cursor]

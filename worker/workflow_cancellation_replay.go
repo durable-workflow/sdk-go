@@ -23,7 +23,7 @@ type cancellationBoundary struct {
 
 func (boundary cancellationBoundary) supported() bool {
 	switch boundary.Kind {
-	case "timer", "signal", "activity", "condition":
+	case "timer", "signal", "activity", "condition", "child":
 		return boundary.Operation > 0
 	default:
 		return false
@@ -31,9 +31,11 @@ func (boundary cancellationBoundary) supported() bool {
 }
 
 type cancellationReplay struct {
-	cause    *workflow.CancellationError
-	request  int
-	delivery int
+	cause             *workflow.CancellationError
+	rootID            string
+	request           int
+	requestAcceptedAt time.Time
+	delivery          int
 	cancellationBoundary
 	at           time.Time
 	deliveryID   string
@@ -47,10 +49,16 @@ type cancellationTask struct {
 }
 
 type cancellationHistoryEvent struct {
-	RunID     string           `json:"workflow_run_id"`
-	CommandID string           `json:"workflow_command_id"`
-	Context   json.RawMessage  `json:"cancellation"`
-	Task      cancellationTask `json:"task"`
+	RunID     string          `json:"workflow_run_id"`
+	CommandID string          `json:"workflow_command_id"`
+	Context   json.RawMessage `json:"cancellation"`
+	Command   *struct {
+		ID         string    `json:"id"`
+		Kind       string    `json:"type"`
+		RunID      string    `json:"resolved_run_id"`
+		AcceptedAt time.Time `json:"accepted_at"`
+	} `json:"command"`
+	Task cancellationTask `json:"task"`
 	cancellationBoundary
 	Span       *int `json:"sequence_span"`
 	Member     *int `json:"operation_sequence"`
@@ -106,7 +114,7 @@ func readCancellationHistory(history []historyEvent, runID string) (*cancellatio
 			if err != nil {
 				return nil, err
 			}
-			cause, err := recordedCancellationCause(payload, event.Recorded)
+			cancel, err = readCancellationRequest(payload, event)
 			if err != nil {
 				return nil, err
 			}
@@ -114,7 +122,6 @@ func readCancellationHistory(history []historyEvent, runID string) (*cancellatio
 			if err != nil {
 				return nil, err
 			}
-			cancel = &cancellationReplay{cause: cause, request: event.Sequence}
 			requestRecorded = event.Recorded
 		case cancellationDeliveredEvent:
 			if cancel == nil || cancel.delivery != 0 || event.Sequence <= cancel.request {
@@ -158,23 +165,42 @@ func decodeCancellationEvent(event historyEvent, runID string) (cancellationHist
 	return payload, nil
 }
 
-func recordedCancellationCause(payload cancellationHistoryEvent, at time.Time) (*workflow.CancellationError, error) {
+func readCancellationRequest(payload cancellationHistoryEvent, event historyEvent) (*cancellationReplay, error) {
 	var context struct {
 		Schema      string    `json:"schema"`
 		ID          string    `json:"request_id"`
+		RootID      string    `json:"root_request_id"`
+		ParentID    string    `json:"parent_request_id"`
 		Reason      string    `json:"reason"`
 		RequestedAt time.Time `json:"requested_at"`
 		Deadline    time.Time `json:"cleanup_deadline_at"`
 	}
 	if err := json.Unmarshal(payload.Context, &context); err != nil ||
 		context.Schema != cancellationContextSchema || context.ID == "" || context.ID != payload.CommandID ||
-		context.RequestedAt.IsZero() || at.Before(context.RequestedAt) || !context.Deadline.After(context.RequestedAt) {
+		context.RequestedAt.IsZero() || event.Recorded.Before(context.RequestedAt) || !context.Deadline.After(context.RequestedAt) {
 		return nil, errors.New("workflow cancellation has an invalid recorded context")
 	}
-	return &workflow.CancellationError{
+	acceptedAt := context.RequestedAt
+	if context.ParentID != "" {
+		if context.RootID == "" || context.RootID == context.ID || context.ParentID == context.ID {
+			return nil, errors.New("workflow cancellation has an invalid parent request")
+		}
+		// A descendant inherits the root context's clock. Its live claim
+		// instead reports the acceptance time of its own recorded command.
+		acceptedAt = time.Time{}
+		if command := payload.Command; command != nil {
+			if command.ID != context.ID || command.Kind != "request_cancellation" || command.RunID != payload.RunID ||
+				command.AcceptedAt.Before(context.RequestedAt) || command.AcceptedAt.After(event.Recorded) {
+				return nil, errors.New("workflow cancellation has an invalid descendant command")
+			}
+			acceptedAt = command.AcceptedAt
+		}
+	}
+	cause := &workflow.CancellationError{
 		RequestID: context.ID, Reason: context.Reason,
 		RequestedAt: context.RequestedAt, CleanupDeadline: context.Deadline,
-	}, nil
+	}
+	return &cancellationReplay{cause: cause, rootID: context.RootID, request: event.Sequence, requestAcceptedAt: acceptedAt}, nil
 }
 
 func (cancel *cancellationReplay) bind(steps []replayStep, timerCancelled bool) ([]replayStep, error) {
@@ -205,6 +231,11 @@ func (cancel *cancellationReplay) bind(steps []replayStep, timerCancelled bool) 
 			return nil, err
 		}
 	}
+	if step.child != nil {
+		if err := step.validateChildCancellation(); err != nil {
+			return nil, err
+		}
+	}
 	step.cancellation = cancel
 	return steps, nil
 }
@@ -230,6 +261,9 @@ func (cancel *cancellationReplay) checkTimer(event historyEvent, payload stepEve
 }
 
 func (step replayStep) cancellationKind() string {
+	if step.child != nil {
+		return "child"
+	}
 	if step.condition != nil {
 		return "condition"
 	}

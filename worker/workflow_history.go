@@ -179,6 +179,10 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 			if err := recordActivityStop(event, payload, steps, options.cancellation); err != nil {
 				return nil, err
 			}
+		case "ChildCancellationRequested", "ChildCancellationResolved":
+			if err := recordChildCancellation(event, payload.Index, steps, options.cancellation); err != nil {
+				return nil, err
+			}
 		case "TimerFired", "ActivityStarted", "ActivityHeartbeatRecorded", "ActivityRetryScheduled", "ActivityCompleted", "ActivityFailed", "ActivityTimedOut":
 			if len(steps) == 0 || payload.Index != len(steps) {
 				return nil, errors.New("workflow event has no matching schedule")

@@ -12,10 +12,23 @@ type replayTurnPlan struct {
 	pending               *workflowTaskTurnInput
 	cancellation          *cancellationReplay
 	cancellationWake      bool
+	cancellationChild     *childCancellationWake
 	patches               map[string]stagedPatchState
 	readOnly              bool
 	conditionUpdateWait   string
 	conditionUpdateSource string
+}
+
+type childCancellationWake struct {
+	runID      string
+	openWaitID string
+	eventKind  string
+}
+
+func (wake *childCancellationWake) matches(child *childStep) bool {
+	return wake != nil && child.requestedStop != nil && child.identity.Cancellation == "wait_cancellation_completed" &&
+		wake.runID == child.identity.ChildRunID && wake.openWaitID == "child:"+child.identity.CallID &&
+		wake.eventKind == child.terminalKind
 }
 
 func (projection workflowTurnProjection) commandTurn(sequence int) int {
@@ -144,6 +157,14 @@ func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep) erro
 			sequence = step.condition.signal.application
 		}
 		resume, recorded := applications[sequence]
+		if !recorded && plan.cancellation != nil && step.child != nil && i == len(steps)-1 &&
+			turnIndex < lastTurn && sequence > plan.cancellation.request && sequence <= tail.HistoryStart &&
+			(plan.cancellationWake || plan.cancellationChild.matches(step.child)) {
+			// Cancellation owns the wake, either because its task was already
+			// ready or because a released wait resumed on this child's close.
+			waiting = true
+			break
+		}
 		if plan.readOnly && !recorded && i == len(steps)-1 && sequence > step.openedAt {
 			// History can contain a wake receipt before a workflow turn applies it.
 			step.resolved = time.Time{}

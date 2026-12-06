@@ -48,7 +48,7 @@ func (observation cancellationObservation) readHistory(history []historyEvent, r
 		return nil, err
 	}
 	if cancel == nil || cancel.cause.RequestID != observation.ID ||
-		!cancel.cause.RequestedAt.Equal(observation.RequestedAt) ||
+		!cancel.requestAcceptedAt.Equal(observation.RequestedAt) ||
 		!cancel.cause.CleanupDeadline.Equal(observation.Deadline) {
 		return nil, errors.New("workflow cancellation claim does not match its recorded request")
 	}
