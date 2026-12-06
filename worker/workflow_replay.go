@@ -248,6 +248,11 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		switch history[len(history)-1].Kind {
 		case "WorkflowCompleted", "WorkflowFailed":
 			commands = history[:len(history)-1]
+		case "WorkflowCancelled":
+			if options.cancellation == nil {
+				return replayResult{err: errors.New("tracked workflow replay requires a recorded cancellation")}, false
+			}
+			commands = history[:len(history)-1]
 		default:
 			return replayResult{err: errors.New("tracked workflow replay requires a recorded outcome")}, false
 		}

@@ -186,8 +186,8 @@ func replayBundleLimit(options []ReplayOptions) (int64, error) {
 // ReplayExport cold-replays a complete, unredacted history export using the
 // same Registry and ordered command matcher as the worker. The sequential
 // runtime supports ordinary runs with remote activities and timers, including
-// classified workflow failures. Untracked exports also support completed
-// cooperative cancellation cleanup at a recorded timer or signal wait.
+// classified workflow failures and completed cooperative cancellation cleanup
+// at a recorded timer or signal wait.
 // Tracked exports require closed turns and an application for each durable
 // wait the workflow replays.
 // The default input limit is 64 MiB, configurable with ReplayOptions. Replay
@@ -260,9 +260,6 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 	case bundle.Workflow.Status == "failed" && terminal.Type == "WorkflowFailed":
 		recordedFailure, err = readExportFailure(terminal, bundle.Payloads.Output)
 	case bundle.Workflow.Status == "cancelled" && terminal.Type == "WorkflowCancelled":
-		if tracked {
-			return errors.New("tracked workflow cancellation replay is unsupported")
-		}
 		recordedCancellation, err = readCancellationReplay(bundle, history, terminal.historyEvent)
 	default:
 		return errors.New("workflow history export has an unsupported run outcome")

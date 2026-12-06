@@ -29,6 +29,17 @@ func TestReplayExportDeliversRecordedCancellation(t *testing.T) {
 			original: `"call_kind": "signal"`, invalid: `"call_kind": "timer"`,
 		},
 		{
+			name: "tracked before coalesced signal", fixture: "cooperative-cancellation-tracked.json",
+			requestID:   "01M96BPWHN9JG47X99Y00D2T9Q",
+			requestedAt: "2026-12-06T19:01:22.613Z", deadline: "2026-12-06T19:03:22.613Z",
+			deliveredAt: "2026-12-06T19:01:22.669Z",
+			wait: func(ctx workflow.Context) error {
+				_, err := workflow.AwaitSignal(ctx, dw.Signal[struct{ Value int }]("finish"))
+				return err
+			},
+			original: `"history_start_sequence": 4`, invalid: `"history_start_sequence": 6`,
+		},
+		{
 			name: "after settling timer", fixture: "cooperative-cancellation-timer.json",
 			requestID:   "01M96ABP0MCHKCB6GR51FNPKNX",
 			requestedAt: "2026-12-06T18:37:46.9Z", deadline: "2026-12-06T18:39:46.9Z",

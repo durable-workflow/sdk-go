@@ -77,7 +77,8 @@ func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep) erro
 	for i := range steps {
 		step := &steps[i]
 		turn := projection.Turns[turnIndex]
-		if step.openedAt <= turn.HistoryStart || (turn.HistoryEnd != nil && step.openedAt > *turn.HistoryEnd) {
+		if !step.cancelledBeforeSchedule &&
+			(step.openedAt <= turn.HistoryStart || (turn.HistoryEnd != nil && step.openedAt > *turn.HistoryEnd)) {
 			return fmt.Errorf("history command at sequence %d lies outside applying workflow turn %d", step.openedAt, turn.Sequence)
 		}
 		if step.patch != nil || step.sideEffect != nil {
@@ -93,6 +94,17 @@ func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep) erro
 			delete(applications, update.appliedAt)
 			updateTurn = applied
 			updateSourceMatches = history[update.appliedAt-1].ID == plan.conditionUpdateSource
+		}
+		if cancel := step.cancellation; cancel != nil {
+			resume := projection.commandTurn(cancel.delivery)
+			if resume < updateTurn || (!step.cancelledBeforeSchedule && resume <= turnIndex) {
+				return errors.New("workflow cancellation delivery is outside its applying turn")
+			}
+			if err := step.bindCoalescedCancellationInput(applications, resume); err != nil {
+				return err
+			}
+			step.resumeTurn, turnIndex = resume, resume
+			continue
 		}
 		if (plan.current != nil || plan.readOnly) && i == len(steps)-1 && step.resolved.IsZero() {
 			if plan.conditionUpdateWait != "" {
@@ -137,6 +149,22 @@ func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep) erro
 	}
 	if len(applications) != 0 || (turnIndex != lastTurn && !waiting) {
 		return errors.New("tracked workflow replay did not reach its final turn through recorded input applications")
+	}
+	return nil
+}
+
+// A coalesced signal is still applied by the Server on completion. Its
+// application stays on this turn even though cancellation resumes the callback.
+func (step replayStep) bindCoalescedCancellationInput(applications map[int]int, turn int) error {
+	if sequence := step.resolvedAt; sequence != 0 && sequence != step.cancellation.delivery {
+		if applied, recorded := applications[sequence]; recorded {
+			if applied != turn {
+				return errors.New("coalesced cancellation input belongs to a different turn")
+			}
+			delete(applications, sequence)
+		} else if step.signal != nil {
+			return errors.New("coalesced cancellation signal has no recorded application")
+		}
 	}
 	return nil
 }
