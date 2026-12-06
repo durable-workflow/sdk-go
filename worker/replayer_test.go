@@ -140,13 +140,13 @@ func TestReplayExportMatchesResultWithDifferentAvroMapOrder(t *testing.T) {
 	bundle := timerResultBundle(t, start, timerEvent(3, "TimerScheduled", 1, "timer-1", 1, start),
 		timerEvent(4, "TimerFired", 1, "timer-1", 1, start.Add(time.Second)), recorded)
 	type output struct {
-		Outcome string   `json:"outcome"`
-		After   []string `json:"after"`
+		Outcome string            `json:"outcome"`
+		After   map[string]string `json:"after"`
 	}
 	ref := durableworkflow.Workflow[durableworkflow.Unit, output]("fixture.timer")
 	for _, name := range []string{"Ada", "Grace"} {
 		var registry Registry
-		result := output{Outcome: "hello " + name, After: []string{"after-checkpoint", "hello Ada"}}
+		result := output{Outcome: "hello " + name, After: map[string]string{"after-checkpoint": "hello Ada"}}
 		if err := RegisterWorkflow(&registry, ref, func(ctx workflow.Context, _ durableworkflow.Unit) (output, error) {
 			return result, workflow.Sleep(ctx, time.Second)
 		}); err != nil {
