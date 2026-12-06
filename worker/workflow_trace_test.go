@@ -13,6 +13,7 @@ import (
 
 	dw "go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/internal/tracewire"
+	"go.durable-workflow.com/sdk/internal/transport"
 	"go.durable-workflow.com/sdk/tracecontext"
 	"go.durable-workflow.com/sdk/workflow"
 )
@@ -148,5 +149,73 @@ func TestCommandTraceLinkMatchesItsApplyingClaim(t *testing.T) {
 		if parent := capability.CommandParent(json.RawMessage(modified), "default", "run", "task", "command"); parent != "" {
 			t.Errorf("invalid link binding for %s was used", field)
 		}
+	}
+}
+
+func TestWorkflowTraceBindsPendingCancellationToItsClaim(t *testing.T) {
+	client, err := transport.New(transport.Config{Endpoint: "http://127.0.0.1:1", Namespace: "billing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var capability tracewire.Capability
+	if err := json.Unmarshal([]byte(testTraceProfile), &capability); err != nil {
+		t.Fatal(err)
+	}
+	capability.Operations = append(capability.Operations, "cancel")
+
+	for _, test := range []struct {
+		name, resume, request, link, namespace, want string
+		olderProfile                                 bool
+	}{
+		{name: "cancellation wake", request: `{"request_id":"cancel-1","delivered_at":null}`, link: "cancel-1", want: "cancel-1"},
+		{name: "coalesced signal", resume: "workflow_signal", request: `{"request_id":"cancel-1","delivered_at":null}`, link: "cancel-1", want: "cancel-1"},
+		{name: "signal fallback", resume: "workflow_signal", request: `{"request_id":"cancel-1"}`, link: "signal-1", want: "signal-1"},
+		{name: "update fallback", resume: "workflow_update", request: `{"request_id":"cancel-1"}`, link: "signal-1", want: "signal-1"},
+		{name: "already delivered", request: `{"request_id":"cancel-1","delivered_at":"2026-01-01T00:00:00Z"}`, link: "cancel-1"},
+		{name: "malformed request", request: `{"request_id":19}`, link: "cancel-1"},
+		{name: "wrong request", resume: "workflow_signal", request: `{"request_id":"cancel-2"}`, link: "cancel-1"},
+		{name: "wrong namespace", request: `{"request_id":"cancel-1"}`, link: "cancel-1", namespace: "other"},
+		{name: "older profile", request: `{"request_id":"cancel-1"}`, link: "cancel-1", olderProfile: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			profile := capability
+			if test.olderProfile {
+				profile.Operations = []string{"start", "signal", "update"}
+			}
+			var got WorkflowTrace
+			calls := 0
+			registration := &Registration{
+				http: client, traceCapability: profile,
+				workflowTrace: func(ctx context.Context, trace WorkflowTrace) func() {
+					calls++
+					got = trace
+					if tracecontext.TraceParent(ctx) != "" {
+						t.Error("a command link was used as the run origin")
+					}
+					return nil
+				},
+			}
+			namespace := test.namespace
+			if namespace == "" {
+				namespace = "billing"
+			}
+			claim := workflowClaim{
+				TaskID: "task-1", RunID: "run-1", Type: "order",
+				claimedSignal: claimedSignal{Command: "signal-1", ResumeKind: test.resume},
+				Cancellation:  json.RawMessage(test.request),
+				TraceLinks: json.RawMessage(fmt.Sprintf(`{"schema":"durable-workflow.trace-links","version":1,
+                    "namespace":%q,"run_id":"run-1","task_id":"task-1",
+                    "links":[{"kind":"command","command_id":%q,"context":%s}]}`,
+					namespace, test.link, traceEnvelope(testCommandParent))),
+			}
+			registration.traceClaim(t.Context(), &claim)
+			if test.want == "" {
+				if calls != 0 {
+					t.Errorf("unexpected trace callback: %+v", got)
+				}
+			} else if calls != 1 || got.CommandID != test.want || got.CommandTraceParent != testCommandParent {
+				t.Errorf("trace callback calls = %d, trace = %+v, want command %q with its parent", calls, got, test.want)
+			}
+		})
 	}
 }
