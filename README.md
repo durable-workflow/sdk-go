@@ -187,7 +187,9 @@ trace and parent span identifiers. Keep the callback short and use it to
 report telemetry through the application's tracing library.
 
 A managed worker running through `Worker.Run` reports free workflow and
-activity slots at the heartbeat interval returned by Server. Waiting for a
+activity slots at the heartbeat interval returned by Server. Query workers
+also report their free query slot when Server advertises and confirms
+`query_task_slot_reporting`. Waiting for a
 claim leaves the slot available. Executing or reporting a claimed task
 occupies the slot.
 

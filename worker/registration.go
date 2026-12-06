@@ -107,9 +107,11 @@ type Registration struct {
 	activitySlot    chan struct{}
 	workflowSlot    chan struct{}
 	querySlot       chan struct{}
+	sendQuerySlots  bool
 	closing         atomic.Bool
 	activityBusy    atomic.Bool
 	workflowBusy    atomic.Bool
+	queryBusy       atomic.Bool
 	activityRetired bool
 	workflowRetired bool
 	queryRetired    bool
@@ -189,6 +191,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 			Version            string `json:"version"`
 			ServerCapabilities struct {
 				QueryTasks                  bool                               `json:"query_tasks"`
+				QueryTaskSlots              bool                               `json:"query_task_slot_reporting"`
 				WorkflowUpdates             bool                               `json:"workflow_updates"`
 				WorkflowTurns               capabilityDeclaration              `json:"workflow_task_turns"`
 				ChildTurnInputs             capabilityDeclaration              `json:"plain_child_turn_inputs"`
@@ -221,6 +224,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		return nil, &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "query_tasks_unavailable"}
 	}
 
+	querySlot := make(chan struct{}, 1)
 	activitySlots := 0
 	if len(declaration.Activities) != 0 {
 		activitySlots = 1
@@ -243,6 +247,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		DefinitionFingerprints map[string]string                `json:"workflow_definition_fingerprints,omitempty"`
 		WorkflowSlots          int                              `json:"max_concurrent_workflow_tasks"`
 		ActivitySlots          int                              `json:"max_concurrent_activity_tasks"`
+		QuerySlots             int                              `json:"max_concurrent_query_tasks,omitempty"`
 		WorkflowCommands       map[string]commandContract       `json:"workflow_command_contracts,omitempty"`
 		CapabilityManifest     map[string]capabilityDeclaration `json:"capability_manifest"`
 		SupportedPatchIDs      *[]string                        `json:"supported_patch_ids,omitempty"`
@@ -264,6 +269,9 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	}
 	if len(declaration.QueryHandlers) > 0 {
 		request.Capabilities = append(request.Capabilities, "query_tasks")
+		if ad.ServerCapabilities.QueryTaskSlots {
+			request.QuerySlots = cap(querySlot)
+		}
 	}
 	serveUpdates := ad.ServerCapabilities.WorkflowUpdates && len(declaration.UpdateHandlers) > 0
 	if serveUpdates {
@@ -305,6 +313,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 			WorkflowTurns   capabilityDeclaration `json:"workflow_task_turns"`
 			ChildTurnInputs capabilityDeclaration `json:"plain_child_turn_inputs"`
 			StagedPatches   capabilityDeclaration `json:"staged_workflow_patches"`
+			QueryTaskSlots  bool                  `json:"query_task_slot_reporting"`
 		} `json:"server_capabilities"`
 	}
 	if err := httpClient.Request(ctx, operation, http.MethodPost, "/api/worker/register", protocolHeader, protocolVersion, request, &response); err != nil {
@@ -343,8 +352,9 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		observeActivity: cooperativeActivity,
 		renewActivity:   activitySlots > 0 && ad.ServerCapabilities.ActivityLeaseRenewal,
 		activitySlot:    make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1),
-		querySlot:    make(chan struct{}, 1),
-		warningAfter: warningAfter, logger: logger,
+		querySlot:      querySlot,
+		sendQuerySlots: request.QuerySlots > 0 && response.ServerCapabilities.QueryTaskSlots,
+		warningAfter:   warningAfter, logger: logger,
 	}
 	if pollTimeout != nil {
 		registered.pollHTTP = httpClient.WithMinimumTimeout(time.Duration(*pollTimeout)*time.Second + workerPollResponseBudget)
