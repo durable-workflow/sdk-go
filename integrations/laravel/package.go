@@ -62,7 +62,9 @@ func (p *integration) Register(app *laravel.Registrar) error {
 		return fmt.Errorf("configure Durable Workflow client: %w", err)
 	}
 	blocked := environment == laravelconfig.Testing && !cfg.AllowRuntimeInTests
-	testClient := &testclient.Slot{Allowed: environment == laravelconfig.Testing, Namespace: cfg.Namespace}
+	testClient := &testclient.Slot{
+		Allowed: environment == laravelconfig.Testing, Namespace: cfg.Namespace, Registry: p.registry,
+	}
 	app.Services(&runtimeClient{
 		client: control, testClient: testClient, taskQueue: cfg.TaskQueue,
 		blocked: blocked, localCredential: localCredential,
