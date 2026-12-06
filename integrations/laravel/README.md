@@ -1,7 +1,8 @@
 # Durable Workflow for Laravel Go
 
 This module connects a Laravel Go application to the service-mode Go SDK. It
-uses Laravel Go `v0.1.2` and the published Durable Workflow Go SDK `v0.4.0`.
+uses Laravel Go `v0.1.2` and the published Durable Workflow Go SDK pinned in
+[`go.mod`](go.mod).
 The integration requires Go 1.27.
 
 ### Optional installer
@@ -29,7 +30,7 @@ forwards more than one shutdown signal.
 Install the preview in the Laravel application's Go module:
 
 ```sh
-go get go.durable-workflow.com/sdk/integrations/laravel@v0.4.0
+go get go.durable-workflow.com/sdk/integrations/laravel@latest
 ```
 
 Add the integration package to your application's bootstrap options, passing a
@@ -132,3 +133,25 @@ return an error. Use `Config.AllowRuntimeInTests` with a test Server to
 exercise the worker or other control-plane operations. Run
 `DW_TEST_DEV_SERVER=1 go test -race ./...` to exercise the Laravel command and
 the published core together on the pinned development Server.
+
+### Test workflow code in process
+
+Give `dwlaraveltest.Run` a Laravel test app that registers the workflow. The
+worker's in-process engine uses a virtual clock beginning at the Unix epoch.
+App-registered activities receive the test app's context. Use `WithActivity`
+to supply a handler for an activity that the app leaves unregistered.
+
+```go
+run := dwlaraveltest.Run(t, app, durable.Checkout, durable.CheckoutInput{OrderID: 42},
+    dwlaraveltest.WithActivity(durable.RenderInvoice,
+        func(ctx context.Context, in durable.Invoice) (durable.RenderedInvoice, error) {
+            return durable.RenderedInvoice{Path: "invoices/42.pdf"}, nil
+        }),
+)
+run.AssertCompletedWith(durable.Receipt{Path: "invoices/42.pdf"})
+```
+
+The engine runs default-option activities and advances sequential timers
+immediately. `run.History` contains the portable export or, if execution
+stopped early, the recorded history prefix. Use a test Server for workflow
+commands the engine does not yet implement, including signals and updates.
