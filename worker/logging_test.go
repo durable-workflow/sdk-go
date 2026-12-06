@@ -257,3 +257,80 @@ func TestFailureCodesNeverReadTheErrorText(t *testing.T) {
 		}
 	}
 }
+
+func TestRunOneWorkflowLogsOnlyNewWorkAcrossWorkerReplacement(t *testing.T) {
+	claim := newWorkflowClaimFixture(t)
+	var logs capturedRecords
+	callback := func(ctx workflow.Context, _ durableworkflow.Unit) (string, error) {
+		logger := ctx.Logger().With("step_kind", "test").WithGroup("trace")
+		logger.Info("workflow started")
+		defer logger.Info("workflow returned")
+		if err := workflow.Sleep(ctx, time.Second); err != nil {
+			return "", err
+		}
+		logger.Info("workflow resumed")
+		return "done", nil
+	}
+	runClaim := func(claim workflowClaim, wantCommand string) {
+		t.Helper()
+		var received atomic.Int32
+		worker := newWorkflowTaskHTTPWorker(t, callback, func(w http.ResponseWriter, request *http.Request) {
+			switch request.URL.Path {
+			case workflowTaskPath + "/poll":
+				writeWorkflowClaimFixture(w, claim)
+			case workflowTaskPath + "/" + claim.TaskID + "/complete":
+				received.Add(1)
+				var completion struct {
+					Commands []workflowCommand
+				}
+				if err := json.NewDecoder(request.Body).Decode(&completion); err != nil ||
+					len(completion.Commands) != 1 || completion.Commands[0].Type != wantCommand {
+					t.Errorf("completion = %+v, %v; want a single %s", completion, err, wantCommand)
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"task_id": claim.TaskID, "run_id": claim.RunID, "workflow_task_attempt": claim.Attempt,
+					"recorded": true, "outcome": "completed",
+				})
+			default:
+				t.Errorf("unexpected workflow request %s", request.URL.Path)
+				w.WriteHeader(http.StatusNotFound)
+			}
+		})
+		worker.logger = slog.New(captureHandler{store: &logs})
+		if worked, err := worker.RunOneWorkflow(t.Context()); !worked || err != nil || received.Load() != 1 {
+			t.Fatalf("workflow worked=%t, completions=%d, err=%v", worked, received.Load(), err)
+		}
+	}
+
+	runClaim(claim, "start_timer")
+	claim.TaskID = "task-2"
+	claim.LastSequence = 4
+	claim.Events = append(claim.Events,
+		timerEvent(3, "TimerScheduled", 1, "timer-1", 1, claim.Clock.Start),
+		timerEvent(4, "TimerFired", 1, "timer-1", 1, claim.Clock.Start.Add(time.Second)),
+	)
+	runClaim(claim, "complete_workflow")
+
+	frame, err := avro.Marshal(durableworkflow.Unit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	offline, abandoned := runWorkflowReplay(t.Context(), claim.Events, claim.Clock.Start, frame,
+		bindHandler(RegistrationSite{}, callback),
+		replayOptions{offline: true, logger: slog.New(captureHandler{store: &logs})})
+	if abandoned || offline.err != nil || offline.command == nil || offline.command.Type != "complete_workflow" {
+		t.Fatalf("offline replay = %+v, abandoned=%t", offline, abandoned)
+	}
+	want := []struct{ message, task string }{
+		{"workflow started", "task-1"}, {"workflow resumed", "task-2"}, {"workflow returned", "task-2"},
+	}
+	if len(logs.records) != len(want) {
+		t.Fatalf("workflow logs = %v, want %v", logs.records, want)
+	}
+	for i, expected := range want {
+		expectLogFields(t, logs.records[i], map[string]string{
+			"msg": expected.message, "step_kind": "test", "workflow_run_id": claim.RunID,
+			"workflow_type": claim.Type, "workflow_task_id": expected.task,
+		})
+	}
+}

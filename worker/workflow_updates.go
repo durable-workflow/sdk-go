@@ -39,7 +39,7 @@ func oversizedUpdateResult(id string) *workflowCommand {
 	}
 }
 
-func (r *workflowReplay) applyWorkflowUpdate(update acceptedWorkflowUpdate, limit int) (command *workflowCommand, decodeFault *workflowHistoryDecodeError) {
+func (r *workflowReplay) applyWorkflowUpdate(update acceptedWorkflowUpdate, limit int, live bool) (command *workflowCommand, decodeFault *workflowHistoryDecodeError) {
 	failed := &workflowCommand{
 		Type: "fail_update",
 		updateCommand: updateCommand{
@@ -61,7 +61,9 @@ func (r *workflowReplay) applyWorkflowUpdate(update acceptedWorkflowUpdate, limi
 	if err != nil {
 		return failedUpdateArguments(failed, update, err)
 	}
-	output, err := handler.execute(workflowcontext.HandlerContext(r.updateContext), input, r.watch.run)
+	ctx, stop := r.handlerContext(r.updateContext, live)
+	defer stop()
+	output, err := handler.execute(ctx, input, r.watch.run)
 	if err != nil {
 		var inputError *handlerInputError
 		var outputError *handlerOutputError
@@ -116,7 +118,7 @@ func (r *workflowReplay) applyRecordedUpdates() error {
 		source := workflowcontext.Source{File: handler.site.File, Line: handler.site.Line}
 		// The original completion already passed admission. A later worker's
 		// response budget cannot change successful recorded outcomes.
-		outcome, decodeFault := r.applyWorkflowUpdate(recorded.accepted, 0)
+		outcome, decodeFault := r.applyWorkflowUpdate(recorded.accepted, 0, false)
 		if decodeFault != nil {
 			r.fault = decodeFault
 			return r.fault

@@ -3,6 +3,7 @@ package workflowcontext
 
 import (
 	"errors"
+	"log/slog"
 	"reflect"
 	"runtime"
 	"time"
@@ -25,6 +26,7 @@ type ReadOnlyContext struct {
 
 // Context is the writable context assigned to an executing workflow or handler.
 type Context struct {
+	logger       *slog.Logger
 	view         ReadOnlyContext
 	sleep        func(time.Duration, Source) error
 	activity     func(string, string, ActivityOptions, any, Source) error
@@ -36,6 +38,24 @@ type Context struct {
 	patch        func(string, Source) (bool, error)
 	pause        func() func()
 	atOperation  func(ReadOnlyContext)
+}
+
+var silentLogger = slog.New(slog.DiscardHandler)
+
+// WithLogger supplies the replay-aware logger for an executing callback.
+func WithLogger(ctx Context, logger *slog.Logger) Context {
+	ctx.logger = logger
+	return ctx
+}
+
+// Logger returns the worker's logger with workflow and task identity.
+// It suppresses records while history is being replayed or when no live
+// workflow callback is running. A derived logger shares this behavior.
+func (ctx Context) Logger() *slog.Logger {
+	if ctx.logger == nil {
+		return silentLogger
+	}
+	return ctx.logger
 }
 
 // ObserveOperations gives the dispatcher the context of each durable operation.

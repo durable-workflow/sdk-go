@@ -2,6 +2,7 @@ package worker
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
@@ -131,11 +132,16 @@ func TestClaimWithPlainChildInputDoesNotRequireStagedPatches(t *testing.T) {
 	called := false
 	worker := newWorkflowTaskHTTPWorker(t, func(ctx workflow.Context, input dw.Unit) (string, error) {
 		called = true
-		return workflow.CallChildWorkflow(ctx, dw.Workflow[dw.Unit, string]("fixture.child"), input)
+		ctx.Logger().Info("before child")
+		result, err := workflow.CallChildWorkflow(ctx, dw.Workflow[dw.Unit, string]("fixture.child"), input)
+		ctx.Logger().Info("after child")
+		return result, err
 	}, func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("unexpected request %s", r.URL.Path)
 		w.WriteHeader(http.StatusNotFound)
 	}, workflowTurnsProtocol)
+	var logs capturedRecords
+	worker.logger = slog.New(captureHandler{store: &logs})
 	if result, _ := worker.replayClaim(t.Context(), "/api/worker/workflow-tasks/task-1", &claim); result.err == nil || called {
 		t.Fatalf("unacknowledged child inputs reached workflow code: %v", result.err)
 	}
@@ -146,6 +152,10 @@ func TestClaimWithPlainChildInputDoesNotRequireStagedPatches(t *testing.T) {
 		replayed.command.Result.Blob != encodeHistoryValue(t, "same") {
 		t.Fatalf("child input did not complete workflow replay: %+v", replayed)
 	}
+	if len(logs.records) != 1 || logs.records[0]["msg"] != "after child" {
+		t.Fatalf("tracked workflow logs = %v, want only the open turn", logs.records)
+	}
+
 }
 
 func TestTrackedChildPendingInputBindsToOpenTurn(t *testing.T) {

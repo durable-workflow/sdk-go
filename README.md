@@ -157,6 +157,18 @@ The Go codec in the `avro` package is hand-written, matches the shared golden
 vectors and malformed frames byte for byte, and maps Go values to and from the
 eight schema branches. See the [mapping design note](docs/design/avro-value-mapping.md).
 
+## Workflow logging
+
+Use `ctx.Logger()` in workflows and their signal and update handlers. It
+uses the worker's configured `*slog.Logger`, includes the workflow run and
+task identity, and suppresses records from historical replay. Loggers
+derived with `With` and `WithGroup` follow the same rule.
+
+Use `worker.ActivityLogger(ctx)` in activity handlers to include the activity
+identity. Keep handlers fast and use log levels only for observability.
+Ordinary loggers can repeat messages during a workflow replay. A live task
+that is retried before its progress commits can also emit its logs again.
+
 ## Metrics
 
 Set `client.Config.Metrics` or `worker.RegistrationConfig.Metrics` to a

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -74,6 +75,7 @@ func TestWorkflowUpdateInheritsValuesAndReplaysBeforeTimerResolution(t *testing.
 		{Sequence: 4, Kind: "UpdateAccepted", Recorded: start.Add(time.Second), Payload: admission},
 	}
 	wf := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (value, error) {
+		ctx.Logger().Info("start")
 		state := new(value)
 		ctx = workflow.WithValue(ctx, stateKey{}, state)
 		err := workflow.Sleep(ctx, 8*time.Second)
@@ -84,11 +86,14 @@ func TestWorkflowUpdateInheritsValuesAndReplaysBeforeTimerResolution(t *testing.
 		if !ok || !ctx.Now().Equal(start) {
 			return value{}, errors.New("update lost its replay view")
 		}
+		ctx.Logger().Info("apply update")
 		*current = updated
 		return updated, nil
 	})
+	var logs capturedRecords
 	options := replayOptions{
-		runID: "run-1", updateHandlers: map[string]registeredHandler[workflow.Context]{"record": update},
+		logger: slog.New(captureHandler{store: &logs}),
+		runID:  "run-1", updateHandlers: map[string]registeredHandler[workflow.Context]{"record": update},
 	}
 	input, err := avro.Marshal(durableworkflow.Unit{})
 	if err != nil {
@@ -130,6 +135,10 @@ func TestWorkflowUpdateInheritsValuesAndReplaysBeforeTimerResolution(t *testing.
 	if err := decodeTestResult(completed.command.Result.Blob, &result); err != nil || result != want {
 		t.Fatalf("replay did not reconstruct the update: %+v, %v", result, err)
 	}
+	if len(logs.records) != 1 || logs.records[0]["msg"] != "apply update" {
+		t.Fatalf("update logs = %v, want only the live handler", logs.records)
+	}
+
 	for _, tc := range []struct {
 		name    string
 		handler registeredHandler[workflow.Context]

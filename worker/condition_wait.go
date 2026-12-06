@@ -265,7 +265,7 @@ func (r *workflowReplay) applyConditionSignal(signal *conditionSignal, view work
 		var frame []byte
 		frame, err = decodeArgumentBlob(signal.receipt.Arguments.Blob, handler.unitInput)
 		if err == nil {
-			err = r.executeConditionSignal(handler, view, frame)
+			err = r.executeConditionSignal(handler, view, frame, !signal.applied)
 			if err == nil {
 				return nil
 			}
@@ -286,13 +286,15 @@ func (r *workflowReplay) applyConditionSignal(signal *conditionSignal, view work
 	}
 }
 
-func (r *workflowReplay) executeConditionSignal(handler registeredHandler[workflowcontext.Context], view workflowcontext.ReadOnlyContext, frame []byte) (err error) {
+func (r *workflowReplay) executeConditionSignal(handler registeredHandler[workflowcontext.Context], view workflowcontext.ReadOnlyContext, frame []byte, live bool) (err error) {
 	defer func() {
 		if cause := recover(); cause != nil {
 			err = fmt.Errorf("workflow signal handler panicked: %v", cause)
 		}
 	}()
-	_, err = handler.execute(workflowcontext.HandlerContext(view), frame, r.watch.run)
+	ctx, stop := r.handlerContext(view, live)
+	defer stop()
+	_, err = handler.execute(ctx, frame, r.watch.run)
 	return err
 }
 
