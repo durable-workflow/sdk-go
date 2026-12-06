@@ -32,3 +32,13 @@ Run the same installed scenario executable with `--sdk-build-info` to obtain
 the receipt's `sdk_build` value. It reports the compiled SDK dependency's
 module path, version, checksum, and whether a replacement was used. A binary
 built with the SDK as its main module has no installed dependency to report.
+
+The `terminal-report` argument runs the terminal failure control. Keep
+`DW_LIFECYCLE_FIXTURE` in the shared checkout with its sibling
+`../failures/failure-envelope-v1.json`. The driver holds the selected SDK report
+at the HTTP transport, signals the worker, and releases the report once the
+worker begins draining. It reads the attempt, terminal failure, and effective
+retry policy from Native history, then writes the `cases.terminal_report`
+value. For a focused receipt, run the shared
+`conformance/lifecycle/check_receipts.py` with
+`--case sigterm_drain --case terminal_report`.

@@ -16,6 +16,10 @@ type lifecycleFixture struct {
 	SIGTERM struct {
 		ExitLimitMS int64 `json:"exit_limit_ms"`
 	} `json:"sigterm_drain"`
+	Terminal struct {
+		ShutdownCase string      `json:"shutdown_case"`
+		RetryPolicy  retryPolicy `json:"retry_policy"`
+	} `json:"terminal_report"`
 }
 
 func loadFixture(path string) (lifecycleFixture, error) {
@@ -23,18 +27,23 @@ func loadFixture(path string) (lifecycleFixture, error) {
 	if path == "" {
 		return fixture, errors.New("set DW_LIFECYCLE_FIXTURE to the pinned worker-lifecycle-v1.json")
 	}
+	err := readPinnedFixture(path, lifecycleFixtureSHA, &fixture)
+	return fixture, err
+}
+
+func readPinnedFixture(path, expectedSHA string, target any) error {
 	file, err := os.Open(path)
 	if err != nil {
-		return fixture, err
+		return err
 	}
 	defer file.Close()
 	data, err := io.ReadAll(io.LimitReader(file, 64<<10))
 	if err != nil {
-		return fixture, err
+		return err
 	}
 	digest := sha256.Sum256(data)
-	if hex.EncodeToString(digest[:]) != lifecycleFixtureSHA {
-		return fixture, errors.New("lifecycle fixture SHA-256 does not match the pinned contract")
+	if hex.EncodeToString(digest[:]) != expectedSHA {
+		return errors.New("fixture SHA-256 does not match the pinned contract")
 	}
-	return fixture, json.Unmarshal(data, &fixture)
+	return json.Unmarshal(data, target)
 }
