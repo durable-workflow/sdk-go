@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"go.durable-workflow.com/sdk/client"
+	"go.durable-workflow.com/sdk/integrations/laravel/internal/testclient"
 	"go.durable-workflow.com/sdk/worker"
 	laravel "go.laravel.com"
 	laravelconfig "go.laravel.com/config"
@@ -23,6 +24,7 @@ type integration struct {
 
 type runtimeClient struct {
 	client          *client.Client
+	testClient      *testclient.Slot
 	taskQueue       string
 	blocked         bool
 	localCredential bool
@@ -60,7 +62,12 @@ func (p *integration) Register(app *laravel.Registrar) error {
 		return fmt.Errorf("configure Durable Workflow client: %w", err)
 	}
 	blocked := environment == laravelconfig.Testing && !cfg.AllowRuntimeInTests
-	app.Services(&runtimeClient{client: control, taskQueue: cfg.TaskQueue, blocked: blocked, localCredential: localCredential})
+	testClient := &testclient.Slot{Allowed: environment == laravelconfig.Testing, Namespace: cfg.Namespace}
+	app.Services(&runtimeClient{
+		client: control, testClient: testClient, taskQueue: cfg.TaskQueue,
+		blocked: blocked, localCredential: localCredential,
+	})
+	app.Services(testClient)
 	app.Commands(&workCommand{
 		cfg: cfg, registry: p.registry, blocked: blocked, localCredential: localCredential,
 		shutdownTimeout: app.Config().Server.ShutdownTimeout,
@@ -91,8 +98,11 @@ func Client(ctx context.Context) (*client.Client, error) {
 }
 
 func (service *runtimeClient) resolve(ctx context.Context) (*client.Client, error) {
+	if fake := service.testClient.Client.Load(); fake != nil {
+		return fake, nil
+	}
 	if service.blocked {
-		return nil, errTestRuntime
+		return nil, fmt.Errorf("%w, or install a client fake with dwlaraveltest.New", errTestRuntime)
 	}
 	if service.localCredential {
 		service.localNotice.Do(func() {
