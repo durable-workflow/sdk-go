@@ -58,12 +58,15 @@ const conditionRevision = "fixture-v1"
 func main() {
 	log.SetFlags(0)
 	if len(os.Args) != 2 {
-		log.Fatal("usage: standalone-markers RETAINED_SET_ROOT")
+		log.Fatal("usage: standalone-replay RETAINED_SET_ROOT")
 	}
 	for _, source := range fixtures {
 		if err := source.replay(os.Args[1]); err != nil {
 			log.Fatalf("%s version marker: %v", source.language, err)
 		}
+	}
+	if err := replayPythonSaga(os.Args[1]); err != nil {
+		log.Fatalf("python saga compensation: %v", err)
 	}
 }
 

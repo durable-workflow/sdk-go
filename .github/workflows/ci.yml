@@ -151,15 +151,15 @@ jobs:
           go version -m "$RUNNER_TEMP/embedded-replay"
           "$RUNNER_TEMP/embedded-replay" -candidate \
             "$GITHUB_WORKSPACE/.retained-replay-corpus/conformance/cross-release-replay/sets/embedded-php/workflow/2.49.0/sqlite"
-      - name: Replay retained standalone PHP, Python, and Rust version markers
+      - name: Replay retained standalone version markers and Python saga
         if: matrix.go == '1.27'
         working-directory: scripts/conformance/embedded_replay
         env:
           GOWORK: "off"
           GOPROXY: "off"
         run: |
-          go vet -tags replay_candidate -modfile="$RUNNER_TEMP/embedded-replay.mod" ./cmd/standalone_markers
-          go run -buildvcs=false -tags replay_candidate -modfile="$RUNNER_TEMP/embedded-replay.mod" ./cmd/standalone_markers \
+          go vet -tags replay_candidate -modfile="$RUNNER_TEMP/embedded-replay.mod" ./cmd/standalone_replay
+          go run -buildvcs=false -tags replay_candidate -modfile="$RUNNER_TEMP/embedded-replay.mod" ./cmd/standalone_replay \
             "$GITHUB_WORKSPACE/.retained-replay-corpus/conformance/cross-release-replay/sets"
 
   target-branch-qualification:
