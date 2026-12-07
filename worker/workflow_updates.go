@@ -61,7 +61,7 @@ func (r *workflowReplay) applyWorkflowUpdate(update acceptedWorkflowUpdate, limi
 	if err != nil {
 		return failedUpdateArguments(failed, update, err)
 	}
-	ctx, stop := r.handlerContext(r.updateContext, live)
+	ctx, stop := r.handlerContext(r.operationContext, live)
 	defer stop()
 	output, err := handler.execute(ctx, input, r.watch.run)
 	if err != nil {

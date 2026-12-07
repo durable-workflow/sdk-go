@@ -12,6 +12,8 @@ import (
 type Context = workflowcontext.Context
 
 // ReadOnlyContext is assigned to handlers that observe workflow state.
+// Queries see the replayed clock and the values passed to the latest workflow
+// operation reached while reconstructing their history snapshot.
 type ReadOnlyContext = workflowcontext.ReadOnlyContext
 
 // WithValue returns a child context with an additional workflow-scoped value.

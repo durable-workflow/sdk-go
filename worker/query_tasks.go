@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"go.durable-workflow.com/sdk/internal/transport"
-	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
 const queryTaskPath = "/api/worker/query-tasks"
@@ -193,6 +192,7 @@ func (r *Registration) executeQuery(ctx context.Context, task *queryClaim) ([]by
 		offline: true, updateHandlers: r.updates[task.Workflow], runID: task.Run,
 		signalHandlers: r.signals[task.Workflow],
 		fetchExternal:  r.fetchExternalPayload, turnPlan: turns, behaviorFlags: flags,
+		observeContext: true,
 	})
 	if replay.err != nil {
 		return nil, queryReplayFailure(replay.err), abandoned
@@ -210,7 +210,7 @@ func (r *Registration) executeQuery(ctx context.Context, task *queryClaim) ([]by
 			}
 			done <- answer
 		}()
-		frame, err := handler.call(workflowcontext.New(replay.clock).ReadOnly(), queryArgs)
+		frame, err := handler.call(replay.observation, queryArgs)
 		answer = result{frame: frame, fault: queryCallbackFailure(err)}
 	}()
 	select {
