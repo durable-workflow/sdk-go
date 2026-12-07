@@ -49,6 +49,7 @@ type activityStatus struct {
 	CancelRequested   bool   `json:"cancel_requested"`
 	HeartbeatRecorded *bool  `json:"heartbeat_recorded"`
 	Reason            string `json:"reason"`
+	TimeoutKind       string `json:"timeout_kind"`
 	Cancellation      *struct {
 		RequestID         string `json:"request_id"`
 		CancellationEvent string `json:"cancellation_history_event_id"`
@@ -87,6 +88,12 @@ func (r *Registration) observeActivityOnce(ctx context.Context, claim *activityC
 			stop.requestID = receipt.RequestID
 		}
 		return stop
+	}
+	if status.Reason == "attempt_closed" {
+		switch status.TimeoutKind {
+		case "schedule_to_start", "start_to_close", "schedule_to_close", "heartbeat":
+			return activityStop{cause: &ActivityTimeoutError{Kind: status.TimeoutKind}}
+		}
 	}
 	return activityStop{cause: activityStopCause(status.Reason)}
 }
