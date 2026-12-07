@@ -84,6 +84,7 @@ func TestPortableReplayBindsIntegrityBeforeWorkflow(t *testing.T) {
 		{name: "valid", key: key},
 		{name: "key missing", want: "signature verification"},
 		{name: "wrong key", key: "wrong", want: "signature verification"},
+		{name: "wrong full-length key", key: "different-signing-key", want: "signature verification"},
 		{name: "changed cause", key: key, want: "checksum verification", edit: func(raw []byte) []byte {
 			return bytes.Replace(raw, []byte("Storage busy"), []byte("Storage idle"), 1)
 		}},

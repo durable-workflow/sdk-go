@@ -28,6 +28,8 @@ func childTurnHistoryEvent(t *testing.T, kind string, seq, runNumber int, at tim
 	return historyEvent{Kind: kind, Sequence: seq, Recorded: at, Payload: payload}
 }
 
+const legacyResumeSigningKey = "test-legacy-signing-key"
+
 func TestReplayTrackedPlainChild(t *testing.T) {
 	var registry Registry
 	parent := dw.Workflow[dw.Unit, string]("fixture.child-parent")
@@ -62,8 +64,8 @@ func TestReplayTrackedPlainChild(t *testing.T) {
 			p.Inputs = []workflowTaskTurnInput{}
 		}, want: "has no input application on a later workflow turn"},
 		{name: "completed legacy resume task proves the application", legacy: "match"},
-		{name: "signed legacy resume evidence", legacy: "signed", key: "test-key"},
-		{name: "legacy resume evidence requires the configured signature", legacy: "match", key: "test-key", want: "has no input application"},
+		{name: "signed legacy resume evidence", legacy: "signed", key: legacyResumeSigningKey},
+		{name: "legacy resume evidence requires the configured signature", legacy: "match", key: legacyResumeSigningKey, want: "has no input application"},
 		{name: "legacy resume task has the wrong child run", legacy: "wrong child", want: "has no input application"},
 		{name: "legacy resume task did not author the completion", legacy: "wrong writer", want: "has no input application"},
 		{name: "legacy resume task is duplicated", legacy: "duplicate", want: "has no input application"},
@@ -164,7 +166,7 @@ func addLegacyChildTask(t *testing.T, bundle, completion map[string]any, mode st
 		"canonicalization": "json-recursive-ksort-v1", "checksum_algorithm": "sha256", "checksum": hex.EncodeToString(checksum[:]),
 	}
 	if mode == "signed" {
-		mac := hmac.New(sha256.New, []byte("test-key"))
+		mac := hmac.New(sha256.New, []byte(legacyResumeSigningKey))
 		_, _ = mac.Write(canonical)
 		integrity["signature_algorithm"] = "hmac-sha256"
 		integrity["signature"] = hex.EncodeToString(mac.Sum(nil))
