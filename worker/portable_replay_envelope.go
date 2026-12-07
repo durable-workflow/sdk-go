@@ -76,6 +76,9 @@ func verifyPortableReplayIntegrity(integrity map[string]any, canonical []byte, s
 	}
 	algorithm, signature := integrity["signature_algorithm"], integrity["signature"]
 	if algorithm == nil && signature == nil {
+		if signingKey != "" {
+			return errors.New("portable workflow history signature is required when a signing key is configured")
+		}
 		return nil
 	}
 	value, _ := signature.(string)
