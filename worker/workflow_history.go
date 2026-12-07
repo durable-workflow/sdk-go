@@ -507,6 +507,7 @@ func recordedActivityFailure(event historyEvent, payload stepEvent) (*dw.Activit
 	}
 	if event.Kind == "ActivityTimedOut" {
 		failure.TimeoutKind = payload.TimeoutKind
+		failure.TimeoutMessage = payload.Message
 		return failure, nil
 	}
 	cause, err := recordedApplicationFailure(event, payload, "activity")
