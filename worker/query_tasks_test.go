@@ -118,7 +118,7 @@ func TestQueryUsesTheBehaviorFlagsOfItsSnapshotTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	worker := Registration{queries: decl.QueryHandlers, workflows: decl.WorkflowHandlers, stagedPatches: true}
+	worker := Registration{queries: decl.QueryHandlers, workflows: decl.WorkflowHandlers, flagReader: true}
 	arguments, err := json.Marshal(avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, []any{durableworkflow.Unit{}})})
 	if err != nil {
 		t.Fatal(err)
@@ -169,6 +169,7 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 	}{
 		{name: "complete"},
 		{name: "empty workflow arguments"},
+		{name: "negotiated flag reader"},
 		{name: "wrong receipt", transportCode: "invalid_query_receipt"},
 		{name: "wrong owner", transportCode: "invalid_query_claim"},
 		{name: "unknown query", reason: "rejected_unknown_query", message: "Go query is not registered"},
@@ -214,9 +215,14 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 
 			wantComplete := tc.reason == "" && tc.name != "wrong owner" || tc.name == "server limit"
 			wantFail := tc.reason != ""
+			flagReader := tc.name == "negotiated flag reader"
+			version := protocolVersion
+			if flagReader {
+				version = workflowTurnsProtocol
+			}
 			var complete, failed atomic.Bool
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-				if request.Method != http.MethodPost || request.Header.Get(protocolHeader) != protocolVersion {
+				if request.Method != http.MethodPost || request.Header.Get(protocolHeader) != version {
 					t.Error("query request did not use the worker protocol")
 				}
 				switch request.URL.Path {
@@ -290,8 +296,9 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 			recorder := &metricRecorder{}
 			registration = Registration{
 				http: client, workerID: "owner", taskQueue: "queue", querySlot: make(chan struct{}, 1),
-				metrics: recorder,
-				queries: map[string]map[string]registeredHandler[workflow.ReadOnlyContext]{base.Type: {queryName: handler}},
+				flagReader: flagReader,
+				metrics:    recorder,
+				queries:    map[string]map[string]registeredHandler[workflow.ReadOnlyContext]{base.Type: {queryName: handler}},
 				workflows: map[string]registeredHandler[workflow.Context]{base.Type: bindHandler(RegistrationSite{},
 					func(workflow.Context, durableworkflow.Unit) (durableworkflow.Unit, error) {
 						return durableworkflow.Unit{}, nil

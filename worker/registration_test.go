@@ -27,6 +27,8 @@ func TestWorkflowTurnProtocolRequiresRegistrationAcknowledgement(t *testing.T) {
 		discovery, acknowledgement bool
 		selected                   string
 		childDiscovery, childAck   bool
+		flagDiscovery, flagAck     bool
+		registrationMismatch       bool
 	}{
 		{name: "confirmed", discovery: true, acknowledgement: true, selected: workflowTurnsProtocol},
 		{name: "unconfirmed", discovery: true, selected: protocolVersion},
@@ -35,6 +37,11 @@ func TestWorkflowTurnProtocolRequiresRegistrationAcknowledgement(t *testing.T) {
 		{name: "child inputs unconfirmed", discovery: true, acknowledgement: true, selected: workflowTurnsProtocol, childDiscovery: true},
 		{name: "child inputs unsolicited", discovery: true, acknowledgement: true, selected: workflowTurnsProtocol, childAck: true},
 		{name: "child inputs need workflow turns", selected: protocolVersion, childDiscovery: true, childAck: true},
+		{name: "flag reader confirmed", discovery: true, acknowledgement: true, selected: workflowTurnsProtocol, flagDiscovery: true, flagAck: true},
+		{name: "flag reader unconfirmed", discovery: true, acknowledgement: true, flagDiscovery: true, registrationMismatch: true},
+		{name: "flag reader needs turn acknowledgement", discovery: true, flagDiscovery: true, flagAck: true, registrationMismatch: true},
+		{name: "flag reader unsolicited", discovery: true, acknowledgement: true, selected: workflowTurnsProtocol, flagAck: true},
+		{name: "flag reader cannot negotiate without turns", selected: protocolVersion, flagDiscovery: true, flagAck: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var registry Registry
@@ -44,6 +51,7 @@ func TestWorkflowTurnProtocolRequiresRegistrationAcknowledgement(t *testing.T) {
 				}); err != nil {
 				t.Fatal(err)
 			}
+			var deregistered atomic.Int32
 			capability := capabilityDeclaration{Supported: true, MinimumProtocolVersion: workflowTurnsProtocol}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
@@ -55,6 +63,9 @@ func TestWorkflowTurnProtocolRequiresRegistrationAcknowledgement(t *testing.T) {
 					if test.childDiscovery {
 						capabilities[childTurnInputCapability] = capability
 					}
+					if test.flagDiscovery {
+						capabilities[flagReaderCapability] = capability
+					}
 					_ = json.NewEncoder(w).Encode(map[string]any{"worker_protocol": map[string]any{"version": protocolVersion, "server_capabilities": capabilities}})
 				case "/api/worker/register":
 					var offer struct {
@@ -62,7 +73,8 @@ func TestWorkflowTurnProtocolRequiresRegistrationAcknowledgement(t *testing.T) {
 					}
 					if err := json.NewDecoder(r.Body).Decode(&offer); err != nil || r.Header.Get(protocolHeader) != protocolVersion ||
 						offer.Manifest[workflowTurnsCapability].supportsWorkflowTurns() != test.discovery ||
-						offer.Manifest[childTurnInputCapability].supportsWorkflowTurns() != (test.discovery && test.childDiscovery) {
+						offer.Manifest[childTurnInputCapability].supportsWorkflowTurns() != (test.discovery && test.childDiscovery) ||
+						offer.Manifest[flagReaderCapability].supportsWorkflowTurns() != (test.discovery && test.flagDiscovery) {
 						t.Errorf("incorrect turn capability offer: %+v, %v", offer, err)
 					}
 					receipt := workerReceipt()
@@ -74,9 +86,24 @@ func TestWorkflowTurnProtocolRequiresRegistrationAcknowledgement(t *testing.T) {
 					if test.childAck {
 						reply[childTurnInputCapability] = capability
 					}
+					if test.flagAck {
+						reply[flagReaderCapability] = capability
+					}
 					receipt["server_capabilities"] = reply
 					w.WriteHeader(http.StatusCreated)
 					_ = json.NewEncoder(w).Encode(receipt)
+				case "/api/worker/registrations/fixture-worker/deregister":
+					var fence struct {
+						Token string `json:"registration_token"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&fence); err != nil || fence.Token != fixtureFence {
+						t.Error("mismatch cleanup did not prove the registration")
+					}
+					deregistered.Add(1)
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"outcome": "deregistered", "worker_id": "fixture-worker", "registration_token": fixtureFence,
+						"recovered_workflow_task_count": 0,
+					})
 				default:
 					t.Errorf("unexpected worker route %s", r.URL.Path)
 					w.WriteHeader(http.StatusNotFound)
@@ -86,8 +113,18 @@ func TestWorkflowTurnProtocolRequiresRegistrationAcknowledgement(t *testing.T) {
 			registration, err := Register(t.Context(), &registry, RegistrationConfig{
 				Endpoint: server.URL, WorkerID: "fixture-worker", TaskQueue: "queue",
 			})
+			if test.registrationMismatch {
+				expectTransportCode(t, err, "sdk_behavior_flags_reader_registration_mismatch", 0)
+				if registration != nil || deregistered.Load() != 1 {
+					t.Fatal("unacknowledged reader registration remained active")
+				}
+				return
+			}
 			if err != nil {
 				t.Fatal(err)
+			}
+			if want := test.discovery && test.acknowledgement && test.flagDiscovery && test.flagAck; registration.flagReader != want || deregistered.Load() != 0 {
+				t.Fatalf("flag reader acknowledgement = %v, want %v", registration.flagReader, want)
 			}
 			if got := registration.workflowProtocol(); got != test.selected {
 				t.Fatalf("registration selected protocol %s, want %s", got, test.selected)
