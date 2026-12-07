@@ -53,13 +53,18 @@ func TestColdReplayReleasesItsCoroutinesAfterEveryOutcome(t *testing.T) {
 			t.Fatalf("unexpected panic outcome: %+v", faulted)
 		}
 	}
+	assertReplayCoroutinesStopped(t, started, 3*repeats)
+}
+
+func assertReplayCoroutinesStopped(t *testing.T, started chan string, want int) {
+	t.Helper()
 	close(started)
-	coroutines := make(map[string]struct{}, 3*repeats)
+	coroutines := make(map[string]struct{}, want)
 	for header := range started {
 		coroutines[header] = struct{}{}
 	}
-	if _, invalid := coroutines[""]; invalid || len(coroutines) != 3*repeats {
-		t.Fatalf("recorded %d distinct coroutine headers, want %d valid headers", len(coroutines), 3*repeats)
+	if _, invalid := coroutines[""]; invalid || len(coroutines) != want {
+		t.Fatalf("recorded %d distinct coroutine headers, want %d valid headers", len(coroutines), want)
 	}
 	// The result channel can wake the caller immediately before the coroutine
 	// exits. Check the specific coroutines under test and allow for scheduling.

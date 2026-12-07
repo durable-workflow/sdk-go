@@ -56,10 +56,12 @@ func TestParallelTimersScheduleAndReplayInAuthoredOrder(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			type scopeKey struct{}
+			started := make(chan string, 3)
 			var active atomic.Int32
 			var order []string
 			makeBranch := func(name string, delay time.Duration) func(workflow.Context) (string, error) {
 				return func(ctx workflow.Context) (string, error) {
+					started <- string(currentGoroutineHeader())
 					active.Add(1)
 					defer active.Add(-1)
 					if ctx.Value(scopeKey{}) != "inherited" {
@@ -77,6 +79,7 @@ func TestParallelTimersScheduleAndReplayInAuthoredOrder(t *testing.T) {
 				}
 			}
 			handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ dw.Unit) ([]string, error) {
+				started <- string(currentGoroutineHeader())
 				ctx = workflow.WithValue(ctx, scopeKey{}, "inherited")
 				return workflow.Parallel(ctx, makeBranch("left", 4*time.Second), makeBranch("right", 2*time.Second))
 			})
@@ -107,6 +110,7 @@ func TestParallelTimersScheduleAndReplayInAuthoredOrder(t *testing.T) {
 			if !slices.Equal(order, wantOrder) {
 				t.Fatalf("branch order = %v, want %v", order, wantOrder)
 			}
+			assertReplayCoroutinesStopped(t, started, 3)
 		})
 	}
 }
@@ -207,17 +211,22 @@ func TestParallelBranchPanicJoinsParkedBranches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	const repeats = 32
+	started := make(chan string, 3*repeats)
 	var active atomic.Int32
 	handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ dw.Unit) ([]dw.Unit, error) {
+		started <- string(currentGoroutineHeader())
 		return workflow.Parallel(ctx, func(branch workflow.Context) (dw.Unit, error) {
+			started <- string(currentGoroutineHeader())
 			active.Add(1)
 			defer active.Add(-1)
 			return dw.Unit{}, workflow.Sleep(branch, time.Second)
 		}, func(workflow.Context) (dw.Unit, error) {
+			started <- string(currentGoroutineHeader())
 			panic("branch panic")
 		})
 	})
-	for range 32 {
+	for range repeats {
 		result, abandoned := runWorkflowReplay(t.Context(), []historyEvent{
 			{Kind: "StartAccepted", Sequence: 1}, {Kind: "WorkflowStarted", Sequence: 2},
 		}, time.Unix(100, 0), input, handler, replayOptions{})
@@ -227,6 +236,7 @@ func TestParallelBranchPanicJoinsParkedBranches(t *testing.T) {
 			t.Fatalf("panic failed to unwind the entire group: %+v, active = %d", result, active.Load())
 		}
 	}
+	assertReplayCoroutinesStopped(t, started, 3*repeats)
 }
 
 func TestParallelBranchCannotUseTheParentCommandContext(t *testing.T) {
