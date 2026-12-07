@@ -48,13 +48,13 @@ workflow task and prints `Hello, Durable Workflow!`. An unavailable server
 returns an error that includes its address. Stop the development server with
 Ctrl+C when finished.
 
-Once the preview tag is published, copy
+To use the published preview, copy
 [`examples/firstworkflow/main.go`](examples/firstworkflow/main.go)
 into an empty directory to run the sample with the installed Go SDK.
 
 ```sh
 go mod init hello-workflow
-go get go.durable-workflow.com/sdk@v0.1.0
+go get go.durable-workflow.com/sdk@v0.18.0
 DW_ENDPOINT="http://127.0.0.1:PORT" DW_AUTH_TOKEN="$(cat /path/to/workdir/token)" go run .
 ```
 
