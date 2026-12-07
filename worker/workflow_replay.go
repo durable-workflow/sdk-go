@@ -117,6 +117,7 @@ type historyEvent struct {
 
 type workflowCommand struct {
 	workflowPatchMarker
+	parallelGroup
 	updateCommand
 	conditionFields
 	workflowcontext.ActivityTimeouts
@@ -140,6 +141,7 @@ type workflowCommand struct {
 
 type replayStep struct {
 	id                      string
+	parallelTimer           parallelTimerMember
 	delay                   int64
 	historySeq              int
 	resolved                time.Time
@@ -198,6 +200,7 @@ type workflowReplay struct {
 	versionDecisions    map[string]int
 	computingSideEffect bool
 	evaluatingCondition bool
+	runningParallel     bool
 	nextCondition       uint64
 	conditionBindings   []ReplayConditionBinding
 	anchorConditions    bool
@@ -367,6 +370,7 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 	}
 	ctx = workflowcontext.WithConditionRuntime(ctx, r.awaitCondition)
 	ctx = workflowcontext.WithChildRuntime(ctx, r.callChildWorkflow)
+	ctx = workflowcontext.WithParallelRuntime(ctx, r.parallel)
 	ctx = workflowcontext.WithPatchRuntime(ctx, func(id string, source workflowcontext.Source) (bool, error) {
 		var turn workflowTaskTurn
 		if len(r.turns) != 0 {
@@ -412,14 +416,10 @@ func (r *workflowReplay) sleep(duration time.Duration, source workflowcontext.So
 	if err := r.canRun(); err != nil {
 		return err
 	}
-	remainder := duration % time.Second
-	if duration <= 0 || (remainder != 0 && !r.hasBehaviorFlag(timerCeilBehaviorFlag)) {
-		r.fault = errors.New("workflow timer requires a positive whole-second duration")
-		return r.fault
-	}
-	delay := int64(duration / time.Second)
-	if remainder != 0 {
-		delay++
+	delay, err := r.timerDelay(duration)
+	if err != nil {
+		r.fault = err
+		return err
 	}
 	if err := r.cancellationBeforeSchedule("timer", source); err != nil {
 		return err
@@ -429,6 +429,9 @@ func (r *workflowReplay) sleep(duration time.Duration, source workflowcontext.So
 	}
 
 	step := r.steps[r.cursor]
+	if step.parallelTimer.base != 0 {
+		return r.wrongCommand("timer", "parallel timers", source)
+	}
 	if step.kind() != "timer" {
 		return r.wrongCommand("timer", step.kind(), source)
 	}
@@ -444,6 +447,18 @@ func (r *workflowReplay) sleep(duration time.Duration, source workflowcontext.So
 		return r.yield(nil)
 	}
 	return r.advance(step.resolved)
+}
+
+func (r *workflowReplay) timerDelay(duration time.Duration) (int64, error) {
+	remainder := duration % time.Second
+	if duration <= 0 || (remainder != 0 && !r.hasBehaviorFlag(timerCeilBehaviorFlag)) {
+		return 0, errors.New("workflow timer requires a positive whole-second duration")
+	}
+	seconds := int64(duration / time.Second)
+	if remainder != 0 {
+		seconds++
+	}
+	return seconds, nil
 }
 
 func (r *workflowReplay) callActivity(name, arguments string, options workflowcontext.ActivityOptions, destination any, source workflowcontext.Source) error {
@@ -505,6 +520,9 @@ func (r *workflowReplay) canRun() error {
 	}
 	if r.evaluatingCondition && r.fault == nil {
 		r.fault = errors.New("condition predicates cannot issue workflow commands")
+	}
+	if r.runningParallel && r.fault == nil {
+		r.fault = errors.New("parallel workflow branches must use their supplied context")
 	}
 	return r.fault
 }

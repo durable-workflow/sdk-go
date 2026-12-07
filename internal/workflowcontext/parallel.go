@@ -1,0 +1,24 @@
+package workflowcontext
+
+import (
+	"errors"
+	"time"
+)
+
+func WithParallelRuntime(ctx Context, run func(Context, []func(Context) error, Source) error) Context {
+	ctx.parallel = run
+	return ctx
+}
+
+func Parallel(ctx Context, branches []func(Context) error, source Source) error {
+	if ctx.parallel == nil {
+		return errors.New("parallel workflow branches require an executing workflow")
+	}
+	ctx.observe()
+	return ctx.parallel(ctx, branches, source)
+}
+
+// TimerBranch shares the parent observations. Its dispatcher owns the wait.
+func TimerBranch(parent Context, sleep func(time.Duration, Source) error) Context {
+	return Context{view: parent.view, logger: parent.logger, offline: parent.offline, sleep: sleep}
+}

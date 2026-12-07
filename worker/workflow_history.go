@@ -15,6 +15,7 @@ import (
 
 type stepEvent struct {
 	workflowPatchMarker
+	parallelGroup
 	ConditionClock json.RawMessage `json:"condition_wait_resolution_clock"`
 
 	signalPayload
@@ -164,6 +165,16 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 			}
 			continue
 		case "TimerScheduled", "ActivityScheduled", "ChildWorkflowScheduled", "SideEffectRecorded", "SignalWaitOpened", "ConditionWaitOpened", "VersionMarkerRecorded":
+			var member parallelTimerMember
+			if event.Kind == "TimerScheduled" {
+				member, err = payload.parallelGroup.timer(payload.Index)
+				if err != nil {
+					return nil, err
+				}
+				if member.base != 0 && (options.turnPlan != nil || options.cancellation != nil) {
+					return nil, errors.New("parallel timer replay requires an untracked, non-cancelled workflow")
+				}
+			}
 			if len(steps) != 0 {
 				previous := &steps[len(steps)-1]
 				// A cancelled wait can be followed by durable cleanup work.
@@ -172,7 +183,7 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 					previous.resolved, previous.resolvedAt = previous.cancellation.at, previous.cancellation.delivery
 				}
 			}
-			if payload.Index != len(steps)+1 || (len(steps) > 0 && steps[len(steps)-1].resolved.IsZero()) {
+			if payload.Index != len(steps)+1 || !acceptsNextSchedule(steps, member) {
 				return nil, errors.New("commands are outside sequential replay order")
 			}
 			step, err := recordedStep(event, payload, options.readConditionClock)
@@ -186,6 +197,7 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 				step.numericVersion = hasNumericVersionFields(event.Payload)
 			}
 			step.openedAt = event.Sequence
+			step.parallelTimer = member
 			if !step.resolved.IsZero() {
 				step.resolvedAt = event.Sequence
 			}
@@ -198,7 +210,22 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 			if err := recordChildCancellation(event, payload.Index, steps, options.cancellation); err != nil {
 				return nil, err
 			}
-		case "TimerFired", "ActivityStarted", "ActivityHeartbeatRecorded", "ActivityRetryScheduled", "ActivityCompleted", "ActivityFailed", "ActivityTimedOut":
+		case "TimerFired":
+			member, err := payload.parallelGroup.timer(payload.Index)
+			if err != nil {
+				return nil, err
+			}
+			if payload.Index < 1 || payload.Index > len(steps) ||
+				(member.base == 0 && payload.Index != len(steps)) || member != steps[payload.Index-1].parallelTimer ||
+				(member.base != 0 && len(steps)-member.base+1 < member.size) {
+				return nil, errors.New("timer firing has no matching schedule")
+			}
+			step := &steps[payload.Index-1]
+			if err := step.record(ctx, event, payload, options.fetchExternal); err != nil {
+				return nil, err
+			}
+			step.resolvedAt = event.Sequence
+		case "ActivityStarted", "ActivityHeartbeatRecorded", "ActivityRetryScheduled", "ActivityCompleted", "ActivityFailed", "ActivityTimedOut":
 			if len(steps) == 0 || payload.Index != len(steps) {
 				return nil, errors.New("workflow event has no matching schedule")
 			}
@@ -271,6 +298,12 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 			}
 		default:
 			return nil, fmt.Errorf("workflow history event %q is unsupported by sequential replay", event.Kind)
+		}
+	}
+	if len(steps) != 0 {
+		group := steps[len(steps)-1].parallelTimer
+		if group.base != 0 && group.index != group.size-1 {
+			return nil, errors.New("workflow history is missing a scheduled parallel timer member")
 		}
 	}
 	for _, step := range steps {
