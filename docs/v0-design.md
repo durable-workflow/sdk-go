@@ -174,7 +174,7 @@ Keep the root module at `go.durable-workflow.com/sdk` with a standard-library an
 dependency budget. Support the two active Go major releases with a `go` directive for the older one.
 Keep the client independent of worker packages, checked through `go list -deps`. Put test helpers,
 the analyzer, and OpenTelemetry in separate modules. Favor concrete client and handle types, with
-interfaces for extension points and documented experimental APIs. Write the `/v2` policy before 1.0.
+interfaces for extension points and documented experimental APIs.
 This gives callers who only need client operations a small dependency graph and lets tooling evolve
 on its own schedule. [Module layout](https://github.com/durable-workflow/sdk-go/issues/9) · [Go
 release policy](https://go.dev/doc/devel/release#policy)
@@ -185,6 +185,25 @@ the public package documentation and run the first-hour sample against the pinne
 server. A public Git repository with the matching module path is enough for Go's proxy to fetch the
 tag. [Go module publishing](https://go.dev/doc/modules/publishing) · [Go package
 indexing](https://pkg.go.dev/about#adding-a-package)
+
+### Versioned module paths
+
+The root module is `go.durable-workflow.com/sdk` for v0 and v1. The stable
+release uses the root `v1.0.0` tag and the same import paths as the preview.
+A later breaking public API release uses the next Go major version suffix,
+such as `go.durable-workflow.com/sdk/v2` with tag `v2.0.0`. Packages in that
+module use the matching prefix, such as `go.durable-workflow.com/sdk/v2/client`.
+The Go toolchain can resolve the two major versions independently.
+
+Companion modules keep their own version sequences. Their release tags use
+the module directory followed by its version, such as `analyzer/v0.1.0`.
+Add a major version suffix to a companion module path when that module
+reaches v2, regardless of the core SDK version.
+
+Go API versioning and durable history compatibility have separate checks.
+A release that changes the Go API or import path still needs the supported
+upgrade and rollback replay qualification for existing histories.
+[Go module path and tag rules](https://go.dev/ref/mod#major-version-suffixes)
 
 ## Deferred work
 
