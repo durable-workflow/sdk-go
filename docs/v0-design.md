@@ -136,15 +136,28 @@ fixtures](https://github.com/durable-workflow/.github/issues/536)
 
 ## 9. Definition identity
 
-Use explicit, opt-in, author-managed revisions for workflow definition pinning. The revision goes
-through the existing definition fingerprint field once its format and compatibility rules are agreed
-upstream. Embedded source can support diagnostics without affecting routing or replay. This keeps
-identities stable across equivalent builds, Go package moves, and comment edits. Require an explicit
-condition label and predicate revision. Distinguish repeated or parallel wait occurrences with
-deterministic execution order and branch identity. The shared contract must describe how these
-distinctions survive history export and replay. [Compiled SDK identity
-contract](https://github.com/durable-workflow/workflow/issues/1381) · [Prior fingerprint
-issue](https://github.com/durable-workflow/workflow/issues/1227)
+Use `worker.RegisterWorkflowWithRevision` to opt in to an authored definition revision for a
+workflow type. The SDK sends `revision:v1:<revision>` in `workflow_definition_fingerprints` and
+uses the same registration for offline replay. Keep the revision across equivalent builds, package
+moves, and comment edits. Change it when the workflow's replay contract changes. A revision is
+1 to 128 case-sensitive ASCII letters, digits, dots, underscores, or hyphens and starts with a letter
+or digit.
+
+Native can record a definition pin in `WorkflowStarted` when eligible registrations agree. A
+matching live poller takes precedence for a pinned run. When none is live, an eligible replacement
+that can validate the entry arguments may claim the task and attempt replay. A start with
+disagreeing eligible registrations has no pin. See the [execution model](#2-execution-model)
+for running incompatible revisions on separate queues.
+
+A durable condition wait has an authored label and predicate revision. Go allocates its logical
+occurrence from the branch path and branch-local wait ordinal. Parallel siblings with the same label
+have distinct occurrences based on their authored positions, and repeated waits on one branch get
+distinct ordinals. Reopening after a false wake keeps the occurrence and its recorded deadline.
+Before reopening during replay, Go verifies the label and predicate revision against the recorded
+values for that occurrence. The server's physical wait ID identifies an individual open.
+
+See the [compiled SDK identity contract](https://github.com/durable-workflow/workflow/blob/04f330a1d9b6967c42fed884f5963f91ee8c7905/docs/architecture/compiled-workflow-identity.md)
+for the wire fields, Native import and export behavior, and conformance cases.
 
 ## 10. SDK behavior flags
 
