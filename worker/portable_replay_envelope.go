@@ -66,6 +66,24 @@ func verifyPortableReplayEnvelope(wire []byte, signingKey string) error {
 	return validatePortableReplayBody(body)
 }
 
+func verifyLegacyReplayEnvelope(wire []byte, signingKey string) error {
+	decoded, err := decodeHistoryJSON(wire)
+	if err != nil {
+		return err
+	}
+	outer, _ := decoded.(map[string]any)
+	integrity, ok := outer["integrity"].(map[string]any)
+	if !ok {
+		return errors.New("workflow history export is missing integrity metadata")
+	}
+	delete(outer, "integrity")
+	canonical, err := encodeHistoryCanonicalJSON(outer)
+	if err != nil {
+		return err
+	}
+	return verifyPortableReplayIntegrity(integrity, canonical, signingKey)
+}
+
 func verifyPortableReplayIntegrity(integrity map[string]any, canonical []byte, signingKey string) error {
 	checksum := sha256.Sum256(canonical)
 	if integrity["canonicalization"] != "json-recursive-ksort-v1" || integrity["checksum_algorithm"] != "sha256" ||
