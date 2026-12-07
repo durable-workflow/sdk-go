@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-07
+
+### Added
+
+- `worker.ReplayActivity` reads a recorded activity result or failure during
+  offline replay using the activity's original positional arguments. An empty
+  argument list is preserved for workflows that recorded a zero-argument call.
+
 ## [0.12.0] - 2026-12-07
 
 ### Added
@@ -234,7 +242,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/durable-workflow/sdk-go/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/durable-workflow/sdk-go/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/durable-workflow/sdk-go/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/durable-workflow/sdk-go/compare/v0.9.0...v0.10.0
