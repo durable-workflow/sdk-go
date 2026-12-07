@@ -178,7 +178,7 @@ type replayResult struct {
 	workflowReturnedError bool
 	cancellationIntent    *cancellationBoundary
 	skipReport            bool
-	clock                 time.Time
+	observation           workflow.ReadOnlyContext
 }
 
 type workflowReplay struct {
@@ -206,7 +206,7 @@ type workflowReplay struct {
 	updateHandlers      map[string]registeredHandler[workflow.Context]
 	signalHandlers      map[string]registeredHandler[workflow.Context]
 	claimedUpdate       *acceptedWorkflowUpdate
-	updateContext       workflowcontext.ReadOnlyContext
+	operationContext    workflow.ReadOnlyContext
 	turns               []workflowTaskTurn
 	turnIndex           int
 	behaviorFlags       *replayBehaviorFlags
@@ -240,6 +240,7 @@ type replayOptions struct {
 	turnPlan            *replayTurnPlan
 	cancellation        *cancellationReplay
 	continuation        *recordedContinuation
+	observeContext      bool
 
 	cooperativeCancellation bool
 }
@@ -329,14 +330,14 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 			r.stopWorkflowLogging()
 			done <- result
 		}()
-		result = r.invoke(input, handler)
+		result = r.invoke(input, handler, options.observeContext)
 	}()
 
 	select {
 	case result := <-done:
 		close(r.unwind)
 		result.prefix = r.prefix
-		result.clock = r.now
+		result.observation = workflowcontext.Snapshot(r.operationContext, r.now)
 		return result, false
 	case command := <-r.yielded:
 		close(r.unwind)
@@ -346,7 +347,8 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 				return result, false
 			}
 			return replayResult{
-				command: command, prefix: r.prefix, clock: r.now, cancellationIntent: r.cancellationIntent,
+				command: command, prefix: r.prefix, cancellationIntent: r.cancellationIntent,
+				observation: workflowcontext.Snapshot(r.operationContext, r.now),
 			}, false
 		case <-ctx.Done():
 			return replayResult{err: ctx.Err()}, true
@@ -357,7 +359,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 	}
 }
 
-func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow.Context]) replayResult {
+func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow.Context], observeContext bool) replayResult {
 	ctx := workflowcontext.WithRuntime(func() time.Time { return r.now }, r.sleep, r.callActivity, r.continueAsNew, r.sideEffect, r.awaitSignal, r.watch.pause)
 	ctx = workflowcontext.WithOfflineReplay(ctx, r.offline)
 	if r.logHandler != nil {
@@ -375,8 +377,13 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 	if r.offline && len(r.turns) == 0 {
 		ctx = workflowcontext.WithVersionReader(ctx, r.readRecordedVersion)
 	}
-	if len(r.updateHandlers) != 0 || r.claimedUpdate != nil {
-		ctx = workflowcontext.ObserveOperations(ctx, func(view workflowcontext.ReadOnlyContext) { r.updateContext = view })
+	if observeContext || len(r.updateHandlers) != 0 || r.claimedUpdate != nil {
+		ctx = workflowcontext.ObserveOperations(ctx, func(view workflow.ReadOnlyContext) {
+			// Deferred workflow code may still try to call SDK operations while unwinding.
+			if !r.suspended {
+				r.operationContext = view
+			}
+		})
 	}
 	result, err := handler.execute(ctx, input, r.watch.run)
 	if r.fault != nil || r.suspended {

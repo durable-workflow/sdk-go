@@ -283,7 +283,7 @@ func TestCompiledConditionLiveReplayKeepsOccurrenceAndRemainingBudget(t *testing
 	firing := maps.Clone(record)
 	firing["timer_kind"], firing["delay_seconds"] = "condition_timeout", original.command.Timeout
 	fired := replay(appendConditionFixtureEvent(t, history, "TimerFired", deadline, firing), makeHandler(options), nil)
-	if fired.err != nil || fired.command == nil || fired.command.Type != "complete_workflow" || !fired.clock.Equal(deadline) {
+	if fired.err != nil || fired.command == nil || fired.command.Type != "complete_workflow" || !fired.observation.Now().Equal(deadline) {
 		t.Fatalf("condition timer firing did not advance the replay clock: %+v", fired)
 	}
 	for _, comparison := range fixture.Comparisons {

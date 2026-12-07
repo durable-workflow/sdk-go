@@ -17,7 +17,6 @@ type value struct {
 }
 
 // ReadOnlyContext contains the clock and values of its source context.
-// Query handlers observe the frozen history clock with a fresh context.
 type ReadOnlyContext struct {
 	now    time.Time
 	clock  func() time.Time
@@ -209,6 +208,11 @@ func WithValue(ctx Context, key, data any) Context {
 // ReadOnly returns the observation view used by query handlers.
 func (ctx Context) ReadOnly() ReadOnlyContext {
 	return ctx.view
+}
+
+// Snapshot keeps the workflow values and freezes the clock for a query.
+func Snapshot(view ReadOnlyContext, now time.Time) ReadOnlyContext {
+	return ReadOnlyContext{now: now, values: view.values}
 }
 
 // Now returns the replayed workflow time.

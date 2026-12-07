@@ -16,26 +16,40 @@ import (
 	"unicode/utf8"
 
 	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/transport"
 	"go.durable-workflow.com/sdk/workflow"
 )
 
-func TestQueryReadsTheClockAtItsHistoryCut(t *testing.T) {
+func TestQueryReadsWorkflowContextAtItsHistoryCut(t *testing.T) {
+	type phaseKey struct{}
+	type scopeKey struct{}
+	type observation struct {
+		Time  string
+		Phase string
+		Scope string
+	}
 	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 	wake := start.Add(time.Second)
-	query := durableworkflow.Query[durableworkflow.Unit, string]("clock")
+	query := durableworkflow.Query[durableworkflow.Unit, observation]("observe")
 	ref := durableworkflow.Workflow[durableworkflow.Unit, durableworkflow.Unit]("fixture.query")
 	var registry Registry
 	if err := RegisterWorkflow(&registry, ref, func(ctx workflow.Context, _ durableworkflow.Unit) (durableworkflow.Unit, error) {
+		ctx = workflow.WithValue(ctx, scopeKey{}, "workflow")
+		ctx = workflow.WithValue(ctx, phaseKey{}, "waiting")
+		defer func() { _ = workflow.Sleep(workflow.WithValue(ctx, phaseKey{}, "unwinding"), time.Second) }()
 		if err := workflow.Sleep(ctx, time.Second); err != nil {
 			return durableworkflow.Unit{}, err
 		}
+		ctx = workflow.WithValue(ctx, phaseKey{}, "resumed")
 		return durableworkflow.Unit{}, workflow.Sleep(ctx, time.Second)
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := RegisterQuery(&registry, ref, query, func(ctx workflow.ReadOnlyContext, _ durableworkflow.Unit) (string, error) {
-		return ctx.Now().Format(time.RFC3339Nano), nil
+	if err := RegisterQuery(&registry, ref, query, func(ctx workflow.ReadOnlyContext, _ durableworkflow.Unit) (observation, error) {
+		phase, _ := ctx.Value(phaseKey{}).(string)
+		scope, _ := ctx.Value(scopeKey{}).(string)
+		return observation{Time: ctx.Now().Format(time.RFC3339Nano), Phase: phase, Scope: scope}, nil
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +76,17 @@ func TestQueryReadsTheClockAtItsHistoryCut(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	want := encodeHistoryValue(t, wake.Format(time.RFC3339Nano))
+	checkObservation := func(t *testing.T, frame []byte, at time.Time, phase string) {
+		t.Helper()
+		var got observation
+		if err := avro.Unmarshal(frame, &got); err != nil {
+			t.Fatal(err)
+		}
+		want := observation{Time: at.Format(time.RFC3339Nano), Phase: phase, Scope: "workflow"}
+		if got != want {
+			t.Fatalf("query observation = %+v, want %+v", got, want)
+		}
+	}
 	for _, terminal := range []string{"", "WorkflowCompleted", "WorkflowFailed", "WorkflowContinuedAsNew",
 		"WorkflowTerminated", "WorkflowTimedOut", "WorkflowCancelled"} {
 		t.Run(terminal, func(t *testing.T) {
@@ -75,9 +99,7 @@ func TestQueryReadsTheClockAtItsHistoryCut(t *testing.T) {
 			if err != nil || abandoned {
 				t.Fatalf("query replay failed: %v, abandoned=%t", err, abandoned)
 			}
-			if encoded := base64.StdEncoding.EncodeToString(frame); encoded != want {
-				t.Fatal("query did not return its replay observation")
-			}
+			checkObservation(t, frame, wake, "resumed")
 		})
 	}
 	t.Run("tracked timer receipt awaiting application", func(t *testing.T) {
@@ -90,9 +112,7 @@ func TestQueryReadsTheClockAtItsHistoryCut(t *testing.T) {
 		if fault != nil || abandoned {
 			t.Fatalf("query replay failed: %v, abandoned=%t", fault, abandoned)
 		}
-		if got := base64.StdEncoding.EncodeToString(frame); got != encodeHistoryValue(t, start.Format(time.RFC3339Nano)) {
-			t.Fatal("query advanced past a receipt awaiting its workflow turn")
-		}
+		checkObservation(t, frame, start, "waiting")
 	})
 }
 

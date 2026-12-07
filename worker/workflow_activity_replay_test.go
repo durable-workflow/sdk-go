@@ -85,7 +85,7 @@ func TestWorkflowCatchesOnlyTheTerminalActivityFailure(t *testing.T) {
 	}
 	result := replay(history)
 	if result.err != nil || result.command == nil || result.command.Type != "complete_workflow" ||
-		result.command.Result == nil || !result.clock.Equal(fired) {
+		result.command.Result == nil || !result.observation.Now().Equal(fired) {
 		t.Fatalf("workflow did not complete after catch and timer: %+v", result)
 	}
 	var details int64
