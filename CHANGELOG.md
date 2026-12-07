@@ -6,6 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-07
+
+### Added
+
+- `metrics.NoopRecorder` provides an embeddable default for the experimental
+  metrics recorder interface.
+- `ActivityError.TimeoutMessage` exposes the diagnostic from the recorded
+  activity timeout. Older histories without a diagnostic leave the field empty.
+
+### Qualification
+
+- Release replay includes retained ordinary, known-flag and unknown-flag
+  histories. It checks restart, offline replay and recovery by a compatible
+  worker after the unknown-flag reader releases the original task.
+
 ## [0.19.0] - 2026-12-07
 
 ### Added
@@ -310,7 +325,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/durable-workflow/sdk-go/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/durable-workflow/sdk-go/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/durable-workflow/sdk-go/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/durable-workflow/sdk-go/compare/v0.16.0...v0.17.0
