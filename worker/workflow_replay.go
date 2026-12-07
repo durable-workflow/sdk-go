@@ -209,6 +209,7 @@ type workflowReplay struct {
 	updateContext       workflowcontext.ReadOnlyContext
 	turns               []workflowTaskTurn
 	turnIndex           int
+	behaviorFlags       *replayBehaviorFlags
 	patchStates         map[string]stagedPatchState
 	logHandler          slog.Handler
 	logGate             *workflowLogGate
@@ -284,6 +285,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		steps: steps, now: start,
 		yielded: make(chan *workflowCommand), unwind: make(chan struct{}),
 		watch: options.watch, offline: options.offline, payloadLimits: options.payloadLimits,
+		behaviorFlags:   options.behaviorFlags,
 		embeddedHistory: options.embeddedHistory,
 		updateHandlers:  options.updateHandlers, claimedUpdate: update,
 		signalHandlers: options.signalHandlers, anchorConditions: options.anchorConditions,
@@ -397,11 +399,15 @@ func (r *workflowReplay) sleep(duration time.Duration, source workflowcontext.So
 	if err := r.canRun(); err != nil {
 		return err
 	}
-	if duration <= 0 || duration%time.Second != 0 {
+	remainder := duration % time.Second
+	if duration <= 0 || (remainder != 0 && !r.hasBehaviorFlag(timerCeilBehaviorFlag)) {
 		r.fault = errors.New("workflow timer requires a positive whole-second duration")
 		return r.fault
 	}
 	delay := int64(duration / time.Second)
+	if remainder != 0 {
+		delay++
+	}
 	if err := r.cancellationBeforeSchedule("timer", source); err != nil {
 		return err
 	}

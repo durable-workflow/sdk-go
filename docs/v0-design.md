@@ -149,6 +149,13 @@ replay-affecting SDK fix an explicit history decision. [Shared behavior
 flags](https://github.com/durable-workflow/workflow/issues/1378) · [Upgrade
 fixtures](https://github.com/durable-workflow/.github/issues/533)
 
+The `go.timer-ceil-v1` reader is the timer fixture for this contract. On a turn
+that inherits the flag, `Sleep` rounds a positive fractional duration up to a
+whole-second delay. The emitting turn and earlier turns use the original timer
+validation. Both live execution and offline replay read the recorded logical
+turn boundary. Native authoring remains gated on the installed compatibility
+check.
+
 ## 11. Testing
 
 Use the worker's own replay engine for in-process tests, with isolated registrations and activity

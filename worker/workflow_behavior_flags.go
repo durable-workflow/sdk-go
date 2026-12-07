@@ -5,6 +5,8 @@ import (
 	"fmt"
 )
 
+const timerCeilBehaviorFlag = "go.timer-ceil-v1"
+
 // These are normalized replay inputs. The Server owns their wire projection.
 type behaviorFlagActivation struct {
 	id                   string
@@ -15,7 +17,6 @@ type behaviorFlagActivation struct {
 type replayBehaviorFlags struct {
 	turn        workflowTaskTurn
 	activations []behaviorFlagActivation
-	known       map[string]struct{}
 }
 
 type unsupportedBehaviorFlag struct {
@@ -51,7 +52,7 @@ func (flags *replayBehaviorFlags) validate() error {
 			return errors.New("SDK behavior flag activation is outside its emitting turn")
 		}
 		seen[activation.id] = struct{}{}
-		if _, known := flags.known[activation.id]; effective && !known && unsupported == nil {
+		if effective && activation.id != timerCeilBehaviorFlag && unsupported == nil {
 			unsupported = &unsupportedBehaviorFlag{id: activation.id, turn: turn.Sequence}
 		}
 	}
@@ -59,4 +60,17 @@ func (flags *replayBehaviorFlags) validate() error {
 		return unsupported
 	}
 	return nil
+}
+
+func (r *workflowReplay) hasBehaviorFlag(id string) bool {
+	if r.behaviorFlags == nil || len(r.turns) == 0 {
+		return false
+	}
+	turn := r.turns[r.turnIndex]
+	for _, activation := range r.behaviorFlags.activations {
+		if activation.id == id && turn.Sequence > activation.emittingTurn && turn.HistoryStart >= activation.effectiveHistoryFrom {
+			return true
+		}
+	}
+	return false
 }
