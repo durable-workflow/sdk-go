@@ -34,14 +34,16 @@ func (err *UnsupportedConditionClockError) Error() string {
 
 type conditionStep struct {
 	conditionFields
-	timerID       string
-	deadline      time.Time
-	clock         time.Time
-	cancelled     bool
-	fired         bool
-	updateReceipt int
-	stream        string
-	signal        *conditionSignal
+	timerID          string
+	deadline         time.Time
+	clock            time.Time
+	cancelled        bool
+	fired            bool
+	embeddedTimedOut bool
+	keepTimeoutClock bool
+	updateReceipt    int
+	stream           string
+	signal           *conditionSignal
 }
 
 func recordedConditionClock(event historyEvent, value json.RawMessage) (time.Time, error) {
@@ -109,6 +111,24 @@ func (step *replayStep) matchesConditionTimer(payload stepEvent) bool {
 	wait := step.condition
 	return wait != nil && payload.ConditionID == step.id && payload.TimerID != "" &&
 		payload.Occurrence == wait.Occurrence && payload.Key == wait.Key && payload.Revision == wait.Revision
+}
+
+func (step *replayStep) recordEmbeddedConditionTimeout(event historyEvent, payload stepEvent) error {
+	if !step.matchesConditionTimer(payload) {
+		return errors.New("embedded condition timeout does not identify its recorded wait and timer")
+	}
+	wait := step.condition
+	if !wait.fired || wait.embeddedTimedOut || wait.timerID != payload.TimerID ||
+		!sameConditionSeconds(wait.Timeout, payload.Timeout) || event.Recorded.IsZero() {
+		return errors.New("embedded condition timeout differs from its fired timer")
+	}
+
+	// Embedded PHP uses the firing time when it agrees with the timeout
+	// record. A separate timeout record or an ordered-input wait keeps
+	// the workflow clock at its previous value.
+	wait.embeddedTimedOut = true
+	wait.keepTimeoutClock = wait.keepTimeoutClock || !step.resolved.Equal(event.Recorded)
+	return nil
 }
 
 func (step *replayStep) validateCancelledConditionTimeout(payload stepEvent) error {

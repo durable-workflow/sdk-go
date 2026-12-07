@@ -145,7 +145,7 @@ jobs:
           go build -buildvcs=false -modfile="$RUNNER_TEMP/embedded-replay.mod" \
             -trimpath -o "$RUNNER_TEMP/embedded-replay" .
           go version -m "$RUNNER_TEMP/embedded-replay"
-          "$RUNNER_TEMP/embedded-replay" -saga-compensation \
+          "$RUNNER_TEMP/embedded-replay" -candidate \
             "$GITHUB_WORKSPACE/.embedded-replay-corpus/conformance/cross-release-replay/sets/embedded-php/workflow/2.49.0/sqlite"
 
   target-branch-qualification:

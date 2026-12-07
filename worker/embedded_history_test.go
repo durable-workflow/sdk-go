@@ -2,6 +2,8 @@ package worker
 
 import (
 	"encoding/json"
+	"errors"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -157,6 +159,108 @@ func TestEmbeddedChildFailureHandledKeepsTheRecordedResolution(t *testing.T) {
 			}
 			if len(steps) != 1 || steps[0].resolvedAt != failed.Sequence || !steps[0].resolved.Equal(ended) {
 				t.Fatal("handling annotation changed the child outcome's replay position or timestamp")
+			}
+		})
+	}
+}
+
+func TestReplayEmbeddedConditionTimeoutClock(t *testing.T) {
+	start := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
+	fired := start.Add(time.Second)
+	var registry Registry
+	ref := dw.Workflow[dw.Unit, string]("fixture.embedded-timeout")
+	if err := RegisterWorkflow(&registry, ref, func(ctx workflow.Context, _ dw.Unit) (string, error) {
+		ready, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{
+			Key: "ready", Revision: "v1", Timeout: time.Second,
+		}, func() bool { return ctx.Now().After(start) })
+		if err != nil {
+			return "", err
+		}
+		if ready {
+			return "", errors.New("recorded timeout satisfied the replayed condition")
+		}
+		return ctx.Now().UTC().Format(time.RFC3339Nano), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name, inputOrder, timer, source, wantError string
+		timedOut, wantClock                        time.Time
+		omitFired, duplicate                       bool
+	}{
+		{name: "matching time advances", timedOut: fired, wantClock: fired},
+		{name: "later marker keeps previous time", timedOut: fired.Add(time.Second), wantClock: start},
+		{name: "ordered input keeps previous time", timedOut: fired, inputOrder: "durable_receipt_order", wantClock: start},
+		{name: "wrong timer", timedOut: fired, timer: "other", wantError: "differs from its fired timer"},
+		{name: "missing firing", timedOut: fired, omitFired: true, wantError: "differs from its fired timer"},
+		{name: "duplicate marker", timedOut: fired, duplicate: true, wantError: "differs from its fired timer"},
+		{name: "native annotation refused", timedOut: fired, source: "standalone_server", wantError: "unsupported by sequential replay"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			wait := map[string]any{
+				"sequence": 1, "condition_wait_id": "wait-1", "condition_key": "ready",
+				"condition_definition_fingerprint": "revision:v1:v1", "timeout_seconds": 1,
+			}
+			if test.inputOrder != "" {
+				wait["condition_wait_input_order"] = test.inputOrder
+			}
+			timer := maps.Clone(wait)
+			timer["timer_kind"], timer["timer_id"], timer["delay_seconds"], timer["fire_at"] = "condition_timeout", "timer-1", 1, fired
+			outcome := maps.Clone(wait)
+			outcome["timer_id"] = "timer-1"
+			if test.timer != "" {
+				outcome["timer_id"] = test.timer
+			}
+
+			result := encodeHistoryValue(t, test.wantClock.Format(time.RFC3339Nano))
+			var events []map[string]any
+			addEvent := func(kind string, at time.Time, payload any) {
+				events = append(events, map[string]any{
+					"type": kind, "sequence": len(events) + 1, "recorded_at": at, "payload": payload,
+				})
+			}
+			addEvent("StartAccepted", start, nil)
+			addEvent("WorkflowStarted", start, nil)
+			addEvent("ConditionWaitOpened", start, wait)
+			addEvent("TimerScheduled", start, timer)
+			if !test.omitFired {
+				addEvent("TimerFired", fired, timer)
+			}
+			addEvent("ConditionWaitTimedOut", test.timedOut, outcome)
+			if test.duplicate {
+				addEvent("ConditionWaitTimedOut", test.timedOut, outcome)
+			}
+			addEvent("WorkflowCompleted", test.timedOut, map[string]any{
+				"output": avroEnvelope{Codec: "avro", Blob: result},
+			})
+			source := test.source
+			if source == "" {
+				source = "embedded"
+			}
+			bundle, err := json.Marshal(map[string]any{
+				"schema": "durable-workflow.v2.history-export", "schema_version": 2,
+				"history_complete": true, "redaction": map[string]bool{"applied": false},
+				"workflow": map[string]any{
+					"workflow_type": ref.Name(), "status": "completed", "source_runtime": source,
+					"started_at": start, "last_history_sequence": len(events),
+				},
+				"payloads": map[string]any{
+					"codec":     "avro",
+					"arguments": map[string]any{"available": true, "data": encodeHistoryValue(t, []any{dw.Unit{}})},
+					"output":    map[string]any{"available": true, "codec": "avro", "data": result},
+				},
+				"history_events": events,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = ReplayExport(t.Context(), &registry, bundle)
+			if test.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), test.wantError) {
+					t.Fatalf("replay returned %v, want %q", err, test.wantError)
+				}
+			} else if err != nil {
+				t.Fatal(err)
 			}
 		})
 	}

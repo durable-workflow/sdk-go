@@ -19,12 +19,14 @@ import (
 )
 
 const manifestDigest = "d88446568a16f1023be8663de13c2b2c4b2e7c35e877f835db403a67e192890c"
+const timeoutCondition = "release.timeout"
+const timeoutRevision = "v1"
 
 func main() {
 	log.SetFlags(0)
-	saga := flag.Bool("saga-compensation", false, "also replay the saga with an SDK that accepts embedded child failure handling")
+	candidate := flag.Bool("candidate", false, "include the cases supported by the candidate SDK")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: embedded-replay [-saga-compensation] RETAINED_SQLITE_SET")
+		fmt.Fprintln(os.Stderr, "usage: embedded-replay [-candidate] RETAINED_SQLITE_SET")
 	}
 	flag.Parse()
 	if flag.NArg() != 1 {
@@ -33,8 +35,8 @@ func main() {
 	}
 
 	families := []string{"single-activity", "signal-wait"}
-	if *saga {
-		families = append(families, "saga-compensation")
+	if *candidate {
+		families = append(families, "saga-compensation", "condition-timeout")
 	}
 	if err := replaySet(flag.Arg(0), families); err != nil {
 		log.Fatal(err)
@@ -75,7 +77,14 @@ func replaySet(directory string, families []string) error {
 		}
 
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		err = worker.ReplayExport(ctx, &registry, history)
+		err = worker.ReplayExport(ctx, &registry, history, worker.ReplayOptions{
+			ConditionBindings: []worker.ReplayConditionBinding{{
+				WorkflowType:        ref.Name(),
+				Key:                 timeoutCondition,
+				GoRevision:          timeoutRevision,
+				RecordedFingerprint: "sha256:4ef531b72ec4bb1821453a8394ef716f04287845681b6269b593a54941d3f0c7",
+			}},
+		})
 		cancel()
 		if err != nil {
 			return fmt.Errorf("replay %s: %w", family, err)
@@ -124,6 +133,14 @@ func replayWorkflow(ctx workflow.Context, family avro.Value) (avro.Value, error)
 		if err != nil {
 			return avro.Null(), err
 		}
+	case "condition-timeout":
+		ready, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{
+			Key: timeoutCondition, Revision: timeoutRevision, Timeout: time.Second,
+		}, func() bool { return false })
+		if err != nil {
+			return avro.Null(), err
+		}
+		decision = avro.Bool(ready)
 	case "saga-compensation":
 		reservation, err := workflow.CallActivity(ctx, greet, avro.String("reserve"))
 		if err != nil {

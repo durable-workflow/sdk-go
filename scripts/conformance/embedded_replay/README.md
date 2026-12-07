@@ -24,10 +24,11 @@ go version -m /tmp/embedded-replay
 /tmp/embedded-replay /path/to/retained/2.49.0/sqlite
 ```
 
-The Go CI workflow also passes `-saga-compensation` when building the driver
-against the SDK source under test. That case reads `saga-compensation.json`
-and verifies the recorded child failure and compensation activity. The
-published module pinned here covers the activity and signal cases.
+The Go CI workflow also passes `-candidate` when building the driver against
+the SDK source under test. It then replays `saga-compensation.json` and
+`condition-timeout.json`. The saga uses the recorded child failure and
+compensation activity. The timeout binds the Go predicate to the retained
+PHP fingerprint. The published module pinned here covers activity and signal.
 
 The other retained families and live mixed-runtime restart are tracked in
 [Server #1476](https://github.com/durable-workflow/server/issues/1476).

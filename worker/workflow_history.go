@@ -22,6 +22,7 @@ type stepEvent struct {
 	childHistory
 	ConditionID          string          `json:"condition_wait_id"`
 	ConditionClockPolicy string          `json:"condition_wait_resolution_clock_policy"`
+	ConditionInputOrder  string          `json:"condition_wait_input_order"`
 	ConditionSignalID    string          `json:"workflow_signal_id"`
 	InputReceiptSequence int             `json:"input_receipt_sequence"`
 	TimerKind            string          `json:"timer_kind"`
@@ -170,6 +171,9 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 			if err != nil {
 				return nil, err
 			}
+			if options.embeddedHistory && step.condition != nil {
+				step.condition.keepTimeoutClock = payload.ConditionInputOrder == "durable_receipt_order"
+			}
 			step.openedAt = event.Sequence
 			if !step.resolved.IsZero() {
 				step.resolvedAt = event.Sequence
@@ -208,6 +212,16 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 				return nil, errors.New("embedded handled failure has no matching child command")
 			}
 			if err := steps[len(steps)-1].recordEmbeddedChildFailureHandled(event, payload.FailureID); err != nil {
+				return nil, err
+			}
+		case "ConditionWaitTimedOut":
+			if !options.embeddedHistory {
+				return nil, fmt.Errorf("workflow history event %q is unsupported by sequential replay", event.Kind)
+			}
+			if len(steps) == 0 || payload.Index != len(steps) {
+				return nil, errors.New("embedded condition timeout has no matching wait sequence")
+			}
+			if err := steps[len(steps)-1].recordEmbeddedConditionTimeout(event, payload); err != nil {
 				return nil, err
 			}
 		case "SignalReceived", "MessageCursorAdvanced", "SignalApplied", "ConditionWaitSatisfied":
