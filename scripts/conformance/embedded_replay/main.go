@@ -20,7 +20,10 @@ import (
 
 const manifestDigest = "d88446568a16f1023be8663de13c2b2c4b2e7c35e877f835db403a67e192890c"
 const timeoutCondition = "release.timeout"
-const timeoutRevision = "v1"
+const approvalCondition = "release.approved"
+const conditionRevision = "v1"
+
+type approvalKey struct{}
 
 func main() {
 	log.SetFlags(0)
@@ -36,7 +39,7 @@ func main() {
 
 	families := []string{"single-activity", "signal-wait"}
 	if *candidate {
-		families = append(families, "saga-compensation", "condition-timeout")
+		families = append(families, "saga-compensation", "condition-timeout", "update-wait")
 	}
 	if err := replaySet(flag.Arg(0), families); err != nil {
 		log.Fatal(err)
@@ -65,6 +68,9 @@ func replaySet(directory string, families []string) error {
 	if err := worker.RegisterWorkflow(&registry, ref, replayWorkflow); err != nil {
 		return err
 	}
+	if err := worker.RegisterUpdate(&registry, ref, dw.Update[dw.Unit, bool]("approve"), approve); err != nil {
+		return err
+	}
 
 	for _, family := range families {
 		history, err := os.ReadFile(filepath.Join(directory, family+".json"))
@@ -81,8 +87,13 @@ func replaySet(directory string, families []string) error {
 			ConditionBindings: []worker.ReplayConditionBinding{{
 				WorkflowType:        ref.Name(),
 				Key:                 timeoutCondition,
-				GoRevision:          timeoutRevision,
+				GoRevision:          conditionRevision,
 				RecordedFingerprint: "sha256:4ef531b72ec4bb1821453a8394ef716f04287845681b6269b593a54941d3f0c7",
+			}, {
+				WorkflowType:        ref.Name(),
+				Key:                 approvalCondition,
+				GoRevision:          conditionRevision,
+				RecordedFingerprint: "sha256:18f1e725b7dcc7c485cfdcede54c4e83005338a92d560533379d00f9d6c0c4b5",
 			}},
 		})
 		cancel()
@@ -92,6 +103,15 @@ func replaySet(directory string, families []string) error {
 		fmt.Printf("PASS %s sha256:%s\n", family, digest)
 	}
 	return nil
+}
+
+func approve(ctx workflow.Context, _ dw.Unit) (bool, error) {
+	approved, ok := ctx.Value(approvalKey{}).(*bool)
+	if !ok {
+		return false, errors.New("approval update has no workflow state")
+	}
+	*approved = true
+	return true, nil
 }
 
 // replayWorkflow mirrors the selected branches of the retained embedded PHP
@@ -135,8 +155,18 @@ func replayWorkflow(ctx workflow.Context, family avro.Value) (avro.Value, error)
 		}
 	case "condition-timeout":
 		ready, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{
-			Key: timeoutCondition, Revision: timeoutRevision, Timeout: time.Second,
+			Key: timeoutCondition, Revision: conditionRevision, Timeout: time.Second,
 		}, func() bool { return false })
+		if err != nil {
+			return avro.Null(), err
+		}
+		decision = avro.Bool(ready)
+	case "update-wait":
+		approved := new(bool)
+		ctx = workflow.WithValue(ctx, approvalKey{}, approved)
+		ready, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{
+			Key: approvalCondition, Revision: conditionRevision,
+		}, func() bool { return *approved })
 		if err != nil {
 			return avro.Null(), err
 		}

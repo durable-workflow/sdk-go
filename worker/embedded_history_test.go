@@ -30,6 +30,15 @@ func TestReadEmbeddedAvroPayloads(t *testing.T) {
 		{"signal application", "SignalApplied",
 			`{"command":{"payload_codec":"avro"},"value":"` + blob + `"}`,
 			`{"command":{"payload_codec":"avro"},"value":` + envelope + `}`},
+		{"update admission", "UpdateAccepted",
+			`{"arguments":"` + blob + `","command":{"payload_codec":"avro"}}`,
+			`{"arguments":` + envelope + `,"command":{"payload_codec":"avro"}}`},
+		{"update application", "UpdateApplied",
+			`{"arguments":"` + blob + `","command":{"payload_codec":"avro"}}`,
+			`{"arguments":` + envelope + `,"command":{"payload_codec":"avro"}}`},
+		{"update result", "UpdateCompleted",
+			`{"command":{"payload_codec":"avro"},"result":"` + blob + `"}`,
+			`{"command":{"payload_codec":"avro"},"result":` + envelope + `}`},
 		{"workflow completion", "WorkflowCompleted",
 			`{"output":"` + blob + `","payload_codec":"avro"}`,
 			`{"output":` + envelope + `,"payload_codec":"avro"}`},
@@ -57,6 +66,39 @@ func TestReadEmbeddedAvroRequiresADeclaredCodec(t *testing.T) {
 	}}
 	if err := readEmbeddedAvro(&event); err == nil || !strings.Contains(err.Error(), "no Avro codec") {
 		t.Fatalf("embedded completion with JSON codec returned %v", err)
+	}
+}
+
+func TestEmbeddedConditionUpdateReceipt(t *testing.T) {
+	const outcome = `{
+		"update_id":"update","workflow_command_id":"command","workflow_instance_id":"workflow",
+		"workflow_run_id":"run","update_name":"approve",
+		"result":{"codec":"avro","blob":"wwHioz3/VYAiNwIB"},
+		"command":{"id":"command","type":"update","target_name":"approve","resolved_run_id":"run","message_sequence":1}
+	}`
+	const cursor = `{"stream_key":"instance:workflow","previous_position":0,"new_position":1}`
+	cases := []struct {
+		name, completion, advance, admission string
+		want                                 int
+		wantErr                              bool
+	}{
+		{"matching admission and cursor", outcome, cursor, "update", 4, false},
+		{"different admitted update", outcome, cursor, "other", 0, true},
+		{"different command", strings.Replace(outcome, `"id":"command"`, `"id":"other"`, 1), cursor, "update", 0, true},
+		{"different cursor position", outcome, strings.Replace(cursor, `"new_position":1`, `"new_position":2`, 1), "update", 0, true},
+		{"different cursor stream", outcome, strings.Replace(cursor, "instance:workflow", "instance:other", 1), "update", 0, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			history := []historyEvent{
+				{Kind: "UpdateCompleted", Sequence: 6, Payload: json.RawMessage(tc.completion)},
+				{Kind: "MessageCursorAdvanced", Sequence: 7, Payload: json.RawMessage(tc.advance)},
+			}
+			receipt, err := embeddedConditionUpdateReceipt(history, map[string]int{tc.admission: 4})
+			if receipt != tc.want || (err != nil) != tc.wantErr {
+				t.Fatalf("receipt = %d, error = %v, want receipt %d and error %t", receipt, err, tc.want, tc.wantErr)
+			}
+		})
 	}
 }
 

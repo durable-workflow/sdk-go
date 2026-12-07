@@ -190,6 +190,7 @@ type workflowReplay struct {
 	unwind              chan struct{}
 	watch               *workflowWatch
 	offline             bool
+	embeddedHistory     bool
 	payloadLimits       workerPayloadLimits
 	sideEffectBytes     int
 	patchDecisions      map[string]bool
@@ -281,7 +282,8 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		steps: steps, now: start,
 		yielded: make(chan *workflowCommand), unwind: make(chan struct{}),
 		watch: options.watch, offline: options.offline, payloadLimits: options.payloadLimits,
-		updateHandlers: options.updateHandlers, claimedUpdate: update,
+		embeddedHistory: options.embeddedHistory,
+		updateHandlers:  options.updateHandlers, claimedUpdate: update,
 		signalHandlers: options.signalHandlers, anchorConditions: options.anchorConditions,
 		conditionUpdateWait: options.conditionUpdateWait, conditionBindings: options.conditionBindings,
 		cancellation: options.cancellation, cooperativeCancellation: options.cooperativeCancellation,

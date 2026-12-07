@@ -1,6 +1,6 @@
 # Embedded PHP histories in the Go replayer
 
-This driver registers the activity and signal branches of the embedded PHP
+This driver registers branches of the embedded PHP
 release-replay workflow. It verifies the retained manifest and history
 checksums, then passes each original export to the Go SDK's offline replayer.
 The replayer uses the recorded activity results to compare the workflow's
@@ -25,10 +25,12 @@ go version -m /tmp/embedded-replay
 ```
 
 The Go CI workflow also passes `-candidate` when building the driver against
-the SDK source under test. It then replays `saga-compensation.json` and
-`condition-timeout.json`. The saga uses the recorded child failure and
-compensation activity. The timeout binds the Go predicate to the retained
-PHP fingerprint. The published module pinned here covers activity and signal.
+the SDK source under test. It adds `saga-compensation.json`,
+`condition-timeout.json`, and `update-wait.json`. The saga uses the recorded
+child failure and compensation activity. The timeout and update bind their
+Go predicates to the retained PHP fingerprints. The update invokes the
+registered handler and compares its recorded result. The published module
+pinned here covers activity and signal.
 
 The other retained families and live mixed-runtime restart are tracked in
 [Server #1476](https://github.com/durable-workflow/server/issues/1476).

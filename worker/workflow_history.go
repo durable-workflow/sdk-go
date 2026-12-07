@@ -25,6 +25,7 @@ type stepEvent struct {
 	ConditionInputOrder  string          `json:"condition_wait_input_order"`
 	ConditionSignalID    string          `json:"workflow_signal_id"`
 	InputReceiptSequence int             `json:"input_receipt_sequence"`
+	UpdateID             string          `json:"update_id"`
 	TimerKind            string          `json:"timer_kind"`
 	FireAt               time.Time       `json:"fire_at"`
 	Index                int             `json:"sequence"`
@@ -78,6 +79,7 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 	var steps []replayStep
 	var timerCancelled bool
 	conditionSignals := make(map[string]*conditionSignal)
+	var embeddedUpdateAdmissions map[string]int
 	flagPositions := make(map[int]struct{})
 	if flags := options.behaviorFlags; flags != nil {
 		for _, activation := range flags.activations {
@@ -154,6 +156,12 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 		case "UpdateAccepted", "UpdateApplied", "UpdateCompleted", "UpdateRejected":
 			// The update projection handles outcomes independently of authored
 			// workflow commands.
+			if options.embeddedHistory && event.Kind == "UpdateAccepted" {
+				if embeddedUpdateAdmissions == nil {
+					embeddedUpdateAdmissions = make(map[string]int)
+				}
+				embeddedUpdateAdmissions[payload.UpdateID] = event.Sequence
+			}
 			continue
 		case "TimerScheduled", "ActivityScheduled", "ChildWorkflowScheduled", "SideEffectRecorded", "SignalWaitOpened", "ConditionWaitOpened", "VersionMarkerRecorded":
 			if len(steps) != 0 {
@@ -235,6 +243,14 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 			if step.condition != nil {
 				if event.Kind == "ConditionWaitSatisfied" && payload.Index != len(steps) {
 					return nil, errors.New("condition satisfaction has no matching wait sequence")
+				}
+				if options.embeddedHistory && event.Kind == "ConditionWaitSatisfied" &&
+					payload.InputReceiptSequence == 0 && payload.ConditionSignalID == "" && payload.SignalName == "" {
+					receipt, err := embeddedConditionUpdateReceipt(history[:i], embeddedUpdateAdmissions)
+					if err != nil {
+						return nil, err
+					}
+					payload.InputReceiptSequence = receipt
 				}
 				if err := step.recordConditionSignal(event, payload, conditionSignals); err != nil {
 					return nil, err

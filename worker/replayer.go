@@ -325,7 +325,7 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 	}
 	var conditionBindings []ReplayConditionBinding
 	var runID string
-	if portable {
+	if portable || embedded {
 		runID = bundle.Workflow.RunID
 	}
 	if len(options) == 1 {
