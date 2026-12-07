@@ -123,6 +123,30 @@ jobs:
           go test -p 1 -race -count=1 ./...
       - name: Check the dependency budget
         run: scripts/ci/check-dependency-budget.sh
+      - name: Check out the retained embedded PHP histories
+        if: matrix.go == '1.27'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+        with:
+          repository: durable-workflow/.github
+          ref: 0bab6b9e35e0af2fc9b24abdd34ff824091b3f32
+          path: .embedded-replay-corpus
+          sparse-checkout: conformance/cross-release-replay/sets/embedded-php/workflow/2.49.0/sqlite
+          persist-credentials: false
+      - name: Replay retained embedded PHP histories with the candidate SDK
+        if: matrix.go == '1.27'
+        working-directory: scripts/conformance/embedded_replay
+        env:
+          GOWORK: "off"
+          GOPROXY: "off"
+        run: |
+          cp go.mod "$RUNNER_TEMP/embedded-replay.mod"
+          go mod edit -modfile="$RUNNER_TEMP/embedded-replay.mod" \
+            -replace="go.durable-workflow.com/sdk=$GITHUB_WORKSPACE"
+          go build -buildvcs=false -modfile="$RUNNER_TEMP/embedded-replay.mod" \
+            -trimpath -o "$RUNNER_TEMP/embedded-replay" .
+          go version -m "$RUNNER_TEMP/embedded-replay"
+          "$RUNNER_TEMP/embedded-replay" -candidate \
+            "$GITHUB_WORKSPACE/.embedded-replay-corpus/conformance/cross-release-replay/sets/embedded-php/workflow/2.49.0/sqlite"
 
   target-branch-qualification:
     name: Target branch qualification
