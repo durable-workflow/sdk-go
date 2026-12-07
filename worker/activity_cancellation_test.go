@@ -135,34 +135,62 @@ func testActivityCancellationAcknowledgement(t *testing.T, retire bool) {
 }
 
 func TestActivityObservationPreservesServerHeartbeatTimeout(t *testing.T) {
-	handler := bindHandler(RegistrationSite{}, func(ctx context.Context, _ input) (string, error) {
-		<-ctx.Done()
-		var timeout *ActivityTimeoutError
-		if cause := context.Cause(ctx); !errors.As(cause, &timeout) || timeout.Kind != "heartbeat" {
-			t.Errorf("callback cause = %v", cause)
-		}
-		return "", ctx.Err()
-	})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		switch req.URL.Path {
-		case "/api/worker/activity-tasks/poll":
-			writeObservableActivityClaim(t, w)
-		case "/api/worker/activity-tasks/task-1/status":
-			_, _ = io.WriteString(w, `{"task_id":"task-1","activity_attempt_id":"attempt-1","lease_owner":"owner",
-				"can_continue":false,"cancel_requested":false,"heartbeat_recorded":false,"reason":"heartbeat_timeout"}`)
-		default:
-			t.Errorf("unexpected request %s", req.URL.Path)
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer server.Close()
-	registration := activityTestRegistration(t, server, handler)
-	registration.observeActivity = true
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-	defer cancel()
-	worked, err := registration.RunOneActivity(ctx)
-	if !worked || !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("worked=%t, err=%v", worked, err)
+	for _, row := range []struct {
+		name   string
+		reason string
+		kind   string
+		want   error
+	}{
+		{name: "live deadline", reason: "heartbeat_timeout", want: context.DeadlineExceeded},
+		{name: "recorded deadline", reason: "attempt_closed", kind: "heartbeat", want: context.DeadlineExceeded},
+		{name: "legacy closed receipt", reason: "attempt_closed", want: ErrActivityWorkerLost},
+		{name: "unrecognized deadline", reason: "attempt_closed", kind: "unknown", want: ErrActivityWorkerLost},
+		{name: "ordinary lease loss", reason: "lease_expired", kind: "heartbeat", want: ErrActivityWorkerLost},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			handler := bindHandler(RegistrationSite{}, func(ctx context.Context, _ input) (string, error) {
+				<-ctx.Done()
+				cause := context.Cause(ctx)
+				if !errors.Is(cause, row.want) {
+					t.Errorf("callback cause = %v, want %v", cause, row.want)
+				}
+				if row.want == context.DeadlineExceeded {
+					var timeout *ActivityTimeoutError
+					if !errors.As(cause, &timeout) || timeout.Kind != "heartbeat" {
+						t.Errorf("callback cause = %v, want heartbeat timeout", cause)
+					}
+				}
+				return "", ctx.Err()
+			})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				switch req.URL.Path {
+				case "/api/worker/activity-tasks/poll":
+					writeObservableActivityClaim(t, w)
+				case "/api/worker/activity-tasks/task-1/status":
+					status := map[string]any{
+						"task_id": "task-1", "activity_attempt_id": "attempt-1", "lease_owner": "owner",
+						"can_continue": false, "cancel_requested": false, "heartbeat_recorded": false,
+						"reason": row.reason,
+					}
+					if row.kind != "" {
+						status["timeout_kind"] = row.kind
+					}
+					_ = json.NewEncoder(w).Encode(status)
+				default:
+					t.Errorf("unexpected request %s", req.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+			registration := activityTestRegistration(t, server, handler)
+			registration.observeActivity = true
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			worked, err := registration.RunOneActivity(ctx)
+			if !worked || !errors.Is(err, row.want) {
+				t.Fatalf("worked=%t, err=%v, want %v", worked, err, row.want)
+			}
+		})
 	}
 }
 
