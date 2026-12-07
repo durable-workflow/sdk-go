@@ -59,6 +59,66 @@ func TestActivityLoggerIncludesTheClaimIdentity(t *testing.T) {
 	}
 }
 
+func TestActivityLogsAnAcknowledgedRetryableFailure(t *testing.T) {
+	const marker = "fixture application failure text"
+	for _, test := range []struct {
+		name         string
+		nonRetryable bool
+		recorded     bool
+		wantLog      bool
+	}{
+		{name: "acknowledged retryable", recorded: true, wantLog: true},
+		{name: "acknowledged terminal", nonRetryable: true, recorded: true},
+		{name: "unacknowledged failure"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				switch req.URL.Path {
+				case "/api/worker/activity-tasks/poll":
+					claim := activityClaimFixture(t, time.Now().Add(time.Minute))
+					claim["run_id"] = "fixture-run"
+					_ = json.NewEncoder(w).Encode(map[string]any{"task": claim})
+				case "/api/worker/activity-tasks/task-1/fail":
+					_, _ = fmt.Fprintf(w, `{"task_id":"task-1","activity_attempt_id":"attempt-1","outcome":"failed","recorded":%t}`, test.recorded)
+				default:
+					t.Errorf("unexpected activity request %s", req.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+			handler := bindHandler(RegistrationSite{}, func(context.Context, input) (string, error) {
+				return "", &durableworkflow.ApplicationError{
+					Type: "fixture.retry", Message: marker, NonRetryable: test.nonRetryable,
+				}
+			})
+			registration := activityTestRegistration(t, server, handler)
+			var logs bytes.Buffer
+			registration.logger = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			if worked, err := registration.RunOneActivity(t.Context()); !worked || (err == nil) != test.recorded {
+				t.Fatalf("activity worked=%t, err=%v", worked, err)
+			}
+			if !test.wantLog {
+				if logs.Len() != 0 {
+					t.Fatalf("unexpected retry diagnostic: %s", &logs)
+				}
+				return
+			}
+			if strings.Contains(logs.String(), marker) {
+				t.Fatal("the retry diagnostic contained application failure text")
+			}
+			var event map[string]string
+			if err := json.Unmarshal(logs.Bytes(), &event); err != nil {
+				t.Fatal(err)
+			}
+			expectLogFields(t, event, map[string]string{
+				"level": "DEBUG", "msg": "Go activity reported a retryable failure", "worker_id": "owner",
+				"task_kind": "activity", "activity_type": "example.echo", "activity_task_id": "task-1",
+				"activity_attempt_id": "attempt-1", "workflow_run_id": "fixture-run",
+			})
+		})
+	}
+}
+
 // capturedRecords keeps every record, at every level, with its attributes
 // rendered as text so tests can search them for payload values.
 type capturedRecords struct {
