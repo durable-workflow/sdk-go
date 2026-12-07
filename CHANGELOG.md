@@ -6,6 +6,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-07
+
+### Added
+
+- `worker.ReplayContinuation` compares the replayed continue-as-new command
+  with the carried input in the linked successor's Native schema 3 export.
+  Both exports are verified before running workflow code.
+- `worker.ActivityInfoFromContext` exposes task, execution, and attempt
+  identifiers to ordinary activity callbacks.
+- The full workflow example covers a staged patch, side effects, activities,
+  timers, updates, queries, signals, continue-as-new, and cancellation.
+
+### Fixed
+
+- Strict FIPS replay returns a signing-key validation error for short HMAC keys.
+
 ## [0.18.0] - 2026-12-07
 
 ### Added
@@ -294,7 +310,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/durable-workflow/sdk-go/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/durable-workflow/sdk-go/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/durable-workflow/sdk-go/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/durable-workflow/sdk-go/compare/v0.15.0...v0.16.0
