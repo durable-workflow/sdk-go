@@ -34,7 +34,11 @@ type NoopRecorder struct{}
 var _ Recorder = NoopRecorder{}
 
 // Increment discards a counter observation.
-func (NoopRecorder) Increment(context.Context, string, int64, ...Tag) {}
+func (NoopRecorder) Increment(context.Context, string, int64, ...Tag) {
+	// An embedded recorder can leave counters disabled.
+}
 
 // Record discards a histogram observation.
-func (NoopRecorder) Record(context.Context, string, float64, ...Tag) {}
+func (NoopRecorder) Record(context.Context, string, float64, ...Tag) {
+	// An embedded recorder can leave histograms disabled.
+}
