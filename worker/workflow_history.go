@@ -44,6 +44,7 @@ type stepEvent struct {
 	Message              string          `json:"message"`
 	NonRetryable         bool            `json:"non_retryable"`
 	TimeoutKind          string          `json:"timeout_kind"`
+	CancellationReason   string          `json:"cancellation_reason"`
 	Exception            struct {
 		Details json.RawMessage `json:"details"`
 		Causes  json.RawMessage `json:"causes"`
@@ -84,6 +85,12 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 	var conditionGroup *conditionGroupHistory
 	var groupInputRequired bool
 	var embeddedUpdateAdmissions map[string]int
+	closeCleanup := len(history)
+	if options.closedFailure {
+		for closeCleanup > start && history[closeCleanup-1].Kind == "ActivityCancelled" {
+			closeCleanup--
+		}
+	}
 	flagPositions := make(map[int]struct{})
 	if flags := options.behaviorFlags; flags != nil {
 		for _, activation := range flags.activations {
@@ -255,6 +262,12 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 			}
 			steps = append(steps, step)
 		case "ActivityCancelled", "ActivityCancellationAcknowledged":
+			if i >= closeCleanup && payload.CancellationReason == "run_closed" {
+				if err := recordBarrierCloseCleanup(event, payload, steps); err != nil {
+					return nil, err
+				}
+				continue
+			}
 			if err := recordActivityStop(event, payload, steps, options.cancellation); err != nil {
 				return nil, err
 			}

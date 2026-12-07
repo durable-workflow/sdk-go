@@ -169,4 +169,19 @@ func TestParallelActivitiesReplayTheBarrierInAuthoredOrder(t *testing.T) {
 			t.Fatalf("first failure did not unwind both callbacks at its original clock: %v, result %+v", got.err, got)
 		}
 	}
+	cleanup := activity(8, "ActivityCancelled", 0, map[string]any{
+		"activity_attempt_id": "left-1", "cancellation_reason": "run_closed",
+	})
+	closedGroup := append(slices.Clone(failed[:7]), cleanup)
+	if live := replay(closedGroup, replayOptions{}); live.err == nil || live.workflowReturnedError {
+		t.Fatalf("run-close cleanup was accepted as a live activity outcome: %+v", live)
+	}
+	terminal = historyEvent{Sequence: 9, Kind: "WorkflowFailed", Payload: json.RawMessage("{}")}
+	plan.current, plan.pending = nil, nil
+	plan.projection.Turns[1].HistoryEnd = &terminal.Sequence
+	got := replay(append(closedGroup, terminal), replayOptions{turnPlan: &plan, offline: true, closedFailure: true})
+	var cause *dw.ActivityError
+	if !errors.As(got.err, &cause) || cause.FailureID != "right-failed" || calls != 0 || !got.workflowReturnedError {
+		t.Fatalf("run-close cleanup changed the recorded activity failure: %v", got.err)
+	}
 }

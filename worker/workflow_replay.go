@@ -231,6 +231,7 @@ type replayOptions struct {
 	logger              *slog.Logger
 	watch               *workflowWatch
 	offline             bool
+	closedFailure       bool
 	embeddedHistory     bool
 	signal              *claimedSignal
 	payloadLimits       workerPayloadLimits
@@ -261,6 +262,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 	if options.turnPlan != nil && options.turnPlan.readOnly && len(history) != 0 {
 		switch history[len(history)-1].Kind {
 		case "WorkflowCompleted", "WorkflowFailed", "WorkflowContinuedAsNew", "WorkflowTerminated", "WorkflowTimedOut", "WorkflowCancelled":
+			options.closedFailure = history[len(history)-1].Kind == "WorkflowFailed"
 			commands = history[:len(history)-1]
 		}
 	} else if options.turnPlan != nil && options.turnPlan.current == nil {

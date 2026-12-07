@@ -140,3 +140,30 @@ func barrierOutcome(steps []replayStep) parallelBarrierOutcome {
 	}
 	return parallelBarrierOutcome{}
 }
+
+// Native cancels outstanding activities as part of failing the whole run.
+// That cleanup is retained history, not a command or a barrier outcome.
+func recordBarrierCloseCleanup(event historyEvent, payload stepEvent, steps []replayStep) error {
+	invalid := errors.New("activity close cleanup does not match a pending barrier sibling")
+	if event.CommandID != "" || event.Recorded.IsZero() || payload.Index < 1 || payload.Index > len(steps) {
+		return invalid
+	}
+	step := &steps[payload.Index-1]
+	group := step.parallelBarrier
+	member, err := payload.parallelGroup.barrier(payload.Index, "activity")
+	if err != nil || group.base == 0 || member != group || len(steps)-group.base+1 < group.size ||
+		step.activity == nil || step.activity.stop != nil || step.resolvedAt != 0 ||
+		payload.ActivityID != step.id || payload.Activity != step.activity.name ||
+		!barrierOutcome(steps[group.base-1:group.base-1+group.size]).failed {
+		return invalid
+	}
+	attempt := step.activity.attempt
+	if attempt == "" {
+		attempt = step.activity.previousAttempt
+	}
+	if payload.AttemptID != attempt {
+		return invalid
+	}
+	step.activity.stop = &activityStopHistory{eventID: event.ID, attemptID: attempt, recordedAt: event.Recorded}
+	return nil
+}
