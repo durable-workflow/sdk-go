@@ -6,6 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-07
+
+### Added
+
+- `worker.RecordedVersion` returns the original integer from a numeric
+  version marker during untracked offline replay. Repeated calls with the
+  same change ID reuse the recorded decision.
+
+### Fixed
+
+- The offline replayer handles embedded PHP revision 2 histories with a
+  handled child failure, a condition timeout, or an admitted update. It
+  validates the child outcome, preserves the embedded timeout clock, and
+  checks the result of the recorded update.
+
 ## [0.11.0] - 2026-12-07
 
 ### Added
@@ -219,7 +234,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/durable-workflow/sdk-go/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/durable-workflow/sdk-go/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/durable-workflow/sdk-go/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/durable-workflow/sdk-go/compare/v0.8.1...v0.9.0
