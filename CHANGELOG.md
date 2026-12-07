@@ -6,11 +6,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-07
+
 ### Added
 
 - `workflow.Parallel` runs sibling timers or sibling condition waits and
   returns typed results in authored order. Tracked replay keeps group wakes
   on their recorded turns and retains condition occurrence IDs across reopens.
+
+### Fixed
+
+- Workflow query handlers receive the scoped values from the replayed context
+  at the query's history cut.
+
+## [0.21.0] - 2026-12-07
+
+### Fixed
+
+- Activity callbacks receive the recorded timeout and deadline kind when the
+  Server closes the attempt before the worker observes it.
+
+### Qualification
+
+- Cross-release replay covers retained version-marker and saga-compensation
+  histories in both upgrade and rollback directions.
 
 ## [0.20.0] - 2026-12-07
 
@@ -331,7 +350,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/durable-workflow/sdk-go/compare/v0.21.0...v0.22.0
+[0.21.0]: https://github.com/durable-workflow/sdk-go/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/durable-workflow/sdk-go/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/durable-workflow/sdk-go/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/durable-workflow/sdk-go/compare/v0.17.0...v0.18.0

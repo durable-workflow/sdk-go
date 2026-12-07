@@ -30,8 +30,9 @@ replay](https://github.com/durable-workflow/sdk-go/issues/4)
 results in authored order. Tracked timer groups resume on the turn that applies the final firing.
 Tracked condition groups apply the shared signal once, then evaluate the affected predicates in
 authored order. A false wake can reopen a physical wait with the same occurrence and deadline.
-Use a task queue served by workers that can replay the grouped definition before authoring new
-parallel waits.
+On Native 3.46.0, a worker with a different authored revision can still claim a task from the
+same queue. Use separate task queues while incompatible revisions coexist, and keep compatible
+workers available for runs already on the old queue.
 
 ## 3. Context
 
