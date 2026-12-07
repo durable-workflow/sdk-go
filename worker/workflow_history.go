@@ -200,6 +200,16 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 			if err := steps[len(steps)-1].recordChild(ctx, event, payload, options.fetchExternal); err != nil {
 				return nil, err
 			}
+		case "FailureHandled":
+			if !options.embeddedHistory {
+				return nil, fmt.Errorf("workflow history event %q is unsupported by sequential replay", event.Kind)
+			}
+			if len(steps) == 0 || payload.Index != len(steps) {
+				return nil, errors.New("embedded handled failure has no matching child command")
+			}
+			if err := steps[len(steps)-1].recordEmbeddedChildFailureHandled(event, payload.FailureID); err != nil {
+				return nil, err
+			}
 		case "SignalReceived", "MessageCursorAdvanced", "SignalApplied", "ConditionWaitSatisfied":
 			if event.Kind == "MessageCursorAdvanced" && history[i-1].Kind == "UpdateCompleted" {
 				continue

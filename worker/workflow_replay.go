@@ -220,6 +220,7 @@ type replayOptions struct {
 	logger              *slog.Logger
 	watch               *workflowWatch
 	offline             bool
+	embeddedHistory     bool
 	signal              *claimedSignal
 	payloadLimits       workerPayloadLimits
 	behaviorFlags       *replayBehaviorFlags

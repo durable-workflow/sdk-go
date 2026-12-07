@@ -230,7 +230,8 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 	if len(bundle.Events) < 2 || bundle.Workflow.Last != len(bundle.Events) {
 		return errors.New("workflow history export is incomplete")
 	}
-	if !tracked && bundle.Workflow.SourceRuntime == "embedded" {
+	embedded := !tracked && bundle.Workflow.SourceRuntime == "embedded"
+	if embedded {
 		for i := range bundle.Events {
 			if err := readEmbeddedAvro(&bundle.Events[i]); err != nil {
 				return fmt.Errorf("embedded history event %d (%s): %w", bundle.Events[i].Sequence, bundle.Events[i].Type, err)
@@ -335,7 +336,8 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 		}
 	}
 	replayed, _ := runWorkflowReplay(execution, history, startedAt, input, handler, replayOptions{
-		offline: true, behaviorFlags: flags, updateHandlers: declaration.UpdateHandlers[bundle.Workflow.Type],
+		offline: true, embeddedHistory: embedded && !portable, behaviorFlags: flags,
+		updateHandlers: declaration.UpdateHandlers[bundle.Workflow.Type],
 		signalHandlers: declaration.SignalHandlers[bundle.Workflow.Type],
 		fetchExternal:  fetch, turnPlan: turns, conditionBindings: conditionBindings, readConditionClock: true,
 		runID: runID, cancellation: recordedCancellation,

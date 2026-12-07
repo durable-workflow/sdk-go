@@ -96,3 +96,68 @@ func TestReplayExportReadsEmbeddedCompletionWithMatchingOutput(t *testing.T) {
 		})
 	}
 }
+
+func TestEmbeddedChildFailureHandledKeepsTheRecordedResolution(t *testing.T) {
+	start := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
+	ended := start.Add(time.Second)
+	failed := childTurnHistoryEvent(t, "ChildRunFailed", 5, 1, ended)
+	var childPayload map[string]any
+	if err := json.Unmarshal(failed.Payload, &childPayload); err != nil {
+		t.Fatal(err)
+	}
+	childPayload["child_status"], childPayload["closed_reason"] = "failed", "failed"
+	childPayload["failure_id"], childPayload["failure_category"] = "failure-1", "application"
+	childPayload["exception_type"], childPayload["message"] = "fixture.failure", "The child stopped"
+	rawFailure, err := json.Marshal(childPayload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed.Payload = rawFailure
+
+	for _, test := range []struct {
+		name, run, failure, want string
+		embedded, duplicate      bool
+	}{
+		{name: "matching child outcome", run: "child-run", failure: "failure-1", embedded: true},
+		{name: "different child run", run: "other-run", failure: "failure-1", embedded: true, want: "differs from its recorded child failure"},
+		{name: "different failure", run: "child-run", failure: "failure-2", embedded: true, want: "differs from its recorded child failure"},
+		{name: "duplicate handling", run: "child-run", failure: "failure-1", embedded: true, duplicate: true, want: "differs from its recorded child failure"},
+		{name: "standalone history", run: "child-run", failure: "failure-1", want: "unsupported by sequential replay"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			raw, err := json.Marshal(map[string]any{
+				"sequence": 1, "failure_id": test.failure, "handled": true,
+				"source_kind": "child_workflow_run", "source_id": test.run, "propagation_kind": "child",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			marker := historyEvent{Kind: "FailureHandled", Sequence: 6, Recorded: ended.Add(time.Second), Payload: raw}
+			history := []historyEvent{
+				{Kind: "StartAccepted", Sequence: 1, Recorded: start},
+				{Kind: "WorkflowStarted", Sequence: 2, Recorded: start},
+				childTurnHistoryEvent(t, "ChildWorkflowScheduled", 3, 0, start),
+				childTurnHistoryEvent(t, "ChildRunStarted", 4, 1, start),
+				failed,
+				marker,
+			}
+			if test.duplicate {
+				marker.Sequence++
+				history = append(history, marker)
+			}
+			steps, err := collectWorkflowSteps(t.Context(), history, replayOptions{offline: true, embeddedHistory: test.embedded})
+			if test.want != "" {
+				if err == nil || !strings.Contains(err.Error(), test.want) {
+					t.Fatalf("replay returned %v, want %q", err, test.want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(steps) != 1 || steps[0].resolvedAt != failed.Sequence || !steps[0].resolved.Equal(ended) {
+				t.Fatal("handling annotation changed the child outcome's replay position or timestamp")
+			}
+		})
+	}
+}

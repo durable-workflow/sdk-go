@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -19,23 +20,28 @@ import (
 
 const manifestDigest = "d88446568a16f1023be8663de13c2b2c4b2e7c35e877f835db403a67e192890c"
 
-var supportedFamilies = []string{"single-activity", "signal-wait"}
-
 func main() {
 	log.SetFlags(0)
-	flag.Usage = func() { fmt.Fprintln(os.Stderr, "usage: embedded-replay RETAINED_SQLITE_SET") }
+	saga := flag.Bool("saga-compensation", false, "also replay the saga with an SDK that accepts embedded child failure handling")
+	flag.Usage = func() {
+		fmt.Fprintln(os.Stderr, "usage: embedded-replay [-saga-compensation] RETAINED_SQLITE_SET")
+	}
 	flag.Parse()
 	if flag.NArg() != 1 {
 		flag.Usage()
 		os.Exit(2)
 	}
 
-	if err := replaySet(flag.Arg(0)); err != nil {
+	families := []string{"single-activity", "signal-wait"}
+	if *saga {
+		families = append(families, "saga-compensation")
+	}
+	if err := replaySet(flag.Arg(0), families); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func replaySet(directory string) error {
+func replaySet(directory string, families []string) error {
 	rawManifest, err := os.ReadFile(filepath.Join(directory, "manifest.json"))
 	if err != nil {
 		return err
@@ -58,7 +64,7 @@ func replaySet(directory string) error {
 		return err
 	}
 
-	for _, family := range supportedFamilies {
+	for _, family := range families {
 		history, err := os.ReadFile(filepath.Join(directory, family+".json"))
 		if err != nil {
 			return err
@@ -79,7 +85,7 @@ func replaySet(directory string) error {
 	return nil
 }
 
-// replayWorkflow mirrors the two branches of the retained embedded PHP
+// replayWorkflow mirrors the selected branches of the retained embedded PHP
 // definition. avro.Value carries the positional scalars without changing the
 // original export or mapping a scalar to a Go-specific object.
 func replayWorkflow(ctx workflow.Context, family avro.Value) (avro.Value, error) {
@@ -117,6 +123,24 @@ func replayWorkflow(ctx workflow.Context, family avro.Value) (avro.Value, error)
 		decision, err = workflow.CallActivity(ctx, greet, choice)
 		if err != nil {
 			return avro.Null(), err
+		}
+	case "saga-compensation":
+		reservation, err := workflow.CallActivity(ctx, greet, avro.String("reserve"))
+		if err != nil {
+			return avro.Null(), err
+		}
+		child := dw.Workflow[dw.Unit, avro.Value]("cross-release-replay-failed-child")
+		if _, err := workflow.CallChildWorkflow(ctx, child, dw.Unit{}); err != nil {
+			var childFailure *dw.ChildWorkflowError
+			if !errors.As(err, &childFailure) || childFailure.ClosedReason != "failed" {
+				return avro.Null(), err
+			}
+			if _, err := workflow.CallActivity(ctx, greet, avro.String("release")); err != nil {
+				return avro.Null(), err
+			}
+			decision = avro.Array(reservation, avro.String("compensated"))
+		} else {
+			decision = avro.Array(reservation, avro.String("child unexpectedly completed"))
 		}
 	default:
 		return avro.Null(), fmt.Errorf("unsupported embedded replay family %q", name)
