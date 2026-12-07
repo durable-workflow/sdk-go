@@ -1,0 +1,132 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"time"
+
+	dw "go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/worker"
+	"go.durable-workflow.com/sdk/workflow"
+)
+
+const manifestDigest = "d88446568a16f1023be8663de13c2b2c4b2e7c35e877f835db403a67e192890c"
+
+var supportedFamilies = []string{"single-activity", "signal-wait"}
+
+func main() {
+	log.SetFlags(0)
+	flag.Usage = func() { fmt.Fprintln(os.Stderr, "usage: embedded-replay RETAINED_SQLITE_SET") }
+	flag.Parse()
+	if flag.NArg() != 1 {
+		flag.Usage()
+		os.Exit(2)
+	}
+
+	if err := replaySet(flag.Arg(0)); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func replaySet(directory string) error {
+	rawManifest, err := os.ReadFile(filepath.Join(directory, "manifest.json"))
+	if err != nil {
+		return err
+	}
+	if got := fmt.Sprintf("%x", sha256.Sum256(rawManifest)); got != manifestDigest {
+		return fmt.Errorf("retained manifest checksum differs: got %s, want %s", got, manifestDigest)
+	}
+	var manifest struct {
+		Cases map[string]struct {
+			SHA256 string `json:"sha256"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(rawManifest, &manifest); err != nil {
+		return fmt.Errorf("read retained manifest: %w", err)
+	}
+
+	var registry worker.Registry
+	ref := dw.Workflow[avro.Value, avro.Value]("cross-release-replay")
+	if err := worker.RegisterWorkflow(&registry, ref, replayWorkflow); err != nil {
+		return err
+	}
+
+	for _, family := range supportedFamilies {
+		history, err := os.ReadFile(filepath.Join(directory, family+".json"))
+		if err != nil {
+			return err
+		}
+		digest := fmt.Sprintf("%x", sha256.Sum256(history))
+		if expected := manifest.Cases[family].SHA256; digest != expected {
+			return fmt.Errorf("%s history checksum differs: got %s, want %s", family, digest, expected)
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		err = worker.ReplayExport(ctx, &registry, history)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("replay %s: %w", family, err)
+		}
+		fmt.Printf("PASS %s sha256:%s\n", family, digest)
+	}
+	return nil
+}
+
+// replayWorkflow mirrors the two branches of the retained embedded PHP
+// definition. avro.Value carries the positional scalars without changing the
+// original export or mapping a scalar to a Go-specific object.
+func replayWorkflow(ctx workflow.Context, family avro.Value) (avro.Value, error) {
+	var name string
+	if err := family.Decode(&name); err != nil {
+		return avro.Null(), err
+	}
+
+	greet := dw.Activity[avro.Value, avro.Value]("App\\ReleaseReplay\\ReplayActivity")
+	var decision avro.Value
+	switch name {
+	case "single-activity":
+		first, err := workflow.CallActivity(ctx, greet, avro.String("ada"))
+		if err != nil {
+			return avro.Null(), err
+		}
+		if first.Equal(avro.String("recorded:ada")) {
+			second := dw.Activity[avro.Value, avro.Value]("App\\ReleaseReplay\\ReplaySecondActivity")
+			result, err := workflow.CallActivity(ctx, second, avro.String("grace"))
+			if err != nil {
+				return avro.Null(), err
+			}
+			decision = avro.Array(first, result, avro.String("greeting"))
+		} else {
+			if err := workflow.Sleep(ctx, 0); err != nil {
+				return avro.Null(), err
+			}
+			decision = avro.Array(first, avro.Null(), avro.String("fallback"))
+		}
+	case "signal-wait":
+		choice, err := workflow.AwaitSignal(ctx, dw.Signal[avro.Value]("choose"))
+		if err != nil {
+			return avro.Null(), err
+		}
+		decision, err = workflow.CallActivity(ctx, greet, choice)
+		if err != nil {
+			return avro.Null(), err
+		}
+	default:
+		return avro.Null(), fmt.Errorf("unsupported embedded replay family %q", name)
+	}
+
+	resume, err := workflow.AwaitSignal(ctx, dw.Signal[avro.Value]("resume"))
+	if err != nil {
+		return avro.Null(), err
+	}
+	return avro.Map(map[string]avro.Value{
+		"family": family, "decision": decision, "resume": resume,
+	}), nil
+}
