@@ -202,9 +202,10 @@ Go workflow workers opt in when the Server advertises and confirms
 ## Worker slots
 
 A managed worker running through `Worker.Run` reports free workflow and
-activity slots at the heartbeat interval returned by Server. Waiting for a
-claim leaves the slot available. Executing or reporting a claimed task
-occupies the slot.
+activity slots at the heartbeat interval returned by Server. Query workers
+also report their free query slot when Server advertises and confirms
+`query_task_slot_reporting`. A pending poll leaves the slot available. A claimed
+task occupies it through execution and reporting.
 
 ## Metrics
 

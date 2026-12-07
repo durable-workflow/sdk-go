@@ -94,6 +94,8 @@ func (r *Registration) runOneQuery(pollContext, taskParent context.Context, clai
 	if task == nil {
 		return false, nil
 	}
+	r.queryBusy.Store(true)
+	defer func() { r.queryBusy.Store(r.queryRetired) }()
 	if claimed != nil {
 		claimed.query = task
 	}
