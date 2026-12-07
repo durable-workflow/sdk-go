@@ -37,6 +37,7 @@ type Context struct {
 	condition    func(Condition, func() bool, ReadOnlyContext, Source) (bool, error)
 	patch        func(string, Source) (bool, error)
 	version      func(string, Source) (int, error)
+	offline      bool
 	pause        func() func()
 	atOperation  func(ReadOnlyContext)
 }
@@ -116,6 +117,20 @@ func CallActivity(ctx Context, name, arguments string, options ActivityOptions, 
 	}
 	ctx.observe()
 	return ctx.activity(name, arguments, options, destination, source)
+}
+
+// WithOfflineReplay marks the context of a workflow replaying an export.
+func WithOfflineReplay(ctx Context, offline bool) Context {
+	ctx.offline = offline
+	return ctx
+}
+
+// ReplayActivity matches a prepared positional argument list during offline replay.
+func ReplayActivity(ctx Context, name, arguments string, destination any, source Source) error {
+	if !ctx.offline {
+		return errors.New("positional activity replay requires an offline workflow context")
+	}
+	return CallActivity(ctx, name, arguments, ActivityOptions{}, destination, source)
 }
 
 // ChildWorkflowOptions contains the durable policies authored with a child.

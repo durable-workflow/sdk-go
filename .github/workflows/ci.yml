@@ -123,14 +123,18 @@ jobs:
           go test -p 1 -race -count=1 ./...
       - name: Check the dependency budget
         run: scripts/ci/check-dependency-budget.sh
-      - name: Check out the retained embedded PHP histories
+      - name: Check out the retained replay histories
         if: matrix.go == '1.27'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
         with:
           repository: durable-workflow/.github
           ref: 0bab6b9e35e0af2fc9b24abdd34ff824091b3f32
-          path: .embedded-replay-corpus
-          sparse-checkout: conformance/cross-release-replay/sets/embedded-php/workflow/2.49.0/sqlite
+          path: .retained-replay-corpus
+          sparse-checkout: |
+            conformance/cross-release-replay/sets/embedded-php/workflow/2.49.0/sqlite
+            conformance/cross-release-replay/sets/php/durable-workflow-sdk/3.47.0/sqlite
+            conformance/cross-release-replay/sets/python/durable-workflow/2.39.0/sqlite
+            conformance/cross-release-replay/sets/rust/durable-workflow/5.6.0/sqlite
           persist-credentials: false
       - name: Replay retained embedded PHP histories with the candidate SDK
         if: matrix.go == '1.27'
@@ -146,7 +150,17 @@ jobs:
             -trimpath -o "$RUNNER_TEMP/embedded-replay" .
           go version -m "$RUNNER_TEMP/embedded-replay"
           "$RUNNER_TEMP/embedded-replay" -candidate \
-            "$GITHUB_WORKSPACE/.embedded-replay-corpus/conformance/cross-release-replay/sets/embedded-php/workflow/2.49.0/sqlite"
+            "$GITHUB_WORKSPACE/.retained-replay-corpus/conformance/cross-release-replay/sets/embedded-php/workflow/2.49.0/sqlite"
+      - name: Replay retained standalone PHP, Python, and Rust version markers
+        if: matrix.go == '1.27'
+        working-directory: scripts/conformance/embedded_replay
+        env:
+          GOWORK: "off"
+          GOPROXY: "off"
+        run: |
+          go vet -tags replay_candidate -modfile="$RUNNER_TEMP/embedded-replay.mod" ./cmd/standalone_markers
+          go run -buildvcs=false -tags replay_candidate -modfile="$RUNNER_TEMP/embedded-replay.mod" ./cmd/standalone_markers \
+            "$GITHUB_WORKSPACE/.retained-replay-corpus/conformance/cross-release-replay/sets"
 
   target-branch-qualification:
     name: Target branch qualification
