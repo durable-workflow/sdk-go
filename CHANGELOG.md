@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-07
+
+### Added
+
+- Managed workers report available query slots in heartbeats when the Server
+  advertises and confirms query-slot reporting.
+- The worker records a debug diagnostic with activity claim identifiers after
+  the Server acknowledges an activity failure marked retryable.
+
 ## [0.14.1] - 2026-12-07
 
 ### Fixed
@@ -259,7 +268,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.14.1...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/durable-workflow/sdk-go/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/durable-workflow/sdk-go/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/durable-workflow/sdk-go/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/durable-workflow/sdk-go/compare/v0.12.0...v0.13.0
