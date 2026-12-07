@@ -10,7 +10,7 @@ import (
 
 func hasParallelWaits(history []historyEvent) bool {
 	for _, event := range history {
-		if event.Kind != "TimerScheduled" && event.Kind != "ConditionWaitOpened" {
+		if event.Kind != "TimerScheduled" && event.Kind != "ConditionWaitOpened" && event.Kind != "ActivityScheduled" {
 			continue
 		}
 		var payload struct {
@@ -26,12 +26,12 @@ func hasParallelWaits(history []historyEvent) bool {
 
 func parallelTurnGroupEnd(steps []replayStep, first int) int {
 	group := steps[first]
-	if group.parallelTimer.base == 0 && group.parallelCondition.base == 0 {
+	if group.parallelBarrier.base == 0 && group.parallelCondition.base == 0 {
 		return first
 	}
 	end := first + 1
 	for end < len(steps) &&
-		steps[end].parallelTimer.base == group.parallelTimer.base &&
+		steps[end].parallelBarrier.belongsTo(group.parallelBarrier) &&
 		steps[end].parallelCondition.base == group.parallelCondition.base {
 		end++
 	}
@@ -42,35 +42,59 @@ func opensOnTurn(step replayStep, turn workflowTaskTurn) bool {
 	return step.openedAt > turn.HistoryStart && (turn.HistoryEnd == nil || step.openedAt <= *turn.HistoryEnd)
 }
 
-func (plan replayTurnPlan) bindParallelTimers(steps []replayStep, applications map[int]int, turnIndex int, mayWait bool) (int, bool, error) {
-	lastFiring, allFired := 0, true
+func (plan replayTurnPlan) bindParallelBarrier(steps []replayStep, applications map[int]int, turnIndex, nextCommand int, mayWait bool) (int, bool, error) {
 	for _, step := range steps {
 		if !opensOnTurn(step, plan.projection.Turns[turnIndex]) {
-			return 0, false, errors.New("parallel timers were not opened on the same logical turn")
+			return 0, false, errors.New("parallel barrier members were not opened on the same logical turn")
 		}
-		lastFiring = max(lastFiring, step.resolvedAt)
-		allFired = allFired && step.resolvedAt != 0
 	}
-	resume, applied := applications[lastFiring]
-	if !allFired || !applied {
-		if !mayWait || applied {
-			return 0, false, errors.New("parallel timer barrier has no complete recorded wake")
+	outcome := barrierOutcome(steps)
+	resume, applied := applications[outcome.sequence]
+	if !applied && outcome.sequence != 0 && steps[0].parallelBarrier.kind == "activity" && !steps[0].requiresGroupInput {
+		resume, applied = plan.legacyActivityBarrierTurn(steps[outcome.member], turnIndex, nextCommand)
+	}
+	if !applied {
+		if !mayWait {
+			return 0, false, errors.New("parallel barrier has no recorded wake")
 		}
-		// A snapshot may contain a timer firing before the barrier applies
-		// it. Keep the recorded opens and withhold their outcomes.
+		// A snapshot may contain a member resolution before the applying
+		// turn. Keep the recorded opens and withhold their outcomes.
 		for i := range steps {
 			steps[i].resolved, steps[i].resolvedAt = time.Time{}, 0
 		}
 		return turnIndex, true, nil
 	}
-	if resume <= turnIndex || lastFiring > plan.projection.Turns[resume].HistoryStart {
-		return 0, false, errors.New("parallel timer barrier wakes outside its applying turn")
+	if resume <= turnIndex || outcome.sequence > plan.projection.Turns[resume].HistoryStart {
+		return 0, false, errors.New("parallel barrier wakes outside its applying turn")
 	}
-	delete(applications, lastFiring)
+	delete(applications, outcome.sequence)
 	for i := range steps {
 		steps[i].resumeTurn = resume
 	}
 	return resume, false, nil
+}
+
+// Native's legacy activity barrier makes the first qualifying resolution
+// available by the history cut, without recording an input application.
+// Reconstruct that first observable turn. A closed turn also needs a
+// following authored command, since a waiting turn proves no application.
+func (plan replayTurnPlan) legacyActivityBarrierTurn(wake replayStep, opened, nextCommand int) (int, bool) {
+	turns := plan.projection.Turns
+	for index := opened + 1; index < len(turns); index++ {
+		turn := turns[index]
+		if wake.resolvedAt > turn.HistoryStart {
+			continue
+		}
+		priorEnd := turns[index-1].HistoryEnd
+		if priorEnd == nil || wake.resolvedAt <= *priorEnd {
+			return 0, false
+		}
+		if turn.HistoryEnd != nil {
+			return index, nextCommand > turn.HistoryStart && nextCommand <= *turn.HistoryEnd
+		}
+		return index, plan.current != nil && plan.pending == nil
+	}
+	return 0, false
 }
 
 func (plan replayTurnPlan) bindParallelConditions(history []historyEvent, steps []replayStep, applications map[int]int, entryTurn int, mayWait bool) (int, bool, error) {

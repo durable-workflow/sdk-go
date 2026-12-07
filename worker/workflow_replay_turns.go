@@ -94,8 +94,14 @@ func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep) erro
 		step := &steps[i]
 		if end := parallelTurnGroupEnd(steps, i); end > i {
 			mayWait := end == len(steps) && (plan.current != nil || plan.readOnly)
-			if step.parallelTimer.base != 0 {
-				turnIndex, waiting, err = plan.bindParallelTimers(steps[i:end], applications, turnIndex, mayWait)
+			if step.parallelBarrier.base != 0 {
+				nextCommand := 0
+				if end < len(steps) {
+					nextCommand = steps[end].openedAt
+				} else if tail.HistoryEnd != nil && !plan.readOnly {
+					nextCommand = *tail.HistoryEnd
+				}
+				turnIndex, waiting, err = plan.bindParallelBarrier(steps[i:end], applications, turnIndex, nextCommand, mayWait)
 			} else {
 				turnIndex, waiting, err = plan.bindParallelConditions(history, steps[i:end], applications, turnIndex, mayWait)
 			}

@@ -11,10 +11,12 @@ import (
 // returns their results in that order. Return its error promptly so the worker
 // can unwind the workflow at a task boundary.
 //
-// Each branch may Sleep once, AwaitCondition once, or return immediately.
-// All waits in a group must be of the same kind. Parallel groups currently
-// require a workflow without update handlers or cancellation delivery.
-// Use the branch context supplied to each callback.
+// Each branch may call one activity, sleep once, await one condition, or return
+// immediately. All waits in a group must be of the same kind. Activity retries
+// stay inside the barrier. A terminal activity failure returns the first
+// recorded activity error without continuing the parked branches.
+// Parallel groups require a workflow without update handlers or cancellation
+// delivery. Use the branch context supplied to each callback.
 func Parallel[T any](ctx Context, branches ...func(Context) (T, error)) ([]T, error) {
 	results := make([]T, len(branches))
 	callbacks := make([]func(Context) error, len(branches))

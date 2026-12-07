@@ -359,7 +359,7 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 		}
 	}
 	replayed, _ := runWorkflowReplay(execution, history, startedAt, input, handler, replayOptions{
-		offline: true, embeddedHistory: embedded && !portable, behaviorFlags: flags,
+		offline: true, closedFailure: recordedFailure != nil, embeddedHistory: embedded && !portable, behaviorFlags: flags,
 		updateHandlers: declaration.UpdateHandlers[bundle.Workflow.Type],
 		signalHandlers: declaration.SignalHandlers[bundle.Workflow.Type],
 		fetchExternal:  fetch, turnPlan: turns, conditionBindings: conditionBindings, readConditionClock: true,

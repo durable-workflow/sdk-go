@@ -10,12 +10,14 @@ import (
 
 type parallelBranchEvent struct {
 	wait      *workflowCommand
+	options   workflowcontext.ActivityOptions
 	condition *parallelConditionWait
 	err       error
 }
 
 type parallelBranchResult struct {
 	satisfied bool
+	activity  *activityStep
 	err       error
 }
 
@@ -68,6 +70,22 @@ func (r *workflowReplay) startParallelBranch(parent workflowcontext.Context, cal
 			}}
 			return (<-branch.resume).err
 		}
+		activity := func(name, arguments string, options workflowcontext.ActivityOptions, destination any, source workflowcontext.Source) error {
+			if err := beginWait(); err != nil {
+				return err
+			}
+			if options.CancellationPolicy != "" {
+				invalid = errors.New("parallel activities do not support explicit cancellation policies")
+				return invalid
+			}
+			command := activityCommand(name, arguments, options, source)
+			branch.events <- parallelBranchEvent{wait: &command, options: options}
+			result := <-branch.resume
+			if result.err != nil {
+				return result.err
+			}
+			return r.decodeActivityResult(result.activity, destination)
+		}
 		condition := func(options workflowcontext.Condition, predicate func() bool, _ workflowcontext.ReadOnlyContext, source workflowcontext.Source) (bool, error) {
 			if err := beginWait(); err != nil {
 				return false, err
@@ -88,7 +106,7 @@ func (r *workflowReplay) startParallelBranch(parent workflowcontext.Context, cal
 			result := <-branch.resume
 			return result.satisfied, result.err
 		}
-		result.err = callback(workflowcontext.ParallelBranch(parent, sleep, condition))
+		result.err = callback(workflowcontext.ParallelBranch(parent, sleep, activity, condition))
 	}()
 	return branch
 }
@@ -114,7 +132,7 @@ func (r *workflowReplay) parallel(parent workflowcontext.Context, callbacks []fu
 	}
 
 	var parked []parallelBranch
-	var commands []*workflowCommand
+	var waits []parallelBranchEvent
 	var conditions []*parallelConditionWait
 	ordinal := r.nextParallel
 	r.nextParallel++
@@ -135,7 +153,7 @@ func (r *workflowReplay) parallel(parent workflowcontext.Context, callbacks []fu
 		event := <-branch.events
 		if event.wait != nil {
 			parked = append(parked, branch)
-			commands = append(commands, event.wait)
+			waits = append(waits, event)
 		} else if event.condition != nil {
 			parked = append(parked, branch)
 			conditions = append(conditions, event.condition)
@@ -152,16 +170,19 @@ func (r *workflowReplay) parallel(parent workflowcontext.Context, callbacks []fu
 	if len(parked) == 0 {
 		return nil
 	}
-	if len(commands) != 0 && len(conditions) != 0 {
+	if len(waits) != 0 && len(conditions) != 0 {
 		r.fault = errors.New("parallel groups must use one kind of wait")
 		return r.fault
 	}
+	var outcomes []replayStep
 	if len(conditions) != 0 {
 		if err := r.parallelConditions(parent.ReadOnly(), conditions, source); err != nil {
 			return err
 		}
 	} else {
-		if err := r.parallelTimers(commands, source); err != nil {
+		var err error
+		outcomes, err = r.parallelBarrier(waits, source)
+		if err != nil {
 			return err
 		}
 	}
@@ -172,6 +193,8 @@ func (r *workflowReplay) parallel(parent workflowcontext.Context, callbacks []fu
 		result := parallelBranchResult{}
 		if len(conditions) != 0 {
 			result.satisfied = conditions[index].satisfied
+		} else {
+			result.activity = outcomes[index].activity
 		}
 		if err := r.parallelBranchError(branch.join(result)); first == nil {
 			first = err
@@ -188,50 +211,74 @@ func (r *workflowReplay) parallelBranchError(err error) error {
 	return err
 }
 
-func (r *workflowReplay) parallelTimers(commands []*workflowCommand, source workflowcontext.Source) error {
-	count := len(commands)
+func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, source workflowcontext.Source) ([]replayStep, error) {
+	count := len(waits)
+	kind := "timer"
+	if waits[0].wait.Type == "schedule_activity" {
+		kind = "activity"
+	}
+	for _, entry := range waits {
+		if entry.wait.Type != waits[0].wait.Type {
+			r.fault = errors.New("parallel groups must use one kind of wait")
+			return nil, r.fault
+		}
+	}
 	base := r.nextSequence()
 	if r.cursor == len(r.steps) {
 		if len(r.prefix)+count > parallelBatchLimit {
-			r.fault = errors.New("workflow parallel timers exceed the command batch limit")
-			return r.fault
+			r.fault = errors.New("workflow parallel barrier exceeds the command batch limit")
+			return nil, r.fault
 		}
-		for index, command := range commands {
+		for index, entry := range waits {
+			command := entry.wait
 			command.Sequence = base + index
-			command.parallelGroup = (parallelTimerMember{base: base, size: count, index: index}).wire()
+			command.parallelGroup = (parallelBarrierMember{
+				parallelPosition: parallelPosition{base: base, size: count, index: index}, kind: kind,
+			}).wire()
 			r.prefix = append(r.prefix, *command)
 		}
-		return r.yield(nil)
+		return nil, r.yield(nil)
 	}
 	if count > len(r.steps)-r.cursor {
-		return r.wrongCommand("parallel timers", r.steps[r.cursor].kind(), source)
+		return nil, r.wrongCommand("parallel "+kind, r.steps[r.cursor].kind(), source)
 	}
-	var barrier time.Time
-	complete := true
-	for index, command := range commands {
-		step := r.steps[r.cursor+index]
-		member := parallelTimerMember{base: base, size: count, index: index}
-		if step.kind() != "timer" || step.parallelTimer != member || step.delay != command.DelaySeconds {
-			mismatch := shapeMismatch(base+index, "parallel timer", step.kind(), "parallel_timer_mismatch",
-				"workflow changed a recorded timer or its parallel group", command.source)
+	steps := r.steps[r.cursor : r.cursor+count]
+	for index, entry := range waits {
+		command, step := entry.wait, steps[index]
+		member := parallelBarrierMember{parallelPosition: parallelPosition{base: base, size: count, index: index}, kind: kind}
+		matches := step.kind() == kind && step.parallelBarrier == member
+		if kind == "activity" {
+			matches = matches && step.activity.matches(command.ActivityType, command.Arguments.Blob, entry.options)
+		} else {
+			matches = matches && step.delay == command.DelaySeconds
+		}
+		if !matches {
+			mismatch := shapeMismatch(base+index, "parallel "+kind, step.kind(), "parallel_"+kind+"_mismatch",
+				"workflow changed a recorded "+kind+" or its parallel group", command.source)
 			mismatch.HistorySequence = step.openedAt
 			r.fault = mismatch
-			return mismatch
-		}
-		if step.resolved.IsZero() {
-			complete = false
-		}
-		if step.resolved.After(barrier) {
-			barrier = step.resolved
+			return nil, mismatch
 		}
 	}
-	if !complete {
-		return r.yield(nil)
+	outcome := barrierOutcome(steps)
+	if outcome.sequence == 0 {
+		return nil, r.yield(nil)
 	}
-	for range commands {
+	barrier := steps[outcome.member].resolved
+	if kind == "timer" {
+		for _, step := range steps {
+			if step.resolved.After(barrier) {
+				barrier = step.resolved
+			}
+		}
+	}
+	for range waits {
 		if err := r.advance(barrier); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	if outcome.failed {
+		return nil, steps[outcome.member].activity.failure
+	}
+	return steps, nil
 }

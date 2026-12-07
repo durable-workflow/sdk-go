@@ -141,7 +141,8 @@ type workflowCommand struct {
 
 type replayStep struct {
 	id                      string
-	parallelTimer           parallelTimerMember
+	parallelBarrier         parallelBarrierMember
+	requiresGroupInput      bool
 	parallelCondition       parallelConditionMember
 	parallelOpenTurn        int
 	delay                   int64
@@ -230,6 +231,7 @@ type replayOptions struct {
 	logger              *slog.Logger
 	watch               *workflowWatch
 	offline             bool
+	closedFailure       bool
 	embeddedHistory     bool
 	signal              *claimedSignal
 	payloadLimits       workerPayloadLimits
@@ -260,6 +262,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 	if options.turnPlan != nil && options.turnPlan.readOnly && len(history) != 0 {
 		switch history[len(history)-1].Kind {
 		case "WorkflowCompleted", "WorkflowFailed", "WorkflowContinuedAsNew", "WorkflowTerminated", "WorkflowTimedOut", "WorkflowCancelled":
+			options.closedFailure = history[len(history)-1].Kind == "WorkflowFailed"
 			commands = history[:len(history)-1]
 		}
 	} else if options.turnPlan != nil && options.turnPlan.current == nil {
@@ -432,7 +435,7 @@ func (r *workflowReplay) sleep(duration time.Duration, source workflowcontext.So
 	}
 
 	step := r.steps[r.cursor]
-	if step.parallelTimer.base != 0 {
+	if step.parallelBarrier.base != 0 {
 		return r.wrongCommand("timer", "parallel timers", source)
 	}
 	if step.kind() != "timer" {
@@ -476,19 +479,19 @@ func (r *workflowReplay) callActivity(name, arguments string, options workflowco
 			r.fault = errors.New("activity cancellation policy requires a negotiated cooperative worker")
 			return r.fault
 		}
-		return r.yield(&workflowCommand{
-			Type: "schedule_activity", Sequence: r.nextSequence(), ActivityType: name,
-			Arguments: &avroEnvelope{Codec: "avro", Blob: arguments}, TaskQueue: options.TaskQueue,
-			ActivityTimeouts: options.ActivityTimeouts, RetryPolicy: options.RetryPolicy,
-			CancellationPolicy: options.CancellationPolicy, source: source,
-		})
+		command := activityCommand(name, arguments, options, source)
+		command.Sequence = r.nextSequence()
+		return r.yield(&command)
 	}
 	step := r.steps[r.cursor]
+	if step.parallelBarrier.base != 0 {
+		return r.wrongCommand("activity", "parallel activities", source)
+	}
 	if step.activity == nil {
 		return r.wrongCommand("activity", step.kind(), source)
 	}
 	activity := step.activity
-	if activity.name != name || activity.args != arguments || !activity.schedule.matches(options) {
+	if !activity.matches(name, arguments, options) {
 		r.fault = shapeMismatch(r.cursor+1, "activity", "activity", "activity_identity_mismatch",
 			"workflow changed the activity type, arguments, or options", source)
 		return r.fault
@@ -505,13 +508,33 @@ func (r *workflowReplay) callActivity(name, arguments string, options workflowco
 		}
 		return activity.failure
 	}
+	if err := r.decodeActivityResult(activity, destination); err != nil {
+		return err
+	}
+	return r.advance(step.resolved)
+}
+
+func activityCommand(name, arguments string, options workflowcontext.ActivityOptions, source workflowcontext.Source) workflowCommand {
+	return workflowCommand{
+		Type: "schedule_activity", ActivityType: name,
+		Arguments: &avroEnvelope{Codec: "avro", Blob: arguments}, TaskQueue: options.TaskQueue,
+		ActivityTimeouts: options.ActivityTimeouts, RetryPolicy: options.RetryPolicy,
+		CancellationPolicy: options.CancellationPolicy, source: source,
+	}
+}
+
+func (activity *activityStep) matches(name, arguments string, options workflowcontext.ActivityOptions) bool {
+	return activity.name == name && activity.args == arguments && activity.schedule.matches(options)
+}
+
+func (r *workflowReplay) decodeActivityResult(activity *activityStep, destination any) error {
 	if err := activity.result.Decode(destination); err != nil {
 		r.fault = &workflowHistoryDecodeError{
 			event: "ActivityCompleted", sequence: activity.resultSequence, reason: "payload_type_mismatch", cause: err,
 		}
 		return r.fault
 	}
-	return r.advance(step.resolved)
+	return nil
 }
 
 func (r *workflowReplay) canRun() error {

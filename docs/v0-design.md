@@ -26,8 +26,13 @@ readiness, child cancellation, and condition reevaluation. Defer caching until m
 representative long histories justify it. [Dispatcher and
 replay](https://github.com/durable-workflow/sdk-go/issues/4)
 
-`workflow.Parallel` currently groups sibling timers or sibling condition waits. It returns branch
-results in authored order. Tracked timer groups resume on the turn that applies the final firing.
+`workflow.Parallel` groups sibling activities, sibling timers, or sibling condition waits. It returns
+branch results in authored order. Tracked timer groups resume on the turn that applies the final firing.
+An activity group resumes on its final success or first terminal failure. A retry leaves the
+barrier pending. Failed groups stop their parked callbacks and return the recorded activity error.
+On Native's legacy tracked activity path, the first later turn whose history cut includes
+the qualifying outcome can resume the group. Offline replay also requires evidence of the
+next authored command on that turn. A marked history requires its recorded input application.
 Tracked condition groups apply the shared signal once, then evaluate the affected predicates in
 authored order. A false wake can reopen a physical wait with the same occurrence and deadline.
 On Native 3.46.0, a worker with a different authored revision can still claim a task from the

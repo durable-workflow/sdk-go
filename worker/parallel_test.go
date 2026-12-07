@@ -13,14 +13,14 @@ import (
 	"go.durable-workflow.com/sdk/workflow"
 )
 
-func parallelTimerEvent(t *testing.T, sequence int, kind, id string, member parallelTimerMember, delay int64, recorded time.Time) historyEvent {
+func parallelTimerEvent(t *testing.T, sequence int, kind, id string, member parallelPosition, delay int64, recorded time.Time) historyEvent {
 	t.Helper()
 	payload, err := json.Marshal(struct {
 		parallelGroup
 		Sequence int    `json:"sequence"`
 		TimerID  string `json:"timer_id"`
 		Delay    int64  `json:"delay_seconds"`
-	}{member.wire(), member.base + member.index, id, delay})
+	}{(parallelBarrierMember{parallelPosition: member, kind: "timer"}).wire(), member.base + member.index, id, delay})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,8 +29,8 @@ func parallelTimerEvent(t *testing.T, sequence int, kind, id string, member para
 
 func TestParallelTimersScheduleAndReplayInAuthoredOrder(t *testing.T) {
 	start := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
-	left := parallelTimerMember{base: 1, size: 2, index: 0}
-	right := parallelTimerMember{base: 1, size: 2, index: 1}
+	left := parallelPosition{base: 1, size: 2, index: 0}
+	right := parallelPosition{base: 1, size: 2, index: 1}
 	initial := []historyEvent{{Kind: "StartAccepted", Sequence: 1}, {Kind: "WorkflowStarted", Sequence: 2}}
 	scheduled := append(slices.Clone(initial),
 		parallelTimerEvent(t, 3, "TimerScheduled", "left", left, 4, start),
@@ -88,9 +88,9 @@ func TestParallelTimersScheduleAndReplayInAuthoredOrder(t *testing.T) {
 				t.Fatalf("replay = %+v, abandoned = %t, active branches = %d", result, abandoned, active.Load())
 			}
 			for position, command := range result.prefix {
-				want := []parallelTimerMember{left, right}[position]
-				got, err := command.parallelGroup.timer(command.Sequence)
-				if err != nil || command.Type != "start_timer" || got != want {
+				want := []parallelPosition{left, right}[position]
+				got, err := command.parallelGroup.barrier(command.Sequence, "timer")
+				if err != nil || command.Type != "start_timer" || got.parallelPosition != want {
 					t.Fatalf("command %d = %+v, %v", position, command, err)
 				}
 			}
@@ -117,8 +117,8 @@ func TestParallelTimersScheduleAndReplayInAuthoredOrder(t *testing.T) {
 
 func TestParallelTimerHistoryKeepsItsGroupIdentity(t *testing.T) {
 	start := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
-	first := parallelTimerMember{base: 1, size: 2, index: 0}
-	second := parallelTimerMember{base: 1, size: 2, index: 1}
+	first := parallelPosition{base: 1, size: 2, index: 0}
+	second := parallelPosition{base: 1, size: 2, index: 1}
 	history := []historyEvent{
 		{Kind: "StartAccepted", Sequence: 1}, {Kind: "WorkflowStarted", Sequence: 2},
 		parallelTimerEvent(t, 3, "TimerScheduled", "timer-a", first, 2, start),
@@ -160,8 +160,8 @@ func TestParallelTimerHistoryKeepsItsGroupIdentity(t *testing.T) {
 
 func TestTrackedParallelTimerBarrierUsesItsFinalFiring(t *testing.T) {
 	start := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
-	left := parallelTimerMember{base: 1, size: 2, index: 0}
-	right := parallelTimerMember{base: 1, size: 2, index: 1}
+	left := parallelPosition{base: 1, size: 2, index: 0}
+	right := parallelPosition{base: 1, size: 2, index: 1}
 	history := []historyEvent{
 		{Kind: "StartAccepted", Sequence: 1}, {Kind: "WorkflowStarted", Sequence: 2},
 		parallelTimerEvent(t, 3, "TimerScheduled", "left", left, 3, start),
