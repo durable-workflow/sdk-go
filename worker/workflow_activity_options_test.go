@@ -141,9 +141,10 @@ func TestActivityTimeoutReplaysBeforeAndDuringAnAttempt(t *testing.T) {
 	for _, row := range []struct {
 		kind    string
 		attempt string
+		message string
 	}{
-		{kind: "schedule_to_close"},
-		{kind: "start_to_close", attempt: "attempt-1"},
+		{kind: "schedule_to_close", message: "Activity echo schedule-to-close deadline expired at 2026-12-03T12:00:01+00:00."},
+		{kind: "start_to_close", attempt: "attempt-1", message: "Activity echo exceeded its attempt deadline."},
 		{kind: "heartbeat", attempt: "attempt-1"},
 	} {
 		t.Run(row.kind, func(t *testing.T) {
@@ -158,13 +159,22 @@ func TestActivityTimeoutReplaysBeforeAndDuringAnAttempt(t *testing.T) {
 				history = append(history, historyActivity(4, "ActivityStarted", now, `{"activity_attempt_id":`+attemptField+`}`))
 			}
 			timedOut := now.Add(time.Second)
+			message := ""
+			if row.message != "" {
+				wire, err := json.Marshal(row.message)
+				if err != nil {
+					t.Fatal(err)
+				}
+				message = `,"message":` + string(wire)
+			}
 			history = append(history, historyActivity(len(history)+1, "ActivityTimedOut", timedOut,
-				`{"activity_attempt_id":`+attemptField+`,"timeout_kind":"`+row.kind+`","failure_id":"failure-1","exception_class":"ActivityTimeoutException","message":"Activity timed out"}`))
+				`{"activity_attempt_id":`+attemptField+`,"timeout_kind":"`+row.kind+`","failure_id":"failure-1","exception_class":"ActivityTimeoutException"`+message+`}`))
 			handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, unit dw.Unit) (string, error) {
 				_, err := workflow.CallActivity(ctx, ref, unit)
 				var failure *dw.ActivityError
 				var application *dw.ApplicationError
 				if !errors.As(err, &failure) || errors.As(err, &application) || failure.TimeoutKind != row.kind ||
+					failure.TimeoutMessage != row.message ||
 					failure.AttemptID != row.attempt || failure.FailureID != "failure-1" ||
 					failure.Cause != nil || !ctx.Now().Equal(timedOut) {
 					return "", errors.New("recorded timeout was not delivered to workflow")
