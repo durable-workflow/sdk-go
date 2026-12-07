@@ -36,6 +36,7 @@ type Context struct {
 	condition    func(Condition, func() bool, ReadOnlyContext, Source) (bool, error)
 	patch        func(string, Source) (bool, error)
 	version      func(string, Source) (int, error)
+	parallel     func(Context, []func(Context) error, Source) error
 	offline      bool
 	pause        func() func()
 	atOperation  func(ReadOnlyContext)

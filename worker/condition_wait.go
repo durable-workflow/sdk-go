@@ -77,6 +77,9 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 	for {
 		var recorded *conditionStep
 		if r.cursor < len(r.steps) {
+			if r.steps[r.cursor].parallelCondition.base != 0 {
+				return false, r.wrongCommand("condition wait", "parallel condition", source)
+			}
 			recorded = r.steps[r.cursor].condition
 		}
 		if first && recorded != nil {

@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `workflow.Parallel` runs sibling timers or sibling condition waits and
+  returns typed results in authored order. Tracked replay keeps group wakes
+  on their recorded turns and retains condition occurrence IDs across reopens.
+
 ## [0.20.0] - 2026-12-07
 
 ### Added

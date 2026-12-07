@@ -168,7 +168,8 @@ func (r *Registration) executeQuery(ctx context.Context, task *queryClaim) ([]by
 	})
 	if task.Turns != nil || task.Inputs != nil || flagSnapshot {
 		childInputs := r.childTurnInputs && task.workflowTurnProjection.hasChildInputs(prefix, nil)
-		if (!r.stagedPatches && !childInputs && !flagSnapshot) || len(task.Turns) == 0 || task.Inputs == nil {
+		parallelInputs := r.turnHistory && hasParallelWaits(prefix)
+		if (!r.stagedPatches && !childInputs && !flagSnapshot && !parallelInputs) || len(task.Turns) == 0 || task.Inputs == nil {
 			return nil, queryReplayFailure(errors.New("query requires a negotiated logical turn snapshot")), false
 		}
 		if err := r.checkRecordedStagedPatches(prefix); err != nil {
