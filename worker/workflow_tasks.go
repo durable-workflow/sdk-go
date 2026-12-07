@@ -292,6 +292,9 @@ func (r *Registration) claimReplayOptions(claim *workflowClaim, history workflow
 		}
 		turns = &replayTurnPlan{projection: history.workflowTurnProjection, current: claim.Turn, pending: claim.PendingInput}
 	}
+	if turns == nil && flags != nil && len(flags.activations) != 0 {
+		turns = &replayTurnPlan{projection: history.workflowTurnProjection, current: claim.Turn, pending: claim.PendingInput}
+	}
 	if cancel != nil && claim.Turn != nil {
 		if turns == nil {
 			turns = &replayTurnPlan{projection: history.workflowTurnProjection, current: claim.Turn, pending: claim.PendingInput}
