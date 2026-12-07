@@ -17,6 +17,12 @@ MODULE = "go.durable-workflow.com/sdk"
 WORKFLOW = ".github/workflows/release-replay.yml"
 ARTIFACT = "go-release-replay.tar.gz"
 FAMILIES = ["single-activity", "signal-wait", "condition-timeout", "update-wait"]
+FLAG_STATES = {"ordinary": [], "known": [1, 2], "unknown": [1]}
+FLAG_READERS = ("predecessor", "candidate")
+FLAG_EVIDENCE = {
+    f"cases/behavior-flags/{reader}/{state}.{mode}.json"
+    for reader in FLAG_READERS for state in FLAG_STATES for mode in ("live", "offline")
+}
 MAX_ARCHIVE_BYTES = 16 * 1024 * 1024
 VERSION = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 COMMIT = re.compile(r"[0-9a-f]{40}")
@@ -61,11 +67,60 @@ def published_versions():
     return versions
 
 
+def verify_flag_release(live, claims):
+    release, recovery = live.get("release"), live.get("recovery")
+    require(len(claims) == 1 and isinstance(release, dict) and isinstance(recovery, dict),
+            "the unknown flag is missing its release and recovery records")
+    task = claims[0]
+    require(isinstance(task, dict) and isinstance(task.get("workflow_task_turn"), dict)
+            and task["workflow_task_turn"].get("turn_sequence") == 2
+            and isinstance(task.get("workflow_task_attempt"), int) and task["workflow_task_attempt"] > 0
+            and task.get("task_id") and task.get("run_id")
+            and all(release.get(key) == task[key] for key in ("task_id", "run_id", "workflow_task_attempt"))
+            and release.get("outcome") == "released" and release.get("recorded") is True
+            and release.get("reason") == "unsupported_sdk_behavior_flag"
+            and recovery.get("task_id") == task["task_id"]
+            and recovery.get("attempt") == task["workflow_task_attempt"] + 1 and recovery.get("turn") == 2,
+            "the unknown flag did not preserve the original claim through recovery")
+
+
+def verify_flag_evidence(receipt, evidence):
+    flags = receipt.get("behavior_flags")
+    require(isinstance(flags, dict) and flags.get("states") == list(FLAG_STATES)
+            and IMAGE.fullmatch(flags.get("server_image", ""))
+            and COMMIT.fullmatch(flags.get("corpus_revision", ""))
+            and all(flags.get(key) == "passed" for key in ("live_restart", "offline_replay", "unknown_flag_release")),
+            "the replay receipt does not cover the required behavior flag states")
+    require(FLAG_EVIDENCE == set(evidence), "the replay archive is missing behavior flag evidence")
+    for state, delays in FLAG_STATES.items():
+        verified = []
+        for reader in FLAG_READERS:
+            path = f"cases/behavior-flags/{reader}/{state}"
+            live, cold = (evidence[f"{path}.{mode}.json"] for mode in ("live", "offline"))
+            unsupported = state == "unknown"
+            require(isinstance(cold, dict) and type(cold.get("callbacks")) is int
+                    and cold == {"outcome": "unsupported" if unsupported else "matched",
+                                 "callbacks": 0 if unsupported else 1},
+                    f"unexpected offline behavior flag result for {reader} {state}")
+            require(isinstance(live, dict) and live.get("outcome") == "matched" and live.get("timer_delays") == delays
+                    and isinstance(live.get("claims"), list) and type(live.get("callbacks")) is int
+                    and (live["callbacks"] == 0 if unsupported else live["callbacks"] > 0),
+                    f"unexpected live behavior flag result for {reader} {state}")
+            if unsupported:
+                verify_flag_release(live, live["claims"])
+            digests = tuple(live.get(f"{kind}_sha256", "") for kind in ("checkpoint", "history"))
+            require(all(re.fullmatch(r"[0-9a-f]{64}", digest) for digest in digests),
+                    "behavior flag evidence is missing its input digests")
+            verified.append(digests)
+        require(verified[0] == verified[1], "the Go readers used different behavior flag fixtures")
+
+
 def read_receipt(path):
     files = set()
     seen = set()
     size = 0
     receipt = None
+    flag_evidence = {}
     with tarfile.open(path, "r|gz") as archive:
         for member in archive:
             name = PurePosixPath(member.name)
@@ -81,6 +136,9 @@ def read_receipt(path):
             if name == PurePosixPath("receipt.json"):
                 require(member.isfile() and 0 < member.size <= 16384, "the replay receipt has an invalid size")
                 receipt = json.load(archive.extractfile(member))
+            if name.as_posix() in FLAG_EVIDENCE:
+                require(member.isfile() and 0 < member.size <= 16384, "invalid size for behavior flag evidence")
+                flag_evidence[name.as_posix()] = json.load(archive.extractfile(member))
     evidence_files = {
         f"cases/{family}/{direction}.{kind}.json"
         for family in FAMILIES
@@ -96,6 +154,12 @@ def read_receipt(path):
                 "live_restart", "offline_replay", "reordered_results_after_restart"
             )) and IMAGE.fullmatch(receipt.get("server_image", "")),
             "the replay receipt does not show every required result on a pinned Native image")
+    schema_version = receipt.get("schema_version", 1)
+    require(type(schema_version) is int and schema_version in {1, 2}, "unsupported replay receipt version")
+    if schema_version == 2:
+        verify_flag_evidence(receipt, flag_evidence)
+    else:
+        require(not flag_evidence and "behavior_flags" not in receipt, "behavior flag evidence requires receipt version 2")
     return receipt
 
 
