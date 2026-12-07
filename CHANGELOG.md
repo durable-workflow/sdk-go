@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-07
+
+### Added
+
+- Go workflow workers can deliver cooperative cancellation while waiting on a
+  remote activity, child workflow, condition, or timer when Native Server
+  advertises and confirms the cancellation-turn capability. Tracked replay
+  applies the cancellation on its recorded workflow turn. Mixed workers also
+  require remote-activity cancellation acknowledgement before opting in.
+- Workflow claim traces can include the cancellation link for the current
+  claim while preserving the run origin separately.
+
 ## [0.10.0] - 2026-12-07
 
 ### Added
@@ -207,7 +219,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/durable-workflow/sdk-go/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/durable-workflow/sdk-go/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/durable-workflow/sdk-go/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/durable-workflow/sdk-go/compare/v0.8.0...v0.8.1
