@@ -209,7 +209,11 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			var registration Registration
 			handler := bindHandler(RegistrationSite{}, func(_ workflow.ReadOnlyContext, in queryInput) (any, error) {
+				if !registration.queryBusy.Load() {
+					t.Error("a running query reported an idle slot")
+				}
 				switch tc.name {
 				case "panic":
 					panic("fixture detail")
@@ -223,7 +227,7 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 				return in.N, nil
 			})
 			recorder := &metricRecorder{}
-			registration := Registration{
+			registration = Registration{
 				http: client, workerID: "owner", taskQueue: "queue", querySlot: make(chan struct{}, 1),
 				metrics: recorder,
 				queries: map[string]map[string]registeredHandler[workflow.ReadOnlyContext]{base.Type: {queryName: handler}},
@@ -236,6 +240,9 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 				registration.payloadLimits.PayloadBytes = 180
 			}
 			worked, err := registration.RunOneQuery(t.Context())
+			if registration.queryBusy.Load() {
+				t.Fatal("query slot stayed occupied after reporting the result")
+			}
 			if !worked || complete.Load() != wantComplete || failed.Load() != wantFail {
 				t.Fatalf("worked=%t complete=%t failed=%t", worked, complete.Load(), failed.Load())
 			}

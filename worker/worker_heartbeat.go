@@ -11,8 +11,9 @@ import (
 const workerHeartbeatPath = "/api/worker/heartbeat"
 
 type workerTaskSlots struct {
-	WorkflowAvailable int `json:"workflow_available"`
-	ActivityAvailable int `json:"activity_available"`
+	WorkflowAvailable int  `json:"workflow_available"`
+	ActivityAvailable int  `json:"activity_available"`
+	QueryAvailable    *int `json:"query_available,omitempty"`
 }
 
 func (r *Registration) availableTaskSlots() workerTaskSlots {
@@ -22,6 +23,13 @@ func (r *Registration) availableTaskSlots() workerTaskSlots {
 	}
 	if len(r.activities) > 0 && !r.activityBusy.Load() {
 		slots.ActivityAvailable = cap(r.activitySlot)
+	}
+	if r.sendQuerySlots {
+		available := 0
+		if !r.queryBusy.Load() {
+			available = cap(r.querySlot)
+		}
+		slots.QueryAvailable = &available
 	}
 	return slots
 }
