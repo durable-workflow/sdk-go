@@ -1,0 +1,23 @@
+{
+  "$schema": "https://raw.githubusercontent.com/durable-workflow/.github/main/regression-corpus/evidence-schema.json",
+  "fixture_schema": "durable-workflow.replay-regression/v1",
+  "id": "empty-positional-activity-arguments",
+  "protocol_version": "1.20",
+  "bindings": ["go"],
+  "workflow": {"type": "fixture.positional-activity", "arguments": "wwHioz3/VYAiNwwA"},
+  "history": [
+    {"sequence": 1, "type": "StartAccepted", "recorded_at": "2026-12-04T12:00:00.000000Z"},
+    {"sequence": 2, "type": "WorkflowStarted", "recorded_at": "2026-12-04T12:00:00.000000Z"},
+    {"sequence": 3, "type": "ActivityScheduled", "recorded_at": "2026-12-04T12:00:00.100000Z",
+      "payload": {"sequence": 1, "activity_type": "fixture.no-arguments", "activity_execution_id": "activity-1",
+        "activity": {"arguments": {"codec": "avro", "blob": "wwHioz3/VYAiNwwA"}}}},
+    {"sequence": 4, "type": "ActivityStarted", "recorded_at": "2026-12-04T12:00:00.200000Z",
+      "payload": {"sequence": 1, "activity_type": "fixture.no-arguments", "activity_execution_id": "activity-1", "activity_attempt_id": "attempt-1"}},
+    {"sequence": 5, "type": "ActivityCompleted", "recorded_at": "2026-12-04T12:00:00.300000Z",
+      "payload": {"sequence": 1, "activity_type": "fixture.no-arguments", "activity_execution_id": "activity-1", "activity_attempt_id": "attempt-1",
+        "result": {"codec": "avro", "blob": "wwHioz3/VYAiNwoQbmV3LXBhdGg="}}},
+    {"sequence": 6, "type": "WorkflowCompleted", "recorded_at": "2026-12-04T12:00:00.400000Z",
+      "payload": {"output": {"codec": "avro", "blob": "wwHioz3/VYAiNwoQbmV3LXBhdGg="}}}
+  ],
+  "expected": {"result": "new-path"}
+}
