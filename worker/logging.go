@@ -13,7 +13,8 @@ import (
 
 type activityLoggerKey struct{}
 
-// ActivityLogger returns the worker's logger with the activity identity.
+// ActivityLogger returns the worker's logger with the activity identity and
+// any negotiated trace identifiers from its run origin.
 // Outside an activity callback it returns the process default logger.
 func ActivityLogger(ctx context.Context) *slog.Logger {
 	if logger, ok := ctx.Value(activityLoggerKey{}).(*slog.Logger); ok {
@@ -33,7 +34,17 @@ func withActivityLogger(ctx context.Context, logger *slog.Logger, claim *activit
 	if claim.WorkflowType != "" {
 		logger = logger.With("workflow_type", claim.WorkflowType)
 	}
+	if trace := activityTraceAttrs(claim); len(trace) != 0 {
+		logger = logger.With(trace...)
+	}
 	return context.WithValue(ctx, activityLoggerKey{}, logger)
+}
+
+func activityTraceAttrs(claim *activityClaim) []any {
+	if claim.traceParent == "" {
+		return nil
+	}
+	return []any{"trace_id", claim.traceParent[3:35], "trace_parent_span_id", claim.traceParent[36:52]}
 }
 
 // claimedTask is the operational identity of the task a poll claimed. Log
@@ -58,7 +69,7 @@ func (task *claimedTask) attrs() []any {
 		if claim.WorkflowType != "" {
 			attrs = append(attrs, "workflow_type", claim.WorkflowType)
 		}
-		return attrs
+		return append(attrs, activityTraceAttrs(claim)...)
 	case task.workflow != nil:
 		claim := task.workflow
 		return []any{"task_kind", "workflow", "workflow_type", claim.Type,

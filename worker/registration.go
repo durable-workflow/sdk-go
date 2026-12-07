@@ -119,6 +119,7 @@ type Registration struct {
 	warningAfter    time.Duration
 	logger          *slog.Logger
 	workflowTrace   func(context.Context, WorkflowTrace) func()
+	activityTrace   bool
 	traceCapability tracewire.Capability
 
 	// Keep the registration offer off until all supported waits and tracked
@@ -378,12 +379,13 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	if pollTimeout != nil {
 		registered.pollHTTP = httpClient.WithMinimumTimeout(time.Duration(*pollTimeout)*time.Second + workerPollResponseBudget)
 	}
-	if config.StartWorkflowTrace != nil && workflowSlots > 0 {
-		var capability tracewire.Capability
-		if json.Unmarshal(ad.ServerCapabilities.Observability, &capability) == nil && capability.SupportsWorkflowClaims() {
+	var capability tracewire.Capability
+	if json.Unmarshal(ad.ServerCapabilities.Observability, &capability) == nil {
+		if config.StartWorkflowTrace != nil && workflowSlots > 0 && capability.SupportsWorkflowClaims() {
 			registered.workflowTrace = config.StartWorkflowTrace
-			registered.traceCapability = capability
 		}
+		registered.activityTrace = activitySlots > 0 && capability.SupportsActivityClaims()
+		registered.traceCapability = capability
 	}
 	var registrationErr error
 	if cooperativeWorkflow && (!supportsWorkerProtocol(response.ProtocolVersion) ||

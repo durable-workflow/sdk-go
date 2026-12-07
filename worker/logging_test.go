@@ -18,6 +18,7 @@ import (
 
 	"go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/tracewire"
 	"go.durable-workflow.com/sdk/internal/transport"
 	"go.durable-workflow.com/sdk/workflow"
 )
@@ -56,6 +57,90 @@ func TestActivityLoggerIncludesTheClaimIdentity(t *testing.T) {
 		event["activity_type"] != "example.echo" || event["activity_task_id"] != "task-1" ||
 		event["activity_attempt_id"] != "attempt-1" {
 		t.Errorf("activity logger lost its identity: %v", event)
+	}
+}
+
+func TestActivityLoggerUsesNegotiatedOrigin(t *testing.T) {
+	activityProfile := strings.Replace(testTraceProfile, `"claim_types":["workflow"]`, `"claim_types":["workflow","activity"]`, 1)
+	for _, test := range []struct {
+		name, profile, namespace, parent string
+		wantOptIn, wantTrace             bool
+	}{
+		{"activity claim", activityProfile, "default", testRunParent, true, true},
+		{"workflow only", testTraceProfile, "default", testRunParent, false, false},
+		{"invalid parent", activityProfile, "default", "invalid", true, false},
+		{"different namespace", activityProfile, "other", testRunParent, true, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			claim := activityClaimFixture(t, time.Now().Add(time.Minute))
+			claim["namespace"], claim["run_id"] = test.namespace, "fixture-run"
+			claim["observability_context"] = traceEnvelope(test.parent)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				switch req.URL.Path {
+				case "/api/cluster/info":
+					fmt.Fprintf(w, `{"worker_protocol":{"version":"1.20","server_capabilities":{
+						"worker_deregistration_fencing":{"supported":true},"observability_context":%s}}}`, test.profile)
+				case "/api/worker/register":
+					fmt.Fprintf(w, `{"registered":true,"worker_id":"owner","task_queue":"queue","namespace":"default","runtime":"go","registration_token":%q}`, fixtureFence)
+				case "/api/worker/activity-tasks/poll":
+					var poll struct {
+						RegistrationToken string `json:"registration_token"`
+					}
+					if err := json.NewDecoder(req.Body).Decode(&poll); err != nil {
+						t.Errorf("decode activity poll: %v", err)
+					}
+					header := req.Header.Get(tracewire.PollHeader)
+					if test.wantOptIn && (header != tracewire.PollValue || poll.RegistrationToken != fixtureFence) {
+						t.Error("activity trace did not use the registered opt-in")
+					} else if !test.wantOptIn && (header != "" || poll.RegistrationToken != "") {
+						t.Error("activity poll opted into an unavailable trace profile")
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"task": claim})
+				case "/api/worker/activity-tasks/task-1/complete":
+					var completion map[string]json.RawMessage
+					if err := json.NewDecoder(req.Body).Decode(&completion); err != nil || completion["observability_context"] != nil {
+						t.Errorf("completion carries trace metadata or malformed JSON: %v", err)
+					}
+					_, _ = io.WriteString(w, `{"task_id":"task-1","activity_attempt_id":"attempt-1","outcome":"completed","recorded":true}`)
+				default:
+					t.Errorf("unexpected activity request %s", req.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+
+			var logs bytes.Buffer
+			registry := &Registry{}
+			if err := RegisterActivity(registry, durableworkflow.Activity[input, string]("example.echo"), func(ctx context.Context, in input) (string, error) {
+				ActivityLogger(ctx).InfoContext(ctx, "fixture activity")
+				return in.Value, nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			registration, err := Register(t.Context(), registry, RegistrationConfig{
+				Endpoint: server.URL, WorkerID: "owner", TaskQueue: "queue", Logger: slog.New(slog.NewJSONHandler(&logs, nil)),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if worked, err := registration.RunOneActivity(t.Context()); !worked || err != nil {
+				t.Fatalf("activity worked=%t, err=%v", worked, err)
+			}
+			var event map[string]any
+			if err := json.NewDecoder(&logs).Decode(&event); err != nil {
+				t.Fatal(err)
+			}
+			if test.wantTrace {
+				if event["trace_id"] != testRunParent[3:35] || event["trace_parent_span_id"] != testRunParent[36:52] {
+					t.Fatal("activity log is missing the negotiated trace identifiers")
+				}
+			} else if event["trace_id"] != nil || event["trace_parent_span_id"] != nil {
+				t.Fatal("activity log included an unavailable trace origin")
+			}
+			if event["workflow_run_id"] != "fixture-run" || event["activity_attempt_id"] != "attempt-1" {
+				t.Fatal("activity log lost its claim identity")
+			}
+		})
 	}
 }
 

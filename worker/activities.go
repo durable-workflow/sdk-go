@@ -14,6 +14,7 @@ import (
 
 	"go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/tracewire"
 	"go.durable-workflow.com/sdk/internal/transport"
 	"go.durable-workflow.com/sdk/worker/internal/failure"
 )
@@ -23,12 +24,15 @@ type activityClaim struct {
 	AttemptID    string          `json:"activity_attempt_id"`
 	LeaseOwner   string          `json:"lease_owner"`
 	RunID        string          `json:"run_id"`
+	Namespace    string          `json:"namespace"`
 	WorkflowType string          `json:"workflow_type"`
 	LeaseExpires time.Time       `json:"lease_expires_at"`
 	Type         string          `json:"activity_type"`
 	PayloadCodec string          `json:"payload_codec"`
 	Arguments    json.RawMessage `json:"arguments"`
 	ReadyAgeMS   json.RawMessage `json:"ready_age_ms"`
+	TraceOrigin  json.RawMessage `json:"observability_context"`
+	traceParent  string
 	Deadlines    struct {
 		StartToClose    time.Time `json:"start_to_close"`
 		ScheduleToClose time.Time `json:"schedule_to_close"`
@@ -66,15 +70,21 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	}
 
 	poll := struct {
-		WorkerID       string `json:"worker_id"`
-		TaskQueue      string `json:"task_queue"`
-		TimeoutSeconds int    `json:"timeout_seconds"`
+		WorkerID          string `json:"worker_id"`
+		TaskQueue         string `json:"task_queue"`
+		TimeoutSeconds    int    `json:"timeout_seconds"`
+		RegistrationToken string `json:"registration_token,omitempty"`
 	}{WorkerID: r.workerID, TaskQueue: r.taskQueue, TimeoutSeconds: r.pollTimeoutSeconds()}
+	var headers []transport.Header
+	if r.activityTrace {
+		poll.RegistrationToken = r.token
+		headers = append(headers, transport.Header{Name: tracewire.PollHeader, Value: tracewire.PollValue})
+	}
 	var response struct {
 		Task *activityClaim `json:"task"`
 	}
 	pollStart := time.Now()
-	err = r.pollTransport().Request(pollContext, "poll activity", http.MethodPost, "/api/worker/activity-tasks/poll", protocolHeader, protocolVersion, poll, &response)
+	err = r.pollTransport().Request(pollContext, "poll activity", http.MethodPost, "/api/worker/activity-tasks/poll", protocolHeader, protocolVersion, poll, &response, headers...)
 	r.recordPoll(pollContext, "activity", pollStart, response.Task != nil, err)
 	if err != nil {
 		return false, err
@@ -94,6 +104,9 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	}
 	if !time.Now().Before(claim.LeaseExpires) {
 		return true, errors.Join(context.DeadlineExceeded, ErrActivityWorkerLost)
+	}
+	if r.activityTrace && claim.RunID != "" && strings.EqualFold(claim.Namespace, r.http.Namespace()) {
+		claim.traceParent = r.traceCapability.Origin(claim.TraceOrigin)
 	}
 
 	r.activityBusy.Store(true)

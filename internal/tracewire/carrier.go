@@ -78,12 +78,21 @@ func (c Capability) ForOperation(operation, parent string) *Envelope {
 
 // SupportsWorkflowClaims checks the Native workflow poll opt-in.
 func (c Capability) SupportsWorkflowClaims() bool {
+	return c.supportsClaims("workflow")
+}
+
+// SupportsActivityClaims checks the Native activity poll opt-in.
+func (c Capability) SupportsActivityClaims() bool {
+	return c.supportsClaims("activity")
+}
+
+func (c Capability) supportsClaims(kind string) bool {
 	return c.supportedVersion() && slices.Contains(c.CarrierFields, "traceparent") &&
-		slices.Contains(c.ClaimTypes, "workflow") && strings.EqualFold(c.PollHeader, PollHeader) &&
+		slices.Contains(c.ClaimTypes, kind) && strings.EqualFold(c.PollHeader, PollHeader) &&
 		c.PollHeaderValue == PollValue && c.RegistrationTokenRequired
 }
 
-// Origin returns the valid parent carried by an authorized workflow claim.
+// Origin returns the valid parent carried by an authorized worker claim.
 func (c Capability) Origin(raw json.RawMessage) string {
 	if len(raw) > min(maxBytes, c.MaxContextBytes) {
 		return ""
