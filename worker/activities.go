@@ -309,7 +309,12 @@ func (r *Registration) failActivity(ctx context.Context, claim *activityClaim, f
 		LeaseOwner string              `json:"lease_owner"`
 		Failure    failure.Application `json:"failure"`
 	}{AttemptID: claim.AttemptID, LeaseOwner: claim.LeaseOwner, Failure: report}
-	return r.recordActivity(ctx, claim, "fail", "failed", request)
+	err := r.recordActivity(ctx, claim, "fail", "failed", request)
+	if err == nil && !interrupted && !report.NonRetryable && r.logger != nil {
+		attrs := append((&claimedTask{activity: claim}).attrs(), "worker_id", r.workerID)
+		r.logger.DebugContext(ctx, "Go activity reported a retryable failure", attrs...)
+	}
+	return err
 }
 
 func (r *Registration) recordActivity(ctx context.Context, claim *activityClaim, action, outcome string, request any) error {

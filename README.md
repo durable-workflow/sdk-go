@@ -168,7 +168,8 @@ task identity, and suppresses records from historical replay. Loggers
 derived with `With` and `WithGroup` follow the same rule.
 
 Use `worker.ActivityLogger(ctx)` in activity handlers to include the activity
-identity. Keep handlers fast and use log levels only for observability.
+identity. The SDK logs a debug record with the worker and activity claim
+identifiers after the Server acknowledges a failure marked retryable.
 Ordinary loggers can repeat messages during a workflow replay. A live task
 that is retried before its progress commits can also emit its logs again.
 
