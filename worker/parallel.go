@@ -9,19 +9,25 @@ import (
 )
 
 type parallelBranchEvent struct {
-	wait *workflowCommand
-	err  error
+	wait      *workflowCommand
+	condition *parallelConditionWait
+	err       error
 }
 
-type parallelTimerBranch struct {
+type parallelBranchResult struct {
+	satisfied bool
+	err       error
+}
+
+type parallelBranch struct {
 	events chan parallelBranchEvent
-	resume chan error
+	resume chan parallelBranchResult
 	done   chan struct{}
 }
 
-func (r *workflowReplay) startParallelBranch(parent workflowcontext.Context, callback func(workflowcontext.Context) error) parallelTimerBranch {
-	branch := parallelTimerBranch{
-		events: make(chan parallelBranchEvent), resume: make(chan error), done: make(chan struct{}),
+func (r *workflowReplay) startParallelBranch(parent workflowcontext.Context, callback func(workflowcontext.Context) error, position conditionBranch) parallelBranch {
+	branch := parallelBranch{
+		events: make(chan parallelBranchEvent), resume: make(chan parallelBranchResult), done: make(chan struct{}),
 	}
 	go func() {
 		defer close(branch.done)
@@ -36,12 +42,22 @@ func (r *workflowReplay) startParallelBranch(parent workflowcontext.Context, cal
 			branch.events <- result
 		}()
 		var waited bool
-		ctx := workflowcontext.TimerBranch(parent, func(duration time.Duration, source workflowcontext.Source) error {
+		beginWait := func() error {
+			if r.evaluatingCondition {
+				r.fault = errors.New("condition predicates cannot issue workflow commands")
+				return r.fault
+			}
 			if waited {
-				invalid = errors.New("a parallel timer branch can wait only once")
+				invalid = errors.New("a parallel branch can wait only once")
 				return invalid
 			}
 			waited = true
+			return nil
+		}
+		sleep := func(duration time.Duration, source workflowcontext.Source) error {
+			if err := beginWait(); err != nil {
+				return err
+			}
 			delay, err := r.timerDelay(duration)
 			if err != nil {
 				invalid = err
@@ -50,18 +66,38 @@ func (r *workflowReplay) startParallelBranch(parent workflowcontext.Context, cal
 			branch.events <- parallelBranchEvent{wait: &workflowCommand{
 				Type: "start_timer", DelaySeconds: delay, source: source,
 			}}
-			return <-branch.resume
-		})
-		result.err = callback(ctx)
+			return (<-branch.resume).err
+		}
+		condition := func(options workflowcontext.Condition, predicate func() bool, _ workflowcontext.ReadOnlyContext, source workflowcontext.Source) (bool, error) {
+			if err := beginWait(); err != nil {
+				return false, err
+			}
+			fields, err := makeCondition(options, conditionOccurrence([]conditionBranch{position}, 0))
+			if err == nil && predicate == nil {
+				err = errors.New("condition requires a predicate")
+			}
+			if err != nil {
+				invalid = err
+				return false, err
+			}
+			if r.evaluateCondition(predicate) || r.fault != nil {
+				return r.fault == nil, r.fault
+			}
+			wait := &parallelConditionWait{fields: fields, predicate: predicate, budget: options.Timeout, source: source}
+			branch.events <- parallelBranchEvent{condition: wait}
+			result := <-branch.resume
+			return result.satisfied, result.err
+		}
+		result.err = callback(workflowcontext.ParallelBranch(parent, sleep, condition))
 	}()
 	return branch
 }
 
-func (branch parallelTimerBranch) join(resumeError error) error {
-	branch.resume <- resumeError
-	result := <-branch.events
+func (branch parallelBranch) join(result parallelBranchResult) error {
+	branch.resume <- result
+	event := <-branch.events
 	<-branch.done
-	return result.err
+	return event.err
 }
 
 func (r *workflowReplay) parallel(parent workflowcontext.Context, callbacks []func(workflowcontext.Context) error, source workflowcontext.Source) error {
@@ -69,7 +105,7 @@ func (r *workflowReplay) parallel(parent workflowcontext.Context, callbacks []fu
 		return err
 	}
 	if len(r.turns) != 0 || r.cancellation != nil || len(r.updateHandlers) != 0 || r.claimedUpdate != nil {
-		r.fault = errors.New("parallel timer branches require an untracked workflow without update handlers or cancellation delivery")
+		r.fault = errors.New("parallel branches require an untracked workflow without update handlers or cancellation delivery")
 		return r.fault
 	}
 	if len(callbacks) > parallelBatchLimit {
@@ -77,26 +113,32 @@ func (r *workflowReplay) parallel(parent workflowcontext.Context, callbacks []fu
 		return r.fault
 	}
 
-	var parked []parallelTimerBranch
+	var parked []parallelBranch
 	var commands []*workflowCommand
+	var conditions []*parallelConditionWait
+	ordinal := r.nextParallel
+	r.nextParallel++
 	r.runningParallel = true
 	defer func() {
 		for _, branch := range parked {
-			_ = branch.join(errWorkflowSuspended)
+			_ = branch.join(parallelBranchResult{err: errWorkflowSuspended})
 		}
 		r.runningParallel = false
 	}()
-	for _, callback := range callbacks {
+	for index, callback := range callbacks {
 		select {
 		case <-r.unwind:
 			return errWorkflowSuspended
 		default:
 		}
-		branch := r.startParallelBranch(parent, callback)
+		branch := r.startParallelBranch(parent, callback, conditionBranch{Group: ordinal, Child: uint64(index)})
 		event := <-branch.events
 		if event.wait != nil {
 			parked = append(parked, branch)
 			commands = append(commands, event.wait)
+		} else if event.condition != nil {
+			parked = append(parked, branch)
+			conditions = append(conditions, event.condition)
 		} else {
 			<-branch.done
 			if event.err != nil {
@@ -107,17 +149,31 @@ func (r *workflowReplay) parallel(parent workflowcontext.Context, callbacks []fu
 			return r.fault
 		}
 	}
-	if len(commands) == 0 {
+	if len(parked) == 0 {
 		return nil
 	}
-	if err := r.parallelTimers(commands, source); err != nil {
-		return err
+	if len(commands) != 0 && len(conditions) != 0 {
+		r.fault = errors.New("parallel groups must use one kind of wait")
+		return r.fault
+	}
+	if len(conditions) != 0 {
+		if err := r.parallelConditions(parent.ReadOnly(), conditions, source); err != nil {
+			return err
+		}
+	} else {
+		if err := r.parallelTimers(commands, source); err != nil {
+			return err
+		}
 	}
 	var first error
-	for len(parked) != 0 {
+	for index := 0; len(parked) != 0; index++ {
 		branch := parked[0]
 		parked = parked[1:]
-		if err := r.parallelBranchError(branch.join(nil)); first == nil {
+		result := parallelBranchResult{}
+		if len(conditions) != 0 {
+			result.satisfied = conditions[index].satisfied
+		}
+		if err := r.parallelBranchError(branch.join(result)); first == nil {
 			first = err
 		}
 	}

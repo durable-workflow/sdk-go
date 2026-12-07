@@ -33,26 +33,38 @@ func (member parallelTimerMember) id() string {
 }
 
 func (member parallelTimerMember) wire() parallelGroup {
+	return member.wireWithKind("timer", member.id())
+}
+
+func (member parallelTimerMember) wireWithKind(kind, id string) parallelGroup {
 	index := member.index
-	frame := parallelGroupFrame{ID: member.id(), Kind: "timer", Base: member.base, Size: member.size, Index: &index}
+	frame := parallelGroupFrame{ID: id, Kind: kind, Base: member.base, Size: member.size, Index: &index}
 	return parallelGroup{parallelGroupFrame: frame, Path: []parallelGroupFrame{frame}}
 }
 
 func (group parallelGroup) timer(sequence int) (parallelTimerMember, error) {
+	position, err := group.position("timer", "parallel-timers")
+	if err == nil && position.base != 0 && sequence-position.base != position.index {
+		err = errors.New("parallel timer sequence does not match its authored position")
+	}
+	return position, err
+}
+
+func (group parallelGroup) position(kind, prefix string) (parallelTimerMember, error) {
 	top := group.parallelGroupFrame
 	if top == (parallelGroupFrame{}) && group.Path == nil {
 		return parallelTimerMember{}, nil
 	}
-	invalid := errors.New("workflow history has invalid or unsupported parallel timer metadata")
+	invalid := errors.New("workflow history has invalid or unsupported parallel group metadata")
 	if len(group.Path) != 1 || top.Index == nil || group.Path[0].Index == nil ||
-		top.Kind != "timer" || top.Base < 1 || top.Size < 1 || top.Size > parallelBatchLimit ||
-		*top.Index < 0 || *top.Index >= top.Size || sequence-top.Base != *top.Index ||
+		top.Kind != kind || top.Base < 1 || top.Size < 1 || top.Size > parallelBatchLimit ||
+		*top.Index < 0 || *top.Index >= top.Size ||
 		(top.Mode != "" && top.Mode != "all") || top.Policy != "" {
 		return parallelTimerMember{}, invalid
 	}
 	member := parallelTimerMember{base: top.Base, size: top.Size, index: *top.Index}
 	path := group.Path[0]
-	if top.ID != member.id() || path.ID != top.ID || path.Kind != top.Kind ||
+	if top.ID != fmt.Sprintf("%s:%d:%d", prefix, top.Base, top.Size) || path.ID != top.ID || path.Kind != top.Kind ||
 		path.Base != top.Base || path.Size != top.Size || *path.Index != member.index ||
 		(path.Mode != "" && path.Mode != "all") || path.Policy != "" {
 		return parallelTimerMember{}, invalid

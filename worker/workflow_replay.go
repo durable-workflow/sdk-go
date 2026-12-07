@@ -142,6 +142,7 @@ type workflowCommand struct {
 type replayStep struct {
 	id                      string
 	parallelTimer           parallelTimerMember
+	parallelCondition       parallelConditionMember
 	delay                   int64
 	historySeq              int
 	resolved                time.Time
@@ -202,6 +203,7 @@ type workflowReplay struct {
 	evaluatingCondition bool
 	runningParallel     bool
 	nextCondition       uint64
+	nextParallel        uint64
 	conditionBindings   []ReplayConditionBinding
 	anchorConditions    bool
 	conditionUpdateWait string

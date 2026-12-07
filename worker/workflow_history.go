@@ -67,7 +67,7 @@ func (err *workflowHistoryDecodeError) Unwrap() error {
 	return err.cause
 }
 
-// collectWorkflowSteps projects sequential commands from canonical history.
+// collectWorkflowSteps projects authored commands and their physical waits from canonical history.
 func collectWorkflowSteps(ctx context.Context, history []historyEvent, options replayOptions) ([]replayStep, error) {
 	start, err := workflowStartLength(history)
 	if err != nil {
@@ -80,6 +80,7 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 	var steps []replayStep
 	var timerCancelled bool
 	conditionSignals := make(map[string]*conditionSignal)
+	var conditionGroup *conditionGroupHistory
 	var embeddedUpdateAdmissions map[string]int
 	flagPositions := make(map[int]struct{})
 	if flags := options.behaviorFlags; flags != nil {
@@ -136,6 +137,16 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 			}
 		}
 		if payload.TimerKind == "condition_timeout" {
+			if conditionGroup != nil {
+				step, err := conditionGroup.match(steps, payload)
+				if err != nil {
+					return nil, err
+				}
+				if err := step.recordConditionTimer(event, payload); err != nil {
+					return nil, err
+				}
+				continue
+			}
 			if len(steps) == 0 || payload.Index != len(steps) {
 				return nil, errors.New("condition timer event has no matching wait sequence")
 			}
@@ -165,6 +176,39 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 			}
 			continue
 		case "TimerScheduled", "ActivityScheduled", "ChildWorkflowScheduled", "SideEffectRecorded", "SignalWaitOpened", "ConditionWaitOpened", "VersionMarkerRecorded":
+			var conditionMember parallelConditionMember
+			if event.Kind == "ConditionWaitOpened" {
+				conditionMember, err = payload.parallelGroup.condition()
+				if err != nil {
+					return nil, err
+				}
+			}
+			if conditionMember.base != 0 {
+				if options.turnPlan != nil || options.cancellation != nil || payload.ConditionInputOrder != "" {
+					return nil, errors.New("grouped condition replay requires an untracked workflow with signal wakes")
+				}
+				if payload.Index != len(steps)+1 {
+					return nil, errors.New("grouped condition has an unexpected physical wait sequence")
+				}
+				conditionGroup, err = startGroupedCondition(steps, conditionMember, conditionGroup)
+				if err != nil {
+					return nil, err
+				}
+				step, err := recordedStep(event, payload, options.readConditionClock)
+				if err != nil {
+					return nil, err
+				}
+				step.openedAt, step.parallelCondition = event.Sequence, conditionMember
+				if err := conditionGroup.add(steps, step); err != nil {
+					return nil, err
+				}
+				steps = append(steps, step)
+				continue
+			}
+			if conditionGroup != nil && !conditionGroup.complete(steps) {
+				return nil, errors.New("new workflow command precedes the condition group outcome")
+			}
+			conditionGroup = nil
 			var member parallelTimerMember
 			if event.Kind == "TimerScheduled" {
 				member, err = payload.parallelGroup.timer(payload.Index)
@@ -269,6 +313,12 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 			if len(steps) == 0 {
 				return nil, errors.New("signal event does not have an open wait")
 			}
+			if conditionGroup != nil {
+				if err := conditionGroup.recordSignal(steps, event, payload, conditionSignals); err != nil {
+					return nil, err
+				}
+				continue
+			}
 			step := &steps[len(steps)-1]
 			if step.condition != nil {
 				if event.Kind == "ConditionWaitSatisfied" && payload.Index != len(steps) {
@@ -300,6 +350,9 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 			return nil, fmt.Errorf("workflow history event %q is unsupported by sequential replay", event.Kind)
 		}
 	}
+	if conditionGroup != nil && (conditionGroup.initial != len(conditionGroup.latest) || conditionGroup.stream != "") {
+		return nil, errors.New("condition group history ends inside a schedule or signal application")
+	}
 	if len(steps) != 0 {
 		group := steps[len(steps)-1].parallelTimer
 		if group.base != 0 && group.index != group.size-1 {
@@ -312,6 +365,9 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 		}
 	}
 	if receipt := options.signal; receipt != nil {
+		if conditionGroup != nil {
+			return steps, conditionGroup.bindSignal(steps, receipt, conditionSignals)
+		}
 		if len(steps) == 0 {
 			if options.cancellation != nil {
 				return steps, nil
