@@ -2,18 +2,19 @@
 
 The fixture exercises the shared single-activity, signal-wait,
 condition-timeout and update-wait families on a pinned Native Server image.
+It also compares retained behavior flag histories on Native 3.46.0.
 Run it with Bash, Docker, jq, OpenSSL, and Python 3.10 or later with SQLite
 support. Use a new output directory.
 
 ```sh
-bash scripts/conformance/release_replay/run.sh ./replay-evidence v0.1.1 v0.2.0
+bash scripts/conformance/release_replay/run.sh ./replay-evidence v0.18.0 v0.19.0
 ```
 
 To qualify a release before tagging, compare the published predecessor with the
 exact candidate commit. The runner builds a Git archive of that commit.
 
 ```sh
-bash scripts/conformance/release_replay/run.sh ./source-evidence v0.3.1 --source "$(git rev-parse HEAD)"
+bash scripts/conformance/release_replay/run.sh ./source-evidence v0.19.0 --source "$(git rev-parse HEAD)"
 ```
 
 On protected main, run the [Go release replay workflow](https://github.com/durable-workflow/sdk-go/actions/workflows/release-replay.yml)
@@ -58,6 +59,18 @@ restored runs. Each live worker and offline replayer must report the same
 recorded `schedule_activity` and replayed `start_timer` mismatch at the
 shared fixture's history position. The original exports and the restarted
 workers' history prefixes are retained with the reports.
+
+For each behavior flag state, each reader restores an independent copy of the
+[original checkpoint inputs](../../../testdata/replay-regressions/behavior-flags)
+on Native 3.46.0, then starts after the Server restarts. The harness checks the
+retained task, recorded prefix, turn sequence, terminal payload, and timer
+delays. Both readers use the same [completed exports](https://github.com/durable-workflow/.github/pull/608)
+for network-isolated replay. The unknown flag must release its original task
+before any workflow callback runs. A compatible fixture reader then completes
+the same run on the next attempt. The fixture uses histories with existing flags.
+
+The version 2 receipt includes separate live and offline observations for each
+of the three states and both SDK versions.
 
 The output directory contains the Go module checksums, direct tag commits,
 build metadata, Native image digest, checkpoints, exports and results. A

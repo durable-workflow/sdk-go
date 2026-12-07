@@ -9,7 +9,7 @@ from release import read_receipt
 
 
 class ReleaseReceiptTest(unittest.TestCase):
-    def write_archive(self, *, omit=None, offline_result="passed"):
+    def write_archive(self, *, omit=None, offline_result="passed", flags=False, unknown_callbacks=0):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         path = Path(directory.name) / "replay.tar.gz"
@@ -27,6 +27,31 @@ class ReleaseReceiptTest(unittest.TestCase):
                     entries[f"cases/{family}/{direction}.{suffix}"] = b"{}\n"
         for name in ("upgrade.live-report.json", "rollback.live-report.json", "offline-reports.jsonl"):
             entries[f"cases/reordered-activity-results/{name}"] = b"{}\n"
+        if flags:
+            states = {"ordinary": [], "known": [1, 2], "unknown": [1]}
+            receipt.update(schema_version=2, behavior_flags={
+                "states": list(states), "corpus_revision": "a" * 40,
+                "server_image": "ghcr.io/durable-workflow/server@sha256:" + "b" * 64,
+                "live_restart": "passed", "offline_replay": "passed", "unknown_flag_release": "passed",
+            })
+            entries["receipt.json"] = json.dumps(receipt).encode()
+            for state, delays in states.items():
+                unknown = state == "unknown"
+                claim = {"task_id": "task", "run_id": "run", "workflow_task_attempt": 1,
+                         "workflow_task_turn": {"turn_sequence": 2}}
+                live = {
+                    "outcome": "matched", "callbacks": 0 if unknown else 1, "timer_delays": delays,
+                    "checkpoint_sha256": "c" * 64, "history_sha256": "d" * 64, "claims": [claim],
+                }
+                if unknown:
+                    live["release"] = {**claim, "reason": "unsupported_sdk_behavior_flag",
+                                       "outcome": "released", "recorded": True}
+                    live["recovery"] = {"task_id": "task", "turn": 2, "attempt": 2}
+                cold = {"outcome": "unsupported" if unknown else "matched",
+                        "callbacks": unknown_callbacks if unknown else 1}
+                for role in ("predecessor", "candidate"):
+                    for name, data in (("live", live), ("offline", cold)):
+                        entries[f"cases/behavior-flags/{role}/{state}.{name}.json"] = json.dumps(data).encode()
         with tarfile.open(path, "w:gz") as archive:
             for name, content in entries.items():
                 if name == omit:
@@ -38,6 +63,19 @@ class ReleaseReceiptTest(unittest.TestCase):
 
     def test_complete_archive_passes(self):
         self.assertEqual(read_receipt(self.write_archive())["offline_replay"], "passed")
+
+    def test_complete_flag_archive_passes(self):
+        self.assertEqual(read_receipt(self.write_archive(flags=True))["schema_version"], 2)
+
+    def test_flag_archive_requires_both_readers(self):
+        path = self.write_archive(flags=True, omit="cases/behavior-flags/predecessor/unknown.live.json")
+        with self.assertRaisesRegex(ValueError, "missing behavior flag evidence"):
+            read_receipt(path)
+
+    def test_flag_archive_requires_zero_callbacks_for_unknown_flags(self):
+        path = self.write_archive(flags=True, unknown_callbacks=1)
+        with self.assertRaisesRegex(ValueError, "unexpected offline behavior flag result"):
+            read_receipt(path)
 
     def test_missing_rollback_history_refuses_passing_receipt(self):
         path = self.write_archive(omit="cases/update-wait/rollback.history.json")

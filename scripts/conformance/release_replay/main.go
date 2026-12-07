@@ -475,6 +475,9 @@ func conformanceMismatch(err error) (worker.ShapeMismatchReport, error) {
 }
 
 func run(ctx context.Context, args []string) error {
+	if len(args) != 0 && (args[0] == "flag-live" || args[0] == "flag-replay") {
+		return flagReader(ctx, args)
+	}
 	if len(args) < 3 {
 		return errors.New("usage: fixture replay FAMILY EXPORT, or fixture (write|resume) FAMILY WORKFLOW_ID OUTPUT_PREFIX")
 	}

@@ -36,6 +36,9 @@ module=go.durable-workflow.com/sdk
 go_image=golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5
 server_image=ghcr.io/durable-workflow/server@sha256:3803f4807b3028b7d935a9155c0b1b516ada210affc09a416b2bb7f82df036b4
 prefix="${DW_REPLAY_RESOURCE_PREFIX:-dw-go-release-replay}-$$"
+flag_server_image=ghcr.io/durable-workflow/server@sha256:74b2f95da8b3e6ab6a93e2d21dfe048f2d11382c80c4439f2274f61d8ffd2009
+flag_corpus_revision=a356fa8795c45c8d6ea1deea699f61e603145ba2
+flag_cases=(ordinary known unknown)
 server=''
 environment="$out/runtime.env"
 databases="$out/.replay-storage"
@@ -46,7 +49,7 @@ report="$source_dir/../../../worker/testdata/reordered-activity-results-after-ch
 
 for tag in "$predecessor" "$candidate"; do
     mkdir "$out/$tag"
-    cp "$source_dir"/{main.go,go.mod,go.sum} "$out/$tag/"
+    cp "$source_dir"/{main.go,behavior_flags.go,go.mod,go.sum} "$out/$tag/"
 done
 if [[ -n "$candidate_revision" ]]; then
     mkdir "$out/candidate-module"
@@ -108,7 +111,7 @@ cleanup() {
     if (( server_started )); then docker stop --time 3 "$server" >/dev/null 2>&1 || true; fi
     if [[ -f "$environment" ]]; then unlink "$environment"; fi
     if [[ -d "$databases" ]]; then
-        for file in "$databases"/{original,checkpoint}.sqlite{,-shm,-wal}; do
+        for file in "$databases"/*.sqlite{,-shm,-wal}; do
             if [[ -f "$file" ]]; then unlink "$file"; fi
         done
         rmdir "$databases"
@@ -120,10 +123,11 @@ printf 'DW_AUTH_TOKEN=%s\nDW_ENDPOINT=http://127.0.0.1:8080\n' "$(openssl rand -
 
 start_server() {
     # Docker may still be removing the prior --rm container after stop returns.
-    server="$prefix-server-$1"
+    local image="${2:-$server_image}"
+    server="$prefix-server-${3:-$1}"
     docker run --rm --detach --init --name "$server" --network none --cpus 1 --memory 512m --pids-limit 120 \
         --user "$(id -u):$(id -g)" --env-file "$environment" -e DB_CONNECTION=sqlite -e "DB_DATABASE=/replay-storage/$1.sqlite" \
-        -v "$databases:/replay-storage" --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=64m "$server_image" >/dev/null
+        -v "$databases:/replay-storage" --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=64m "$image" >/dev/null
     server_started=1
 }
 
@@ -218,8 +222,52 @@ jq -e --slurpfile expected "$report" --slurpfile upgrade "${reorder_cases[0]}.li
 ' "$out/cases/$reorder_family/offline-reports.jsonl" >/dev/null
 printf '%s\n' 'Restarted and offline workers agreed on the shared mismatch in both directions'
 
+# Compare marked and unmarked runs on the first published import-capable
+# Native image. Both versions start from independent copies of the same cut.
+docker stop --time 3 "$server" >/dev/null
+server_started=0
+flag_fixture="$fixture_dir/behavior-flags"
+mkdir "$out/.flag-fixtures"
+cp "$source_dir/behavior_flags.py" "$out/.flag-fixtures/"
+corpus="https://raw.githubusercontent.com/durable-workflow/.github/$flag_corpus_revision/conformance/cross-release-replay/families/go/v0.18.0/sqlite/behavior-flags"
+for state in "${flag_cases[@]}"; do
+    cp "$flag_fixture/$state.checkpoint.json" "$out/.flag-fixtures/"
+    curl --fail --silent --show-error --retry 2 --max-time 25 \
+        "$corpus/behavior-flags@$state.json" --output "$out/.flag-fixtures/$state.history.json"
+done
+(cd "$out/.flag-fixtures" && sha256sum --check "$flag_fixture/SHA256SUMS")
+mkdir -p "$out/cases/behavior-flags/"{predecessor,candidate}
+for role in predecessor candidate; do
+    reader=$predecessor
+    if [[ "$role" == candidate ]]; then reader=$candidate; fi
+    for state in "${flag_cases[@]}"; do
+        database="flag-$role-$state"
+        evidence="$out/cases/behavior-flags/$role/$state"
+        start_server "$database" "$flag_server_image" "$database-import"
+        run_live "$database-import" '
+            python3 -B /work/.flag-fixtures/behavior_flags.py import "$4" /work/.flag-fixtures "/work/$5/fixture"
+        ' "$state" "$reader"
+        docker stop --time 3 "$server" >/dev/null
+        server_started=0
+        start_server "$database" "$flag_server_image" "$database-resume"
+        run_live "$database-resume" '
+            python3 -B /work/.flag-fixtures/behavior_flags.py resume "$4" /work/.flag-fixtures "/work/$5/fixture"
+        ' "$state" "$reader" > "$evidence.live.json"
+        docker stop --time 3 "$server" >/dev/null
+        server_started=0
+        docker run --rm --init --name "$prefix-$database-offline" --network none --cpus 1 --memory 512m --pids-limit 120 \
+            --user "$(id -u):$(id -g)" -v "$out:/work:ro" "$go_image" \
+            "/work/$reader/fixture" flag-replay "$state" "/work/.flag-fixtures/$state.history.json" > "$evidence.offline.json"
+        printf '%s %s live restart and offline replay passed\n' "$role" "$state"
+    done
+done
+
 jq -n --arg server "$server_image" --arg toolchain "$go_image" \
-    --slurpfile predecessor "$out/$predecessor/identity.json" --slurpfile candidate "$out/$candidate/identity.json" \
-    '{server_image:$server, toolchain_image:$toolchain, predecessor:$predecessor[0],
+    --arg flag_server "$flag_server_image" --arg flag_corpus "$flag_corpus_revision" \
+    --slurpfile predecessor "$out/$predecessor/identity.json" --slurpfile candidate "$out/$candidate/identity.json" '
+    {schema_version:2, server_image:$server, toolchain_image:$toolchain, predecessor:$predecessor[0],
       candidate:$candidate[0], families:$ARGS.positional,
-      offline_replay:"passed", live_restart:"passed", reordered_results_after_restart:"passed"}' --args "${families[@]}" > "$out/receipt.json"
+      offline_replay:"passed", live_restart:"passed", reordered_results_after_restart:"passed",
+      behavior_flags:{server_image:$flag_server, corpus_revision:$flag_corpus,
+        states:["ordinary","known","unknown"], live_restart:"passed", offline_replay:"passed",
+        unknown_flag_release:"passed"}}' --args "${families[@]}" > "$out/receipt.json"
