@@ -6,6 +6,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-07
+
+### Added
+
+- Go workers negotiate SDK behavior flag reader support through Server
+  discovery and registration. Acknowledged readers can replay flag-bearing
+  query snapshots at worker protocol 1.24.
+- A worker that encounters an unsupported effective flag sends a recoverable
+  report for the original task attempt and registration. An eligible worker
+  can resume the same logical turn.
+
+## [0.17.0] - 2026-12-07
+
+### Added
+
+- Replay understands the recorded `go.timer-ceil-v1` flag. When it is
+  effective for a turn, `workflow.Sleep` rounds positive fractional delays up
+  to whole seconds.
+
+## [0.16.0] - 2026-12-07
+
+### Added
+
+- `worker.ActivityLogger(ctx)` includes the run's start trace context when the
+  worker and Server negotiate activity trace origins.
+
 ## [0.15.0] - 2026-12-07
 
 ### Added
@@ -268,7 +294,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/durable-workflow/sdk-go/compare/v0.17.0...v0.18.0
+[0.17.0]: https://github.com/durable-workflow/sdk-go/compare/v0.16.0...v0.17.0
+[0.16.0]: https://github.com/durable-workflow/sdk-go/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/durable-workflow/sdk-go/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/durable-workflow/sdk-go/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/durable-workflow/sdk-go/compare/v0.13.0...v0.14.0
