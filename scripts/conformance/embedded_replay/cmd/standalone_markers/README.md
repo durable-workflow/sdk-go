@@ -6,8 +6,12 @@ directory at the [signed corpus revision](https://github.com/durable-workflow/.g
 The driver checks each history's SHA-256 before replaying it.
 
 ```sh
-cd scripts/conformance/standalone_markers
-GOWORK=off GOPROXY=off go run -buildvcs=false . /path/to/conformance/cross-release-replay/sets
+cd scripts/conformance/embedded_replay
+candidate_mod=$(mktemp --suffix=.mod)
+cp go.mod "$candidate_mod"
+go mod edit -modfile="$candidate_mod" -replace="go.durable-workflow.com/sdk=$(git rev-parse --show-toplevel)"
+GOWORK=off GOPROXY=off go run -modfile="$candidate_mod" -tags replay_candidate \
+  -buildvcs=false ./cmd/standalone_markers /path/to/conformance/cross-release-replay/sets
 ```
 
 The adapters read the recorded numeric decision and reproduce each runtime's

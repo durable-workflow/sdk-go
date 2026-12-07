@@ -1,3 +1,5 @@
+//go:build replay_candidate
+
 package main
 
 import (

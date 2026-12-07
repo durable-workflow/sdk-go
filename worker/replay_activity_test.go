@@ -17,7 +17,7 @@ func TestReplayActivityRequiresOfflineContextAndPreservesPositionalArguments(t *
 	var calls int
 	var actual string
 	ctx := workflowcontext.WithRuntime(nil, nil,
-		func(_ string, arguments string, _ workflowcontext.ActivityOptions, result any, _ workflowcontext.Source) error {
+		func(_, arguments string, _ workflowcontext.ActivityOptions, result any, _ workflowcontext.Source) error {
 			calls++
 			actual = arguments
 			*result.(*avro.Value) = avro.Long(7)
@@ -26,7 +26,7 @@ func TestReplayActivityRequiresOfflineContextAndPreservesPositionalArguments(t *
 	if _, err := ReplayActivity(ctx, "recorded.activity"); err == nil || !strings.Contains(err.Error(), "offline workflow context") || calls != 0 {
 		t.Fatalf("live context returned %v and invoked the activity %d times", err, calls)
 	}
-	ctx = workflowcontext.WithOfflineReplay(ctx)
+	ctx = workflowcontext.WithOfflineReplay(ctx, true)
 	for _, tc := range []struct {
 		name string
 		args []avro.Value
@@ -48,7 +48,8 @@ func TestReplayActivityRequiresOfflineContextAndPreservesPositionalArguments(t *
 	}
 }
 
-func TestReplayExportPreservesAnEmptyActivityArgumentList(t *testing.T) {
+func positionalActivityBundle(t *testing.T) (string, []byte) {
+	t.Helper()
 	raw, err := os.ReadFile("../testdata/replay-regressions/empty-positional-activity-arguments.json")
 	if err != nil {
 		t.Fatal(err)
@@ -81,7 +82,12 @@ func TestReplayExportPreservesAnEmptyActivityArgumentList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ref := dw.Workflow[dw.Unit, avro.Value](fixture.Workflow.Type)
+	return fixture.Workflow.Type, bundle
+}
+
+func TestReplayExportPreservesAnEmptyActivityArgumentList(t *testing.T) {
+	workflowType, bundle := positionalActivityBundle(t)
+	ref := dw.Workflow[dw.Unit, avro.Value](workflowType)
 	for _, tc := range []struct {
 		name string
 		call func(workflow.Context, dw.Unit) (avro.Value, error)

@@ -120,8 +120,8 @@ func CallActivity(ctx Context, name, arguments string, options ActivityOptions, 
 }
 
 // WithOfflineReplay marks the context of a workflow replaying an export.
-func WithOfflineReplay(ctx Context) Context {
-	ctx.offline = true
+func WithOfflineReplay(ctx Context, offline bool) Context {
+	ctx.offline = offline
 	return ctx
 }
 

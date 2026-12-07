@@ -153,13 +153,13 @@ jobs:
             "$GITHUB_WORKSPACE/.retained-replay-corpus/conformance/cross-release-replay/sets/embedded-php/workflow/2.49.0/sqlite"
       - name: Replay retained standalone PHP, Python, and Rust version markers
         if: matrix.go == '1.27'
-        working-directory: scripts/conformance/standalone_markers
+        working-directory: scripts/conformance/embedded_replay
         env:
           GOWORK: "off"
           GOPROXY: "off"
         run: |
-          go vet ./...
-          go run -buildvcs=false . \
+          go vet -tags replay_candidate -modfile="$RUNNER_TEMP/embedded-replay.mod" ./cmd/standalone_markers
+          go run -buildvcs=false -tags replay_candidate -modfile="$RUNNER_TEMP/embedded-replay.mod" ./cmd/standalone_markers \
             "$GITHUB_WORKSPACE/.retained-replay-corpus/conformance/cross-release-replay/sets"
 
   target-branch-qualification:
