@@ -175,6 +175,9 @@ dependency budget. Support the two active Go major releases with a `go` directiv
 Keep the client independent of worker packages, checked through `go list -deps`. Put test helpers,
 the analyzer, and OpenTelemetry in separate modules. Favor concrete client and handle types, with
 interfaces for extension points and documented experimental APIs.
+The client, workflow handles, and update handles are concrete types. Custom metric
+recorders can embed `metrics.NoopRecorder` and implement the methods they use.
+Mark an experimental API with an `Experimental:` paragraph in its Go doc.
 This gives callers who only need client operations a small dependency graph and lets tooling evolve
 on its own schedule. [Module layout](https://github.com/durable-workflow/sdk-go/issues/9) · [Go
 release policy](https://go.dev/doc/devel/release#policy)
