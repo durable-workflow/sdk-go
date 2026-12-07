@@ -22,10 +22,12 @@ wake. Reopening keeps the occurrence and the remaining timeout.
 
 `TestCompiledConditionLiveReplayKeepsOccurrenceAndRemainingBudget` runs the
 sequential wait, the false-wake retry, the authored mismatch and the next loop
-pass through the Go matcher. The branch path comparison is exercised by
-`TestCompiledConditionOccurrencesDependOnLogicalBranchAndOrdinal`; the Go
-worker currently schedules sequential waits. `TestReplayPublishedNativeConditionExport`
-replays a retained export from a signal-driven run on Native 3.33.2.
+pass through the Go matcher. `TestCompiledConditionOccurrencesDependOnLogicalBranchAndOrdinal`
+compares branch paths. `TestParallelConditionFalseWakePreservesEachSibling` exercises
+the sibling occurrences and deadlines through the parallel dispatcher.
+`TestReplayPublishedNativeConditionExport` replays a retained export from a
+signal-driven run on Native 3.33.2. The [Go v0.22.0 release fixture](https://github.com/durable-workflow/sdk-go/releases/tag/v0.22.0)
+uses separate installed Go workers and replays their completed history offline.
 
 The fixture defines the expected observations. Executable results are tracked
 in [Workflow #1381](https://github.com/durable-workflow/workflow/issues/1381)
