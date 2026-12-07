@@ -21,9 +21,15 @@ func TestParallelConditionFalseWakePreservesEachSibling(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, declared := range []bool{false, true} {
-		t.Run(fmt.Sprintf("declared signal=%t", declared), func(t *testing.T) {
+	for _, profile := range []struct{ declared, tracked bool }{{}, {declared: true}, {tracked: true}, {declared: true, tracked: true}} {
+		declared, tracked := profile.declared, profile.tracked
+		t.Run(fmt.Sprintf("declared signal=%t tracked=%t", declared, tracked), func(t *testing.T) {
 			history := []historyEvent{{Kind: "StartAccepted", Sequence: 1}, {Kind: "WorkflowStarted", Sequence: 2}}
+			projection := workflowTurnProjection{Turns: []workflowTaskTurn{{Sequence: 1, HistoryStart: 2}}}
+			closeTurn := func() {
+				end := len(history)
+				projection.Turns[len(projection.Turns)-1].HistoryEnd = &end
+			}
 			var calls int
 			handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ dw.Unit) ([]string, error) {
 				approvals := new(int)
@@ -48,13 +54,24 @@ func TestParallelConditionFalseWakePreservesEachSibling(t *testing.T) {
 				}
 				return dw.Unit{}, nil
 			})
-			replay := func(claim *claimedSignal, wantCalls int) replayResult {
+			replay := func(claim *claimedSignal, wantCalls int, completed bool) replayResult {
 				t.Helper()
 				calls = 0
-				result, abandoned := runWorkflowReplay(t.Context(), history, start, input, handler, replayOptions{
-					offline: claim == nil, signal: claim, anchorConditions: true,
+				options := replayOptions{
+					offline: completed, signal: claim, anchorConditions: true,
 					signalHandlers: map[string]registeredHandler[workflow.Context]{"adjust": signal},
-				})
+				}
+				if tracked {
+					plan := &replayTurnPlan{projection: projection}
+					if !completed {
+						plan.current = &projection.Turns[len(projection.Turns)-1]
+					}
+					if claim != nil {
+						plan.pending = &workflowTaskTurnInput{HistorySequence: len(history), TurnSequence: plan.current.Sequence}
+					}
+					options.turnPlan = plan
+				}
+				result, abandoned := runWorkflowReplay(t.Context(), history, start, input, handler, options)
 				if abandoned || result.err != nil || calls != wantCalls {
 					t.Fatalf("condition replay = %+v, abandoned = %t, signal calls = %d, want %d", result, abandoned, calls, wantCalls)
 				}
@@ -102,12 +119,16 @@ func TestParallelConditionFalseWakePreservesEachSibling(t *testing.T) {
 				return records
 			}
 
-			records := recordOpenings(start, replay(nil, 0), []int{0, 1})
+			records := recordOpenings(start, replay(nil, 0, false), []int{0, 1})
+			closeTurn()
+			lastSatisfaction := -1
 			for wave, nextPositions := range [][]int{{0, 1}, {1}, {}} {
 				at := start.Add(time.Duration(wave+1) * time.Second)
 				var claim *claimedSignal
 				history, claim = conditionFixtureReceive(t, history, at, wave != 0, fmt.Sprintf("wake-%d", wave))
-				result := replay(claim, wave+1)
+				cut := len(history)
+				projection.Turns = append(projection.Turns, workflowTaskTurn{Sequence: wave + 2, HistoryStart: cut})
+				result := replay(claim, wave+1, false)
 				history = conditionFixtureApply(t, history, at, wave != 0, records[0], claim, declared)
 				for _, record := range records[1:] {
 					satisfied := maps.Clone(record)
@@ -117,17 +138,43 @@ func TestParallelConditionFalseWakePreservesEachSibling(t *testing.T) {
 					cancelled["timer_kind"] = "condition_timeout"
 					history = appendConditionFixtureEvent(t, history, "TimerCancelled", at, cancelled)
 				}
+				for _, event := range history[cut:] {
+					if event.Kind == "SignalApplied" || (!declared && event.Kind == "ConditionWaitSatisfied") {
+						projection.Inputs = append(projection.Inputs, workflowTaskTurnInput{HistorySequence: event.Sequence, TurnSequence: wave + 2})
+					}
+				}
+				lastSatisfaction = len(history) - 2
 				if len(nextPositions) == 0 {
-					checkParallelConditionResult(t, result)
+					checkParallelResult(t, result)
+					if tracked {
+						history = appendConditionFixtureEvent(t, history, "WorkflowCompleted", at, map[string]any{})
+						closeTurn()
+					}
 					break
 				}
 				records = recordOpenings(at, result, nextPositions)
+				closeTurn()
 			}
-			checkParallelConditionResult(t, replay(nil, 3))
+			checkParallelResult(t, replay(nil, 3, true))
+
+			if tracked {
+				// Moving one shared application to another turn cannot also
+				// move the recorded satisfactions or the reopened waits.
+				bad := projection
+				bad.Inputs = slices.Clone(projection.Inputs)
+				bad.Inputs[0].TurnSequence++
+				calls = 0
+				result, _ := runWorkflowReplay(t.Context(), history, start, input, handler, replayOptions{
+					offline: true, turnPlan: &replayTurnPlan{projection: bad},
+					signalHandlers: map[string]registeredHandler[workflow.Context]{"adjust": signal},
+				})
+				if result.err == nil || calls != 0 {
+					t.Fatalf("replay used a condition input from the wrong turn: %+v", result)
+				}
+			}
 
 			// The last satisfaction belongs to the right sibling even though
 			// its label also identifies the left sibling.
-			lastSatisfaction := len(history) - 2
 			var wrong map[string]any
 			if err := json.Unmarshal(history[lastSatisfaction].Payload, &wrong); err != nil {
 				t.Fatal(err)
@@ -137,17 +184,21 @@ func TestParallelConditionFalseWakePreservesEachSibling(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := collectWorkflowSteps(t.Context(), history, replayOptions{}); err == nil {
+			conditionHistory := history
+			if tracked {
+				conditionHistory = conditionHistory[:len(conditionHistory)-1]
+			}
+			if _, err := collectWorkflowSteps(t.Context(), conditionHistory, replayOptions{}); err == nil {
 				t.Fatal("satisfaction used an occurrence from another authored sibling")
 			}
 		})
 	}
 }
 
-func checkParallelConditionResult(t *testing.T, result replayResult) {
+func checkParallelResult(t *testing.T, result replayResult) {
 	t.Helper()
 	if result.command == nil || result.command.Type != "complete_workflow" || result.command.Result == nil || len(result.prefix) != 0 {
-		t.Fatalf("parallel conditions did not complete exactly once: %+v", result)
+		t.Fatalf("parallel workflow did not complete exactly once: %+v", result)
 	}
 	var values []string
 	if err := decodeTestResult(result.command.Result.Blob, &values); err != nil || !slices.Equal(values, []string{"left", "right"}) {

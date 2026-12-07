@@ -143,6 +143,7 @@ type replayStep struct {
 	id                      string
 	parallelTimer           parallelTimerMember
 	parallelCondition       parallelConditionMember
+	parallelOpenTurn        int
 	delay                   int64
 	historySeq              int
 	resolved                time.Time

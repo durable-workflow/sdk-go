@@ -26,6 +26,13 @@ readiness, child cancellation, and condition reevaluation. Defer caching until m
 representative long histories justify it. [Dispatcher and
 replay](https://github.com/durable-workflow/sdk-go/issues/4)
 
+`workflow.Parallel` currently groups sibling timers or sibling condition waits. It returns branch
+results in authored order. Tracked timer groups resume on the turn that applies the final firing.
+Tracked condition groups apply the shared signal once, then evaluate the affected predicates in
+authored order. A false wake can reopen a physical wait with the same occurrence and deadline.
+Use a task queue served by workers that can replay the grouped definition before authoring new
+parallel waits.
+
 ## 3. Context
 
 Give workflow code a distinct `workflow.Context` with a replay-safe clock, durable cancellation, and

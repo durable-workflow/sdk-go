@@ -26,6 +26,9 @@ func (r *workflowReplay) matchParallelCondition(wait *parallelConditionWait, ini
 	if step.parallelCondition != wait.member || step.condition == nil {
 		return r.conditionMismatch("parallel_condition_identity_mismatch", "recorded condition does not match its authored sibling", wait.source)
 	}
+	if len(r.turns) != 0 && step.parallelOpenTurn != r.turnIndex {
+		return r.conditionMismatch("parallel_condition_open_turn_mismatch", "condition opening does not belong to the current logical turn", wait.source)
+	}
 	if initial {
 		// Admission can change after a worker replacement. The original
 		// wait determines the deadline policy when replay reconstructs it.
@@ -38,7 +41,10 @@ func (r *workflowReplay) matchParallelCondition(wait *parallelConditionWait, ini
 		return err
 	}
 	wait.step = r.cursor
-	r.advanceReplayCursor()
+	// Matching an open sibling consumes its command only. A recorded
+	// wake advances the logical turn when the dispatcher applies it.
+	r.cursor++
+	r.refreshWorkflowLogging()
 	return nil
 }
 
@@ -83,6 +89,13 @@ func (r *workflowReplay) parallelConditions(parent workflowcontext.ReadOnlyConte
 			return r.yield(nil)
 		}
 		step := r.steps[next.step]
+		if len(r.turns) != 0 {
+			if step.resumeTurn < r.turnIndex {
+				return r.conditionMismatch("parallel_condition_wake_turn_mismatch", "condition wake moved backwards through logical turns", next.source)
+			}
+			r.turnIndex = step.resumeTurn
+			r.refreshWorkflowLogging()
+		}
 		if step.condition.fired {
 			if err := r.advanceParallelConditionClock(step.resolved, source); err != nil {
 				return err

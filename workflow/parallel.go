@@ -13,8 +13,8 @@ import (
 //
 // Each branch may Sleep once, AwaitCondition once, or return immediately.
 // All waits in a group must be of the same kind. Parallel groups currently
-// require an untracked workflow without update handlers or cancellation
-// delivery. Use the branch context supplied to each callback.
+// require a workflow without update handlers or cancellation delivery.
+// Use the branch context supplied to each callback.
 func Parallel[T any](ctx Context, branches ...func(Context) (T, error)) ([]T, error) {
 	results := make([]T, len(branches))
 	callbacks := make([]func(Context) error, len(branches))

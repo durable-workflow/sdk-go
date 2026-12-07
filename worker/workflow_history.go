@@ -184,8 +184,8 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 				}
 			}
 			if conditionMember.base != 0 {
-				if options.turnPlan != nil || options.cancellation != nil || payload.ConditionInputOrder != "" {
-					return nil, errors.New("grouped condition replay requires an untracked workflow with signal wakes")
+				if options.cancellation != nil || payload.ConditionInputOrder != "" {
+					return nil, errors.New("grouped condition replay requires legacy wait outcomes without cancellation delivery")
 				}
 				if payload.Index != len(steps)+1 {
 					return nil, errors.New("grouped condition has an unexpected physical wait sequence")
@@ -215,8 +215,8 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 				if err != nil {
 					return nil, err
 				}
-				if member.base != 0 && (options.turnPlan != nil || options.cancellation != nil) {
-					return nil, errors.New("parallel timer replay requires an untracked, non-cancelled workflow")
+				if member.base != 0 && options.cancellation != nil {
+					return nil, errors.New("parallel timer replay does not support cancellation delivery")
 				}
 			}
 			if len(steps) != 0 {

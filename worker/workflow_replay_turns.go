@@ -90,8 +90,21 @@ func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep) erro
 
 	turnIndex := 0
 	waiting := false
-	for i := range steps {
+	for i := 0; i < len(steps); i++ {
 		step := &steps[i]
+		if end := parallelTurnGroupEnd(steps, i); end > i {
+			mayWait := end == len(steps) && (plan.current != nil || plan.readOnly)
+			if step.parallelTimer.base != 0 {
+				turnIndex, waiting, err = plan.bindParallelTimers(steps[i:end], applications, turnIndex, mayWait)
+			} else {
+				turnIndex, waiting, err = plan.bindParallelConditions(history, steps[i:end], applications, turnIndex, mayWait)
+			}
+			if err != nil {
+				return err
+			}
+			i = end - 1
+			continue
+		}
 		turn := projection.Turns[turnIndex]
 		if !step.cancelledBeforeSchedule &&
 			(step.openedAt <= turn.HistoryStart || (turn.HistoryEnd != nil && step.openedAt > *turn.HistoryEnd)) {

@@ -97,7 +97,7 @@ type workflowClaim struct {
 
 // RunOneWorkflow polls for one workflow task and cold-replays its history.
 // This prototype supports durable timers, remote activities, side effects,
-// signal and condition waits, continuation, and untracked parallel wait groups.
+// signal and condition waits, continuation, and parallel wait groups.
 func (r *Registration) RunOneWorkflow(ctx context.Context) (bool, error) {
 	return r.runOneWorkflow(ctx, ctx, nil)
 }
@@ -297,6 +297,9 @@ func (r *Registration) claimReplayOptions(claim *workflowClaim, history workflow
 		turns = &replayTurnPlan{projection: history.workflowTurnProjection, current: claim.Turn, pending: claim.PendingInput}
 	}
 	if turns == nil && flags != nil && len(flags.activations) != 0 {
+		turns = &replayTurnPlan{projection: history.workflowTurnProjection, current: claim.Turn, pending: claim.PendingInput}
+	}
+	if turns == nil && claim.Turn != nil && hasParallelWaits(history.Events) {
 		turns = &replayTurnPlan{projection: history.workflowTurnProjection, current: claim.Turn, pending: claim.PendingInput}
 	}
 	if cancel != nil && claim.Turn != nil {

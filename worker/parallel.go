@@ -104,8 +104,8 @@ func (r *workflowReplay) parallel(parent workflowcontext.Context, callbacks []fu
 	if err := r.canRun(); err != nil {
 		return err
 	}
-	if len(r.turns) != 0 || r.cancellation != nil || len(r.updateHandlers) != 0 || r.claimedUpdate != nil {
-		r.fault = errors.New("parallel branches require an untracked workflow without update handlers or cancellation delivery")
+	if r.cancellation != nil || len(r.updateHandlers) != 0 || r.claimedUpdate != nil {
+		r.fault = errors.New("parallel branches require a workflow without update handlers or cancellation delivery")
 		return r.fault
 	}
 	if len(callbacks) > parallelBatchLimit {
