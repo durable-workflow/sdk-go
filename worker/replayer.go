@@ -296,7 +296,7 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 	}
 	var flags *replayBehaviorFlags
 	if turns != nil {
-		flags, err = turns.projection.completedBehaviorFlags(history)
+		flags, err = turns.projection.snapshotBehaviorFlags(history, false)
 		if err != nil {
 			return err
 		}

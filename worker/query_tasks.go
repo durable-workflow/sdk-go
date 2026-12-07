@@ -155,12 +155,17 @@ func (r *Registration) executeQuery(ctx context.Context, task *queryClaim) ([]by
 		return nil, queryReplayFailure(errors.New("query history does not match its canonical replay clock")), false
 	}
 	var turns *replayTurnPlan
+	var flags *replayBehaviorFlags
 	if task.Turns != nil || task.Inputs != nil {
 		childInputs := r.childTurnInputs && task.workflowTurnProjection.hasChildInputs(prefix, nil)
 		if (!r.stagedPatches && !childInputs) || len(task.Turns) == 0 || task.Inputs == nil {
 			return nil, queryReplayFailure(errors.New("query requires a negotiated logical turn snapshot")), false
 		}
 		if err := r.checkRecordedStagedPatches(prefix); err != nil {
+			return nil, queryReplayFailure(err), false
+		}
+		flags, err = task.workflowTurnProjection.snapshotBehaviorFlags(prefix, true)
+		if err != nil {
 			return nil, queryReplayFailure(err), false
 		}
 		turns = &replayTurnPlan{projection: task.workflowTurnProjection, readOnly: true}
@@ -176,7 +181,7 @@ func (r *Registration) executeQuery(ctx context.Context, task *queryClaim) ([]by
 	replay, abandoned := runWorkflowReplay(ctx, prefix, task.Clock.Start, workflowArgs, workflowHandler, replayOptions{
 		offline: true, updateHandlers: r.updates[task.Workflow], runID: task.Run,
 		signalHandlers: r.signals[task.Workflow],
-		fetchExternal:  r.fetchExternalPayload, turnPlan: turns,
+		fetchExternal:  r.fetchExternalPayload, turnPlan: turns, behaviorFlags: flags,
 	})
 	if replay.err != nil {
 		return nil, queryReplayFailure(replay.err), abandoned

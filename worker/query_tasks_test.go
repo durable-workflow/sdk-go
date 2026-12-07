@@ -96,6 +96,67 @@ func TestQueryReadsTheClockAtItsHistoryCut(t *testing.T) {
 	})
 }
 
+func TestQueryUsesTheBehaviorFlagsOfItsSnapshotTurn(t *testing.T) {
+	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	query := durableworkflow.Query[durableworkflow.Unit, string]("state")
+	ref := durableworkflow.Workflow[durableworkflow.Unit, durableworkflow.Unit]("fixture.query")
+	var registry Registry
+	var workflowCalls, queryCalls atomic.Int32
+	if err := RegisterWorkflow(&registry, ref, func(ctx workflow.Context, _ durableworkflow.Unit) (durableworkflow.Unit, error) {
+		workflowCalls.Add(1)
+		return durableworkflow.Unit{}, workflow.Sleep(ctx, time.Second)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := RegisterQuery(&registry, ref, query, func(workflow.ReadOnlyContext, durableworkflow.Unit) (string, error) {
+		queryCalls.Add(1)
+		return "waiting", nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	decl, err := registry.declaration()
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := Registration{queries: decl.QueryHandlers, workflows: decl.WorkflowHandlers, stagedPatches: true}
+	arguments, err := json.Marshal(avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, []any{durableworkflow.Unit{}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := 4
+	task := &queryClaim{
+		Run: "run-1", Workflow: ref.Name(), Name: query.Name(), Codec: "avro",
+		Clock: replayClock{
+			Schema: "durable-workflow.worker-replay-clock/v1", Source: "run_started_at", RunID: "run-1", Start: start,
+		},
+		QueryArguments: arguments, WorkflowArguments: arguments, LastSequence: end,
+		History: []historyEvent{
+			{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"},
+			timerEvent(3, "TimerScheduled", 1, "timer-1", 1, start),
+			{Sequence: 4, Kind: sdkBehaviorFlagActivation, Recorded: start, Payload: json.RawMessage(`{
+				"schema_version":1,"turn_sequence":1,"effective_history_sequence":4,"added_sdk_behavior_flags":["go.fixture.future"]
+			}`)},
+		},
+		workflowTurnProjection: workflowTurnProjection{
+			Turns:  []workflowTaskTurn{{Sequence: 1, HistoryStart: 2, HistoryEnd: &end}},
+			Inputs: []workflowTaskTurnInput{},
+		},
+	}
+	frame, fault, abandoned := worker.executeQuery(t.Context(), task)
+	if fault != nil || abandoned || base64.StdEncoding.EncodeToString(frame) != encodeHistoryValue(t, "waiting") {
+		t.Fatalf("the emitter snapshot should use its inherited behavior: %v, abandoned=%t", fault, abandoned)
+	}
+	task.Turns = append(task.Turns, workflowTaskTurn{Sequence: 2, HistoryStart: end})
+	_, fault, abandoned = worker.executeQuery(t.Context(), task)
+	var unsupported *unsupportedBehaviorFlag
+	if fault == nil || abandoned || !errors.As(fault, &unsupported) || unsupported.id != "go.fixture.future" || unsupported.turn != 2 {
+		t.Fatalf("the successor snapshot should refuse its unknown flag: %v, abandoned=%t", fault, abandoned)
+	}
+	if workflowCalls.Load() != 1 || queryCalls.Load() != 1 {
+		t.Fatalf("the successor snapshot invoked callbacks: workflow=%d query=%d", workflowCalls.Load(), queryCalls.Load())
+	}
+}
+
 func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 	const queryName = "state"
 	type queryInput struct{ N int8 }
