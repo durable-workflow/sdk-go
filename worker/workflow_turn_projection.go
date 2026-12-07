@@ -63,7 +63,7 @@ func (projection workflowTurnProjection) liveBehaviorFlags(history []historyEven
 	return flags, nil
 }
 
-func (projection workflowTurnProjection) completedBehaviorFlags(history []historyEvent) (*replayBehaviorFlags, error) {
+func (projection workflowTurnProjection) snapshotBehaviorFlags(history []historyEvent, allowOpenTurn bool) (*replayBehaviorFlags, error) {
 	if !slices.ContainsFunc(history, func(event historyEvent) bool { return event.Kind == sdkBehaviorFlagActivation }) {
 		return nil, nil
 	}
@@ -71,7 +71,7 @@ func (projection workflowTurnProjection) completedBehaviorFlags(history []histor
 		return nil, errors.New("SDK behavior flag history requires recorded workflow turns")
 	}
 	tail := projection.Turns[len(projection.Turns)-1]
-	if tail.HistoryEnd == nil {
+	if tail.HistoryEnd == nil && !allowOpenTurn {
 		return nil, errors.New("completed SDK behavior flag history requires a closed final turn")
 	}
 	if _, err := projection.groupInputs(history); err != nil {
