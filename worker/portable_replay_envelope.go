@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"crypto/fips140"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -84,6 +85,10 @@ func verifyPortableReplayIntegrity(integrity map[string]any, canonical []byte, s
 	value, _ := signature.(string)
 	if algorithm != "hmac-sha256" || signingKey == "" || len(value) != sha256.Size*2 {
 		return errors.New("portable workflow history signature verification requires HMAC-SHA256 and a signing key")
+	}
+	// Go's HMAC constructor panics on keys below 112 bits in strict FIPS mode.
+	if fips140.Enforced() && len(signingKey) < 14 {
+		return errors.New("portable workflow history signature verification requires a signing key of at least 14 bytes in FIPS-only mode")
 	}
 	mac := hmac.New(sha256.New, []byte(signingKey))
 	_, _ = mac.Write(canonical)
