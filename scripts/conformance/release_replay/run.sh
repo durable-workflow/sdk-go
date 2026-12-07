@@ -43,6 +43,7 @@ server=''
 environment="$out/runtime.env"
 databases="$out/.replay-storage"
 families=(single-activity signal-wait condition-timeout update-wait)
+extended_families=(version-marker saga-compensation)
 reorder_family=reordered-activity-results
 fixture_dir="$source_dir/../../../testdata/replay-regressions"
 report="$source_dir/../../../worker/testdata/reordered-activity-results-after-checkpoint-report.json"
@@ -127,6 +128,7 @@ start_server() {
     server="$prefix-server-${3:-$1}"
     docker run --rm --detach --init --name "$server" --network none --cpus 1 --memory 512m --pids-limit 120 \
         --user "$(id -u):$(id -g)" --env-file "$environment" -e DB_CONNECTION=sqlite -e "DB_DATABASE=/replay-storage/$1.sqlite" \
+        -e "DW_WORKFLOW_TURN_ENROLLMENT=${4:-false}" \
         -v "$databases:/replay-storage" --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=64m "$image" >/dev/null
     server_started=1
 }
@@ -150,10 +152,9 @@ run_live() {
 $body" replay "$predecessor" "$candidate" "$reorder_family" "$@"
 }
 
-run_live live '
+live_families='
     predecessor=$1
     candidate=$2
-    reorder_family=$3
     shift 3
     check() {
         local writer="$1" reader="$2" family="$3" label="$4"
@@ -170,10 +171,14 @@ run_live live '
         check "$predecessor" "$candidate" "$family" upgrade
         check "$candidate" "$predecessor" "$family" rollback
     done
+'
+run_live live "$live_families" "${families[@]}"
+run_live write-reorder '
+    reorder_family=$3
     mkdir "/work/cases/$reorder_family"
-    "/work/$predecessor/fixture" write "$reorder_family" qualification-go-reorder-upgrade "/work/cases/$reorder_family/upgrade"
-    "/work/$candidate/fixture" write "$reorder_family" qualification-go-reorder-rollback "/work/cases/$reorder_family/rollback"
-' "${families[@]}"
+    "/work/$1/fixture" write "$reorder_family" qualification-go-reorder-upgrade "/work/cases/$reorder_family/upgrade"
+    "/work/$2/fixture" write "$reorder_family" qualification-go-reorder-rollback "/work/cases/$reorder_family/rollback"
+'
 
 python3 "$source_dir/reorder_fixture.py" snapshot "$databases/original.sqlite" "$databases/checkpoint.sqlite"
 run_live control '
@@ -193,6 +198,11 @@ run_live reordered '
 '
 python3 "$source_dir/reorder_fixture.py" confirm "${reorder_cases[@]}"
 
+docker stop --time 3 "$server" >/dev/null
+server_started=0
+start_server extended "$flag_server_image" extended true
+run_live extended "$live_families" "${extended_families[@]}"
+
 docker run --rm --init --name "$prefix-offline" --network none --cpus 1 --memory 512m --pids-limit 120 \
     --user "$(id -u):$(id -g)" -v "$out:/work:ro" -w /work \
     --entrypoint /bin/bash "$go_image" -euc '
@@ -207,7 +217,7 @@ docker run --rm --init --name "$prefix-offline" --network none --cpus 1 --memory
     done
     "/work/$candidate/fixture" replay "$reorder_family" "/work/cases/$reorder_family/upgrade.history.json"
     "/work/$predecessor/fixture" replay "$reorder_family" "/work/cases/$reorder_family/rollback.history.json"
-' replay "$predecessor" "$candidate" "$reorder_family" "${families[@]}"
+' replay "$predecessor" "$candidate" "$reorder_family" "${families[@]}" "${extended_families[@]}"
 
 docker run --rm --init --name "$prefix-offline-reordered" --network none --cpus 1 --memory 512m --pids-limit 120 \
     --user "$(id -u):$(id -g)" -v "$out:/work:ro" -w /work \
@@ -265,9 +275,9 @@ done
 jq -n --arg server "$server_image" --arg toolchain "$go_image" \
     --arg flag_server "$flag_server_image" --arg flag_corpus "$flag_corpus_revision" \
     --slurpfile predecessor "$out/$predecessor/identity.json" --slurpfile candidate "$out/$candidate/identity.json" '
-    {schema_version:2, server_image:$server, toolchain_image:$toolchain, predecessor:$predecessor[0],
+    {schema_version:3, server_image:$server, extended_server_image:$flag_server, toolchain_image:$toolchain, predecessor:$predecessor[0],
       candidate:$candidate[0], families:$ARGS.positional,
       offline_replay:"passed", live_restart:"passed", reordered_results_after_restart:"passed",
       behavior_flags:{server_image:$flag_server, corpus_revision:$flag_corpus,
         states:["ordinary","known","unknown"], live_restart:"passed", offline_replay:"passed",
-        unknown_flag_release:"passed"}}' --args "${families[@]}" > "$out/receipt.json"
+        unknown_flag_release:"passed"}}' --args "${families[@]}" "${extended_families[@]}" > "$out/receipt.json"

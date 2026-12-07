@@ -9,7 +9,7 @@ from release import read_receipt
 
 
 class ReleaseReceiptTest(unittest.TestCase):
-    def write_archive(self, *, omit=None, offline_result="passed", flags=False, unknown_callbacks=0):
+    def write_archive(self, *, omit=None, offline_result="passed", schema_version=1, unknown_callbacks=0):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         path = Path(directory.name) / "replay.tar.gz"
@@ -20,6 +20,9 @@ class ReleaseReceiptTest(unittest.TestCase):
             "reordered_results_after_restart": "passed",
             "server_image": "ghcr.io/durable-workflow/server@sha256:" + "a" * 64,
         }
+        if schema_version == 3:
+            receipt["families"] += ["version-marker", "saga-compensation"]
+            receipt["extended_server_image"] = "ghcr.io/durable-workflow/server@sha256:" + "b" * 64
         entries = {"receipt.json": json.dumps(receipt).encode()}
         for family in receipt["families"]:
             for direction in ("predecessor", "candidate", "upgrade", "rollback"):
@@ -27,9 +30,9 @@ class ReleaseReceiptTest(unittest.TestCase):
                     entries[f"cases/{family}/{direction}.{suffix}"] = b"{}\n"
         for name in ("upgrade.live-report.json", "rollback.live-report.json", "offline-reports.jsonl"):
             entries[f"cases/reordered-activity-results/{name}"] = b"{}\n"
-        if flags:
+        if schema_version >= 2:
             states = {"ordinary": [], "known": [1, 2], "unknown": [1]}
-            receipt.update(schema_version=2, behavior_flags={
+            receipt.update(schema_version=schema_version, behavior_flags={
                 "states": list(states), "corpus_revision": "a" * 40,
                 "server_image": "ghcr.io/durable-workflow/server@sha256:" + "b" * 64,
                 "live_restart": "passed", "offline_replay": "passed", "unknown_flag_release": "passed",
@@ -65,15 +68,15 @@ class ReleaseReceiptTest(unittest.TestCase):
         self.assertEqual(read_receipt(self.write_archive())["offline_replay"], "passed")
 
     def test_complete_flag_archive_passes(self):
-        self.assertEqual(read_receipt(self.write_archive(flags=True))["schema_version"], 2)
+        self.assertEqual(read_receipt(self.write_archive(schema_version=2))["schema_version"], 2)
 
     def test_flag_archive_requires_both_readers(self):
-        path = self.write_archive(flags=True, omit="cases/behavior-flags/predecessor/unknown.live.json")
+        path = self.write_archive(schema_version=2, omit="cases/behavior-flags/predecessor/unknown.live.json")
         with self.assertRaisesRegex(ValueError, "missing behavior flag evidence"):
             read_receipt(path)
 
     def test_flag_archive_requires_zero_callbacks_for_unknown_flags(self):
-        path = self.write_archive(flags=True, unknown_callbacks=1)
+        path = self.write_archive(schema_version=2, unknown_callbacks=1)
         with self.assertRaisesRegex(ValueError, "unexpected offline behavior flag result"):
             read_receipt(path)
 
@@ -81,6 +84,17 @@ class ReleaseReceiptTest(unittest.TestCase):
         path = self.write_archive(omit="cases/update-wait/rollback.history.json")
         with self.assertRaisesRegex(ValueError, "missing required case evidence"):
             read_receipt(path)
+
+    def test_six_family_archive_passes(self):
+        receipt = read_receipt(self.write_archive(schema_version=3))
+        self.assertEqual(receipt["families"][-2:], ["version-marker", "saga-compensation"])
+
+    def test_six_family_archive_requires_marker_and_compensation_evidence(self):
+        for family in ("version-marker", "saga-compensation"):
+            with self.subTest(family=family):
+                path = self.write_archive(schema_version=3, omit=f"cases/{family}/rollback.history.json")
+                with self.assertRaisesRegex(ValueError, "missing required case evidence"):
+                    read_receipt(path)
 
     def test_divergent_replay_refuses_complete_archive(self):
         path = self.write_archive(offline_result="failed")
