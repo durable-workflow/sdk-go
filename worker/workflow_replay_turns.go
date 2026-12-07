@@ -17,6 +17,7 @@ type replayTurnPlan struct {
 	readOnly              bool
 	conditionUpdateWait   string
 	conditionUpdateSource string
+	legacyChildResumes    *legacyChildResumeEvidence
 }
 
 type childCancellationWake struct {
@@ -170,6 +171,18 @@ func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep) erro
 			step.resolved = time.Time{}
 			waiting = true
 			break
+		}
+		if !recorded && step.child != nil && plan.legacyChildResumes != nil &&
+			updateTurn == turnIndex && turnIndex < lastTurn && len(grouped[turnIndex+1]) == 0 {
+			// Older Native exports retained the completing resume task even when
+			// the plain child result was not in the explicit application list.
+			nextCommand := history[len(history)-1].Sequence
+			if i+1 < len(steps) {
+				nextCommand = steps[i+1].openedAt
+			}
+			if plan.legacyChildResumes.matches(projection, history, sequence, nextCommand, turnIndex+1) {
+				resume, recorded = turnIndex+1, true
+			}
 		}
 		if !recorded || resume <= turnIndex || resume < updateTurn {
 			return fmt.Errorf("history command at sequence %d has no input application on a later workflow turn", step.openedAt)

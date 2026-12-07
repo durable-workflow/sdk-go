@@ -1,6 +1,9 @@
 package worker
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -35,9 +38,11 @@ func TestReplayTrackedPlainChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, test := range []struct {
-		name string
-		edit func(*workflowTurnProjection, map[string]any)
-		want string
+		name   string
+		edit   func(*workflowTurnProjection, map[string]any)
+		legacy string
+		key    string
+		want   string
 	}{
 		{name: "result applied in the successor"},
 		{name: "wrong child", edit: func(_ *workflowTurnProjection, payload map[string]any) {
@@ -56,6 +61,14 @@ func TestReplayTrackedPlainChild(t *testing.T) {
 		{name: "legacy tracked export lacks the application", edit: func(p *workflowTurnProjection, _ map[string]any) {
 			p.Inputs = []workflowTaskTurnInput{}
 		}, want: "has no input application on a later workflow turn"},
+		{name: "completed legacy resume task proves the application", legacy: "match"},
+		{name: "signed legacy resume evidence", legacy: "signed", key: "test-key"},
+		{name: "legacy resume evidence requires the configured signature", legacy: "match", key: "test-key", want: "has no input application"},
+		{name: "legacy resume task has the wrong child run", legacy: "wrong child", want: "has no input application"},
+		{name: "legacy resume task did not author the completion", legacy: "wrong writer", want: "has no input application"},
+		{name: "legacy resume task is duplicated", legacy: "duplicate", want: "has no input application"},
+		{name: "marked child task is missing its explicit application", legacy: "marked", want: "has no input application"},
+		{name: "legacy task evidence has an invalid checksum", legacy: "tampered", want: "has no input application"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			start := time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC)
@@ -94,15 +107,71 @@ func TestReplayTrackedPlainChild(t *testing.T) {
 			bundle["history_events"] = append(events[:4], map[string]any{
 				"type": result.Kind, "sequence": result.Sequence, "recorded_at": result.Recorded, "payload": resultPayload,
 			}, completion)
+			if test.legacy != "" {
+				addLegacyChildTask(t, bundle, completion, test.legacy)
+			}
 			raw, err := json.Marshal(bundle)
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = ReplayExport(t.Context(), &registry, raw)
+			err = ReplayExport(t.Context(), &registry, raw, ReplayOptions{SigningKey: test.key})
 			if test.want == "" && err != nil || test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want)) {
 				t.Fatalf("replay error = %v, want %q", err, test.want)
 			}
 		})
+	}
+}
+
+func addLegacyChildTask(t *testing.T, bundle, completion map[string]any, mode string) {
+	t.Helper()
+	bundle["workflow_task_turn_inputs"] = []workflowTaskTurnInput{}
+	bundle["workflow"].(map[string]any)["source_runtime"] = "standalone_server"
+	completion["workflow_task_id"] = "child-resume"
+	payload := map[string]any{
+		"workflow_wait_kind": "child", "open_wait_id": "child:child-link", "child_call_id": "child-link",
+		"child_workflow_run_id": "child-run", "resume_source_kind": "child_workflow_run", "resume_source_id": "child-run",
+		"workflow_sequence": json.Number("1"), "workflow_event_type": "ChildRunCompleted",
+	}
+	task := map[string]any{"id": "child-resume", "type": "workflow", "status": "completed", "payload": payload}
+	bundle["tasks"] = []any{task}
+	switch mode {
+	case "wrong child":
+		payload["child_workflow_run_id"] = "unrelated"
+	case "wrong writer":
+		completion["workflow_task_id"] = "unrelated"
+	case "duplicate":
+		bundle["tasks"] = []any{task, task}
+	case "marked":
+		payload["child_resume_event_id"] = "result"
+	}
+	// Normalize fixture structs and times into the same JSON values used by
+	// an actual export before computing its checksum.
+	delete(bundle, "integrity")
+	raw, err := json.Marshal(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := decodeHistoryJSON(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonical, err := encodeHistoryCanonicalJSON(decoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checksum := sha256.Sum256(canonical)
+	integrity := map[string]any{
+		"canonicalization": "json-recursive-ksort-v1", "checksum_algorithm": "sha256", "checksum": hex.EncodeToString(checksum[:]),
+	}
+	if mode == "signed" {
+		mac := hmac.New(sha256.New, []byte("test-key"))
+		_, _ = mac.Write(canonical)
+		integrity["signature_algorithm"] = "hmac-sha256"
+		integrity["signature"] = hex.EncodeToString(mac.Sum(nil))
+	}
+	bundle["integrity"] = integrity
+	if mode == "tampered" {
+		task["created_at"] = "2026-12-06T00:00:01Z"
 	}
 }
 

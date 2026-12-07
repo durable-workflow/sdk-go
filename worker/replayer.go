@@ -19,7 +19,8 @@ import (
 
 type exportedHistoryEvent struct {
 	historyEvent
-	Type string `json:"type"`
+	Type           string          `json:"type"`
+	WorkflowTaskID json.RawMessage `json:"workflow_task_id"`
 }
 
 type exportedPayload struct {
@@ -52,6 +53,7 @@ type exportedHistoryBundle struct {
 	Events []exportedHistoryEvent `json:"history_events"`
 	Turns  json.RawMessage        `json:"workflow_task_turns"`
 	Inputs json.RawMessage        `json:"workflow_task_turn_inputs"`
+	Tasks  json.RawMessage        `json:"tasks"`
 }
 
 const defaultReplayBundleLimit = 64 << 20
@@ -69,7 +71,8 @@ type ReplayOptions struct {
 	// predicates for this offline replay. Each binding matches one occurrence
 	// and its recorded fingerprint.
 	ConditionBindings []ReplayConditionBinding
-	// SigningKey requires and verifies the signature on a portable history export.
+	// SigningKey requires a valid signature on portable history exports and on
+	// legacy Native exports that rely on completed child-resume task evidence.
 	SigningKey string
 }
 
@@ -190,6 +193,8 @@ func replayBundleLimit(options []ReplayOptions) (int64, error) {
 // at a recorded timer, signal, or remote activity wait.
 // Tracked exports require closed turns and durable evidence for each resumed
 // wait the workflow replays, including recorded cancellation deliveries.
+// A legacy Native export can prove an unrecorded plain child application with
+// its integrity-verified completed resume task and the next turn's command.
 // The default input limit is 64 MiB, configurable with ReplayOptions. Replay
 // uses a 30-second execution deadline when ctx has none. Portable revision 1
 // exports are verified before replay. SigningKey requires a valid signature. For
@@ -294,6 +299,13 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 		flags, err = turns.projection.completedBehaviorFlags(history)
 		if err != nil {
 			return err
+		}
+		if !portable && bundle.Workflow.SourceRuntime == "standalone_server" &&
+			len(bundle.Tasks) != 0 && recordedCancellation == nil {
+			turns.legacyChildResumes = &legacyChildResumeEvidence{bundle: bundle, wire: export}
+			if len(options) == 1 {
+				turns.legacyChildResumes.signingKey = options[0].SigningKey
+			}
 		}
 	}
 	start, err := workflowStartLength(history)
