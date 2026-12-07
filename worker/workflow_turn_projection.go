@@ -123,9 +123,9 @@ type turnTimerOutcome struct {
 }
 
 type turnActivityOutcome struct {
+	parallelGroup
 	ID       string `json:"activity_execution_id"`
 	Step     int    `json:"sequence"`
-	GroupID  string `json:"parallel_group_id"`
 	Activity struct {
 		Local bool `json:"local_activity"`
 	} `json:"activity"`
@@ -189,7 +189,7 @@ func (projection workflowTurnProjection) groupInputs(history []historyEvent) ([]
 	failedUpdates := make(map[int]string)
 	scheduledTimers := make(map[string]turnTimerOutcome)
 	firedTimers := make(map[int]turnTimerOutcome)
-	scheduledActivities := make(map[string]int)
+	scheduledActivities := make(map[string]turnActivityOutcome)
 	settledActivities := make(map[int]struct{})
 	for index, event := range history {
 		if event.Sequence != index+1 || event.Kind == "" {
@@ -239,12 +239,22 @@ func (projection workflowTurnProjection) groupInputs(history []historyEvent) ([]
 			if len(event.Payload) != 0 && json.Unmarshal(event.Payload, &activity) != nil {
 				return nil, errors.New("invalid workflow activity outcome payload")
 			}
-			if activity.ID == "" || activity.Step <= 0 || activity.GroupID != "" || activity.Activity.Local {
+			if activity.ID == "" || activity.Step <= 0 || activity.Activity.Local {
+				continue
+			}
+			member, err := activity.parallelGroup.barrier(activity.Step, "activity")
+			if err != nil {
 				continue
 			}
 			if event.Kind == "ActivityScheduled" {
-				scheduledActivities[activity.ID] = activity.Step
-			} else if scheduledActivities[activity.ID] == activity.Step {
+				scheduledActivities[activity.ID] = activity
+			} else if scheduled, ok := scheduledActivities[activity.ID]; ok && scheduled.Step == activity.Step {
+				expected, _ := scheduled.parallelGroup.barrier(scheduled.Step, "activity")
+				if member != expected {
+					continue
+				}
+				// Binding the authored barrier checks that only the first failure
+				// or final success can occupy the applying turn.
 				settledActivities[event.Sequence] = struct{}{}
 				delete(scheduledActivities, activity.ID)
 			}

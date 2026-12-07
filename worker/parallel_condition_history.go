@@ -5,10 +5,10 @@ import (
 	"fmt"
 )
 
-type parallelConditionMember parallelTimerMember
+type parallelConditionMember parallelPosition
 
 func (member parallelConditionMember) wire() parallelGroup {
-	return parallelTimerMember(member).wireWithKind("condition", fmt.Sprintf("parallel-calls:%d:%d", member.base, member.size))
+	return parallelPosition(member).wireWithKind("condition", fmt.Sprintf("parallel-calls:%d:%d", member.base, member.size))
 }
 
 func (group parallelGroup) condition() (parallelConditionMember, error) {
@@ -46,7 +46,7 @@ func startGroupedCondition(steps []replayStep, member parallelConditionMember, c
 	}
 	if member.index != 0 || member.base != len(steps)+1 ||
 		(current != nil && !current.complete(steps)) ||
-		(current == nil && !acceptsNextSchedule(steps, parallelTimerMember{})) {
+		(current == nil && !acceptsNextSchedule(steps, parallelBarrierMember{})) {
 		return nil, errors.New("condition group does not start at its authored sequence")
 	}
 	return &conditionGroupHistory{

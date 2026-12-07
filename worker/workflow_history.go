@@ -27,6 +27,7 @@ type stepEvent struct {
 	ConditionSignalID    string          `json:"workflow_signal_id"`
 	InputReceiptSequence int             `json:"input_receipt_sequence"`
 	UpdateID             string          `json:"update_id"`
+	GroupInputRequired   bool            `json:"grouped_workflow_turn_inputs_required"`
 	TimerKind            string          `json:"timer_kind"`
 	FireAt               time.Time       `json:"fire_at"`
 	Index                int             `json:"sequence"`
@@ -81,6 +82,7 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 	var timerCancelled bool
 	conditionSignals := make(map[string]*conditionSignal)
 	var conditionGroup *conditionGroupHistory
+	var groupInputRequired bool
 	var embeddedUpdateAdmissions map[string]int
 	flagPositions := make(map[int]struct{})
 	if flags := options.behaviorFlags; flags != nil {
@@ -209,14 +211,18 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 				return nil, errors.New("new workflow command precedes the condition group outcome")
 			}
 			conditionGroup = nil
-			var member parallelTimerMember
-			if event.Kind == "TimerScheduled" {
-				member, err = payload.parallelGroup.timer(payload.Index)
+			var member parallelBarrierMember
+			if event.Kind == "TimerScheduled" || event.Kind == "ActivityScheduled" {
+				kind := "timer"
+				if event.Kind == "ActivityScheduled" {
+					kind = "activity"
+				}
+				member, err = payload.parallelGroup.barrier(payload.Index, kind)
 				if err != nil {
 					return nil, err
 				}
 				if member.base != 0 && options.cancellation != nil {
-					return nil, errors.New("parallel timer replay does not support cancellation delivery")
+					return nil, errors.New("parallel barrier replay does not support cancellation delivery")
 				}
 			}
 			if len(steps) != 0 {
@@ -241,7 +247,9 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 				step.numericVersion = hasNumericVersionFields(event.Payload)
 			}
 			step.openedAt = event.Sequence
-			step.parallelTimer = member
+			step.parallelBarrier = member
+			groupInputRequired = groupInputRequired || payload.GroupInputRequired
+			step.requiresGroupInput = groupInputRequired
 			if !step.resolved.IsZero() {
 				step.resolvedAt = event.Sequence
 			}
@@ -255,12 +263,12 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 				return nil, err
 			}
 		case "TimerFired":
-			member, err := payload.parallelGroup.timer(payload.Index)
+			member, err := payload.parallelGroup.barrier(payload.Index, "timer")
 			if err != nil {
 				return nil, err
 			}
 			if payload.Index < 1 || payload.Index > len(steps) ||
-				(member.base == 0 && payload.Index != len(steps)) || member != steps[payload.Index-1].parallelTimer ||
+				(member.base == 0 && payload.Index != len(steps)) || member != steps[payload.Index-1].parallelBarrier ||
 				(member.base != 0 && len(steps)-member.base+1 < member.size) {
 				return nil, errors.New("timer firing has no matching schedule")
 			}
@@ -270,14 +278,24 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 			}
 			step.resolvedAt = event.Sequence
 		case "ActivityStarted", "ActivityHeartbeatRecorded", "ActivityRetryScheduled", "ActivityCompleted", "ActivityFailed", "ActivityTimedOut":
-			if len(steps) == 0 || payload.Index != len(steps) {
+			if payload.Index < 1 || payload.Index > len(steps) {
 				return nil, errors.New("workflow event has no matching schedule")
 			}
-			if err := steps[len(steps)-1].record(ctx, event, payload, options.fetchExternal); err != nil {
+			step := &steps[payload.Index-1]
+			member, err := payload.parallelGroup.barrier(payload.Index, "activity")
+			if err != nil {
 				return nil, err
 			}
-			if !steps[len(steps)-1].resolved.IsZero() {
-				steps[len(steps)-1].resolvedAt = event.Sequence
+			group := step.parallelBarrier
+			if group.base == 0 && (payload.Index != len(steps) || member.base != 0) ||
+				group.base != 0 && (len(steps)-group.base+1 < group.size || member.base != 0 && member != group) {
+				return nil, errors.New("workflow event has no matching schedule")
+			}
+			if err := step.record(ctx, event, payload, options.fetchExternal); err != nil {
+				return nil, err
+			}
+			if !step.resolved.IsZero() {
+				step.resolvedAt = event.Sequence
 			}
 		case "ChildRunStarted", "ChildRunCompleted", "ChildRunFailed", "ChildRunCancelled", "ChildRunTerminated":
 			if len(steps) == 0 || payload.Index != len(steps) {
@@ -354,9 +372,9 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 		return nil, errors.New("condition group history ends inside a schedule or signal application")
 	}
 	if len(steps) != 0 {
-		group := steps[len(steps)-1].parallelTimer
+		group := steps[len(steps)-1].parallelBarrier
 		if group.base != 0 && group.index != group.size-1 {
-			return nil, errors.New("workflow history is missing a scheduled parallel timer member")
+			return nil, errors.New("workflow history is missing a scheduled parallel barrier member")
 		}
 	}
 	for _, step := range steps {

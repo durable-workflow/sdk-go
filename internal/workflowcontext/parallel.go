@@ -19,6 +19,6 @@ func Parallel(ctx Context, branches []func(Context) error, source Source) error 
 }
 
 // ParallelBranch shares the parent observations. Its dispatcher owns the wait.
-func ParallelBranch(parent Context, sleep func(time.Duration, Source) error, condition func(Condition, func() bool, ReadOnlyContext, Source) (bool, error)) Context {
-	return Context{view: parent.view, logger: parent.logger, offline: parent.offline, sleep: sleep, condition: condition}
+func ParallelBranch(parent Context, sleep func(time.Duration, Source) error, activity func(string, string, ActivityOptions, any, Source) error, condition func(Condition, func() bool, ReadOnlyContext, Source) (bool, error)) Context {
+	return Context{view: parent.view, logger: parent.logger, offline: parent.offline, sleep: sleep, activity: activity, condition: condition}
 }

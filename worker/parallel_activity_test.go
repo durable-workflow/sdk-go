@@ -1,0 +1,170 @@
+package worker
+
+import (
+	"encoding/json"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	dw "go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/workflow"
+)
+
+type parallelActivityInput struct {
+	Name string `json:"name"`
+}
+
+func TestParallelActivitiesReplayTheBarrierInAuthoredOrder(t *testing.T) {
+	start := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
+	ref := dw.Activity[parallelActivityInput, string]("echo")
+	input, err := avro.Marshal(dw.Unit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	left, right := parallelActivityInput{"left"}, parallelActivityInput{"right"}
+	calls := 0
+	handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ dw.Unit) ([]string, error) {
+		branch := func(in parallelActivityInput) func(workflow.Context) (string, error) {
+			return func(ctx workflow.Context) (string, error) {
+				value, err := workflow.CallActivity(ctx, ref, in)
+				if err == nil {
+					calls++
+				}
+				return value, err
+			}
+		}
+		return workflow.Parallel(ctx, branch(left), branch(right))
+	})
+	history := turnFixtureHistory("StartAccepted", "WorkflowStarted")
+	activity := func(sequence int, kind string, index int, fields map[string]any) historyEvent {
+		t.Helper()
+		member := parallelBarrierMember{parallelPosition: parallelPosition{base: 1, size: 2, index: index}, kind: "activity"}
+		shell, err := json.Marshal(member.wire())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(shell, &payload); err != nil {
+			t.Fatal(err)
+		}
+		payload["sequence"], payload["activity_type"] = index+1, ref.Name()
+		payload["activity_execution_id"] = []string{"left-activity", "right-activity"}[index]
+		for key, value := range fields {
+			payload[key] = value
+		}
+		body, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return historyEvent{Sequence: sequence, Kind: kind, Recorded: start.Add(time.Duration(sequence-3) * time.Second), Payload: body}
+	}
+	scheduled := func(sequence, index int, value parallelActivityInput) historyEvent {
+		t.Helper()
+		blob := encodeHistoryValue(t, []any{value})
+		return activity(sequence, "ActivityScheduled", index, map[string]any{
+			"activity": map[string]any{"arguments": avroEnvelope{Codec: "avro", Blob: blob}},
+		})
+	}
+	completed := func(sequence, index int, attempt, result string) historyEvent {
+		t.Helper()
+		return activity(sequence, "ActivityCompleted", index, map[string]any{
+			"activity_attempt_id": attempt, "result": avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, result)},
+		})
+	}
+	history = append(history, scheduled(3, 0, left), scheduled(4, 1, right),
+		activity(5, "ActivityStarted", 0, map[string]any{"activity_attempt_id": "left-1"}),
+		activity(6, "ActivityStarted", 1, map[string]any{"activity_attempt_id": "right-1"}),
+		activity(7, "ActivityRetryScheduled", 0, map[string]any{"activity_attempt_id": "left-1"}),
+		activity(8, "ActivityStarted", 0, map[string]any{"activity_attempt_id": "left-2"}),
+		completed(9, 1, "right-1", "right"), completed(10, 0, "left-2", "left"))
+	replay := func(events []historyEvent, options replayOptions) replayResult {
+		t.Helper()
+		calls = 0
+		result, abandoned := runWorkflowReplay(t.Context(), events, start, input, handler, options)
+		if abandoned {
+			t.Fatal("activity group abandoned a branch")
+		}
+		return result
+	}
+	opened := replay(history[:2], replayOptions{})
+	if opened.err != nil || opened.command != nil || len(opened.prefix) != 2 || calls != 0 {
+		t.Fatalf("activity group was not opened atomically: %+v", opened)
+	}
+	for index, command := range opened.prefix {
+		member, err := command.parallelGroup.barrier(command.Sequence, "activity")
+		if err != nil || command.Type != "schedule_activity" || member.base != 1 || member.index != index || member.size != 2 {
+			t.Fatalf("wrong activity group command: %+v, %v", command, err)
+		}
+	}
+	for _, cut := range []int{4, 7, 9} {
+		if pending := replay(history[:cut], replayOptions{}); pending.err != nil || pending.command != nil || len(pending.prefix) != 0 || calls != 0 {
+			t.Fatalf("group woke at history cut %d: %+v", cut, pending)
+		}
+	}
+	closed := 4
+	turn := workflowTaskTurn{Sequence: 2, HistoryStart: 10}
+	plan := replayTurnPlan{
+		projection: workflowTurnProjection{Turns: []workflowTaskTurn{{Sequence: 1, HistoryStart: 2, HistoryEnd: &closed}, turn}},
+		current:    &turn, pending: &workflowTaskTurnInput{HistorySequence: 10, TurnSequence: 2},
+	}
+	for _, options := range []replayOptions{{}, {turnPlan: &plan}} {
+		result := replay(history, options)
+		if result.err != nil || calls != 2 || !result.observation.Now().Equal(history[9].Recorded) {
+			t.Fatalf("group did not wake at the final success: %+v", result)
+		}
+		checkParallelResult(t, result)
+	}
+	plan.pending.HistorySequence = 9
+	if premature := replay(history, replayOptions{turnPlan: &plan}); premature.err == nil || premature.command != nil || calls != 0 {
+		t.Fatalf("group accepted an early completion as its applying input: %+v", premature)
+	}
+	plan.pending = nil
+	plan.legacyActivityID = "right-activity"
+	if stale := replay(history, replayOptions{turnPlan: &plan}); stale.err != nil || stale.command != nil || calls != 0 {
+		t.Fatalf("legacy claim used a different member's outcome: %+v", stale)
+	}
+	plan.legacyActivityID = "left-activity"
+	checkParallelResult(t, replay(history, replayOptions{turnPlan: &plan}))
+	marked := slices.Clone(history)
+	var payload map[string]any
+	if err := json.Unmarshal(marked[2].Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	payload["grouped_workflow_turn_inputs_required"] = true
+	marked[2].Payload, err = json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unbound := replay(marked, replayOptions{turnPlan: &plan}); unbound.err != nil || unbound.command != nil || calls != 0 {
+		t.Fatalf("marked group accepted an implicit legacy application: %+v", unbound)
+	}
+	end := len(history) + 1
+	plan.current, plan.pending = nil, nil
+	plan.projection.Turns[1].HistoryEnd = &end
+	plan.projection.Inputs = []workflowTaskTurnInput{{HistorySequence: 10, TurnSequence: 2}}
+	terminal := historyEvent{Sequence: end, Kind: "WorkflowCompleted", Payload: json.RawMessage("{}")}
+	checkParallelResult(t, replay(append(slices.Clone(history), terminal), replayOptions{turnPlan: &plan, offline: true}))
+	plan.projection.Inputs = nil
+	checkParallelResult(t, replay(append(slices.Clone(history), terminal), replayOptions{turnPlan: &plan, offline: true}))
+
+	failure := activity(7, "ActivityFailed", 1, map[string]any{
+		"activity_attempt_id": "right-1", "failure_id": "right-failed", "exception_type": "fixture.failure",
+		"message": "recorded terminal failure",
+	})
+	failed := append(slices.Clone(history[:6]), failure, completed(8, 0, "left-1", "late left"))
+	turn.HistoryStart = 7
+	plan = replayTurnPlan{
+		projection: workflowTurnProjection{Turns: []workflowTaskTurn{{Sequence: 1, HistoryStart: 2, HistoryEnd: &closed}, turn}},
+		current:    &turn, pending: &workflowTaskTurnInput{HistorySequence: 7, TurnSequence: 2},
+	}
+	for _, options := range []replayOptions{{}, {turnPlan: &plan}} {
+		got := replay(failed, options)
+		var cause *dw.ActivityError
+		if !errors.As(got.err, &cause) || cause.FailureID != "right-failed" ||
+			got.command != nil || calls != 0 || !got.workflowReturnedError || !got.observation.Now().Equal(failure.Recorded) {
+			t.Fatalf("first failure did not unwind both callbacks at its original clock: %v, result %+v", got.err, got)
+		}
+	}
+}
