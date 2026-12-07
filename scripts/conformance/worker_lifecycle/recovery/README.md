@@ -1,0 +1,30 @@
+# Activity recovery when a worker stops
+
+Use a disposable Native Server with SQLite and a 4-second activity-task
+lease (`DW_ACTIVITY_TASK_TIMEOUT=4`). Set `DW_ENDPOINT` to the fixture
+server's loopback URL and put its fixture token in `DW_AUTH_TOKEN`.
+
+```sh
+go run ./scripts/conformance/worker_lifecycle/recovery shutdown_deregistration
+go run ./scripts/conformance/worker_lifecycle/recovery shutdown_expiry
+go run ./scripts/conformance/worker_lifecycle/recovery fenced_worker_release
+```
+
+The deregistration driver starts an original Go worker and holds its
+already assigned activity poll response. After SIGTERM starts its drain, the
+driver releases the response and observes ordinary deregistration. The expiry
+driver stops that worker process before releasing the response and waits out
+the initial lease. For the fenced release case, the callback starts, SIGTERM
+begins a bounded drain, and the server must accept the worker's own
+`worker_lost` report under the original attempt.
+
+Each case waits for the original attempt's retry record before polling with a
+replacement registration. The completed history must identify the same
+activity and exactly one terminal completion on attempt two. Callback counts
+come from the worker processes and callbacks.
+
+The driver prints one case object for the shared worker lifecycle receipt.
+For installed qualification, build these sources from a separate module that
+uses the exact published Go SDK. Record the built dependency identity and
+the digest-pinned Native server, then validate the receipt with the pinned
+shared lifecycle checker.
