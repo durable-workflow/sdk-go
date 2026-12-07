@@ -20,8 +20,21 @@ type Tag struct {
 }
 
 // Recorder receives counters and seconds histograms. Implementations must
-// support concurrent calls and should return promptly.
+// support concurrent calls and should return promptly. Embed NoopRecorder to
+// implement only the instruments your application uses.
 type Recorder interface {
 	Increment(ctx context.Context, name string, count int64, tags ...Tag)
 	Record(ctx context.Context, name string, value float64, tags ...Tag)
 }
+
+// NoopRecorder discards metric observations. Embed it to supply the default
+// methods while overriding selected Recorder methods.
+type NoopRecorder struct{}
+
+var _ Recorder = NoopRecorder{}
+
+// Increment discards a counter observation.
+func (NoopRecorder) Increment(context.Context, string, int64, ...Tag) {}
+
+// Record discards a histogram observation.
+func (NoopRecorder) Record(context.Context, string, float64, ...Tag) {}
