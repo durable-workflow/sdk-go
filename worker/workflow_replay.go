@@ -151,6 +151,7 @@ type replayStep struct {
 	child                   *childStep
 	sideEffect              *sideEffectStep
 	patch                   *workflowPatchMarker
+	numericVersion          bool
 	signal                  *signalStep
 	condition               *conditionStep
 	cancellation            *cancellationReplay
@@ -194,6 +195,7 @@ type workflowReplay struct {
 	payloadLimits       workerPayloadLimits
 	sideEffectBytes     int
 	patchDecisions      map[string]bool
+	versionDecisions    map[string]int
 	computingSideEffect bool
 	evaluatingCondition bool
 	nextCondition       uint64
@@ -361,6 +363,9 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 		}
 		return r.stagedPatch(id, turn, r.patchStates[id], source)
 	})
+	if r.offline && len(r.turns) == 0 {
+		ctx = workflowcontext.WithVersionReader(ctx, r.readRecordedVersion)
+	}
 	if len(r.updateHandlers) != 0 || r.claimedUpdate != nil {
 		ctx = workflowcontext.ObserveOperations(ctx, func(view workflowcontext.ReadOnlyContext) { r.updateContext = view })
 	}

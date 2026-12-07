@@ -39,7 +39,7 @@ func main() {
 
 	families := []string{"single-activity", "signal-wait"}
 	if *candidate {
-		families = append(families, "saga-compensation", "condition-timeout", "update-wait")
+		families = append(families, "saga-compensation", "condition-timeout", "update-wait", "version-marker")
 	}
 	if err := replaySet(flag.Arg(0), families); err != nil {
 		log.Fatal(err)
@@ -171,6 +171,16 @@ func replayWorkflow(ctx workflow.Context, family avro.Value) (avro.Value, error)
 			return avro.Null(), err
 		}
 		decision = avro.Bool(ready)
+	case "version-marker":
+		version, err := readVersion(ctx, "release-replay-branch")
+		if err != nil {
+			return avro.Null(), err
+		}
+		branch := "old"
+		if version >= 2 {
+			branch = "new"
+		}
+		decision = avro.Array(avro.Long(int64(version)), avro.String(branch))
 	case "saga-compensation":
 		reservation, err := workflow.CallActivity(ctx, greet, avro.String("reserve"))
 		if err != nil {
