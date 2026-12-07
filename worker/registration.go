@@ -26,6 +26,7 @@ const (
 	protocolHeader           = "X-Durable-Workflow-Protocol-Version"
 	workflowTurnsProtocol    = "1.24"
 	workflowTurnsCapability  = "workflow_task_turns"
+	flagReaderCapability     = "sdk_behavior_flags_reader"
 	childTurnInputCapability = "plain_child_turn_inputs"
 	stagedPatchesCapability  = "staged_workflow_patches"
 	workerPollResponseBudget = 5 * time.Second
@@ -96,6 +97,7 @@ type Registration struct {
 	anchorWaits     bool
 	settleOnUpdate  bool
 	turnHistory     bool
+	flagReader      bool
 	childTurnInputs bool
 	stagedPatches   bool
 	patchIDs        map[string]struct{}
@@ -212,6 +214,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 				QueryTaskSlots            bool                               `json:"query_task_slot_reporting"`
 				WorkflowUpdates           bool                               `json:"workflow_updates"`
 				WorkflowTurns             capabilityDeclaration              `json:"workflow_task_turns"`
+				FlagReader                capabilityDeclaration              `json:"sdk_behavior_flags_reader"`
 				ChildTurnInputs           capabilityDeclaration              `json:"plain_child_turn_inputs"`
 				StagedPatches             capabilityDeclaration              `json:"staged_workflow_patches"`
 				ConditionDeadline         bool                               `json:"condition_wait_occurrence_deadline"`
@@ -308,6 +311,10 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	if offerTurns {
 		request.CapabilityManifest[workflowTurnsCapability] = capabilityDeclaration{Supported: true, MinimumProtocolVersion: workflowTurnsProtocol}
 	}
+	offerFlagReader := offerTurns && ad.ServerCapabilities.FlagReader.supportsWorkflowTurns()
+	if offerFlagReader {
+		request.CapabilityManifest[flagReaderCapability] = request.CapabilityManifest[workflowTurnsCapability]
+	}
 	offerChildInputs := offerTurns && ad.ServerCapabilities.ChildTurnInputs.supportsWorkflowTurns()
 	if offerChildInputs {
 		request.CapabilityManifest[childTurnInputCapability] = request.CapabilityManifest[workflowTurnsCapability]
@@ -330,6 +337,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		ServerCapabilities struct {
 			workerCancellationCapabilities
 			WorkflowTurns   capabilityDeclaration `json:"workflow_task_turns"`
+			FlagReader      capabilityDeclaration `json:"sdk_behavior_flags_reader"`
 			ChildTurnInputs capabilityDeclaration `json:"plain_child_turn_inputs"`
 			StagedPatches   capabilityDeclaration `json:"staged_workflow_patches"`
 			QueryTaskSlots  bool                  `json:"query_task_slot_reporting"`
@@ -361,6 +369,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		anchorWaits:          ad.ServerCapabilities.ConditionDeadline,
 		settleOnUpdate:       settleOnUpdate,
 		turnHistory:          turnHistory,
+		flagReader:           turnHistory && offerFlagReader && response.ServerCapabilities.FlagReader.supportsWorkflowTurns(),
 		childTurnInputs:      turnHistory && offerChildInputs && response.ServerCapabilities.ChildTurnInputs.supportsWorkflowTurns(),
 		stagedPatches:        turnHistory && offerStaged && response.ServerCapabilities.StagedPatches.supportsWorkflowTurns(),
 		patchIDs:             patchIDs,
@@ -392,6 +401,8 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		!slices.Contains(response.Capabilities, "cooperative_cancellation") ||
 		!response.ServerCapabilities.supportsWorkflowCancellation(activitySlots > 0)) {
 		registrationErr = &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "workflow_cancellation_registration_mismatch"}
+	} else if offerFlagReader && !registered.flagReader {
+		registrationErr = &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "sdk_behavior_flags_reader_registration_mismatch"}
 	} else if config.OnRegistered != nil {
 		names := HandlerTypes{Workflows: declaration.Workflows, Activities: declaration.Activities}
 		registrationErr = notifyRegistration(config.OnRegistered, names)

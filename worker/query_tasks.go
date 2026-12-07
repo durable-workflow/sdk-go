@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 
 	"go.durable-workflow.com/sdk/internal/transport"
@@ -14,6 +15,13 @@ import (
 )
 
 const queryTaskPath = "/api/worker/query-tasks"
+
+func (r *Registration) queryProtocol() string {
+	if r.flagReader {
+		return workflowTurnsProtocol
+	}
+	return protocolVersion
+}
 
 var errQuerySlotRetired = errors.New("query execution slot is retired")
 var errQueryResultTooLarge = errors.New("query result exceeds payload limit")
@@ -85,7 +93,7 @@ func (r *Registration) runOneQuery(pollContext, taskParent context.Context, clai
 		Task *queryClaim `json:"task"`
 	}
 	pollStart := time.Now()
-	err = r.pollTransport().Request(pollContext, "poll query", http.MethodPost, queryTaskPath+"/poll", protocolHeader, protocolVersion, request, &response)
+	err = r.pollTransport().Request(pollContext, "poll query", http.MethodPost, queryTaskPath+"/poll", protocolHeader, r.queryProtocol(), request, &response)
 	r.recordPoll(pollContext, "query", pollStart, response.Task != nil, err)
 	if err != nil {
 		return false, err
@@ -156,9 +164,12 @@ func (r *Registration) executeQuery(ctx context.Context, task *queryClaim) ([]by
 	}
 	var turns *replayTurnPlan
 	var flags *replayBehaviorFlags
-	if task.Turns != nil || task.Inputs != nil {
+	flagSnapshot := r.flagReader && slices.ContainsFunc(prefix, func(event historyEvent) bool {
+		return event.Kind == sdkBehaviorFlagActivation
+	})
+	if task.Turns != nil || task.Inputs != nil || flagSnapshot {
 		childInputs := r.childTurnInputs && task.workflowTurnProjection.hasChildInputs(prefix, nil)
-		if (!r.stagedPatches && !childInputs) || len(task.Turns) == 0 || task.Inputs == nil {
+		if (!r.stagedPatches && !childInputs && !flagSnapshot) || len(task.Turns) == 0 || task.Inputs == nil {
 			return nil, queryReplayFailure(errors.New("query requires a negotiated logical turn snapshot")), false
 		}
 		if err := r.checkRecordedStagedPatches(prefix); err != nil {
@@ -300,7 +311,7 @@ func (r *Registration) sendQueryReport(ctx context.Context, task *queryClaim, ac
 		Recorded bool   `json:"recorded"`
 	}
 	path := queryTaskPath + "/" + url.PathEscape(task.ID) + "/" + action
-	if err := r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, protocolVersion, request, &receipt); err != nil {
+	if err := r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, r.queryProtocol(), request, &receipt); err != nil {
 		return err
 	}
 	if receipt.Task != task.ID || receipt.Attempt != task.Attempt || receipt.Outcome != outcome || !receipt.Recorded {

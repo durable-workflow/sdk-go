@@ -3,6 +3,7 @@ package worker
 import (
 	"encoding/json"
 	"errors"
+	"net/http"
 	"testing"
 	"time"
 
@@ -239,5 +240,81 @@ func TestReplayExportRefusesAnUnknownFlagFromAnEarlierTurn(t *testing.T) {
 	var refusal *unsupportedBehaviorFlag
 	if err := ReplayExport(t.Context(), &registry, raw); !errors.As(err, &refusal) || refusal.id != "go.fixture.future" || refusal.turn != 3 {
 		t.Fatalf("cold replay did not report the unknown effective flag: %v", err)
+	}
+}
+
+func TestRunOneWorkflowReleasesUnsupportedEffectiveFlag(t *testing.T) {
+	const flag = "go.fixture.future"
+	claim := newWorkflowClaimFixture(t)
+	claim.Events = append(claim.Events, historyEvent{
+		Sequence: 3, Kind: sdkBehaviorFlagActivation, Recorded: claim.Clock.Start,
+		Payload: json.RawMessage(`{"schema_version":1,"turn_sequence":1,"effective_history_sequence":3,"added_sdk_behavior_flags":["go.fixture.future"]}`),
+	})
+	claim.LastSequence = 3
+	end := 3
+	claim.Turn = &workflowTaskTurn{Sequence: 3, HistoryStart: end}
+	claim.Turns = []workflowTaskTurn{{Sequence: 1, HistoryStart: 2, HistoryEnd: &end}, {Sequence: 2, HistoryStart: end, HistoryEnd: &end}, *claim.Turn}
+	claim.Inputs = []workflowTaskTurnInput{}
+	claim.EffectiveFlags = []string{flag}
+	for _, wrongAttempt := range []bool{false, true} {
+		name := "confirmed"
+		if wrongAttempt {
+			name = "wrong attempt"
+		}
+		t.Run(name, func(t *testing.T) {
+			reported := make(chan struct{}, 1)
+			worker := newWorkflowTaskHTTPWorker(t, func(workflow.Context, durableworkflow.Unit) (durableworkflow.Unit, error) {
+				t.Error("workflow ran with an unsupported effective flag")
+				return durableworkflow.Unit{}, nil
+			}, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case workflowTaskPath + "/poll":
+					writeWorkflowClaimFixture(w, claim)
+				case workflowTaskPath + "/task-1/fail":
+					select {
+					case reported <- struct{}{}:
+					default:
+						t.Error("worker sent a duplicate incompatibility report")
+					}
+					var report struct {
+						workflowFence
+						RegistrationToken string          `json:"registration_token"`
+						Failure           json.RawMessage `json:"failure"`
+						Incompatibility   struct {
+							FlagID       string `json:"flag_id"`
+							TurnSequence int    `json:"turn_sequence"`
+						} `json:"sdk_behavior_flag_incompatibility"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&report); err != nil || report.workflowFence != claim.workflowFence ||
+						report.RegistrationToken != fixtureFence || len(report.Failure) != 0 ||
+						report.Incompatibility.FlagID != flag || report.Incompatibility.TurnSequence != claim.Turn.Sequence ||
+						r.Header.Get(protocolHeader) != workflowTurnsProtocol {
+						t.Error("report did not bind the effective flag to the claiming registration and task turn")
+					}
+					attempt := claim.Attempt
+					if wrongAttempt {
+						attempt++
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"task_id": claim.TaskID, "run_id": claim.RunID, "workflow_task_attempt": attempt,
+						"outcome": "released", "recorded": true, "reason": "unsupported_sdk_behavior_flag",
+					})
+				default:
+					t.Errorf("unexpected route %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}, workflowTurnsProtocol)
+			worker.flagReader = true
+			worker.token = fixtureFence
+			worked, err := worker.RunOneWorkflow(t.Context())
+			if !worked || len(reported) != 1 {
+				t.Fatal("worker did not send the incompatibility report")
+			}
+			if wrongAttempt {
+				expectTransportCode(t, err, "invalid_workflow_release_receipt", 0)
+			} else if err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

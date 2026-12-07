@@ -202,6 +202,10 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 		if errors.As(replay.err, &unsupported) {
 			return true, r.releaseUnsupportedStagedPatch(reportContext, path, claim, unsupported)
 		}
+		var unsupportedFlag *unsupportedBehaviorFlag
+		if r.flagReader && errors.As(replay.err, &unsupportedFlag) {
+			return true, r.releaseUnsupportedBehaviorFlag(reportContext, path, claim, unsupportedFlag)
+		}
 		if replay.workflowReturnedError {
 			report, classified, err := reportWorkflowApplicationFailure(replay.err)
 			if err == nil && classified {
@@ -573,6 +577,29 @@ func (r *Registration) releaseUnsupportedStagedPatch(ctx context.Context, path s
 			ChangeID: patch.changeID, RecordedVersion: patch.version,
 		},
 	}
+	return r.releaseIncompatibleWorkflowTask(ctx, path, claim, request, unsupportedStagedPatchReason)
+}
+
+func (r *Registration) releaseUnsupportedBehaviorFlag(ctx context.Context, path string, claim *workflowClaim, flag *unsupportedBehaviorFlag) error {
+	if claim.Turn == nil || claim.Turn.Sequence != flag.turn {
+		return errors.New("unsupported SDK behavior flag does not identify the claimed turn")
+	}
+	type incompatibility struct {
+		FlagID       string `json:"flag_id"`
+		TurnSequence int    `json:"turn_sequence"`
+	}
+	request := struct {
+		workflowFence
+		RegistrationToken string          `json:"registration_token"`
+		Incompatibility   incompatibility `json:"sdk_behavior_flag_incompatibility"`
+	}{
+		workflowFence: claim.workflowFence, RegistrationToken: r.token,
+		Incompatibility: incompatibility{FlagID: flag.id, TurnSequence: claim.Turn.Sequence},
+	}
+	return r.releaseIncompatibleWorkflowTask(ctx, path, claim, request, "unsupported_sdk_behavior_flag")
+}
+
+func (r *Registration) releaseIncompatibleWorkflowTask(ctx context.Context, path string, claim *workflowClaim, request any, reason string) error {
 	var receipt struct {
 		TaskID   string `json:"task_id"`
 		RunID    string `json:"run_id"`
@@ -586,7 +613,7 @@ func (r *Registration) releaseUnsupportedStagedPatch(ctx context.Context, path s
 		return err
 	}
 	if receipt.TaskID != claim.TaskID || receipt.RunID != claim.RunID || receipt.Attempt != claim.Attempt ||
-		receipt.Outcome != "released" || !receipt.Recorded || receipt.Reason != unsupportedStagedPatchReason {
+		receipt.Outcome != "released" || !receipt.Recorded || receipt.Reason != reason {
 		return &transport.Error{Operation: operation, Endpoint: r.http.Endpoint(), Code: "invalid_workflow_release_receipt"}
 	}
 	return nil
