@@ -7,9 +7,10 @@ import (
 )
 
 type activitySchedule struct {
-	Arguments avroEnvelope `json:"arguments"`
-	Queue     string       `json:"queue"`
-	Policy    struct {
+	Arguments          avroEnvelope `json:"arguments"`
+	Queue              string       `json:"queue"`
+	CancellationPolicy string       `json:"cancellation_policy"`
+	Policy             struct {
 		workflowcontext.ActivityRetryPolicy
 		workflowcontext.ActivityTimeouts
 	} `json:"retry_policy"`
@@ -20,6 +21,15 @@ type activitySchedule struct {
 func (schedule activitySchedule) matches(options workflowcontext.ActivityOptions) bool {
 	if options.TaskQueue != "" && options.TaskQueue != schedule.Queue {
 		return false
+	}
+	if options.CancellationPolicy != "" {
+		recorded := schedule.CancellationPolicy
+		if recorded == "" {
+			recorded = "try_cancel"
+		}
+		if options.CancellationPolicy != recorded {
+			return false
+		}
 	}
 	recorded := schedule.Policy
 	if (options.StartToClose != 0 && options.StartToClose != recorded.StartToClose) ||

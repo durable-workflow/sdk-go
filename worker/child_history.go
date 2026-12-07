@@ -30,6 +30,9 @@ type childStep struct {
 	result         avro.Value
 	resultSequence int
 	failure        *dw.ChildWorkflowError
+	terminalKind   string
+	requestedStop  *childCancellationEvent
+	resolvedStop   bool
 }
 
 func recordedChildStep(payload stepEvent) (replayStep, error) {
@@ -106,17 +109,26 @@ func (step *replayStep) recordChild(ctx context.Context, event historyEvent, pay
 		child.failure = terminal
 	}
 	step.resolved, step.resolvedAt = event.Recorded, event.Sequence
+	child.terminalKind = event.Kind
 	return nil
 }
 
-func (r *workflowReplay) callChildWorkflow(name, arguments string, destination any, source workflowcontext.Source) error {
+func (r *workflowReplay) callChildWorkflow(name, arguments string, options workflowcontext.ChildWorkflowOptions, destination any, source workflowcontext.Source) error {
 	if err := r.canRun(); err != nil {
 		return err
 	}
+	if err := r.cancellationBeforeSchedule("child", source); err != nil {
+		return err
+	}
 	if r.cursor == len(r.steps) {
+		if childPolicy(options.CancellationPolicy) != "abandon" && !r.cooperativeCancellation && !r.offline {
+			r.fault = errors.New("child workflow cancellation policy requires a negotiated cooperative worker")
+			return r.fault
+		}
 		return r.yield(&workflowCommand{
 			Type: "start_child_workflow", Sequence: r.nextSequence(), WorkflowType: name,
-			Arguments: &avroEnvelope{Codec: "avro", Blob: arguments}, source: source,
+			Arguments: &avroEnvelope{Codec: "avro", Blob: arguments}, CancellationPolicy: options.CancellationPolicy,
+			source: source,
 		})
 	}
 	step := r.steps[r.cursor]
@@ -126,11 +138,14 @@ func (r *workflowReplay) callChildWorkflow(name, arguments string, destination a
 	child := step.child
 	identity := child.identity
 	if identity.WorkflowType != name || identity.RequestedID != "" ||
-		(identity.ParentClose != "" && identity.ParentClose != "abandon") ||
-		(identity.Cancellation != "" && identity.Cancellation != "abandon") {
+		childPolicy(identity.ParentClose) != "abandon" ||
+		childPolicy(identity.Cancellation) != childPolicy(options.CancellationPolicy) {
 		r.fault = shapeMismatch(r.cursor+1, "child workflow", "child workflow", "recorded_command_detail_mismatch",
 			"workflow changed the child type or options", source)
 		return r.fault
+	}
+	if err := r.cancellationAtWait(step); err != nil {
+		return err
 	}
 	if step.resolved.IsZero() {
 		return r.yield(nil)
@@ -148,4 +163,11 @@ func (r *workflowReplay) callChildWorkflow(name, arguments string, destination a
 		return r.fault
 	}
 	return r.advance(step.resolved)
+}
+
+func childPolicy(policy string) string {
+	if policy == "" {
+		return "abandon"
+	}
+	return policy
 }

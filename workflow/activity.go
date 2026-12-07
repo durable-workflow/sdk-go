@@ -15,16 +15,18 @@ import (
 // the coroutine at the task boundary.
 // A terminal failure or timeout recorded by the Server returns a
 // *durableworkflow.ActivityError. A timeout sets TimeoutKind and has no
-// application error cause.
+// application error cause. Cooperative workflow cancellation returns a
+// *CancellationError at the recorded activity wait.
 func CallActivity[In, Out any](ctx Context, ref durableworkflow.ActivityRef[In, Out], input In) (Out, error) {
 	defer workflowcontext.Pause(ctx)()
 	return callActivity(ctx, ref, input, workflowcontext.ActivityOptions{}, workflowcontext.Caller())
 }
 
 // CallActivityWithOptions schedules a remote activity with per-call routing,
-// deadlines, and retries. Replay compares explicit overrides with the effective
-// schedule in history. Unset options use the recorded schedule. See CallActivity
-// for the result and suspension behavior.
+// deadlines, retries, and cancellation. An explicit cancellation policy
+// requires a cooperative Server and worker. Replay compares explicit overrides
+// with the effective schedule in history. Unset options use the recorded
+// schedule. See CallActivity for the result and suspension behavior.
 func CallActivityWithOptions[In, Out any](ctx Context, ref durableworkflow.ActivityRef[In, Out], input In, options ActivityOptions) (Out, error) {
 	defer workflowcontext.Pause(ctx)()
 	prepared, err := options.prepare()

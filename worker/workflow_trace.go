@@ -2,13 +2,16 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
+	"slices"
+	"time"
 
 	"go.durable-workflow.com/sdk/tracecontext"
 )
 
 // WorkflowTrace contains trace metadata attached to one live workflow claim.
-// TraceParent is the run origin. CommandTraceParent links the signal or update
-// applied by this task when the Server supplies it.
+// TraceParent is the run origin. CommandTraceParent links the signal, update,
+// or pending cancellation when the Server supplies a link for this claim.
 type WorkflowTrace struct {
 	Namespace          string
 	TaskID             string
@@ -27,10 +30,17 @@ func (r *Registration) traceClaim(ctx context.Context, claim *workflowClaim) (co
 		Namespace: r.http.Namespace(), TaskID: claim.TaskID, RunID: claim.RunID, WorkflowType: claim.Type,
 		TraceParent: r.traceCapability.Origin(claim.TraceOrigin),
 	}
+	var commands [2]string
+	if slices.Contains(r.traceCapability.Operations, "cancel") {
+		commands[0] = pendingCancellationRequestID(claim.Cancellation)
+	}
 	if claim.ResumeKind == "workflow_signal" || claim.ResumeKind == "workflow_update" {
-		trace.CommandTraceParent = r.traceCapability.CommandParent(claim.TraceLinks, trace.Namespace, trace.RunID, trace.TaskID, claim.Command)
-		if trace.CommandTraceParent != "" {
-			trace.CommandID = claim.Command
+		commands[1] = claim.Command
+	}
+	for _, id := range commands {
+		if parent := r.traceCapability.CommandParent(claim.TraceLinks, trace.Namespace, trace.RunID, trace.TaskID, id); parent != "" {
+			trace.CommandID, trace.CommandTraceParent = id, parent
+			break
 		}
 	}
 	if trace.TraceParent == "" && trace.CommandTraceParent == "" {
@@ -41,6 +51,17 @@ func (r *Registration) traceClaim(ctx context.Context, claim *workflowClaim) (co
 		ctx = tracecontext.WithTraceParent(ctx, trace.TraceParent)
 	}
 	return ctx, startWorkflowTrace(ctx, r.workflowTrace, trace)
+}
+
+func pendingCancellationRequestID(raw json.RawMessage) string {
+	var pending struct {
+		ID          string     `json:"request_id"`
+		DeliveredAt *time.Time `json:"delivered_at"`
+	}
+	if json.Unmarshal(raw, &pending) != nil || pending.DeliveredAt != nil {
+		return ""
+	}
+	return pending.ID
 }
 
 func startWorkflowTrace(ctx context.Context, callback func(context.Context, WorkflowTrace) func(), trace WorkflowTrace) (end func()) {

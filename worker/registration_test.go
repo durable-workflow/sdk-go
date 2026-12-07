@@ -255,6 +255,135 @@ func TestActivityOnlyWorkerNegotiatesCooperativeCancellation(t *testing.T) {
 	}
 }
 
+func TestWorkflowRegistrationNegotiatesCooperativeCancellation(t *testing.T) {
+	for _, test := range []struct {
+		name         string
+		mixed        bool
+		discovery    workerCancellationCapabilities
+		receipt      workerCancellationCapabilities
+		omitEcho     bool
+		offer        bool
+		wantMismatch bool
+	}{
+		{
+			name:      "workflow only",
+			discovery: workerCancellationCapabilities{CooperativeCancellation: true, WorkflowCancellationTurnRelease: true},
+			receipt:   workerCancellationCapabilities{CooperativeCancellation: true, WorkflowCancellationTurnRelease: true},
+			offer:     true,
+		},
+		{
+			name: "mixed with both capabilities", mixed: true,
+			discovery: workerCancellationCapabilities{CooperativeCancellation: true, CancellationAcknowledgement: true, WorkflowCancellationTurnRelease: true},
+			receipt:   workerCancellationCapabilities{CooperativeCancellation: true, CancellationAcknowledgement: true, WorkflowCancellationTurnRelease: true},
+			offer:     true,
+		},
+		{
+			name: "mixed without activity stop receipts", mixed: true,
+			discovery: workerCancellationCapabilities{CooperativeCancellation: true, WorkflowCancellationTurnRelease: true},
+		},
+		{
+			name: "older runtime", mixed: true,
+			discovery: workerCancellationCapabilities{CooperativeCancellation: true, CancellationAcknowledgement: true},
+		},
+		{
+			name:      "receipt drops the release capability",
+			discovery: workerCancellationCapabilities{CooperativeCancellation: true, WorkflowCancellationTurnRelease: true},
+			receipt:   workerCancellationCapabilities{CooperativeCancellation: true},
+			offer:     true, wantMismatch: true,
+		},
+		{
+			name:      "receipt drops the worker offer",
+			discovery: workerCancellationCapabilities{CooperativeCancellation: true, WorkflowCancellationTurnRelease: true},
+			receipt:   workerCancellationCapabilities{CooperativeCancellation: true, WorkflowCancellationTurnRelease: true},
+			offer:     true, omitEcho: true, wantMismatch: true,
+		},
+		{
+			name: "mixed receipt drops activity stop receipts", mixed: true,
+			discovery: workerCancellationCapabilities{CooperativeCancellation: true, CancellationAcknowledgement: true, WorkflowCancellationTurnRelease: true},
+			receipt:   workerCancellationCapabilities{CooperativeCancellation: true, WorkflowCancellationTurnRelease: true},
+			offer:     true, wantMismatch: true,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var deregistered atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/cluster/info":
+					capabilities := struct {
+						workerCancellationCapabilities
+						FencedDeregistration map[string]bool `json:"worker_deregistration_fencing"`
+					}{test.discovery, map[string]bool{"supported": true}}
+					_ = json.NewEncoder(w).Encode(map[string]any{"worker_protocol": map[string]any{
+						"version": protocolVersion, "server_capabilities": capabilities,
+					}})
+				case "/api/worker/register":
+					var request struct {
+						Capabilities []string `json:"capabilities"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&request); err != nil ||
+						slices.Contains(request.Capabilities, "cooperative_cancellation") != test.offer {
+						t.Error("registration offered the wrong cooperative capability")
+					}
+					receipt := workerReceipt()
+					receipt["protocol_version"] = protocolVersion
+					receipt["server_capabilities"] = test.receipt
+					if !test.omitEcho {
+						receipt["capabilities"] = request.Capabilities
+					}
+					w.WriteHeader(http.StatusCreated)
+					_ = json.NewEncoder(w).Encode(receipt)
+				case "/api/worker/registrations/fixture-worker/deregister":
+					var body struct {
+						Token string `json:"registration_token"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Token != fixtureFence {
+						t.Error("registration cleanup did not use the confirmed fence")
+					}
+					deregistered.Add(1)
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"outcome": "deregistered", "worker_id": "fixture-worker", "registration_token": fixtureFence,
+						"recovered_workflow_task_count": 0,
+					})
+				default:
+					t.Errorf("unexpected request %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+			var registry Registry
+			if err := RegisterWorkflow(&registry, durableworkflow.Workflow[durableworkflow.Unit, durableworkflow.Unit]("test.workflow"),
+				func(workflow.Context, durableworkflow.Unit) (durableworkflow.Unit, error) {
+					return durableworkflow.Unit{}, nil
+				}); err != nil {
+				t.Fatal(err)
+			}
+			if test.mixed {
+				if err := RegisterActivity(&registry, durableworkflow.Activity[input, string]("billing.charge"), alpha.Run); err != nil {
+					t.Fatal(err)
+				}
+			}
+			registered := false
+			registration, err := Register(t.Context(), &registry, RegistrationConfig{
+				Endpoint: server.URL, WorkerID: "fixture-worker", TaskQueue: "queue",
+				OnRegistered: func(HandlerTypes) { registered = true },
+			})
+			if test.wantMismatch {
+				expectTransportCode(t, err, "workflow_cancellation_registration_mismatch", 0)
+				if registered || registration != nil || deregistered.Load() != 1 {
+					t.Fatal("incompatible registration was not retired before the callback")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !registered || registration.workflowCancellation != test.offer || registration.observeActivity != (test.offer && test.mixed) {
+				t.Fatal("worker cancellation behavior differs from the confirmed registration")
+			}
+		})
+	}
+}
+
 func TestRegistryFailurePreventsWorkerDiscovery(t *testing.T) {
 	t.Parallel()
 

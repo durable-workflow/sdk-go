@@ -10,10 +10,25 @@ type replayTurnPlan struct {
 	projection            workflowTurnProjection
 	current               *workflowTaskTurn
 	pending               *workflowTaskTurnInput
+	cancellation          *cancellationReplay
+	cancellationWake      bool
+	cancellationChild     *childCancellationWake
 	patches               map[string]stagedPatchState
 	readOnly              bool
 	conditionUpdateWait   string
 	conditionUpdateSource string
+}
+
+type childCancellationWake struct {
+	runID      string
+	openWaitID string
+	eventKind  string
+}
+
+func (wake *childCancellationWake) matches(child *childStep) bool {
+	return wake != nil && child.requestedStop != nil && child.identity.Cancellation == "wait_cancellation_completed" &&
+		wake.runID == child.identity.ChildRunID && wake.openWaitID == "child:"+child.identity.CallID &&
+		wake.eventKind == child.terminalKind
 }
 
 func (projection workflowTurnProjection) commandTurn(sequence int) int {
@@ -77,7 +92,8 @@ func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep) erro
 	for i := range steps {
 		step := &steps[i]
 		turn := projection.Turns[turnIndex]
-		if step.openedAt <= turn.HistoryStart || (turn.HistoryEnd != nil && step.openedAt > *turn.HistoryEnd) {
+		if !step.cancelledBeforeSchedule &&
+			(step.openedAt <= turn.HistoryStart || (turn.HistoryEnd != nil && step.openedAt > *turn.HistoryEnd)) {
 			return fmt.Errorf("history command at sequence %d lies outside applying workflow turn %d", step.openedAt, turn.Sequence)
 		}
 		if step.patch != nil || step.sideEffect != nil {
@@ -94,7 +110,26 @@ func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep) erro
 			updateTurn = applied
 			updateSourceMatches = history[update.appliedAt-1].ID == plan.conditionUpdateSource
 		}
+		if cancel := step.cancellation; cancel != nil {
+			resume := projection.commandTurn(cancel.delivery)
+			if resume < updateTurn || (!step.cancelledBeforeSchedule && resume <= turnIndex) {
+				return errors.New("workflow cancellation delivery is outside its applying turn")
+			}
+			if err := step.bindCoalescedCancellationInput(applications, resume); err != nil {
+				return err
+			}
+			if err := plan.bindPendingCancellationSignal(step, applications, resume); err != nil {
+				return err
+			}
+			step.resumeTurn, turnIndex = resume, resume
+			continue
+		}
 		if (plan.current != nil || plan.readOnly) && i == len(steps)-1 && step.resolved.IsZero() {
+			if plan.cancellation != nil && plan.cancellation.delivery == 0 {
+				if err := plan.bindPendingCancellationSignal(step, applications, lastTurn); err != nil {
+					return err
+				}
+			}
 			if plan.conditionUpdateWait != "" {
 				if plan.current == nil || step.condition == nil || step.id != plan.conditionUpdateWait ||
 					!updateSourceMatches || updateTurn != lastTurn-1 {
@@ -122,6 +157,14 @@ func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep) erro
 			sequence = step.condition.signal.application
 		}
 		resume, recorded := applications[sequence]
+		if !recorded && plan.cancellation != nil && step.child != nil && i == len(steps)-1 &&
+			turnIndex < lastTurn && sequence > plan.cancellation.request && sequence <= tail.HistoryStart &&
+			(plan.cancellationWake || plan.cancellationChild.matches(step.child)) {
+			// Cancellation owns the wake, either because its task was already
+			// ready or because a released wait resumed on this child's close.
+			waiting = true
+			break
+		}
 		if plan.readOnly && !recorded && i == len(steps)-1 && sequence > step.openedAt {
 			// History can contain a wake receipt before a workflow turn applies it.
 			step.resolved = time.Time{}
@@ -135,8 +178,60 @@ func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep) erro
 		step.resumeTurn = resume
 		turnIndex = resume
 	}
+	// Completing a durable prefix can release a pending cancellation onto
+	// the next turn without any ordinary input application.
+	if plan.cancellationWake && len(steps) != 0 && !waiting && turnIndex+1 == lastTurn &&
+		projection.Turns[turnIndex].HistoryEnd != nil && *projection.Turns[turnIndex].HistoryEnd == tail.HistoryStart {
+		steps[len(steps)-1].resumeTurn = lastTurn
+		turnIndex = lastTurn
+	}
 	if len(applications) != 0 || (turnIndex != lastTurn && !waiting) {
 		return errors.New("tracked workflow replay did not reach its final turn through recorded input applications")
 	}
+	return nil
+}
+
+// A coalesced signal is still applied by the Server on completion. Its
+// application stays on this turn even though cancellation resumes the callback.
+func (step replayStep) bindCoalescedCancellationInput(applications map[int]int, turn int) error {
+	sequence := step.resolvedAt
+	requiresSignalApplication := step.signal != nil
+	if step.condition != nil && step.condition.signal != nil && step.condition.signal.applied {
+		sequence = step.condition.signal.application
+		requiresSignalApplication = true
+	}
+	if sequence != 0 && sequence != step.cancellation.delivery {
+		if applied, recorded := applications[sequence]; recorded {
+			if applied != turn {
+				return errors.New("coalesced cancellation input belongs to a different turn")
+			}
+			delete(applications, sequence)
+		} else if requiresSignalApplication {
+			return errors.New("coalesced cancellation signal has no recorded application")
+		}
+	}
+	return nil
+}
+
+// A tracked claim may already carry the signal that woke it. Preserve that
+// tentative receipt for Server completion while cancellation controls the callback.
+func (plan replayTurnPlan) bindPendingCancellationSignal(step *replayStep, applications map[int]int, turn int) error {
+	pending := plan.pending
+	if pending == nil {
+		return nil
+	}
+	var receipt int
+	if step.signal != nil {
+		receipt = step.signal.receiptSequence
+	} else if step.condition != nil && step.condition.signal != nil {
+		receipt = step.condition.signal.sequence
+	}
+	if pending.HistorySequence != receipt {
+		return nil
+	}
+	if applied, ok := applications[pending.HistorySequence]; !ok || applied != turn {
+		return errors.New("pending cancellation signal belongs to a different turn")
+	}
+	delete(applications, pending.HistorySequence)
 	return nil
 }

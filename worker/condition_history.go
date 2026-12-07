@@ -78,8 +78,7 @@ func newConditionStep(payload stepEvent) (replayStep, error) {
 
 func (step *replayStep) recordConditionTimer(event historyEvent, payload stepEvent) error {
 	wait := step.condition
-	if wait == nil || payload.ConditionID != step.id || payload.TimerID == "" ||
-		payload.Occurrence != wait.Occurrence || payload.Key != wait.Key || payload.Revision != wait.Revision {
+	if !step.matchesConditionTimer(payload) {
 		return errors.New("condition timer does not identify its open wait")
 	}
 	switch event.Kind {
@@ -102,6 +101,24 @@ func (step *replayStep) recordConditionTimer(event historyEvent, payload stepEve
 		wait.cancelled = true
 	default:
 		return errors.New("unsupported condition timer history event")
+	}
+	return nil
+}
+
+func (step *replayStep) matchesConditionTimer(payload stepEvent) bool {
+	wait := step.condition
+	return wait != nil && payload.ConditionID == step.id && payload.TimerID != "" &&
+		payload.Occurrence == wait.Occurrence && payload.Key == wait.Key && payload.Revision == wait.Revision
+}
+
+func (step *replayStep) validateCancelledConditionTimeout(payload stepEvent) error {
+	if !step.matchesConditionTimer(payload) {
+		return errors.New("condition timer does not identify its open wait")
+	}
+	wait := step.condition
+	if wait.timerID != payload.TimerID || wait.Timeout == nil || *wait.Timeout != payload.Delay ||
+		wait.deadline.IsZero() || !wait.deadline.Equal(payload.FireAt) || wait.fired || wait.cancelled || step.resolvedAt != 0 {
+		return errors.New("workflow timer cancellation differs from its recorded condition timeout")
 	}
 	return nil
 }
@@ -196,7 +213,7 @@ func (step *replayStep) recordConditionSignal(event historyEvent, payload stepEv
 	return nil
 }
 
-func (step *replayStep) acceptConditionSignal(claim *claimedSignal, pending map[string]*conditionSignal) error {
+func (step *replayStep) acceptConditionSignal(claim *claimedSignal, pending map[string]*conditionSignal, resolvesWait bool) error {
 	input := pending[claim.ID]
 	wait := step.condition
 	if input == nil || wait.signal != nil || !step.resolved.IsZero() || input.receipt.RunID != claim.Run ||
@@ -204,6 +221,8 @@ func (step *replayStep) acceptConditionSignal(claim *claimedSignal, pending map[
 		return errors.New("condition signal claim does not match a pending receipt")
 	}
 	wait.signal = input
-	step.resolved, step.resolvedAt = input.at, input.sequence
+	if resolvesWait {
+		step.resolved, step.resolvedAt = input.at, input.sequence
+	}
 	return nil
 }

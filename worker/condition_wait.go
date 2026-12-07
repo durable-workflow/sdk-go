@@ -118,6 +118,9 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 			}
 			return true, nil
 		}
+		if err := r.cancellationBeforeSchedule("condition", source); err != nil {
+			return false, err
+		}
 		if r.cursor == len(r.steps) {
 			if first && r.anchorConditions && fields.Timeout != nil {
 				fields.Policy, fields.Budget = "occurrence", fields.Timeout
@@ -142,6 +145,9 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 			}
 		}
 		step := r.steps[r.cursor]
+		if err := r.cancellationAtWait(step); err != nil {
+			return false, err
+		}
 		if recorded.updateReceipt != 0 || (step.resolved.IsZero() && step.id == r.conditionUpdateWait) {
 			if len(step.updates) == 0 {
 				return false, r.conditionMismatch("recorded_command_detail_mismatch", "condition wake has no committed update for this wait", source)

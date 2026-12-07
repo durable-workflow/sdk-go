@@ -107,48 +107,55 @@ func (err *workflowPanicError) Error() string {
 }
 
 type historyEvent struct {
-	ID       string          `json:"id"`
-	Sequence int             `json:"sequence"`
-	Kind     string          `json:"event_type"`
-	Recorded time.Time       `json:"recorded_at"`
-	Payload  json.RawMessage `json:"payload"`
+	ID        string          `json:"id"`
+	CommandID string          `json:"workflow_command_id,omitempty"`
+	Sequence  int             `json:"sequence"`
+	Kind      string          `json:"event_type"`
+	Recorded  time.Time       `json:"recorded_at"`
+	Payload   json.RawMessage `json:"payload"`
 }
 
 type workflowCommand struct {
 	workflowPatchMarker
 	updateCommand
 	conditionFields
-	workflowcontext.ActivityOptions
-	Type         string               `json:"type"`
-	Sequence     int                  `json:"sequence,omitempty"`
-	DelaySeconds int64                `json:"delay_seconds,omitempty"`
-	ActivityType string               `json:"activity_type,omitempty"`
-	WorkflowType string               `json:"workflow_type,omitempty"`
-	SignalName   string               `json:"signal_name,omitempty"`
-	ConditionID  string               `json:"condition_wait_id,omitempty"`
-	Satisfied    bool                 `json:"satisfied,omitempty"`
-	InputReceipt int                  `json:"input_receipt_sequence,omitempty"`
-	Arguments    *avroEnvelope        `json:"arguments,omitempty"`
-	Result       *avroEnvelope        `json:"result,omitempty"`
-	Exception    *failure.Application `json:"exception,omitempty"`
-	source       workflowcontext.Source
+	workflowcontext.ActivityTimeouts
+	TaskQueue          string                               `json:"queue,omitempty"`
+	RetryPolicy        *workflowcontext.ActivityRetryPolicy `json:"retry_policy,omitempty"`
+	CancellationPolicy string                               `json:"cancellation_policy,omitempty"`
+	Type               string                               `json:"type"`
+	Sequence           int                                  `json:"sequence,omitempty"`
+	DelaySeconds       int64                                `json:"delay_seconds,omitempty"`
+	ActivityType       string                               `json:"activity_type,omitempty"`
+	WorkflowType       string                               `json:"workflow_type,omitempty"`
+	SignalName         string                               `json:"signal_name,omitempty"`
+	ConditionID        string                               `json:"condition_wait_id,omitempty"`
+	Satisfied          bool                                 `json:"satisfied,omitempty"`
+	InputReceipt       int                                  `json:"input_receipt_sequence,omitempty"`
+	Arguments          *avroEnvelope                        `json:"arguments,omitempty"`
+	Result             *avroEnvelope                        `json:"result,omitempty"`
+	Exception          *failure.Application                 `json:"exception,omitempty"`
+	source             workflowcontext.Source
 }
 
 type replayStep struct {
-	id         string
-	delay      int64
-	historySeq int
-	resolved   time.Time
-	openedAt   int
-	resolvedAt int
-	resumeTurn int
-	updates    []*workflowUpdateOutcome
-	activity   *activityStep
-	child      *childStep
-	sideEffect *sideEffectStep
-	patch      *workflowPatchMarker
-	signal     *signalStep
-	condition  *conditionStep
+	id                      string
+	delay                   int64
+	historySeq              int
+	resolved                time.Time
+	openedAt                int
+	resolvedAt              int
+	resumeTurn              int
+	updates                 []*workflowUpdateOutcome
+	activity                *activityStep
+	child                   *childStep
+	sideEffect              *sideEffectStep
+	patch                   *workflowPatchMarker
+	signal                  *signalStep
+	condition               *conditionStep
+	cancellation            *cancellationReplay
+	timerFireAt             time.Time
+	cancelledBeforeSchedule bool
 }
 
 type activityStep struct {
@@ -160,6 +167,7 @@ type activityStep struct {
 	result          avro.Value
 	resultSequence  int
 	failure         *durableworkflow.ActivityError
+	stop            *activityStopHistory
 }
 
 type replayResult struct {
@@ -167,6 +175,8 @@ type replayResult struct {
 	prefix                []workflowCommand
 	err                   error
 	workflowReturnedError bool
+	cancellationIntent    *cancellationBoundary
+	skipReport            bool
 	clock                 time.Time
 }
 
@@ -199,6 +209,11 @@ type workflowReplay struct {
 	patchStates         map[string]stagedPatchState
 	logHandler          slog.Handler
 	logGate             *workflowLogGate
+	cancellation        *cancellationReplay
+	cancellationApplied bool
+	cancellationIntent  *cancellationBoundary
+
+	cooperativeCancellation bool
 }
 
 type replayOptions struct {
@@ -218,6 +233,9 @@ type replayOptions struct {
 	runID               string
 	fetchExternal       externalPayloadFetch
 	turnPlan            *replayTurnPlan
+	cancellation        *cancellationReplay
+
+	cooperativeCancellation bool
 }
 
 func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch) (replayResult, bool) {
@@ -237,6 +255,11 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		}
 		switch history[len(history)-1].Kind {
 		case "WorkflowCompleted", "WorkflowFailed":
+			commands = history[:len(history)-1]
+		case "WorkflowCancelled":
+			if options.cancellation == nil {
+				return replayResult{err: errors.New("tracked workflow replay requires a recorded cancellation")}, false
+			}
 			commands = history[:len(history)-1]
 		default:
 			return replayResult{err: errors.New("tracked workflow replay requires a recorded outcome")}, false
@@ -260,6 +283,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		updateHandlers: options.updateHandlers, claimedUpdate: update,
 		signalHandlers: options.signalHandlers, anchorConditions: options.anchorConditions,
 		conditionUpdateWait: options.conditionUpdateWait, conditionBindings: options.conditionBindings,
+		cancellation: options.cancellation, cooperativeCancellation: options.cooperativeCancellation,
 	}
 	if options.turnPlan != nil {
 		if err := options.turnPlan.bind(history, steps); err != nil {
@@ -308,7 +332,9 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 			if result.err != nil {
 				return result, false
 			}
-			return replayResult{command: command, prefix: r.prefix, clock: r.now}, false
+			return replayResult{
+				command: command, prefix: r.prefix, clock: r.now, cancellationIntent: r.cancellationIntent,
+			}, false
 		case <-ctx.Done():
 			return replayResult{err: ctx.Err()}, true
 		}
@@ -339,6 +365,9 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 	if r.fault != nil || r.suspended {
 		return replayResult{}
 	}
+	if r.cancellation != nil && r.cancellation.delivery != 0 && !r.cancellationApplied {
+		return replayResult{err: errors.New("workflow did not reach its recorded cancellation boundary")}
+	}
 	if err != nil {
 		return replayResult{err: err, workflowReturnedError: r.cursor == len(r.steps) && r.claimedUpdate == nil}
 	}
@@ -364,6 +393,9 @@ func (r *workflowReplay) sleep(duration time.Duration, source workflowcontext.So
 		return r.fault
 	}
 	delay := int64(duration / time.Second)
+	if err := r.cancellationBeforeSchedule("timer", source); err != nil {
+		return err
+	}
 	if r.cursor == len(r.steps) {
 		return r.yield(&workflowCommand{Type: "start_timer", Sequence: r.nextSequence(), DelaySeconds: delay, source: source})
 	}
@@ -377,6 +409,9 @@ func (r *workflowReplay) sleep(duration time.Duration, source workflowcontext.So
 			"timer_delay_mismatch", "workflow changed delay", source)
 		return r.fault
 	}
+	if err := r.cancellationAtWait(step); err != nil {
+		return err
+	}
 	if step.resolved.IsZero() {
 		return r.yield(nil)
 	}
@@ -387,10 +422,19 @@ func (r *workflowReplay) callActivity(name, arguments string, options workflowco
 	if err := r.canRun(); err != nil {
 		return err
 	}
+	if err := r.cancellationBeforeSchedule("activity", source); err != nil {
+		return err
+	}
 	if r.cursor == len(r.steps) {
+		if options.CancellationPolicy != "" && !r.cooperativeCancellation && !r.offline {
+			r.fault = errors.New("activity cancellation policy requires a negotiated cooperative worker")
+			return r.fault
+		}
 		return r.yield(&workflowCommand{
 			Type: "schedule_activity", Sequence: r.nextSequence(), ActivityType: name,
-			Arguments: &avroEnvelope{Codec: "avro", Blob: arguments}, ActivityOptions: options, source: source,
+			Arguments: &avroEnvelope{Codec: "avro", Blob: arguments}, TaskQueue: options.TaskQueue,
+			ActivityTimeouts: options.ActivityTimeouts, RetryPolicy: options.RetryPolicy,
+			CancellationPolicy: options.CancellationPolicy, source: source,
 		})
 	}
 	step := r.steps[r.cursor]
@@ -402,6 +446,9 @@ func (r *workflowReplay) callActivity(name, arguments string, options workflowco
 		r.fault = shapeMismatch(r.cursor+1, "activity", "activity", "activity_identity_mismatch",
 			"workflow changed the activity type, arguments, or options", source)
 		return r.fault
+	}
+	if err := r.cancellationAtWait(step); err != nil {
+		return err
 	}
 	if step.resolved.IsZero() {
 		return r.yield(nil)
@@ -465,6 +512,9 @@ func (r *workflowReplay) wrongCommand(authored, recorded string, source workflow
 }
 
 func (step replayStep) kind() string {
+	if step.cancelledBeforeSchedule {
+		return step.cancellation.Kind
+	}
 	if step.activity != nil {
 		return "activity"
 	}

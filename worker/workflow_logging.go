@@ -49,6 +49,7 @@ func (h workflowLogHandler) WithGroup(name string) slog.Handler {
 }
 
 func (r *workflowReplay) advanceReplayCursor() {
+	r.turnIndex = max(r.turnIndex, r.steps[r.cursor].resumeTurn)
 	r.cursor++
 	r.refreshWorkflowLogging()
 }

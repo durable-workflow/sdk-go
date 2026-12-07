@@ -22,6 +22,8 @@ func TestInvalidActivityOptionsAreRejectedBeforeDispatch(t *testing.T) {
 		{"heartbeat exceeds attempt", ActivityOptions{StartToCloseTimeout: time.Second, HeartbeatTimeout: 2 * time.Second}, "heartbeat timeout exceeds"},
 		{"attempt exceeds whole activity", ActivityOptions{StartToCloseTimeout: 2 * time.Second, ScheduleToCloseTimeout: time.Second}, "exceeds schedule-to-close"},
 		{"queue wait exceeds whole activity", ActivityOptions{ScheduleToStartTimeout: 2 * time.Second, ScheduleToCloseTimeout: time.Second}, "exceeds schedule-to-close"},
+		{"unknown cancellation policy", ActivityOptions{CancellationPolicy: "unknown"}, "cancellation policy"},
+		{"abandon without deadline", ActivityOptions{CancellationPolicy: ActivityCancellationAbandon}, "requires a schedule-to-close timeout"},
 		{"negative attempts", ActivityOptions{RetryPolicy: &ActivityRetryPolicy{MaxAttempts: -1}}, "max attempts"},
 		{"too many entries", ActivityOptions{RetryPolicy: &ActivityRetryPolicy{Backoff: make([]time.Duration, 1001)}}, "limited to 1000"},
 		{"negative backoff", ActivityOptions{RetryPolicy: &ActivityRetryPolicy{Backoff: []time.Duration{-time.Second}}}, "retry backoff"},

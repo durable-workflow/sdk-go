@@ -186,9 +186,10 @@ func replayBundleLimit(options []ReplayOptions) (int64, error) {
 // ReplayExport cold-replays a complete, unredacted history export using the
 // same Registry and ordered command matcher as the worker. The sequential
 // runtime supports ordinary runs with remote activities and timers, including
-// classified workflow failures in version 2 exports.
-// Tracked exports require closed turns and an application for each durable
-// wait the workflow replays.
+// classified workflow failures and completed cooperative cancellation cleanup
+// at a recorded timer, signal, or remote activity wait.
+// Tracked exports require closed turns and durable evidence for each resumed
+// wait the workflow replays, including recorded cancellation deliveries.
 // The default input limit is 64 MiB, configurable with ReplayOptions. Replay
 // uses a 30-second execution deadline when ctx has none. Portable revision 1
 // exports are verified before replay. SigningKey requires a valid signature. For
@@ -240,14 +241,26 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 	if terminal.Sequence != bundle.Workflow.Last {
 		return errors.New("workflow history export is missing its recorded outcome")
 	}
+	events := bundle.Events
+	if turns == nil {
+		events = events[:len(events)-1]
+	}
+	history := make([]historyEvent, 0, len(events))
+	for _, event := range events {
+		event.Kind = event.Type
+		history = append(history, event.historyEvent)
+	}
 	var outputBlob string
 	var recordedOutput avro.Value
 	var recordedFailure *failure.Application
+	var recordedCancellation *cancellationReplay
 	switch {
 	case bundle.Workflow.Status == "completed" && terminal.Type == "WorkflowCompleted":
 		outputBlob, recordedOutput, err = readExportCompletion(terminal, bundle.Payloads.Output)
 	case bundle.Workflow.Status == "failed" && terminal.Type == "WorkflowFailed":
 		recordedFailure, err = readExportFailure(terminal, bundle.Payloads.Output)
+	case bundle.Workflow.Status == "cancelled" && terminal.Type == "WorkflowCancelled":
+		recordedCancellation, err = readCancellationReplay(bundle, history, terminal.historyEvent)
 	default:
 		return errors.New("workflow history export has an unsupported run outcome")
 	}
@@ -274,15 +287,6 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 	input, err := decodeHandlerArgument(bundle.Payloads.Codec, bundle.Payloads.Arguments.Data, handler.unitInput)
 	if err != nil {
 		return err
-	}
-	events := bundle.Events
-	if turns == nil {
-		events = events[:len(events)-1]
-	}
-	history := make([]historyEvent, 0, len(events))
-	for _, event := range events {
-		event.Kind = event.Type
-		history = append(history, event.historyEvent)
 	}
 	var flags *replayBehaviorFlags
 	if turns != nil {
@@ -334,9 +338,12 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 		offline: true, behaviorFlags: flags, updateHandlers: declaration.UpdateHandlers[bundle.Workflow.Type],
 		signalHandlers: declaration.SignalHandlers[bundle.Workflow.Type],
 		fetchExternal:  fetch, turnPlan: turns, conditionBindings: conditionBindings, readConditionClock: true,
-		runID: runID,
+		runID: runID, cancellation: recordedCancellation,
 	})
 	source := workflowcontext.Source{File: handler.site.File, Line: handler.site.Line}
+	if recordedCancellation != nil {
+		return matchCancelledReplay(replayed, recordedCancellation, bundle.Workflow.Last, source)
+	}
 	if recordedFailure != nil {
 		return matchExportFailure(replayed, recordedFailure, bundle.Workflow.Last, source)
 	}

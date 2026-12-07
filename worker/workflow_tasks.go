@@ -185,6 +185,9 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 			return true, replay.err
 		}
 	}
+	if replay.skipReport {
+		return true, replay.err
+	}
 	reportDeadline := claim.LeaseExpires
 	if budget := time.Now().Add(5 * time.Second); budget.Before(reportDeadline) {
 		reportDeadline = budget
@@ -226,59 +229,92 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 }
 
 func (r *Registration) replayClaim(ctx context.Context, path string, claim *workflowClaim) (replayResult, bool) {
+	hasCancellation := len(claim.Cancellation) != 0 && string(claim.Cancellation) != "null"
 	handler, registered := r.workflows[claim.Type]
 	if !registered {
-		return replayResult{err: errors.New("workflow type is not registered")}, false
+		return replayResult{err: errors.New("workflow type is not registered"), skipReport: hasCancellation}, false
 	}
 	clock := claim.Clock
 	if !clock.validFor(claim.RunID) {
-		return replayResult{err: errors.New("workflow task requires a canonical replay clock")}, false
+		return replayResult{err: errors.New("workflow task requires a canonical replay clock"), skipReport: hasCancellation}, false
 	}
-	if len(claim.Cancellation) != 0 && string(claim.Cancellation) != "null" {
-		return replayResult{err: errors.New("cooperative cancellation is unsupported by sequential replay")}, false
+	if hasCancellation && (!r.workflowCancellation || claim.UpdateID != "") {
+		return replayResult{err: errors.New("workflow claim requires a negotiated cooperative cancellation reader"), skipReport: true}, false
 	}
 	if claim.UpdateID != "" && !r.serveUpdates {
 		return replayResult{err: errors.New("workflow update delivery requires Server negotiation")}, false
 	}
 	input, err := decodeHandlerArgument(claim.PayloadCodec, claim.Arguments, handler.unitInput)
 	if err != nil {
-		return replayResult{err: err}, false
+		return replayResult{err: err, skipReport: hasCancellation}, false
 	}
 	history, err := r.loadWorkflowHistory(ctx, path, claim)
 	if err != nil {
-		return replayResult{err: err}, false
+		return replayResult{err: err, skipReport: hasCancellation}, false
 	}
-	if !clock.matchesHistory(history.Events) {
-		return replayResult{err: errors.New("workflow history does not match its canonical replay clock")}, false
+	replay := func(history workflowHistoryPage, cancel *cancellationReplay) (replayResult, bool) {
+		if !clock.matchesHistory(history.Events) {
+			return replayResult{err: errors.New("workflow history does not match its canonical replay clock"), skipReport: hasCancellation}, false
+		}
+		if err := ctx.Err(); err != nil {
+			return replayResult{err: err, skipReport: hasCancellation}, false
+		}
+		options, err := r.claimReplayOptions(claim, history, cancel)
+		if err != nil {
+			return replayResult{err: err, skipReport: hasCancellation}, false
+		}
+		options.watch = newWorkflowWatch(ctx, r.logger, r.warningAfter, claim.Type, claim.RunID)
+		return runWorkflowReplay(ctx, history.Events, clock.Start, input, handler, options)
 	}
+	if hasCancellation {
+		return r.replayCancellationClaim(ctx, path, claim, history, replay)
+	}
+	return replay(history, nil)
+}
+
+func (r *Registration) claimReplayOptions(claim *workflowClaim, history workflowHistoryPage, cancel *cancellationReplay) (replayOptions, error) {
 	flags, err := history.workflowTurnProjection.liveBehaviorFlags(history.Events, claim.Turn, claim.EffectiveFlags)
 	if err != nil {
-		return replayResult{err: err}, false
+		return replayOptions{}, err
 	}
 	if r.stagedPatches && claim.Turn != nil {
 		if err := r.checkRecordedStagedPatches(history.Events); err != nil {
-			return replayResult{err: err}, false
+			return replayOptions{}, err
 		}
 	}
 	turns, err := r.stagedPatchReplay(claim, history.workflowTurnProjection)
 	if err != nil {
-		return replayResult{err: err}, false
+		return replayOptions{}, err
 	}
 	if turns == nil && history.workflowTurnProjection.hasChildInputs(history.Events, claim.PendingInput) {
 		if !r.childTurnInputs || claim.Turn == nil {
-			return replayResult{err: errors.New("workflow claim requires negotiated plain child inputs")}, false
+			return replayOptions{}, errors.New("workflow claim requires negotiated plain child inputs")
 		}
 		turns = &replayTurnPlan{projection: history.workflowTurnProjection, current: claim.Turn, pending: claim.PendingInput}
 	}
-	if err := ctx.Err(); err != nil {
-		return replayResult{err: err}, false
+	if cancel != nil && claim.Turn != nil {
+		if turns == nil {
+			turns = &replayTurnPlan{projection: history.workflowTurnProjection, current: claim.Turn, pending: claim.PendingInput}
+		}
+		turns.cancellation = cancel
+		if claim.ResumeKind == "cancellation_request" {
+			if claim.ResumeSourceID != cancel.cause.RequestID {
+				return replayOptions{}, errors.New("workflow cancellation wake identifies a different request")
+			}
+			turns.cancellationWake = cancel.delivery == 0 && claim.PendingInput == nil
+		}
+		if claim.ResumeKind == "child_workflow_run" && cancel.delivery == 0 && claim.PendingInput == nil {
+			turns.cancellationChild = &childCancellationWake{
+				runID: claim.ResumeSourceID, openWaitID: claim.OpenWaitID, eventKind: claim.EventType,
+			}
+		}
 	}
-	watch := newWorkflowWatch(ctx, r.logger, r.warningAfter, claim.Type, claim.RunID)
 	options := replayOptions{
-		watch: watch, payloadLimits: r.payloadLimits, behaviorFlags: flags,
+		payloadLimits: r.payloadLimits, behaviorFlags: flags,
 		updateHandlers: r.updates[claim.Type], updateID: claim.UpdateID, runID: claim.RunID,
 		signalHandlers: r.signals[claim.Type], anchorConditions: r.anchorWaits,
-		fetchExternal: r.fetchExternalPayload, turnPlan: turns,
+		fetchExternal: r.fetchExternalPayload, turnPlan: turns, cancellation: cancel,
+		cooperativeCancellation: r.workflowCancellation,
 	}
 	if r.logger != nil {
 		options.logger = r.logger.With((&claimedTask{workflow: claim}).attrs()...)
@@ -293,7 +329,7 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 	}
 	if r.settleOnUpdate && claim.ResumeKind == "condition_input" && claim.EventType == "UpdateApplied" {
 		if claim.OpenWaitID == "" || claim.ResumeSourceID == "" {
-			return replayResult{err: errors.New("condition input claim is missing its open wait or update source")}, false
+			return replayOptions{}, errors.New("condition input claim is missing its open wait or update source")
 		}
 		options.conditionUpdateWait = claim.OpenWaitID
 		if turns != nil {
@@ -301,11 +337,28 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 			turns.conditionUpdateSource = claim.ResumeSourceID
 		}
 	}
-	return runWorkflowReplay(ctx, history.Events, clock.Start, input, handler, options)
+	return options, nil
 }
 
 func (r *Registration) fetchExternalPayload(ctx context.Context, ref transport.ExternalPayloadReference) ([]byte, error) {
 	return r.http.FetchExternalPayload(ctx, r.externalPayload, ref)
+}
+
+type workflowHistoryResponse struct {
+	workflowHistoryPage
+	TaskID       string `json:"task_id"`
+	Attempt      int    `json:"workflow_task_attempt"`
+	LastSequence *int   `json:"last_history_sequence"`
+}
+
+func (r *Registration) fetchWorkflowHistoryPage(ctx context.Context, path string, fence workflowFence, cursor string) (workflowHistoryResponse, error) {
+	request := struct {
+		workflowFence
+		Token string `json:"next_history_page_token"`
+	}{workflowFence: fence, Token: cursor}
+	var page workflowHistoryResponse
+	err := r.http.Request(ctx, "get workflow history page", http.MethodPost, path+"/history", protocolHeader, r.workflowProtocol(), request, &page)
+	return page, err
 }
 
 func (r *Registration) loadWorkflowHistory(ctx context.Context, path string, claim *workflowClaim) (workflowHistoryPage, error) {
@@ -314,17 +367,8 @@ func (r *Registration) loadWorkflowHistory(ctx context.Context, path string, cla
 		return workflowHistoryPage{}, err
 	}
 	for next := claim.Next; next != ""; {
-		request := struct {
-			workflowFence
-			Token string `json:"next_history_page_token"`
-		}{workflowFence: claim.workflowFence, Token: next}
-		var page struct {
-			workflowHistoryPage
-			TaskID       string `json:"task_id"`
-			Attempt      int    `json:"workflow_task_attempt"`
-			LastSequence *int   `json:"last_history_sequence"`
-		}
-		if err := r.http.Request(ctx, "get workflow history page", http.MethodPost, path+"/history", protocolHeader, r.workflowProtocol(), request, &page); err != nil {
+		page, err := r.fetchWorkflowHistoryPage(ctx, path, claim.workflowFence, next)
+		if err != nil {
 			return workflowHistoryPage{}, err
 		}
 		if claim.Turn != nil && (page.TaskID != claim.TaskID || page.Attempt != claim.Attempt ||

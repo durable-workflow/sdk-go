@@ -24,7 +24,24 @@ type ActivityOptions struct {
 	// HeartbeatTimeout limits the time between heartbeats during an attempt.
 	HeartbeatTimeout time.Duration
 	RetryPolicy      *ActivityRetryPolicy
+	// CancellationPolicy applies when the workflow cancels this activity.
+	// An empty policy uses the Server's default.
+	CancellationPolicy ActivityCancellationPolicy
 }
+
+// ActivityCancellationPolicy controls whether workflow cancellation waits for
+// an activity worker to acknowledge stopping.
+type ActivityCancellationPolicy string
+
+const (
+	// ActivityCancellationTryCancel requests a stop and continues immediately.
+	ActivityCancellationTryCancel ActivityCancellationPolicy = "try_cancel"
+	// ActivityCancellationWaitForStop waits for the activity's stop acknowledgement.
+	ActivityCancellationWaitForStop ActivityCancellationPolicy = "wait_cancellation_completed"
+	// ActivityCancellationAbandon lets the activity finish independently.
+	// It requires a finite schedule-to-close timeout.
+	ActivityCancellationAbandon ActivityCancellationPolicy = "abandon"
+)
 
 // ActivityRetryPolicy controls retries across all attempts. Zero MaxAttempts
 // uses one attempt. Backoff entries are nonnegative whole seconds. The Server
@@ -40,7 +57,16 @@ func (options ActivityOptions) prepare() (workflowcontext.ActivityOptions, error
 	if options.TaskQueue != "" && !names.Valid(queue) {
 		return workflowcontext.ActivityOptions{}, errors.New("activity task queue must be 1–255 bytes of UTF-8")
 	}
-	prepared := workflowcontext.ActivityOptions{TaskQueue: queue}
+	switch options.CancellationPolicy {
+	case "", ActivityCancellationTryCancel, ActivityCancellationWaitForStop:
+	case ActivityCancellationAbandon:
+		if options.ScheduleToCloseTimeout <= 0 {
+			return workflowcontext.ActivityOptions{}, errors.New("activity cancellation policy abandon requires a schedule-to-close timeout")
+		}
+	default:
+		return workflowcontext.ActivityOptions{}, errors.New("invalid activity cancellation policy")
+	}
+	prepared := workflowcontext.ActivityOptions{TaskQueue: queue, CancellationPolicy: string(options.CancellationPolicy)}
 	for _, timeout := range []struct {
 		name     string
 		duration time.Duration

@@ -589,7 +589,11 @@ func newWorkflowTaskHTTPWorker[Out any](t *testing.T, callback func(workflow.Con
 		version = negotiated[0]
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.Header.Get(protocolHeader) != version {
+		expected := version
+		if r.URL.Path == workflowFixturePath+"/deliver-cancellation" {
+			expected = protocolVersion
+		}
+		if r.Method != http.MethodPost || r.Header.Get(protocolHeader) != expected {
 			t.Errorf("unexpected method or worker protocol for %s", r.URL.Path)
 		}
 		serve(w, r)

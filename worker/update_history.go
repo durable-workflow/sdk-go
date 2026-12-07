@@ -104,7 +104,11 @@ func bindWorkflowUpdates(history []historyEvent, steps []replayStep, runID, clai
 			(steps[index].resolvedAt != 0 && steps[index].resolvedAt <= update.finishedAt) {
 			return nil, errors.New("workflow update application does not belong to an open durable wait")
 		}
-		steps[index].updates = append(steps[index].updates, update)
+		step := &steps[index]
+		if step.cancellation != nil && update.finishedAt >= step.cancellation.delivery {
+			return nil, errors.New("workflow update application overlaps a recorded cancellation")
+		}
+		step.updates = append(step.updates, update)
 	}
 	if claimedID == "" {
 		return nil, nil
