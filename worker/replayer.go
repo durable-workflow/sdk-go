@@ -69,7 +69,7 @@ type ReplayOptions struct {
 	// predicates for this offline replay. Each binding matches one occurrence
 	// and its recorded fingerprint.
 	ConditionBindings []ReplayConditionBinding
-	// SigningKey verifies a signed portable history export before execution.
+	// SigningKey requires and verifies the signature on a portable history export.
 	SigningKey string
 }
 
@@ -192,7 +192,7 @@ func replayBundleLimit(options []ReplayOptions) (int64, error) {
 // wait the workflow replays, including recorded cancellation deliveries.
 // The default input limit is 64 MiB, configurable with ReplayOptions. Replay
 // uses a 30-second execution deadline when ctx has none. Portable revision 1
-// exports are verified before replay and require SigningKey when signed. For
+// exports are verified before replay. SigningKey requires a valid signature. For
 // legacy exports, verify integrity separately when the origin requires it.
 func ReplayExport(ctx context.Context, registry *Registry, export []byte, options ...ReplayOptions) error {
 	limit, err := replayBundleLimit(options)

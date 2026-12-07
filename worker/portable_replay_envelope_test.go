@@ -114,6 +114,16 @@ func TestPortableReplayBindsIntegrityBeforeWorkflow(t *testing.T) {
 	}
 }
 
+func TestPortableReplayWithSigningKeyRequiresSignature(t *testing.T) {
+	export := signedPortableReplayFixture(t, portableCauseReplayBody(t, false), "")
+	runs := 0
+	registry := portableCauseRegistry(t, portableReplayCauses, &runs)
+	err := ReplayExport(t.Context(), registry, export, ReplayOptions{SigningKey: "test-signing-key"})
+	if runs != 0 || err == nil || !strings.Contains(err.Error(), "signature is required") {
+		t.Fatalf("replayed %d times with a missing required signature, error = %v", runs, err)
+	}
+}
+
 func TestHistoryCanonicalJSONMatchesPortableNumberAndStringProfile(t *testing.T) {
 	value, err := decodeHistoryJSON([]byte(`{"z":"café🙂/<>\n","a":[1e0,-0,0.00001,100000000000000000.0,42]}`))
 	if err != nil {

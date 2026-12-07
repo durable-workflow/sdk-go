@@ -255,8 +255,8 @@ if err := worker.ReplayExport(t.Context(), &registry, run.History); err != nil {
 `run.Result` is the typed result. Save `run.History` to a JSON file for offline
 replay, or collect a directory of histories and pass it to `ReplayDirectory`.
 Both replayers verify portable history envelopes before running workflow code.
-Supply `ReplayOptions.SigningKey` when the portable export is signed. A
-recorded activity failure exposes its ordered portable causes through
+Set `ReplayOptions.SigningKey` to require a valid signature on a portable
+export. A recorded activity failure exposes its ordered portable causes through
 `ActivityError.Causes`. `ActivityError.Cause` carries the application failure
 with its original type, retry decision, and details.
 When the workflow returns an `ApplicationError`, the harness returns that
