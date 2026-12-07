@@ -36,6 +36,9 @@ type exportedHistoryBundle struct {
 	ReplayBody json.RawMessage `json:"replay_body"`
 	Workflow   struct {
 		Type          string    `json:"workflow_type"`
+		InstanceID    string    `json:"instance_id"`
+		RunNumber     int       `json:"run_number"`
+		ClosedReason  string    `json:"closed_reason"`
 		Status        string    `json:"status"`
 		RunID         string    `json:"run_id"`
 		SourceRuntime string    `json:"source_runtime"`
@@ -71,8 +74,9 @@ type ReplayOptions struct {
 	// predicates for this offline replay. Each binding matches one occurrence
 	// and its recorded fingerprint.
 	ConditionBindings []ReplayConditionBinding
-	// SigningKey requires a valid signature on portable history exports and on
-	// legacy Native exports that rely on completed child-resume task evidence.
+	// SigningKey requires a valid signature on portable history exports,
+	// paired continuation exports, and legacy Native exports that rely on
+	// completed child-resume task evidence.
 	SigningKey string
 }
 
@@ -218,6 +222,11 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 	if err != nil {
 		return err
 	}
+	return replayDecodedExport(ctx, registry, export, options, bundle, portable, nil)
+}
+
+func replayDecodedExport(ctx context.Context, registry *Registry, export []byte, options []ReplayOptions, bundle *exportedHistoryBundle, portable bool, continuation *recordedContinuation) error {
+	var err error
 	tracked := bundle.Version == 3 || (portable && (bundle.Turns != nil || bundle.Inputs != nil))
 	var turns *replayTurnPlan
 	if tracked {
@@ -261,6 +270,8 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 	var recordedFailure *failure.Application
 	var recordedCancellation *cancellationReplay
 	switch {
+	case continuation != nil:
+		// ReplayContinuation already verified the outcome and the successor.
 	case bundle.Workflow.Status == "completed" && terminal.Type == "WorkflowCompleted":
 		outputBlob, recordedOutput, err = readExportCompletion(terminal, bundle.Payloads.Output)
 	case bundle.Workflow.Status == "failed" && terminal.Type == "WorkflowFailed":
@@ -352,7 +363,7 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 		updateHandlers: declaration.UpdateHandlers[bundle.Workflow.Type],
 		signalHandlers: declaration.SignalHandlers[bundle.Workflow.Type],
 		fetchExternal:  fetch, turnPlan: turns, conditionBindings: conditionBindings, readConditionClock: true,
-		runID: runID, cancellation: recordedCancellation,
+		runID: runID, cancellation: recordedCancellation, continuation: continuation,
 	})
 	source := workflowcontext.Source{File: handler.site.File, Line: handler.site.Line}
 	if recordedCancellation != nil {
@@ -363,6 +374,9 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 	}
 	if replayed.err != nil {
 		return replayed.err
+	}
+	if continuation != nil {
+		return continuation.match(replayed.command, bundle.Workflow.Last, source)
 	}
 	if replayed.command == nil {
 		return shapeMismatch(bundle.Workflow.Last, "complete_workflow", "workflow completion",

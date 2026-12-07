@@ -58,19 +58,9 @@ func (e *legacyChildResumeEvidence) matches(projection workflowTurnProjection, h
 func (e *legacyChildResumeEvidence) loadTasks() {
 	// Reuse the canonical checksum and signature checks for the entire export
 	// before treating previously unused task fields as replay evidence.
-	decoded, err := decodeHistoryJSON(e.wire)
+	err := verifyLegacyReplayEnvelope(e.wire, e.signingKey)
 	e.wire = nil
 	if err != nil {
-		return
-	}
-	outer, _ := decoded.(map[string]any)
-	integrity, ok := outer["integrity"].(map[string]any)
-	if !ok {
-		return
-	}
-	delete(outer, "integrity")
-	canonical, err := encodeHistoryCanonicalJSON(outer)
-	if err != nil || verifyPortableReplayIntegrity(integrity, canonical, e.signingKey) != nil {
 		return
 	}
 	var tasks []struct {
