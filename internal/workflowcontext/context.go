@@ -153,6 +153,14 @@ func CallChildWorkflow(ctx Context, name, arguments string, options ChildWorkflo
 	return ctx.child(name, arguments, options, destination, source)
 }
 
+// ReplayChildWorkflow supplies the recorded call's positional arguments.
+func ReplayChildWorkflow(ctx Context, name, arguments string, destination any, source Source) error {
+	if !ctx.offline {
+		return errors.New("positional child replay requires an offline workflow context")
+	}
+	return CallChildWorkflow(ctx, name, arguments, ChildWorkflowOptions{}, destination, source)
+}
+
 // ContinueAsNew closes the executing run with prepared successor arguments.
 func ContinueAsNew(ctx Context, arguments string, source Source) error {
 	if ctx.continuation == nil {
