@@ -182,6 +182,9 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 			if options.embeddedHistory && step.condition != nil {
 				step.condition.keepTimeoutClock = payload.ConditionInputOrder == "durable_receipt_order"
 			}
+			if options.offline && options.turnPlan == nil && step.patch != nil {
+				step.numericVersion = hasNumericVersionFields(event.Payload)
+			}
 			step.openedAt = event.Sequence
 			if !step.resolved.IsZero() {
 				step.resolvedAt = event.Sequence
