@@ -74,10 +74,10 @@ func (plan replayTurnPlan) bindParallelBarrier(steps []replayStep, applications 
 	return resume, false, nil
 }
 
-// Native before grouped-input authoring still assigns a logical turn to
-// the task raised by the barrier. Its legacy task carries the activity ID.
-// A closed replay can instead prove the wake by the next authored command
-// in the first later turn whose cut includes that outcome.
+// Native's legacy activity barrier makes the first qualifying resolution
+// available by the history cut, without recording an input application.
+// Reconstruct that first observable turn. A closed turn also needs a
+// following authored command, since a waiting turn proves no application.
 func (plan replayTurnPlan) legacyActivityBarrierTurn(wake replayStep, opened, nextCommand int) (int, bool) {
 	turns := plan.projection.Turns
 	for index := opened + 1; index < len(turns); index++ {
@@ -92,7 +92,7 @@ func (plan replayTurnPlan) legacyActivityBarrierTurn(wake replayStep, opened, ne
 		if turn.HistoryEnd != nil {
 			return index, nextCommand > turn.HistoryStart && nextCommand <= *turn.HistoryEnd
 		}
-		return index, plan.current != nil && plan.pending == nil && plan.legacyActivityID == wake.id
+		return index, plan.current != nil && plan.pending == nil
 	}
 	return 0, false
 }

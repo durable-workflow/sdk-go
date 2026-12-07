@@ -87,7 +87,6 @@ type workflowClaim struct {
 	OpenWaitID     string            `json:"open_wait_id"`
 	EventType      string            `json:"workflow_event_type"`
 	ResumeSourceID string            `json:"resume_source_id"`
-	ActivityID     string            `json:"activity_execution_id"`
 	TraceOrigin    json.RawMessage   `json:"observability_context"`
 	TraceLinks     json.RawMessage   `json:"observability_links"`
 	traceParent    string
@@ -302,9 +301,6 @@ func (r *Registration) claimReplayOptions(claim *workflowClaim, history workflow
 	}
 	if turns == nil && claim.Turn != nil && hasParallelWaits(history.Events) {
 		turns = &replayTurnPlan{projection: history.workflowTurnProjection, current: claim.Turn, pending: claim.PendingInput}
-	}
-	if turns != nil {
-		turns.legacyActivityID = claim.ActivityID
 	}
 	if cancel != nil && claim.Turn != nil {
 		if turns == nil {

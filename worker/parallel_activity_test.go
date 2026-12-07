@@ -121,11 +121,13 @@ func TestParallelActivitiesReplayTheBarrierInAuthoredOrder(t *testing.T) {
 		t.Fatalf("group accepted an early completion as its applying input: %+v", premature)
 	}
 	plan.pending = nil
-	plan.legacyActivityID = "right-activity"
-	if stale := replay(history, replayOptions{turnPlan: &plan}); stale.err != nil || stale.command != nil || calls != 0 {
-		t.Fatalf("legacy claim used a different member's outcome: %+v", stale)
+	turn.HistoryStart = 9
+	plan.projection.Turns[1] = turn
+	if early := replay(history[:9], replayOptions{turnPlan: &plan}); early.err != nil || early.command != nil || calls != 0 {
+		t.Fatalf("legacy claim applied a result before its barrier opened: %+v", early)
 	}
-	plan.legacyActivityID = "left-activity"
+	turn.HistoryStart = 10
+	plan.projection.Turns[1] = turn
 	checkParallelResult(t, replay(history, replayOptions{turnPlan: &plan}))
 	marked := slices.Clone(history)
 	var payload map[string]any

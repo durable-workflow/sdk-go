@@ -18,7 +18,6 @@ type replayTurnPlan struct {
 	conditionUpdateWait   string
 	conditionUpdateSource string
 	legacyChildResumes    *legacyChildResumeEvidence
-	legacyActivityID      string
 }
 
 type childCancellationWake struct {
