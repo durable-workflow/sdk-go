@@ -20,20 +20,22 @@ import (
 )
 
 type activityClaim struct {
-	TaskID       string          `json:"task_id"`
-	AttemptID    string          `json:"activity_attempt_id"`
-	LeaseOwner   string          `json:"lease_owner"`
-	RunID        string          `json:"run_id"`
-	Namespace    string          `json:"namespace"`
-	WorkflowType string          `json:"workflow_type"`
-	LeaseExpires time.Time       `json:"lease_expires_at"`
-	Type         string          `json:"activity_type"`
-	PayloadCodec string          `json:"payload_codec"`
-	Arguments    json.RawMessage `json:"arguments"`
-	ReadyAgeMS   json.RawMessage `json:"ready_age_ms"`
-	TraceOrigin  json.RawMessage `json:"observability_context"`
-	traceParent  string
-	Deadlines    struct {
+	TaskID        string          `json:"task_id"`
+	ExecutionID   string          `json:"activity_execution_id"`
+	AttemptNumber int             `json:"attempt_number"`
+	AttemptID     string          `json:"activity_attempt_id"`
+	LeaseOwner    string          `json:"lease_owner"`
+	RunID         string          `json:"run_id"`
+	Namespace     string          `json:"namespace"`
+	WorkflowType  string          `json:"workflow_type"`
+	LeaseExpires  time.Time       `json:"lease_expires_at"`
+	Type          string          `json:"activity_type"`
+	PayloadCodec  string          `json:"payload_codec"`
+	Arguments     json.RawMessage `json:"arguments"`
+	ReadyAgeMS    json.RawMessage `json:"ready_age_ms"`
+	TraceOrigin   json.RawMessage `json:"observability_context"`
+	traceParent   string
+	Deadlines     struct {
 		StartToClose    time.Time `json:"start_to_close"`
 		ScheduleToClose time.Time `json:"schedule_to_close"`
 	} `json:"deadlines"`
@@ -131,6 +133,10 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	leaseExpires := claim.LeaseExpires
 	if registered {
 		activityContext = withActivityLogger(activityContext, r.logger, claim)
+		activityContext = context.WithValue(activityContext, activityInfoKey{}, ActivityInfo{
+			TaskID: claim.TaskID, ExecutionID: claim.ExecutionID, AttemptID: claim.AttemptID,
+			AttemptNumber: claim.AttemptNumber, RunID: claim.RunID, WorkerID: claim.LeaseOwner,
+		})
 		var heartbeats chan activityHeartbeatRequest
 		if r.renewActivity {
 			heartbeats = make(chan activityHeartbeatRequest)
