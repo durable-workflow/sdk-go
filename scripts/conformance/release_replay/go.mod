@@ -2,4 +2,4 @@ module go.durable-workflow.com/conformance/release-replay
 
 go 1.26
 
-require go.durable-workflow.com/sdk v0.2.0
+require go.durable-workflow.com/sdk v0.19.0

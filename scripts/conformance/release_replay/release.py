@@ -16,7 +16,8 @@ API = f"repos/{REPOSITORY}"
 MODULE = "go.durable-workflow.com/sdk"
 WORKFLOW = ".github/workflows/release-replay.yml"
 ARTIFACT = "go-release-replay.tar.gz"
-FAMILIES = ["single-activity", "signal-wait", "condition-timeout", "update-wait"]
+BASE_FAMILIES = ["single-activity", "signal-wait", "condition-timeout", "update-wait"]
+FAMILIES = BASE_FAMILIES + ["version-marker", "saga-compensation"]
 FLAG_STATES = {"ordinary": [], "known": [1, 2], "unknown": [1]}
 FLAG_READERS = ("predecessor", "candidate")
 FLAG_EVIDENCE = {
@@ -139,9 +140,13 @@ def read_receipt(path):
             if name.as_posix() in FLAG_EVIDENCE:
                 require(member.isfile() and 0 < member.size <= 16384, "invalid size for behavior flag evidence")
                 flag_evidence[name.as_posix()] = json.load(archive.extractfile(member))
+    require(isinstance(receipt, dict), "the replay archive is missing its receipt")
+    schema_version = receipt.get("schema_version", 1)
+    require(type(schema_version) is int and schema_version in {1, 2, 3}, "unsupported replay receipt version")
+    families = FAMILIES if schema_version == 3 else BASE_FAMILIES
     evidence_files = {
         f"cases/{family}/{direction}.{kind}.json"
-        for family in FAMILIES
+        for family in families
         for direction in ("predecessor", "candidate", "upgrade", "rollback")
         for kind in ("checkpoint", "history", "result")
     }
@@ -149,17 +154,18 @@ def read_receipt(path):
     evidence_files.update(f"{reorder}/{direction}.live-report.json" for direction in ("upgrade", "rollback"))
     evidence_files.add(f"{reorder}/offline-reports.jsonl")
     require(evidence_files.issubset(files), "the replay archive is missing required case evidence")
-    require(isinstance(receipt, dict) and receipt.get("families") == FAMILIES
+    require(receipt.get("families") == families
             and all(receipt.get(key) == "passed" for key in (
                 "live_restart", "offline_replay", "reordered_results_after_restart"
             )) and IMAGE.fullmatch(receipt.get("server_image", "")),
             "the replay receipt does not show every required result on a pinned Native image")
-    schema_version = receipt.get("schema_version", 1)
-    require(type(schema_version) is int and schema_version in {1, 2}, "unsupported replay receipt version")
-    if schema_version == 2:
+    if schema_version == 3:
+        require(IMAGE.fullmatch(receipt.get("extended_server_image", "")),
+                "the version marker and saga cases need a pinned Native image")
+    if schema_version >= 2:
         verify_flag_evidence(receipt, flag_evidence)
     else:
-        require(not flag_evidence and "behavior_flags" not in receipt, "behavior flag evidence requires receipt version 2")
+        require(not flag_evidence and "behavior_flags" not in receipt, "behavior flag evidence requires receipt version 2 or later")
     return receipt
 
 
@@ -255,12 +261,17 @@ def main():
         require(is_ancestor(commit, installed_run["head_sha"]) and is_ancestor(installed_run["head_sha"], main_commit),
                 "the installed replay did not run on protected main at or after the candidate commit")
         module_identity(installed["candidate"], args.tag, commit)
-        require(installed["predecessor"] == source["predecessor"] and installed["server_image"] == source["server_image"],
-                "source and installed replay used different predecessors or Native images")
+        require(installed["predecessor"] == source["predecessor"]
+                and installed["server_image"] == source["server_image"]
+                and installed.get("extended_server_image") == source.get("extended_server_image")
+                and installed.get("behavior_flags") == source.get("behavior_flags"),
+                "source and installed replay used different predecessors or fixture inputs")
         summary.update(installed_run=args.installed_run, installed_archive=installed_digest,
                        candidate_checksum=installed["candidate"]["checksum"], native_image=installed["server_image"])
 
         if args.publish_notes:
+            require(source.get("schema_version") == installed.get("schema_version") == 3,
+                    "publication requires both runs to verify all six replay families")
             notes = args.publish_notes.resolve(strict=True)
             extra_assets = [file.resolve(strict=True) for file in args.asset]
             require(notes.is_file() and all(file.is_file() for file in extra_assets),

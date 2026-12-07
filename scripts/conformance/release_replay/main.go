@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,6 +31,8 @@ var second = dw.Activity[input, bool]("fixture.second")
 type updateState struct{}
 
 const updateRequestID = "recorded-replay-update"
+const releasePatchID = "qualification.replay.version-marker"
+const sagaFailureType = "ReleaseReplayChildFailure"
 
 type scenario struct {
 	ref             dw.WorkflowRef[input, string]
@@ -39,6 +42,8 @@ type scenario struct {
 	requiredEvents  []string
 	activityTurns   int
 	resumeTurns     int
+	patchID         string
+	compensates     bool
 }
 
 func loadScenario(name string) (scenario, error) {
@@ -127,13 +132,58 @@ func loadScenario(name string) (scenario, error) {
 			_, err := workflow.AwaitSignal(ctx, answer)
 			return value.Value, err
 		}
+	case "version-marker":
+		fixture.checkpointEvent = "VersionMarkerRecorded"
+		fixture.requiredEvents = []string{"SignalWaitOpened", "SignalApplied"}
+		fixture.result = "patched"
+		fixture.patchID = releasePatchID
+		handler = func(ctx workflow.Context, _ input) (string, error) {
+			patched := workflow.Patched(ctx, releasePatchID)
+			if _, err := workflow.AwaitSignal(ctx, answer); err != nil {
+				return "", err
+			}
+			if workflow.Patched(ctx, releasePatchID) != patched {
+				return "", errors.New("the recorded patch decision changed across the wait")
+			}
+			if patched {
+				return "patched", nil
+			}
+			return "legacy", nil
+		}
+	case "saga-compensation":
+		fixture.checkpointEvent = "ChildRunFailed"
+		fixture.requiredEvents = []string{"ChildWorkflowScheduled", "ChildRunStarted", "ActivityScheduled", "ActivityCompleted"}
+		fixture.result = "compensated: replay"
+		fixture.resumeTurns = 2
+		fixture.compensates = true
+		child := dw.Workflow[input, string]("qualification.release-replay.saga-child")
+		compensate := dw.Activity[input, string]("qualification.release-replay.compensate")
+		if err := worker.RegisterWorkflow(fixture.registry, child, func(workflow.Context, input) (string, error) {
+			return "", &dw.ApplicationError{Type: sagaFailureType, Message: "fixture child failed", NonRetryable: true}
+		}); err != nil {
+			return scenario{}, err
+		}
+		if err := worker.RegisterActivity(fixture.registry, compensate, func(_ context.Context, arg input) (string, error) {
+			return "compensated: " + arg.Value, nil
+		}); err != nil {
+			return scenario{}, err
+		}
+		handler = func(ctx workflow.Context, arg input) (string, error) {
+			_, err := workflow.CallChildWorkflow(ctx, child, arg)
+			var childFailure *dw.ChildWorkflowError
+			var cause *dw.ApplicationError
+			if !errors.As(err, &childFailure) || !errors.As(err, &cause) || cause.Type != sagaFailureType {
+				return "", fmt.Errorf("expected the recorded child application failure, got %v", err)
+			}
+			return workflow.CallActivity(ctx, compensate, arg)
+		}
 	default:
 		return scenario{}, fmt.Errorf("unknown replay family %q", name)
 	}
 	if err := worker.RegisterWorkflow(fixture.registry, fixture.ref, handler); err != nil {
 		return scenario{}, err
 	}
-	if fixture.checkpointEvent == "SignalWaitOpened" || fixture.checkpointEvent == "UpdateAccepted" {
+	if fixture.checkpointEvent == "SignalWaitOpened" || fixture.checkpointEvent == "UpdateAccepted" || fixture.patchID != "" {
 		if err := worker.RegisterSignal(fixture.registry, fixture.ref, answer, func(workflow.Context, input) error {
 			return nil
 		}); err != nil {
@@ -167,10 +217,16 @@ type event struct {
 		TimerID         string `json:"timer_id"`
 		TimerKind       string `json:"timer_kind"`
 		UpdateID        string `json:"update_id"`
+		ChangeID        string `json:"change_id"`
+		Version         int    `json:"version"`
+		ChildCallID     string `json:"child_call_id"`
+		ExceptionType   string `json:"exception_type"`
+		ActivityID      string `json:"activity_execution_id"`
 	} `json:"payload"`
 }
 
 type history struct {
+	Version  int     `json:"schema_version"`
 	Complete bool    `json:"history_complete"`
 	Events   []event `json:"history_events"`
 }
@@ -207,8 +263,11 @@ func advance(ctx context.Context, step func(context.Context) (bool, error)) erro
 	}
 }
 
-func fetchHistory(ctx context.Context, endpoint, token string, selected checkpoint) ([]byte, history, error) {
+func fetchHistory(ctx context.Context, endpoint, token string, selected checkpoint, tracked bool) ([]byte, history, error) {
 	path := "/api/workflows/" + url.PathEscape(selected.WorkflowID) + "/runs/" + url.PathEscape(selected.RunID) + "/history/export"
+	if tracked {
+		path += "?schema_version=3"
+	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(endpoint, "/")+path, nil)
 	if err != nil {
 		return nil, history{}, err
@@ -232,6 +291,9 @@ func fetchHistory(ctx context.Context, endpoint, token string, selected checkpoi
 	if err := json.Unmarshal(data, &export); err != nil {
 		return nil, history{}, err
 	}
+	if tracked && export.Version != 3 {
+		return nil, history{}, errors.New("the tracked fixture did not export schema version 3")
+	}
 	return data, export, nil
 }
 
@@ -244,9 +306,13 @@ func live(ctx context.Context, mode, key, path string, fixture scenario) (err er
 	if err != nil {
 		return err
 	}
-	registration, err := worker.Register(ctx, fixture.registry, worker.RegistrationConfig{
+	config := worker.RegistrationConfig{
 		Endpoint: endpoint, Token: token, TaskQueue: key, WorkerID: key + "-" + mode,
-	})
+	}
+	if fixture.patchID != "" {
+		config.SupportedPatchIDs = []string{fixture.patchID}
+	}
+	registration, err := worker.Register(ctx, fixture.registry, config)
 	if err != nil {
 		return err
 	}
@@ -257,12 +323,44 @@ func live(ctx context.Context, mode, key, path string, fixture scenario) (err er
 	}()
 
 	if mode == "write" {
+		if fixture.patchID != "" {
+			if err := activateFixturePatch(ctx, endpoint, token, key, fixture.patchID); err != nil {
+				return err
+			}
+		}
 		return writeCheckpoint(ctx, sdk, registration, endpoint, token, key, path, fixture)
 	}
 	if mode == "mismatch-live" {
 		return mismatchCheckpoint(ctx, registration, endpoint, token, key, path)
 	}
 	return resumeCheckpoint(ctx, sdk, registration, endpoint, token, key, path, fixture)
+}
+
+func activateFixturePatch(ctx context.Context, endpoint, token, queue, patchID string) error {
+	path := "/api/task-queues/" + url.PathEscape(queue) + "/staged-workflow-patches"
+	body, err := json.Marshal(map[string]string{"change_id": patchID})
+	if err != nil {
+		return err
+	}
+	for _, route := range []string{path, path + "/activate"} {
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(endpoint, "/")+route, bytes.NewReader(body))
+		if err != nil {
+			return err
+		}
+		request.Header.Set("Authorization", "Bearer "+token)
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("X-Namespace", "default")
+		request.Header.Set("X-Durable-Workflow-Control-Plane-Version", "2")
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			return err
+		}
+		response.Body.Close()
+		if response.StatusCode < 200 || response.StatusCode >= 300 {
+			return fmt.Errorf("staged patch setup %s returned HTTP %d", route, response.StatusCode)
+		}
+	}
+	return nil
 }
 
 func writeCheckpoint(ctx context.Context, sdk *client.Client, registration *worker.Registration, endpoint, token, key, path string, fixture scenario) error {
@@ -272,6 +370,17 @@ func writeCheckpoint(ctx context.Context, sdk *client.Client, registration *work
 	}
 	if err := advance(ctx, registration.RunOneWorkflow); err != nil {
 		return err
+	}
+	if fixture.compensates {
+		childErr := advance(ctx, registration.RunOneWorkflow)
+		var joined interface{ Unwrap() []error }
+		var application *dw.ApplicationError
+		if errors.As(childErr, &joined) && len(joined.Unwrap()) != 1 {
+			return childErr
+		}
+		if !errors.As(childErr, &application) || application.Type != sagaFailureType || !application.NonRetryable {
+			return fmt.Errorf("expected the child worker to record its application failure, got %v", childErr)
+		}
 	}
 	for turn := 0; turn < fixture.activityTurns; turn++ {
 		if turn != 0 {
@@ -294,13 +403,16 @@ func writeCheckpoint(ctx context.Context, sdk *client.Client, registration *work
 		}
 		selected.UpdateID = update.UpdateID
 	}
-	_, export, err := fetchHistory(ctx, endpoint, token, selected)
+	_, export, err := fetchHistory(ctx, endpoint, token, selected, fixture.patchID != "" || fixture.compensates)
 	if err != nil {
 		return err
 	}
 	for _, event := range export.Events {
 		if selected.UpdateID != "" && (event.Kind == "UpdateApplied" || event.Kind == "UpdateCompleted") {
 			return errors.New("the writer applied the update before the worker restart")
+		}
+		if fixture.compensates && event.Kind == "ActivityScheduled" {
+			return errors.New("the writer scheduled compensation before the worker restart")
 		}
 		if event.Kind == fixture.checkpointEvent {
 			if selected.UpdateID != "" && selected.UpdateID != event.Payload.UpdateID {
@@ -362,14 +474,19 @@ func resumeCheckpoint(ctx context.Context, sdk *client.Client, registration *wor
 			return fmt.Errorf("the admitted update returned %q, want %q", value, fixture.result)
 		}
 	}
-	if fixture.checkpointEvent == "SignalWaitOpened" || fixture.checkpointEvent == "UpdateAccepted" {
+	if fixture.checkpointEvent == "SignalWaitOpened" || fixture.checkpointEvent == "UpdateAccepted" || fixture.patchID != "" {
 		if err := client.Signal(ctx, handle, answer, input{Value: "replay signal"}); err != nil {
 			return err
 		}
 	}
-	for range fixture.resumeTurns {
+	for turn := range fixture.resumeTurns {
 		if err := advance(ctx, registration.RunOneWorkflow); err != nil {
 			return err
+		}
+		if fixture.compensates && turn == 0 {
+			if err := advance(ctx, registration.RunOneActivity); err != nil {
+				return err
+			}
 		}
 	}
 	result, err := handle.Result(ctx)
@@ -379,7 +496,7 @@ func resumeCheckpoint(ctx context.Context, sdk *client.Client, registration *wor
 	if result != fixture.result {
 		return fmt.Errorf("fixture result %q differs from %q", result, fixture.result)
 	}
-	data, export, err := fetchHistory(ctx, endpoint, token, selected)
+	data, export, err := fetchHistory(ctx, endpoint, token, selected, fixture.patchID != "" || fixture.compensates)
 	if err != nil {
 		return err
 	}
@@ -431,6 +548,24 @@ func validateResumedHistory(export history, selected checkpoint, fixture scenari
 			return errors.New("the resumed history did not apply and complete the original admitted update")
 		}
 	}
+	if fixture.patchID != "" {
+		marker := events["VersionMarkerRecorded"]
+		if marker.Payload.ChangeID != fixture.patchID || marker.Payload.Version != 1 ||
+			marker.Sequence >= events["SignalWaitOpened"].Sequence {
+			return errors.New("the recorded active patch did not precede the signal checkpoint")
+		}
+	}
+	if fixture.compensates {
+		child, started, failed := events["ChildWorkflowScheduled"], events["ChildRunStarted"], events["ChildRunFailed"]
+		activity, completed := events["ActivityScheduled"], events["ActivityCompleted"]
+		if child.Payload.ChildCallID == "" || child.Payload.ChildCallID != started.Payload.ChildCallID ||
+			child.Payload.ChildCallID != failed.Payload.ChildCallID || failed.Payload.ExceptionType != sagaFailureType ||
+			activity.Payload.ActivityID == "" || activity.Payload.ActivityID != completed.Payload.ActivityID ||
+			child.Sequence >= started.Sequence || started.Sequence >= failed.Sequence || failed.Sequence >= activity.Sequence ||
+			activity.Sequence >= completed.Sequence || completed.Sequence >= events["WorkflowCompleted"].Sequence {
+			return errors.New("compensation did not follow the original recorded child failure")
+		}
+	}
 	return nil
 }
 
@@ -451,7 +586,7 @@ func mismatchCheckpoint(ctx context.Context, registration *worker.Registration, 
 	if err != nil {
 		return err
 	}
-	data, export, err := fetchHistory(ctx, endpoint, token, selected)
+	data, export, err := fetchHistory(ctx, endpoint, token, selected, false)
 	if err != nil {
 		return err
 	}

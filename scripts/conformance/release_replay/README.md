@@ -1,8 +1,10 @@
 # Published Go SDK replay
 
-The fixture exercises the shared single-activity, signal-wait,
-condition-timeout and update-wait families on a pinned Native Server image.
-It also compares retained behavior flag histories on Native 3.46.0.
+The fixture exercises all six shared replay families. The activity, signal,
+condition-timeout and update cases use the original pinned Native Server image.
+The version-marker and saga-compensation cases use the newer pinned image with
+workflow turn enrollment enabled. That image also reads the retained behavior
+flag histories.
 Run it with Bash, Docker, jq, OpenSSL, and Python 3.10 or later with SQLite
 support. Use a new output directory.
 
@@ -69,8 +71,15 @@ for network-isolated replay. The unknown flag must release its original task
 before any workflow callback runs. A compatible fixture reader then completes
 the same run on the next attempt. The fixture uses histories with existing flags.
 
-The version 2 receipt includes separate live and offline observations for each
-of the three states and both SDK versions.
+For the version-marker case, the writer records an active patch and waits for a
+signal. The reader must finish with the recorded decision and exactly one
+marker. For saga compensation, the writer records the failed child and the
+reader compensates once on the same parent run. Both directions also replay the
+completed histories offline.
+
+The version 3 receipt binds all six families and both Native images. It includes
+separate live and offline observations for all three behavior flag states and
+both SDK versions.
 
 The output directory contains the Go module checksums, direct tag commits,
 build metadata, Native image digest, checkpoints, exports and results. A
