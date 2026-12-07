@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-07
+
+### Fixed
+
+- Offline replay of tracked legacy Native exports can recover a plain child
+  result from the validated task that applied it. This lets compensation sagas
+  replay when the export omits the explicit child application and retains
+  the completed resume task and the following turn's command.
+
 ## [0.14.0] - 2026-12-07
 
 ### Added
@@ -250,7 +259,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.14.1...HEAD
+[0.14.1]: https://github.com/durable-workflow/sdk-go/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/durable-workflow/sdk-go/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/durable-workflow/sdk-go/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/durable-workflow/sdk-go/compare/v0.11.0...v0.12.0
