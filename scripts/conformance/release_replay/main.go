@@ -49,6 +49,7 @@ type scenario struct {
 	activityJoin    joinOutcome
 	selection       selectionWinner
 	parallelWait    bool
+	parallelTimer   bool
 	tracked         bool
 }
 
@@ -223,6 +224,11 @@ func loadScenario(name string) (scenario, error) {
 		fixture.parallelWait = true
 		fixture.result = parallelConditionResult
 		handler = parallelConditionHandler
+	case "parallel-timer", "parallel-timer-untracked":
+		fixture.tracked = name == "parallel-timer"
+		fixture.parallelTimer = true
+		fixture.result = parallelTimerResult
+		handler = parallelTimerHandler
 	default:
 		return scenario{}, fmt.Errorf("unknown replay family %q", name)
 	}
@@ -270,6 +276,9 @@ type event struct {
 		ConditionWaitID string `json:"condition_wait_id"`
 		TimerID         string `json:"timer_id"`
 		TimerKind       string `json:"timer_kind"`
+		DelaySeconds    int    `json:"delay_seconds"`
+		FireAt          string `json:"fire_at"`
+		FiredAt         string `json:"fired_at"`
 		UpdateID        string `json:"update_id"`
 		ChangeID        string `json:"change_id"`
 		Version         int    `json:"version"`
@@ -318,6 +327,11 @@ type history struct {
 		History int64 `json:"history_sequence"`
 		Turn    int64 `json:"turn_sequence"`
 	} `json:"workflow_task_turn_inputs"`
+	Turns []struct {
+		Sequence int64 `json:"turn_sequence"`
+		Start    int64 `json:"history_start_sequence"`
+		End      int64 `json:"history_end_sequence"`
+	} `json:"workflow_task_turns"`
 }
 
 func validateConditionTimeout(events map[string]event) error {
@@ -386,6 +400,25 @@ func fetchHistory(ctx context.Context, endpoint, token string, selected checkpoi
 	return data, export, nil
 }
 
+func waitForHistoryEvent(ctx context.Context, endpoint, token string, selected checkpoint, tracked bool, kind string) ([]byte, history, error) {
+	var wire []byte
+	var export history
+	err := advance(ctx, func(ctx context.Context) (bool, error) {
+		var err error
+		wire, export, err = fetchHistory(ctx, endpoint, token, selected, tracked)
+		if err != nil {
+			return false, err
+		}
+		for _, event := range export.Events {
+			if event.Kind == kind {
+				return true, nil
+			}
+		}
+		return false, nil
+	})
+	return wire, export, err
+}
+
 func rawHistoryEvents(wire []byte) ([]json.RawMessage, error) {
 	var export struct {
 		Events []json.RawMessage `json:"history_events"`
@@ -447,7 +480,7 @@ func live(ctx context.Context, mode, key, path string, fixture scenario) (err er
 	if fixture.patchID != "" {
 		config.SupportedPatchIDs = []string{fixture.patchID}
 	}
-	if fixture.activityJoin != "" || fixture.selection != "" {
+	if fixture.activityJoin != "" || fixture.selection != "" || fixture.parallelTimer {
 		noWait := 0
 		config.PollTimeoutSeconds = &noWait
 	}
@@ -526,6 +559,9 @@ func writeCheckpoint(ctx context.Context, sdk *client.Client, registration *work
 	}
 	if fixture.parallelWait {
 		return writeParallelCondition(ctx, handle, registration, endpoint, token, path, selected, fixture.tracked)
+	}
+	if fixture.parallelTimer {
+		return writeParallelTimer(ctx, registration, endpoint, token, path, selected, fixture.tracked)
 	}
 	if fixture.compensates {
 		childErr := advance(ctx, registration.RunOneWorkflow)
@@ -674,6 +710,10 @@ func resumeCheckpoint(ctx context.Context, sdk *client.Client, registration *wor
 		}
 	} else if fixture.parallelWait {
 		if err := verifyParallelCondition(path, selected, data, export, fixture.tracked); err != nil {
+			return err
+		}
+	} else if fixture.parallelTimer {
+		if err := verifyParallelTimer(path, selected, data, export, fixture.tracked); err != nil {
 			return err
 		}
 	} else if err := validateResumedHistory(export, selected, fixture); err != nil {

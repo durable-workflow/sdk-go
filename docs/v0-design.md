@@ -191,9 +191,10 @@ for the wire fields, Native import and export behavior, and conformance cases.
 Record SDK runtime changes that affect replay using the shared history mechanism from the first
 preview. A namespaced flag takes effect at its documented task boundary and remains active for later
 tasks in that run. Replay selects the behavior recorded for each task. A worker that sees an unknown
-flag leaves the run recoverable. Roll out readers before authoring a flag. Verify rollback with the
-previous compatible SDK release while both are in the supported rollback window. This makes a
-replay-affecting SDK fix an explicit history decision. [Shared behavior
+flag leaves the run recoverable. Roll out readers before authoring a flag. Each preview release
+qualifies rollback to the immediately preceding published core SDK release. While rollback depends
+on that predecessor, author histories using behavior and payload formats that both releases can
+read. This makes a replay-affecting SDK fix an explicit history decision. [Shared behavior
 flags](https://github.com/durable-workflow/workflow/issues/1378) · [Upgrade
 fixtures](https://github.com/durable-workflow/.github/issues/533)
 

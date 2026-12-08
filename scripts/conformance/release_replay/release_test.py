@@ -35,6 +35,8 @@ class ReleaseReceiptTest(unittest.TestCase):
             receipt["families"] += ["select-activity", "select-timer", "select-activity-untracked", "select-timer-untracked"]
         if schema_version >= 8:
             receipt["families"] += ["parallel-condition", "parallel-condition-untracked"]
+        if schema_version >= 9:
+            receipt["families"] += ["parallel-timer", "parallel-timer-untracked"]
         entries = {"receipt.json": json.dumps(receipt).encode()}
         for family in receipt["families"]:
             for direction in ("predecessor", "candidate", "upgrade", "rollback"):
@@ -43,7 +45,7 @@ class ReleaseReceiptTest(unittest.TestCase):
                 if family == "continue-as-new":
                     for suffix in ("original.json", "prefix.json"):
                         entries[f"cases/{family}/{direction}.{suffix}"] = b"{}\n"
-                if family.startswith(("activity-future-", "select-", "parallel-condition")):
+                if family.startswith(("activity-future-", "select-", "parallel-condition", "parallel-timer")):
                     entries[f"cases/{family}/{direction}.prefix.json"] = b"[]\n"
         for name in ("upgrade.live-report.json", "rollback.live-report.json", "offline-reports.jsonl"):
             entries[f"cases/reordered-activity-results/{name}"] = b"{}\n"
@@ -174,6 +176,18 @@ class ReleaseReceiptTest(unittest.TestCase):
         for family in ("parallel-condition", "parallel-condition-untracked"):
             with self.subTest(family=family):
                 path = self.write_archive(schema_version=8, omit=f"cases/{family}/upgrade.prefix.json")
+                with self.assertRaisesRegex(ValueError, "missing required case evidence"):
+                    read_receipt(path)
+
+    def test_parallel_timer_archive_passes(self):
+        receipt = read_receipt(self.write_archive(schema_version=9))
+        self.assertEqual(len(receipt["families"]), 21)
+        self.assertEqual(receipt["families"][-2:], ["parallel-timer", "parallel-timer-untracked"])
+
+    def test_parallel_timer_archive_requires_both_prefixes(self):
+        for family in ("parallel-timer", "parallel-timer-untracked"):
+            with self.subTest(family=family):
+                path = self.write_archive(schema_version=9, omit=f"cases/{family}/upgrade.prefix.json")
                 with self.assertRaisesRegex(ValueError, "missing required case evidence"):
                     read_receipt(path)
 
