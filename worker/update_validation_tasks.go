@@ -24,14 +24,18 @@ type updateValidationFence struct {
 type updateValidationClaim struct {
 	updateValidationFence
 	workflowObservation
-	ID        string          `json:"update_validation_task_id"`
-	UpdateID  string          `json:"update_id"`
-	Kind      string          `json:"task_kind"`
-	Queue     string          `json:"task_queue"`
-	Name      string          `json:"update_name"`
-	Arguments json.RawMessage `json:"update_arguments"`
-	Protected json.RawMessage `json:"protected_update"`
-	Lease     time.Time       `json:"lease_expires_at"`
+	ID              string                     `json:"update_validation_task_id"`
+	UpdateID        string                     `json:"update_id"`
+	Kind            string                     `json:"task_kind"`
+	Queue           string                     `json:"task_queue"`
+	Name            string                     `json:"update_name"`
+	Arguments       json.RawMessage            `json:"update_arguments"`
+	Protected       json.RawMessage            `json:"protected_update"`
+	Lease           time.Time                  `json:"lease_expires_at"`
+	Namespace       string                     `json:"namespace"`
+	SignalName      string                     `json:"signal_name"`
+	Signal          *protectedSignalValidation `json:"protected_signal"`
+	SignalArguments json.RawMessage            `json:"signal_arguments,omitempty"`
 }
 
 type updateValidationFailure struct {
@@ -60,7 +64,7 @@ func (r *Registration) runOneUpdateValidation(pollContext, taskParent context.Co
 	if r.validationRetired {
 		return false, errUpdateValidationSlotRetired
 	}
-	if len(r.validators) == 0 {
+	if !r.protectedSignals && len(r.validators) == 0 {
 		return false, errors.New("worker has no registered update validators")
 	}
 	request := struct {
@@ -81,9 +85,8 @@ func (r *Registration) runOneUpdateValidation(pollContext, taskParent context.Co
 	if claimed != nil {
 		claimed.validation = task
 	}
-	if task.ID == "" || task.UpdateID != task.ID || task.Run == "" || task.Kind != "update_validation" || task.Name == "" ||
-		task.Queue != r.taskQueue || task.Attempt < 1 || task.LeaseOwner != r.workerID || task.Lease.IsZero() ||
-		(len(task.Protected) != 0 && string(task.Protected) != "null") {
+	if task.ID == "" || task.Run == "" || task.Kind != "update_validation" ||
+		task.Queue != r.taskQueue || task.Attempt < 1 || task.LeaseOwner != r.workerID || task.Lease.IsZero() {
 		return true, &transport.Error{Operation: "poll update validation", Endpoint: r.http.Endpoint(), Code: "invalid_update_validation_claim"}
 	}
 	if err := pollContext.Err(); err != nil {
@@ -91,6 +94,14 @@ func (r *Registration) runOneUpdateValidation(pollContext, taskParent context.Co
 	}
 	ctx, cancel := context.WithDeadline(taskParent, task.Lease)
 	defer cancel()
+	if task.Signal != nil {
+		return true, r.reportProtectedSignalValidation(ctx, task)
+	}
+	if task.UpdateID != task.ID || task.Name == "" || task.SignalName != "" ||
+		(len(task.SignalArguments) != 0 && string(task.SignalArguments) != "null") ||
+		(len(task.Protected) != 0 && string(task.Protected) != "null") {
+		return true, r.http.WrapError("poll update validation", "invalid_update_validation_claim", nil)
+	}
 	verdict, fault, abandoned := r.executeUpdateValidation(ctx, task)
 	if abandoned {
 		r.validationRetired = true
@@ -195,7 +206,11 @@ func (r *Registration) reportUpdateValidation(ctx context.Context, task *updateV
 	if err := r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, r.observationProtocol(), request, &receipt); err != nil {
 		return err
 	}
-	if receipt.Task != task.ID || receipt.UpdateID != task.UpdateID || receipt.Attempt != task.Attempt || receipt.Outcome != outcome {
+	expectedUpdateID := task.UpdateID
+	if task.Signal != nil {
+		expectedUpdateID = task.ID
+	}
+	if receipt.Task != task.ID || receipt.UpdateID != expectedUpdateID || receipt.Attempt != task.Attempt || receipt.Outcome != outcome {
 		return &transport.Error{Operation: operation, Endpoint: r.http.Endpoint(), Code: "invalid_update_validation_receipt"}
 	}
 	return nil

@@ -55,9 +55,10 @@ func (err *RegistrationError) Error() string {
 }
 
 type registeredHandler[C any] struct {
-	site      RegistrationSite
-	unitInput bool
-	execute   func(C, []byte, func(func())) ([]byte, error)
+	site             RegistrationSite
+	unitInput        bool
+	validateArgument func([]byte) error
+	execute          func(C, []byte, func(func())) ([]byte, error)
 }
 
 func (handler registeredHandler[C]) call(ctx C, frame []byte) ([]byte, error) {
@@ -86,13 +87,22 @@ func boundedHandlerText(text string, limit int) string {
 }
 
 func bindHandler[C, In, Out any](site RegistrationSite, handler func(C, In) (Out, error)) registeredHandler[C] {
-	return registeredHandler[C]{site: site, unitInput: reflect.TypeFor[In]() == reflect.TypeFor[durableworkflow.Unit](), execute: func(ctx C, frame []byte, run func(func())) ([]byte, error) {
+	decode := func(frame []byte) (In, error) {
 		var in In
 		if err := avro.Unmarshal(frame, &in); err != nil {
-			return nil, &handlerInputError{cause: err}
+			return in, &handlerInputError{cause: err}
+		}
+		return in, nil
+	}
+	return registeredHandler[C]{site: site, unitInput: reflect.TypeFor[In]() == reflect.TypeFor[durableworkflow.Unit](), validateArgument: func(frame []byte) error {
+		_, err := decode(frame)
+		return err
+	}, execute: func(ctx C, frame []byte, run func(func())) ([]byte, error) {
+		in, err := decode(frame)
+		if err != nil {
+			return nil, err
 		}
 		var out Out
-		var err error
 		invoke := func() { out, err = handler(ctx, in) }
 		if run == nil {
 			invoke()
