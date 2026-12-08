@@ -111,7 +111,14 @@ contain one cancellation of the original losing operation and preserve the
 event that resolved the selection. A cancelled activity must stay
 unclaimable. Both winners run with turn enrollment enabled and disabled.
 
-The version 7 receipt binds all seventeen cases and their pinned Native images. It includes
+In the parallel condition cases, two predicates share a label and keep
+distinct authored revisions and occurrences. A false wake reopens both waits
+with new physical IDs and their original deadlines. The writer queues one
+approval signal and stops. The replacement applies that receipt once, settles
+both reopened waits in authored order, and returns `left,right`. The
+tracked case also verifies the recorded turn for each shared application.
+
+The version 8 receipt binds all nineteen cases and their pinned Native images. It includes
 separate live and offline observations for all three behavior flag states and
 both SDK versions.
 
