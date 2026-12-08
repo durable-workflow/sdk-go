@@ -33,6 +33,8 @@ class ReleaseReceiptTest(unittest.TestCase):
             receipt["futures_server_image"] = "ghcr.io/durable-workflow/server@sha256:" + "c" * 64
         if schema_version >= 7:
             receipt["families"] += ["select-activity", "select-timer", "select-activity-untracked", "select-timer-untracked"]
+        if schema_version >= 8:
+            receipt["families"] += ["parallel-condition", "parallel-condition-untracked"]
         entries = {"receipt.json": json.dumps(receipt).encode()}
         for family in receipt["families"]:
             for direction in ("predecessor", "candidate", "upgrade", "rollback"):
@@ -41,7 +43,7 @@ class ReleaseReceiptTest(unittest.TestCase):
                 if family == "continue-as-new":
                     for suffix in ("original.json", "prefix.json"):
                         entries[f"cases/{family}/{direction}.{suffix}"] = b"{}\n"
-                if family.startswith(("activity-future-", "select-")):
+                if family.startswith(("activity-future-", "select-", "parallel-condition")):
                     entries[f"cases/{family}/{direction}.prefix.json"] = b"[]\n"
         for name in ("upgrade.live-report.json", "rollback.live-report.json", "offline-reports.jsonl"):
             entries[f"cases/reordered-activity-results/{name}"] = b"{}\n"
@@ -162,6 +164,18 @@ class ReleaseReceiptTest(unittest.TestCase):
                     path = self.write_archive(schema_version=7, omit=f"cases/{family}/rollback.prefix.json")
                     with self.assertRaisesRegex(ValueError, "missing required case evidence"):
                         read_receipt(path)
+
+    def test_parallel_condition_archive_passes(self):
+        receipt = read_receipt(self.write_archive(schema_version=8))
+        self.assertEqual(len(receipt["families"]), 19)
+        self.assertEqual(receipt["families"][-2:], ["parallel-condition", "parallel-condition-untracked"])
+
+    def test_parallel_condition_archive_requires_both_prefixes(self):
+        for family in ("parallel-condition", "parallel-condition-untracked"):
+            with self.subTest(family=family):
+                path = self.write_archive(schema_version=8, omit=f"cases/{family}/upgrade.prefix.json")
+                with self.assertRaisesRegex(ValueError, "missing required case evidence"):
+                    read_receipt(path)
 
     def test_divergent_replay_refuses_complete_archive(self):
         path = self.write_archive(offline_result="failed")

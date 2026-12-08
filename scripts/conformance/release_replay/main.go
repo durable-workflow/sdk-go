@@ -48,6 +48,7 @@ type scenario struct {
 	continuation    *atomic.Int32
 	activityJoin    joinOutcome
 	selection       selectionWinner
+	parallelWait    bool
 	tracked         bool
 }
 
@@ -217,11 +218,21 @@ func loadScenario(name string) (scenario, error) {
 		}); err != nil {
 			return scenario{}, err
 		}
+	case "parallel-condition", "parallel-condition-untracked":
+		fixture.tracked = name == "parallel-condition"
+		fixture.parallelWait = true
+		fixture.result = parallelConditionResult
+		handler = parallelConditionHandler
 	default:
 		return scenario{}, fmt.Errorf("unknown replay family %q", name)
 	}
 	if err := worker.RegisterWorkflow(fixture.registry, fixture.ref, handler); err != nil {
 		return scenario{}, err
+	}
+	if fixture.parallelWait {
+		if err := worker.RegisterSignal(fixture.registry, fixture.ref, conditionApproval, applyConditionApproval); err != nil {
+			return scenario{}, err
+		}
 	}
 	if fixture.checkpointEvent == "SignalWaitOpened" || fixture.checkpointEvent == "UpdateAccepted" || fixture.patchID != "" {
 		if err := worker.RegisterSignal(fixture.registry, fixture.ref, answer, func(workflow.Context, input) error {
@@ -286,6 +297,13 @@ type event struct {
 		ResolutionID    string `json:"resolution_event_id"`
 		ResolutionType  string `json:"resolution_event_type"`
 		Outcome         string `json:"outcome"`
+		ConditionKey    string `json:"condition_key"`
+		Occurrence      string `json:"condition_wait_occurrence_id"`
+		Fingerprint     string `json:"condition_definition_fingerprint"`
+		Deadline        string `json:"occurrence_deadline_at"`
+		SignalID        string `json:"signal_id"`
+		ConditionSignal string `json:"workflow_signal_id"`
+		SignalName      string `json:"signal_name"`
 		Task            struct {
 			ID string `json:"id"`
 		} `json:"task"`
@@ -296,6 +314,10 @@ type history struct {
 	Version  int     `json:"schema_version"`
 	Complete bool    `json:"history_complete"`
 	Events   []event `json:"history_events"`
+	Inputs   []struct {
+		History int64 `json:"history_sequence"`
+		Turn    int64 `json:"turn_sequence"`
+	} `json:"workflow_task_turn_inputs"`
 }
 
 func validateConditionTimeout(events map[string]event) error {
@@ -502,6 +524,9 @@ func writeCheckpoint(ctx context.Context, sdk *client.Client, registration *work
 	if fixture.selection != "" {
 		return writeSelection(ctx, registration, endpoint, token, path, selected, fixture)
 	}
+	if fixture.parallelWait {
+		return writeParallelCondition(ctx, handle, registration, endpoint, token, path, selected, fixture.tracked)
+	}
 	if fixture.compensates {
 		childErr := advance(ctx, registration.RunOneWorkflow)
 		var joined interface{ Unwrap() []error }
@@ -645,6 +670,10 @@ func resumeCheckpoint(ctx context.Context, sdk *client.Client, registration *wor
 		}
 	} else if fixture.selection != "" {
 		if err := verifySelection(ctx, registration, path, selected, data, export, fixture); err != nil {
+			return err
+		}
+	} else if fixture.parallelWait {
+		if err := verifyParallelCondition(path, selected, data, export, fixture.tracked); err != nil {
 			return err
 		}
 	} else if err := validateResumedHistory(export, selected, fixture); err != nil {
