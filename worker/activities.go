@@ -371,7 +371,7 @@ func (r *Registration) recordActivity(ctx context.Context, claim *activityClaim,
 	}
 	err := r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, protocolVersion, request, &receipt)
 	var refusal *transport.Error
-	if errors.As(err, &refusal) && refusal.StatusCode == http.StatusServiceUnavailable && waitForActivityReportRetry(ctx, refusal.RetryAfterSeconds) {
+	if errors.As(err, &refusal) && refusal.StatusCode == http.StatusServiceUnavailable && waitForReportRetry(ctx, refusal.RetryAfterSeconds) {
 		err = r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, protocolVersion, request, &receipt)
 	}
 	if err != nil {
@@ -383,7 +383,7 @@ func (r *Registration) recordActivity(ctx context.Context, claim *activityClaim,
 	return nil
 }
 
-func waitForActivityReportRetry(ctx context.Context, seconds int) bool {
+func waitForReportRetry(ctx context.Context, seconds int) bool {
 	if ctx.Err() != nil {
 		return false
 	}

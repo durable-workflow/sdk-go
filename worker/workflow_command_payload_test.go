@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -35,15 +36,23 @@ func TestWorkflowResultUploadKeepsTheCompletionFence(t *testing.T) {
 	for _, tc := range []struct {
 		name                string
 		protected, draining bool
+		dropReport          bool
+		foreignReceipt      bool
+		refuseReport        bool
 		wantUploads         int32
 		wantReports         int32
 	}{
 		{name: "protected result", protected: true, wantUploads: 1, wantReports: 1},
 		{name: "draining holds the original claim", protected: true, draining: true, wantUploads: 1},
 		{name: "ordinary result remains inline", wantReports: 1},
+		{name: "lost response retries the same protected report", protected: true, dropReport: true, wantUploads: 1, wantReports: 2},
+		{name: "an acknowledgement for another attempt is refused", protected: true, dropReport: true, foreignReceipt: true, wantUploads: 1, wantReports: 2},
+		{name: "ordinary workflow keeps its existing transport error", dropReport: true, wantReports: 1},
+		{name: "a server refusal is not a transport failure", protected: true, refuseReport: true, wantUploads: 1, wantReports: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var uploads, reports atomic.Int32
+			initialReport := make(chan []byte, 1)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/external-payloads/v1":
@@ -67,12 +76,13 @@ func TestWorkflowResultUploadKeepsTheCompletionFence(t *testing.T) {
 					w.WriteHeader(http.StatusCreated)
 					_, _ = fmt.Fprintf(w, `{"schema":"durable-workflow.v2.runtime-external-payload-upload.v1","transport_version":1,"reference":%s}`, envelope.External)
 				case "/task/complete":
-					reports.Add(1)
+					count := reports.Add(1)
 					var body struct {
 						workflowFence
 						Commands []workflowCommand `json:"commands"`
 					}
-					if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.LeaseOwner != "worker" ||
+					wire, readErr := io.ReadAll(r.Body)
+					if err := json.Unmarshal(wire, &body); readErr != nil || err != nil || body.LeaseOwner != "worker" ||
 						body.Attempt != 2 || len(body.Commands) != 1 || body.Commands[0].Result == nil {
 						t.Error("completion changed the task fence or command")
 						w.WriteHeader(http.StatusBadRequest)
@@ -86,6 +96,32 @@ func TestWorkflowResultUploadKeepsTheCompletionFence(t *testing.T) {
 						}
 					} else if result.Blob != plain || len(result.External) != 0 {
 						t.Error("ordinary completion payload changed")
+					}
+					if tc.refuseReport {
+						w.WriteHeader(http.StatusForbidden)
+						_, _ = io.WriteString(w, `{"reason":"request_failed"}`)
+						return
+					}
+					if tc.dropReport {
+						if count == 1 {
+							initialReport <- wire
+							conn, _, err := http.NewResponseController(w).Hijack()
+							if err != nil {
+								t.Error(err)
+								return
+							}
+							_ = conn.Close()
+							return
+						}
+						if count != 2 || !bytes.Equal(<-initialReport, wire) {
+							t.Error("report retry changed its sealed payload or fence")
+						}
+						attempt := 2
+						if tc.foreignReceipt {
+							attempt = 3
+						}
+						_, _ = fmt.Fprintf(w, `{"task_id":"task","run_id":"run","workflow_task_attempt":%d,"outcome":"completed","recorded":false,"reason":"already_completed"}`, attempt)
+						return
 					}
 					_, _ = io.WriteString(w, `{"task_id":"task","run_id":"run","workflow_task_attempt":2,"outcome":"completed","recorded":true}`)
 				default:
@@ -112,6 +148,14 @@ func TestWorkflowResultUploadKeepsTheCompletionFence(t *testing.T) {
 			if tc.draining {
 				if !errors.As(err, &refusal) || refusal.Code != "storage_pressure" {
 					t.Fatalf("draining upload did not retain the refusal: %v", err)
+				}
+			} else if tc.foreignReceipt {
+				if !errors.As(err, &refusal) || refusal.Code != "invalid_workflow_receipt" {
+					t.Fatalf("foreign receipt was not refused: %v", err)
+				}
+			} else if tc.refuseReport || (!tc.protected && tc.dropReport) {
+				if !errors.As(err, &refusal) || refusal.Code != "request_failed" {
+					t.Fatalf("original report error was not returned: %v", err)
 				}
 			} else if err != nil {
 				t.Fatal(err)

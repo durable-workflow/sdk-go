@@ -472,21 +472,48 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 		}
 		body = json.RawMessage(frame)
 	}
-	var receipt struct {
-		TaskID   string `json:"task_id"`
-		RunID    string `json:"run_id"`
-		Attempt  int    `json:"workflow_task_attempt"`
-		Outcome  string `json:"outcome"`
-		Recorded bool   `json:"recorded"`
-	}
 	const operation = "complete workflow task"
-	if err := r.http.Request(ctx, operation, http.MethodPost, path+"/complete", protocolHeader, r.workflowProtocol(), body, &receipt); err != nil {
+	var receipt workflowCompletionReceipt
+	send := func() error {
+		receipt = workflowCompletionReceipt{}
+		return r.http.Request(ctx, operation, http.MethodPost, path+"/complete", protocolHeader, r.workflowProtocol(), body, &receipt)
+	}
+	err := send()
+	retried := r.payloadCodec.Protector != nil && retryWorkflowCompletion(ctx, err)
+	if retried {
+		// Native matches the request to the recorded completion. Keep the
+		// sealed frames and references from the first report.
+		err = send()
+	}
+	if err != nil {
 		return err
 	}
-	if receipt.TaskID != claim.TaskID || receipt.RunID != claim.RunID || receipt.Attempt != claim.Attempt || receipt.Outcome != "completed" || !receipt.Recorded {
+	confirmed := receipt.Recorded || (retried && receipt.Reason == "already_completed")
+	if receipt.TaskID != claim.TaskID || receipt.RunID != claim.RunID || receipt.Attempt != claim.Attempt || receipt.Outcome != "completed" || !confirmed {
 		return &transport.Error{Operation: operation, Endpoint: r.http.Endpoint(), Code: "invalid_workflow_receipt"}
 	}
 	return nil
+}
+
+type workflowCompletionReceipt struct {
+	TaskID   string `json:"task_id"`
+	RunID    string `json:"run_id"`
+	Attempt  int    `json:"workflow_task_attempt"`
+	Outcome  string `json:"outcome"`
+	Recorded bool   `json:"recorded"`
+	Reason   string `json:"reason"`
+}
+
+func retryWorkflowCompletion(ctx context.Context, err error) bool {
+	var refusal *transport.Error
+	if ctx.Err() != nil || !errors.As(err, &refusal) {
+		return false
+	}
+	if refusal.StatusCode == http.StatusServiceUnavailable {
+		return waitForReportRetry(ctx, refusal.RetryAfterSeconds)
+	}
+	return (refusal.StatusCode == 0 && refusal.Code == "request_failed") ||
+		(refusal.StatusCode >= 200 && refusal.StatusCode < 300 && refusal.Code == "response_read_failed")
 }
 
 type workflowTaskFailure struct {
