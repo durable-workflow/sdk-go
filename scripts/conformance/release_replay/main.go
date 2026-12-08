@@ -46,6 +46,8 @@ type scenario struct {
 	patchID         string
 	compensates     bool
 	continuation    *atomic.Int32
+	activityJoin    bool
+	tracked         bool
 }
 
 func loadScenario(name string) (scenario, error) {
@@ -135,6 +137,7 @@ func loadScenario(name string) (scenario, error) {
 			return value.Value, err
 		}
 	case "version-marker":
+		fixture.tracked = true
 		fixture.checkpointEvent = "VersionMarkerRecorded"
 		fixture.requiredEvents = []string{"SignalWaitOpened", "SignalApplied"}
 		fixture.result = "patched"
@@ -153,6 +156,7 @@ func loadScenario(name string) (scenario, error) {
 			return "legacy", nil
 		}
 	case "saga-compensation":
+		fixture.tracked = true
 		fixture.checkpointEvent = "ChildRunFailed"
 		fixture.requiredEvents = []string{"ChildWorkflowScheduled", "ChildRunStarted", "ActivityScheduled", "ActivityCompleted"}
 		fixture.result = "compensated: replay"
@@ -180,11 +184,18 @@ func loadScenario(name string) (scenario, error) {
 			return workflow.CallActivity(ctx, compensate, arg)
 		}
 	case continuationFamily:
+		fixture.tracked = true
 		fixture.checkpointEvent = "SignalWaitOpened"
 		fixture.requiredEvents = []string{"SideEffectRecorded", "SignalReceived", "SignalApplied"}
 		fixture.result = continuationResult
 		fixture.continuation = new(atomic.Int32)
 		handler = continuationHandler(fixture.continuation)
+	case activityJoinTracked, activityJoinUntracked:
+		fixture.tracked = name == activityJoinTracked
+		fixture.activityJoin = true
+		fixture.checkpointEvent = "ActivityCompleted"
+		fixture.result = activityJoinResult
+		handler = activityJoinHandler
 	default:
 		return scenario{}, fmt.Errorf("unknown replay family %q", name)
 	}
@@ -235,6 +246,10 @@ type event struct {
 		ContinuedFrom   string `json:"continued_from_run_id"`
 		ContinuedTo     string `json:"continued_to_run_id"`
 		WorkflowLinkID  string `json:"workflow_link_id"`
+		GroupID         string `json:"parallel_group_id"`
+		GroupKind       string `json:"parallel_group_kind"`
+		GroupIndex      *int   `json:"parallel_group_index"`
+		GroupSize       int    `json:"parallel_group_size"`
 	} `json:"payload"`
 }
 
@@ -310,6 +325,52 @@ func fetchHistory(ctx context.Context, endpoint, token string, selected checkpoi
 	return data, export, nil
 }
 
+func rawHistoryEvents(wire []byte) ([]json.RawMessage, error) {
+	var export struct {
+		Events []json.RawMessage `json:"history_events"`
+	}
+	err := json.Unmarshal(wire, &export)
+	return export.Events, err
+}
+
+func writeHistoryPrefix(path string, wire []byte) error {
+	events, err := rawHistoryEvents(wire)
+	if err != nil {
+		return err
+	}
+	prefix, err := json.Marshal(events)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path+".prefix.json", prefix, 0600)
+}
+
+func verifyHistoryPrefix(path string, wire []byte) error {
+	recorded, err := os.ReadFile(path + ".prefix.json")
+	if err != nil {
+		return err
+	}
+	var prefix []json.RawMessage
+	if err := json.Unmarshal(recorded, &prefix); err != nil {
+		return err
+	}
+	events, err := rawHistoryEvents(wire)
+	if err != nil {
+		return err
+	}
+	if len(prefix) == 0 || len(prefix) >= len(events) {
+		return errors.New("completed history did not extend the writer's prefix")
+	}
+	continued, err := json.Marshal(events[:len(prefix)])
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(recorded, continued) {
+		return errors.New("the replacement worker changed the recorded history prefix")
+	}
+	return nil
+}
+
 func live(ctx context.Context, mode, key, path string, fixture scenario) (err error) {
 	endpoint, token := os.Getenv("DW_ENDPOINT"), os.Getenv("DW_AUTH_TOKEN")
 	if endpoint == "" || token == "" {
@@ -324,6 +385,10 @@ func live(ctx context.Context, mode, key, path string, fixture scenario) (err er
 	}
 	if fixture.patchID != "" {
 		config.SupportedPatchIDs = []string{fixture.patchID}
+	}
+	if fixture.activityJoin {
+		noWait := 0
+		config.PollTimeoutSeconds = &noWait
 	}
 	registration, err := worker.Register(ctx, fixture.registry, config)
 	if err != nil {
@@ -377,17 +442,23 @@ func activateFixturePatch(ctx context.Context, endpoint, token, queue, patchID s
 }
 
 func writeCheckpoint(ctx context.Context, sdk *client.Client, registration *worker.Registration, endpoint, token, key, path string, fixture scenario) error {
-	handle, err := client.Start(ctx, sdk, fixture.ref, client.StartOptions{WorkflowID: key, TaskQueue: key}, input{Value: "replay"})
+	arg := input{Value: "replay"}
+	if fixture.activityJoin {
+		arg.Value = key
+	}
+	handle, err := client.Start(ctx, sdk, fixture.ref, client.StartOptions{WorkflowID: key, TaskQueue: key}, arg)
 	if err != nil {
 		return err
 	}
 	if err := advance(ctx, registration.RunOneWorkflow); err != nil {
 		return err
 	}
+	selected := checkpoint{WorkflowID: handle.WorkflowID, RunID: handle.RunID}
 	if fixture.continuation != nil {
-		return writeContinuation(ctx, registration, endpoint, token, path, fixture, checkpoint{
-			WorkflowID: handle.WorkflowID, RunID: handle.RunID,
-		})
+		return writeContinuation(ctx, registration, endpoint, token, path, fixture, selected)
+	}
+	if fixture.activityJoin {
+		return writeActivityJoin(ctx, endpoint, token, path, selected, fixture.tracked)
 	}
 	if fixture.compensates {
 		childErr := advance(ctx, registration.RunOneWorkflow)
@@ -410,7 +481,6 @@ func writeCheckpoint(ctx context.Context, sdk *client.Client, registration *work
 			return err
 		}
 	}
-	selected := checkpoint{WorkflowID: handle.WorkflowID, RunID: handle.RunID}
 	if fixture.checkpointEvent == "UpdateAccepted" {
 		update, err := client.StartUpdate(ctx, handle, decide, input{Value: fixture.result}, client.UpdateOptions{RequestID: updateRequestID})
 		if err != nil {
@@ -421,7 +491,7 @@ func writeCheckpoint(ctx context.Context, sdk *client.Client, registration *work
 		}
 		selected.UpdateID = update.UpdateID
 	}
-	_, export, err := fetchHistory(ctx, endpoint, token, selected, fixture.patchID != "" || fixture.compensates)
+	_, export, err := fetchHistory(ctx, endpoint, token, selected, fixture.tracked)
 	if err != nil {
 		return err
 	}
@@ -477,6 +547,11 @@ func resumeCheckpoint(ctx context.Context, sdk *client.Client, registration *wor
 	if err != nil {
 		return err
 	}
+	if fixture.activityJoin {
+		if err := resumeActivityJoin(ctx, registration, endpoint, token, key); err != nil {
+			return err
+		}
+	}
 	if fixture.checkpointEvent == "UpdateAccepted" {
 		if err := advance(ctx, registration.RunOneWorkflow); err != nil {
 			return err
@@ -518,7 +593,7 @@ func resumeCheckpoint(ctx context.Context, sdk *client.Client, registration *wor
 	if result != fixture.result {
 		return fmt.Errorf("fixture result %q differs from %q", result, fixture.result)
 	}
-	data, export, err := fetchHistory(ctx, endpoint, token, selected, fixture.patchID != "" || fixture.compensates || fixture.continuation != nil)
+	data, export, err := fetchHistory(ctx, endpoint, token, selected, fixture.tracked)
 	if err != nil {
 		return err
 	}
@@ -527,6 +602,11 @@ func resumeCheckpoint(ctx context.Context, sdk *client.Client, registration *wor
 	}
 	if fixture.continuation != nil {
 		if err := verifyContinuation(path, selected, data, export, fixture); err != nil {
+			return err
+		}
+	}
+	if fixture.activityJoin {
+		if err := verifyActivityJoin(path, selected, data, export, fixture.tracked); err != nil {
 			return err
 		}
 	}
@@ -556,6 +636,9 @@ func validateResumedHistory(export history, selected checkpoint, fixture scenari
 	checkpointCount := 1
 	if fixture.activityTurns > 0 {
 		checkpointCount = fixture.activityTurns
+	}
+	if fixture.activityJoin {
+		checkpointCount = 2
 	}
 	if !sameCheckpoint || counts["WorkflowCompleted"] != 1 || counts[fixture.checkpointEvent] != checkpointCount {
 		return errors.New("resumed history changed its checkpoint or terminal outcome")

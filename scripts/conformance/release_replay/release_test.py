@@ -23,8 +23,11 @@ class ReleaseReceiptTest(unittest.TestCase):
         if schema_version >= 3:
             receipt["families"] += ["version-marker", "saga-compensation"]
             receipt["extended_server_image"] = "ghcr.io/durable-workflow/server@sha256:" + "b" * 64
-        if schema_version == 4:
+        if schema_version >= 4:
             receipt["families"].append("continue-as-new")
+        if schema_version >= 5:
+            receipt["families"] += ["activity-future-join", "activity-future-join-untracked"]
+            receipt["futures_server_image"] = "ghcr.io/durable-workflow/server@sha256:" + "c" * 64
         entries = {"receipt.json": json.dumps(receipt).encode()}
         for family in receipt["families"]:
             for direction in ("predecessor", "candidate", "upgrade", "rollback"):
@@ -33,6 +36,8 @@ class ReleaseReceiptTest(unittest.TestCase):
                 if family == "continue-as-new":
                     for suffix in ("original.json", "prefix.json"):
                         entries[f"cases/{family}/{direction}.{suffix}"] = b"{}\n"
+                if family.startswith("activity-future-join"):
+                    entries[f"cases/{family}/{direction}.prefix.json"] = b"[]\n"
         for name in ("upgrade.live-report.json", "rollback.live-report.json", "offline-reports.jsonl"):
             entries[f"cases/reordered-activity-results/{name}"] = b"{}\n"
         if schema_version >= 2:
@@ -109,6 +114,17 @@ class ReleaseReceiptTest(unittest.TestCase):
         for kind in ("original", "prefix"):
             with self.subTest(kind=kind):
                 path = self.write_archive(schema_version=4, omit=f"cases/continue-as-new/rollback.{kind}.json")
+                with self.assertRaisesRegex(ValueError, "missing required case evidence"):
+                    read_receipt(path)
+
+    def test_activity_future_archive_passes(self):
+        receipt = read_receipt(self.write_archive(schema_version=5))
+        self.assertEqual(receipt["families"][-2:], ["activity-future-join", "activity-future-join-untracked"])
+
+    def test_activity_future_archive_requires_prefix_for_both_tracking_modes(self):
+        for family in ("activity-future-join", "activity-future-join-untracked"):
+            with self.subTest(family=family):
+                path = self.write_archive(schema_version=5, omit=f"cases/{family}/rollback.prefix.json")
                 with self.assertRaisesRegex(ValueError, "missing required case evidence"):
                     read_receipt(path)
 
