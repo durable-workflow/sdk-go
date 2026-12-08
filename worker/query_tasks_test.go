@@ -227,6 +227,82 @@ func TestQueryUsesTheBehaviorFlagsOfItsSnapshotTurn(t *testing.T) {
 	}
 }
 
+func TestQueryReportRetryRequiresMatchingTerminalReceipt(t *testing.T) {
+	for _, tc := range []struct {
+		name, action, outcome, recorded string
+		protected, unavailable          bool
+		foreignAttempt                  bool
+		wantReports                     int32
+		wantCode                        string
+	}{
+		{name: "acknowledged", action: "complete", outcome: "completed", recorded: "true", protected: true, wantReports: 1},
+		{name: "retained completion", action: "complete", outcome: "completed", recorded: "false", protected: true, unavailable: true, wantReports: 2},
+		{name: "retained failure", action: "fail", outcome: "failed", recorded: "false", protected: true, unavailable: true, wantReports: 2},
+		{name: "missing recording status", action: "complete", outcome: "completed", protected: true, unavailable: true, wantReports: 2, wantCode: "invalid_query_receipt"},
+		{name: "different attempt", action: "complete", outcome: "completed", recorded: "false", protected: true, unavailable: true, foreignAttempt: true, wantReports: 2, wantCode: "invalid_query_receipt"},
+		{name: "initial duplicate", action: "complete", outcome: "completed", recorded: "false", protected: true, wantReports: 1, wantCode: "invalid_query_receipt"},
+		{name: "ordinary report", action: "complete", outcome: "completed", unavailable: true, wantReports: 1, wantCode: "try_again"},
+		{name: "released query", action: "fail", outcome: "released", protected: true, unavailable: true, wantReports: 1, wantCode: "try_again"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			claim := queryClaim{ID: "query-1", queryFence: queryFence{LeaseOwner: "worker", Attempt: 2}}
+			if tc.protected {
+				claim.Protected = &protectedQuery{}
+			}
+			request := queryReport{queryFence: claim.queryFence}
+			if tc.action == "complete" {
+				request.Result = &avroEnvelope{Codec: "avro", Blob: "fixture"}
+			} else {
+				request.Failure = newQueryFailure("query_rejected", "Go query handler failed", nil)
+			}
+			body, err := json.Marshal(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var reports atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				wire, err := io.ReadAll(r.Body)
+				if err != nil || string(wire) != string(body) || r.Method != http.MethodPost ||
+					r.URL.Path != queryTaskPath+"/query-1/"+tc.action {
+					t.Error("query report changed the route, fence, or payload")
+				}
+				if reports.Add(1) == 1 && tc.unavailable {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_, _ = io.WriteString(w, `{"reason":"try_again"}`)
+					return
+				}
+				attempt := claim.Attempt
+				if tc.foreignAttempt {
+					attempt++
+				}
+				receipt := map[string]any{"query_task_id": claim.ID, "query_task_attempt": attempt, "outcome": tc.outcome}
+				if tc.recorded != "" {
+					receipt["recorded"] = json.RawMessage(tc.recorded)
+				}
+				_ = json.NewEncoder(w).Encode(receipt)
+			}))
+			defer server.Close()
+			client, err := transport.New(transport.Config{Endpoint: server.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			registration := Registration{http: client, protectedQueries: tc.protected}
+			err = registration.sendQueryReport(t.Context(), &claim, tc.action, tc.outcome, request)
+			var refusal *transport.Error
+			if tc.wantCode == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if !errors.As(err, &refusal) || refusal.Code != tc.wantCode {
+				t.Fatalf("query report error = %v, want %s", err, tc.wantCode)
+			}
+			if got := reports.Load(); got != tc.wantReports {
+				t.Fatalf("sent %d reports, want %d", got, tc.wantReports)
+			}
+		})
+	}
+}
+
 func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 	const queryName = "state"
 	type queryInput struct{ N int8 }

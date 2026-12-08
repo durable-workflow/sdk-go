@@ -479,7 +479,7 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 		return r.http.Request(ctx, operation, http.MethodPost, path+"/complete", protocolHeader, r.workflowProtocol(), body, &receipt)
 	}
 	err := send()
-	retried := r.payloadCodec.Protector != nil && retryWorkflowCompletion(ctx, err)
+	retried := r.payloadCodec.Protector != nil && retryTerminalReport(ctx, err)
 	if retried {
 		// Native matches the request to the recorded completion. Keep the
 		// sealed frames and references from the first report.
@@ -504,7 +504,7 @@ type workflowCompletionReceipt struct {
 	Reason   string `json:"reason"`
 }
 
-func retryWorkflowCompletion(ctx context.Context, err error) bool {
+func retryTerminalReport(ctx context.Context, err error) bool {
 	var refusal *transport.Error
 	if ctx.Err() != nil || !errors.As(err, &refusal) {
 		return false
