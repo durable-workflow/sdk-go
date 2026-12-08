@@ -10,7 +10,7 @@ import (
 
 const protectedSignalCapability = "protected_signal_validation_v1"
 
-type protectedSignalParameter struct {
+type protectedCommandParameter struct {
 	Name             string  `json:"name"`
 	Position         int     `json:"position"`
 	Required         bool    `json:"required"`
@@ -21,17 +21,21 @@ type protectedSignalParameter struct {
 	AllowsNull       bool    `json:"allows_null"`
 }
 
-type protectedSignalContract struct {
-	Name       string                     `json:"name"`
-	Parameters []protectedSignalParameter `json:"parameters"`
+type protectedCommandContract struct {
+	Name       string                      `json:"name"`
+	Parameters []protectedCommandParameter `json:"parameters"`
+}
+
+func (contract protectedCommandContract) matches(expected protectedCommandContract) bool {
+	return contract.Name == expected.Name && slices.Equal(contract.Parameters, expected.Parameters)
 }
 
 type protectedSignalValidation struct {
-	Contract protectedSignalContract `json:"contract"`
+	Contract protectedCommandContract `json:"contract"`
 }
 
-func goSignalContract(name string) protectedSignalContract {
-	return protectedSignalContract{Name: name, Parameters: []protectedSignalParameter{
+func goSignalContract(name string) protectedCommandContract {
+	return protectedCommandContract{Name: name, Parameters: []protectedCommandParameter{
 		{Name: "input", Required: true, Type: "array"},
 	}}
 }
@@ -40,18 +44,14 @@ func (r *Registration) reportProtectedSignalValidation(ctx context.Context, task
 	if !r.protectedSignals || r.payloadCodec.Protector == nil || task.Namespace != r.namespace || task.SignalName == "" ||
 		task.UpdateID != "" || task.Name != "" ||
 		(len(task.Arguments) != 0 && string(task.Arguments) != "null") ||
-		(len(task.Protected) != 0 && string(task.Protected) != "null") {
+		task.Protected != nil {
 		return r.http.WrapError("poll protected signal validation", "invalid_protected_signal_claim", nil)
 	}
 	handler, registered := r.signals[task.Workflow][task.SignalName]
-	expected := goSignalContract(task.SignalName)
-	contract := task.Signal.Contract
-	if !registered || contract.Name != expected.Name || !slices.Equal(contract.Parameters, expected.Parameters) {
+	if !registered || !task.Signal.Contract.matches(goSignalContract(task.SignalName)) {
 		return r.rejectProtectedSignal(ctx, task, "Protected signal validation failed.", "protected_signal_validation_failed")
 	}
-	reader := r.payloadReader()
-	reader.codec.AllowPlainRead = false
-	argument, err := reader.handlerArgument(ctx, payload.SignalInput, task.Codec, task.SignalArguments, false)
+	argument, err := r.protectedValidationArgument(ctx, payload.SignalInput, task.Codec, task.SignalArguments)
 	if err != nil {
 		var unavailable *payloadReferenceReadError
 		if errors.As(err, &unavailable) {
@@ -66,5 +66,6 @@ func (r *Registration) reportProtectedSignalValidation(ctx context.Context, task
 }
 
 func (r *Registration) rejectProtectedSignal(ctx context.Context, task *updateValidationClaim, message, reason string) error {
-	return r.reportUpdateValidation(ctx, task, &updateValidationFailure{Message: message, Reason: reason}, "rejected")
+	failure := &updateValidationFailure{Message: message, Reason: reason}
+	return r.reportUpdateValidation(ctx, task, failure, validationOutcome(failure))
 }

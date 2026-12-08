@@ -135,6 +135,7 @@ type Registration struct {
 	validationSlot    chan struct{}
 	validationRetired bool
 	protectedSignals  bool
+	protectedUpdates  bool
 
 	// Keep the registration offer off until all supported waits and tracked
 	// claims can replay cooperative cancellation.
@@ -239,6 +240,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 				WorkflowUpdates           bool                               `json:"workflow_updates"`
 				ValidationTasks           bool                               `json:"update_validation_tasks"`
 				ProtectedSignals          bool                               `json:"protected_signal_validation_v1"`
+				ProtectedUpdates          bool                               `json:"protected_update_tasks_v1"`
 				WorkflowTurns             capabilityDeclaration              `json:"workflow_task_turns"`
 				FlagReader                capabilityDeclaration              `json:"sdk_behavior_flags_reader"`
 				ChildTurnInputs           capabilityDeclaration              `json:"plain_child_turn_inputs"`
@@ -274,6 +276,10 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	protectedSignals := config.stagedPayloadCodec.Protector != nil && len(declaration.SignalHandlers) != 0
 	if protectedSignals && (!ad.ServerCapabilities.ValidationTasks || !ad.ServerCapabilities.ProtectedSignals) {
 		return nil, httpClient.WrapError(operation, "protected_signal_validation_unavailable", nil)
+	}
+	protectedUpdates := config.stagedPayloadCodec.Protector != nil && len(declaration.UpdateHandlers) != 0
+	if protectedUpdates && (!ad.ServerCapabilities.WorkflowUpdates || !ad.ServerCapabilities.ValidationTasks || !ad.ServerCapabilities.ProtectedUpdates) {
+		return nil, httpClient.WrapError(operation, "protected_update_validation_unavailable", nil)
 	}
 
 	querySlot := make(chan struct{}, 1)
@@ -330,8 +336,11 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	if serveUpdates {
 		request.Capabilities = append(request.Capabilities, "workflow_updates")
 	}
-	if protectedSignals || len(declaration.UpdateValidators) > 0 {
+	if protectedSignals || protectedUpdates || len(declaration.UpdateValidators) > 0 {
 		request.Capabilities = append(request.Capabilities, "update_validation_tasks")
+	}
+	if protectedUpdates {
+		request.Capabilities = append(request.Capabilities, protectedUpdateCapability)
 	}
 	if protectedSignals {
 		request.Capabilities = append(request.Capabilities, protectedSignalCapability)
@@ -389,6 +398,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 			QueryTaskSlots   bool                  `json:"query_task_slot_reporting"`
 			ValidationTasks  bool                  `json:"update_validation_tasks"`
 			ProtectedSignals bool                  `json:"protected_signal_validation_v1"`
+			ProtectedUpdates bool                  `json:"protected_update_tasks_v1"`
 		} `json:"server_capabilities"`
 	}
 	if err := httpClient.Request(ctx, operation, http.MethodPost, "/api/worker/register", protocolHeader, protocolVersion, request, &response); err != nil {
@@ -429,6 +439,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		payloadLimits:        discovery.Limits,
 		payloadCodec:         config.stagedPayloadCodec,
 		protectedSignals:     protectedSignals,
+		protectedUpdates:     protectedUpdates,
 		namespace:            response.Namespace,
 		externalPayload:      ad.ServerCapabilities.ExternalPayload,
 		payloadStorage:       discovery.Namespace,
@@ -464,6 +475,12 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		!slices.Contains(response.Capabilities, protectedSignalCapability) ||
 		!slices.Contains(response.Capabilities, "update_validation_tasks")) {
 		registrationErr = httpClient.WrapError(operation, "protected_signal_validation_registration_mismatch", nil)
+	} else if protectedUpdates && (!response.ServerCapabilities.ProtectedUpdates ||
+		!response.ServerCapabilities.ValidationTasks ||
+		!slices.Contains(response.Capabilities, protectedUpdateCapability) ||
+		!slices.Contains(response.Capabilities, "update_validation_tasks") ||
+		!slices.Contains(response.Capabilities, "workflow_updates")) {
+		registrationErr = httpClient.WrapError(operation, "protected_update_validation_registration_mismatch", nil)
 	} else if len(registered.validators) > 0 && (!response.ServerCapabilities.ValidationTasks ||
 		!slices.Contains(response.Capabilities, "update_validation_tasks")) {
 		registrationErr = &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "update_validation_registration_mismatch"}

@@ -10,6 +10,7 @@ import (
 
 	"go.durable-workflow.com/sdk/internal/transport"
 	"go.durable-workflow.com/sdk/payload"
+	"go.durable-workflow.com/sdk/workflow"
 )
 
 const updateValidationPath = "/api/worker/update-validation-tasks"
@@ -30,7 +31,7 @@ type updateValidationClaim struct {
 	Queue           string                     `json:"task_queue"`
 	Name            string                     `json:"update_name"`
 	Arguments       json.RawMessage            `json:"update_arguments"`
-	Protected       json.RawMessage            `json:"protected_update"`
+	Protected       *protectedUpdateValidation `json:"protected_update"`
 	Lease           time.Time                  `json:"lease_expires_at"`
 	Namespace       string                     `json:"namespace"`
 	SignalName      string                     `json:"signal_name"`
@@ -64,7 +65,7 @@ func (r *Registration) runOneUpdateValidation(pollContext, taskParent context.Co
 	if r.validationRetired {
 		return false, errUpdateValidationSlotRetired
 	}
-	if !r.protectedSignals && len(r.validators) == 0 {
+	if !r.protectedSignals && !r.protectedUpdates && len(r.validators) == 0 {
 		return false, errors.New("worker has no registered update validators")
 	}
 	request := struct {
@@ -94,12 +95,14 @@ func (r *Registration) runOneUpdateValidation(pollContext, taskParent context.Co
 	}
 	ctx, cancel := context.WithDeadline(taskParent, task.Lease)
 	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return true, err
+	}
 	if task.Signal != nil {
 		return true, r.reportProtectedSignalValidation(ctx, task)
 	}
 	if task.UpdateID != task.ID || task.Name == "" || task.SignalName != "" ||
-		(len(task.SignalArguments) != 0 && string(task.SignalArguments) != "null") ||
-		(len(task.Protected) != 0 && string(task.Protected) != "null") {
+		(len(task.SignalArguments) != 0 && string(task.SignalArguments) != "null") {
 		return true, r.http.WrapError("poll update validation", "invalid_update_validation_claim", nil)
 	}
 	verdict, fault, abandoned := r.executeUpdateValidation(ctx, task)
@@ -119,15 +122,22 @@ func (r *Registration) runOneUpdateValidation(pollContext, taskParent context.Co
 	if fault != nil {
 		return true, fault
 	}
-	outcome := "approved"
-	if verdict != nil {
-		outcome = "rejected"
-	}
-	return true, r.reportUpdateValidation(ctx, task, verdict, outcome)
+	return true, r.reportUpdateValidation(ctx, task, verdict, validationOutcome(verdict))
 }
 
 func (r *Registration) executeUpdateValidation(ctx context.Context, task *updateValidationClaim) (*updateValidationFailure, error, bool) {
 	handler, ok := r.validators[task.Workflow][task.Name]
+	if task.Protected != nil {
+		args, failure, err := r.bindProtectedUpdate(ctx, task, ok)
+		if err != nil || failure != nil || !ok {
+			return failure, err, false
+		}
+		workflowHandler, err := r.observedWorkflow(&task.workflowObservation)
+		if err != nil {
+			return nil, err, false
+		}
+		return r.executeUpdateValidator(ctx, task, workflowHandler, handler, args)
+	}
 	if !ok {
 		return nil, errors.New("Go update validator is not registered"), false
 	}
@@ -135,7 +145,9 @@ func (r *Registration) executeUpdateValidation(ctx context.Context, task *update
 	if err != nil {
 		return nil, err, false
 	}
-	args, err := r.payloadReader().handlerArgument(ctx, payload.UpdateInput, task.Codec, task.Arguments, false)
+	reader := r.payloadReader()
+	reader.codec = payload.Codec{}
+	args, err := reader.handlerArgument(ctx, payload.UpdateInput, task.Codec, task.Arguments, false)
 	if err != nil {
 		var referenceFailure *payloadReferenceReadError
 		if errors.As(err, &referenceFailure) {
@@ -143,6 +155,12 @@ func (r *Registration) executeUpdateValidation(ctx context.Context, task *update
 		}
 		return &updateValidationFailure{Message: "Go update arguments could not be decoded"}, nil, false
 	}
+	return r.executeUpdateValidator(ctx, task, workflowHandler, handler, args)
+}
+
+func (r *Registration) executeUpdateValidator(ctx context.Context, task *updateValidationClaim,
+	workflowHandler registeredHandler[workflow.Context], handler registeredHandler[workflow.ReadOnlyContext], args []byte,
+) (*updateValidationFailure, error, bool) {
 	view, err, abandoned := r.replayObservation(ctx, &task.workflowObservation, workflowHandler)
 	if err != nil {
 		return nil, err, abandoned
@@ -169,11 +187,20 @@ func (r *Registration) executeUpdateValidation(ctx context.Context, task *update
 	select {
 	case result := <-done:
 		if result.rejection == nil {
+			if result.fault != nil && task.Protected != nil {
+				return failedProtectedUpdate(), nil, false
+			}
 			return nil, result.fault, false
 		}
 		var inputError *handlerInputError
 		if errors.As(result.rejection, &inputError) {
+			if task.Protected != nil {
+				return invalidProtectedUpdateArguments(), nil, false
+			}
 			return &updateValidationFailure{Message: "Go update arguments could not be decoded"}, nil, false
+		}
+		if task.Protected != nil {
+			return &updateValidationFailure{Reason: "update_validator_rejected", Message: "The protected update validator rejected the request."}, nil, false
 		}
 		message := boundedHandlerText(result.rejection.Error(), 4096)
 		if message == "" {
@@ -182,6 +209,18 @@ func (r *Registration) executeUpdateValidation(ctx context.Context, task *update
 		return &updateValidationFailure{Message: message}, nil, false
 	case <-ctx.Done():
 		return nil, ctx.Err(), true
+	}
+}
+
+func validationOutcome(failure *updateValidationFailure) string {
+	if failure == nil {
+		return "approved"
+	}
+	switch failure.Reason {
+	case "protected_signal_validation_failed", "update_validation_worker_failed":
+		return "failed"
+	default:
+		return "rejected"
 	}
 }
 

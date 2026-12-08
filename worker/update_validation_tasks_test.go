@@ -31,7 +31,7 @@ func TestProtectedSignalValidationChecksInputWithoutRunningHandler(t *testing.T)
 	}{
 		{name: "valid protected", value: avro.Map(map[string]avro.Value{"Amount": avro.Long(49)}), outcome: "approved"},
 		{name: "wrong Go type", value: avro.String("private input"), outcome: "rejected", reason: "invalid_signal_arguments"},
-		{name: "plain frames cannot be approved", value: avro.Map(nil), plain: true, outcome: "rejected", reason: "protected_signal_validation_failed"},
+		{name: "plain frames cannot be approved", value: avro.Map(nil), plain: true, outcome: "failed", reason: "protected_signal_validation_failed"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			protector := replayFixtureProtector{frames: make(map[payload.Boundary][]byte)}
@@ -105,14 +105,22 @@ func TestRunOneUpdateValidationUsesFrozenStateAndFencesVerdict(t *testing.T) {
 	type stateKey struct{}
 	type input struct{ Value int64 }
 	for _, test := range []struct {
-		name   string
-		value  int64
-		owner  string
-		action string
+		name            string
+		value           int64
+		owner           string
+		action          string
+		protected       bool
+		typeOnly        bool
+		changedContract bool
+		reason          string
 	}{
 		{name: "approve", value: 20, owner: "worker", action: "approve"},
 		{name: "reject", value: 7, owner: "worker", action: "reject"},
 		{name: "different owner", value: 20, owner: "another-worker"},
+		{name: "protected approval", value: 20, owner: "worker", action: "approve", protected: true},
+		{name: "protected rejection uses fixed diagnostic", value: 7, owner: "worker", action: "reject", protected: true, reason: "update_validator_rejected"},
+		{name: "protected type-only approval", value: 7, owner: "worker", action: "approve", protected: true, typeOnly: true},
+		{name: "changed retained contract", value: 20, owner: "worker", action: "reject", protected: true, changedContract: true, reason: "update_validation_worker_failed"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			base := newWorkflowClaimFixture(t)
@@ -132,33 +140,52 @@ func TestRunOneUpdateValidationUsesFrozenStateAndFencesVerdict(t *testing.T) {
 				t.Fatal(err)
 			}
 			var callbacks, reports atomic.Int32
-			if err := RegisterUpdateValidator(&registry, flow, update, func(ctx workflow.ReadOnlyContext, in input) error {
-				callbacks.Add(1)
-				if !ctx.Now().Equal(base.Clock.Start) || ctx.Value(stateKey{}) != int64(10) {
-					t.Error("validator lost its frozen clock or workflow values")
+			if !test.typeOnly {
+				if err := RegisterUpdateValidator(&registry, flow, update, func(ctx workflow.ReadOnlyContext, in input) error {
+					callbacks.Add(1)
+					if !ctx.Now().Equal(base.Clock.Start) || ctx.Value(stateKey{}) != int64(10) {
+						t.Error("validator lost its frozen clock or workflow values")
+					}
+					if in.Value <= 10 {
+						return errors.New("value must exceed 10")
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
 				}
-				if in.Value <= 10 {
-					return errors.New("value must exceed 10")
-				}
-				return nil
-			}); err != nil {
-				t.Fatal(err)
 			}
 			declaration, err := registry.declaration()
 			if err != nil {
 				t.Fatal(err)
 			}
 			validators := declaration.Commands[flow.Name()].UpdateValidators
-			if len(validators) != 1 || validators[0] != update.Name() {
+			if (!test.typeOnly && (len(validators) != 1 || validators[0] != update.Name())) ||
+				(test.typeOnly && len(validators) != 0) {
 				t.Fatalf("declared validators = %v", validators)
 			}
+			blob := encodeHistoryValue(t, []any{input{Value: test.value}})
 			claim := updateValidationClaim{
 				updateValidationFence: updateValidationFence{LeaseOwner: test.owner, Attempt: 2},
 				workflowObservation: workflowObservation{Run: base.RunID, Workflow: base.Type, Codec: base.PayloadCodec,
 					WorkflowArguments: base.Arguments, History: base.Events, LastSequence: base.LastSequence, Clock: base.Clock},
 				ID: "validation-1", UpdateID: "validation-1", Kind: "update_validation", Name: update.Name(),
 				Queue: "queue", Lease: base.LeaseExpires,
-				Arguments: json.RawMessage(`"` + encodeHistoryValue(t, []any{input{Value: test.value}}) + `"`),
+				Arguments: json.RawMessage(`"` + blob + `"`),
+			}
+			var codec payload.Codec
+			if test.protected {
+				protector := replayFixtureProtector{frames: make(map[payload.Boundary][]byte)}
+				codec = payload.Codec{Protector: &protector, AllowPlainRead: true}
+				claim.Namespace = replayFixtureNamespace
+				requiresValidator := !test.typeOnly
+				claim.Protected = &protectedUpdateValidation{Contract: goProtectedUpdateContract(update.Name()), RequireValidator: &requiresValidator}
+				if test.changedContract {
+					claim.Protected.Contract.Parameters[0].AllowsNull = false
+				}
+				claim.Arguments = json.RawMessage(`"` + protector.frame(t, payload.UpdateInput, blob) + `"`)
+				if test.typeOnly {
+					claim.History = nil
+				}
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodPost || r.Header.Get(protocolHeader) != protocolVersion {
@@ -183,8 +210,16 @@ func TestRunOneUpdateValidationUsesFrozenStateAndFencesVerdict(t *testing.T) {
 				outcome := "approved"
 				if test.action == "reject" {
 					outcome = "rejected"
-					if body.Failure == nil || body.Failure.Message != "value must exceed 10" {
-						t.Error("rejection lost its application message")
+					message := "value must exceed 10"
+					switch test.reason {
+					case "update_validator_rejected":
+						message = "The protected update validator rejected the request."
+					case "update_validation_worker_failed":
+						outcome = "failed"
+						message = "Protected update validation failed."
+					}
+					if body.Failure == nil || body.Failure.Message != message || body.Failure.Reason != test.reason {
+						t.Error("unexpected validation diagnostic")
 					}
 				} else if body.Failure != nil {
 					t.Error("approval included a failure")
@@ -198,6 +233,7 @@ func TestRunOneUpdateValidationUsesFrozenStateAndFencesVerdict(t *testing.T) {
 				t.Fatal(err)
 			}
 			registration := Registration{http: client, workerID: "worker", taskQueue: "queue", token: "current-registration",
+				namespace: claim.Namespace, payloadCodec: codec, protectedUpdates: test.protected, updates: declaration.UpdateHandlers,
 				validationSlot: make(chan struct{}, 1), workflows: declaration.WorkflowHandlers, validators: declaration.UpdateValidators}
 			worked, err := registration.RunOneUpdateValidation(t.Context())
 			if test.action == "" {
@@ -206,7 +242,11 @@ func TestRunOneUpdateValidationUsesFrozenStateAndFencesVerdict(t *testing.T) {
 				}
 				return
 			}
-			if !worked || err != nil || callbacks.Load() != 1 || reports.Load() != 1 {
+			wantCallbacks := int32(1)
+			if test.typeOnly || test.changedContract {
+				wantCallbacks = 0
+			}
+			if !worked || err != nil || callbacks.Load() != wantCallbacks || reports.Load() != 1 {
 				t.Fatalf("validation: worked=%t, callbacks=%d, reports=%d, err=%v", worked, callbacks.Load(), reports.Load(), err)
 			}
 		})
