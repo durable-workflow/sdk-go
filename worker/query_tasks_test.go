@@ -107,6 +107,48 @@ func TestQueryReadsWorkflowContextAtItsHistoryCut(t *testing.T) {
 			checkObservation(t, frame, wake, "resumed")
 		})
 	}
+	t.Run("protected query binds its retained contract", func(t *testing.T) {
+		protector := replayFixtureProtector{frames: make(map[payload.Boundary][]byte)}
+		protectedWorker := Registration{
+			queries: decl.QueryHandlers, workflows: decl.WorkflowHandlers, namespace: replayFixtureNamespace,
+			payloadCodec:         payload.Codec{Protector: &protector, AllowPlainRead: true},
+			workflowFingerprints: map[string]string{ref.Name(): "revision:v1:observation"},
+		}
+		claim := *task
+		requireBuildMatch := true
+		fingerprint := "revision:v1:observation"
+		claim.Protected = &protectedQuery{
+			Contract: goQueryContract(query.Name()), RequireBuildMatch: &requireBuildMatch, Fingerprint: &fingerprint,
+		}
+		var envelope avroEnvelope
+		if err := json.Unmarshal(claim.QueryArguments, &envelope); err != nil {
+			t.Fatal(err)
+		}
+		envelope.Blob = protector.frame(t, payload.QueryInput, envelope.Blob)
+		wire, err := json.Marshal(envelope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		claim.QueryArguments = wire
+		frame, fault, abandoned := protectedWorker.executeQuery(ctx, &claim)
+		if fault != nil || abandoned {
+			t.Fatalf("protected query failed: %v, abandoned=%t", fault, abandoned)
+		}
+		checkObservation(t, frame, wake, "resumed")
+
+		claim.QueryArguments = claim.WorkflowArguments
+		_, fault, abandoned = protectedWorker.executeQuery(ctx, &claim)
+		if fault == nil || fault.Reason != "query_payload_decode_failed" || abandoned {
+			t.Fatalf("plain input entered a protected query: %v", fault)
+		}
+
+		claim.QueryArguments = wire
+		fingerprint = "revision:v1:different"
+		_, fault, abandoned = protectedWorker.executeQuery(ctx, &claim)
+		if fault == nil || fault.Reason != "query_rejected" || abandoned {
+			t.Fatalf("changed fingerprint entered a protected query: %v", fault)
+		}
+	})
 	t.Run("tracked timer receipt awaiting application", func(t *testing.T) {
 		claim := *task
 		end := 3
