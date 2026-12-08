@@ -149,11 +149,11 @@ func (p preparedCommand) offload(ctx context.Context, c *Client) (preparedComman
 		return preparedCommand{}, err
 	}
 	if !discovery.Namespace.AvailableFor(p.Namespace) {
-		return preparedCommand{}, c.wrapError(operation, "external_payload_unavailable", nil)
+		return preparedCommand{}, c.http.WrapError(operation, "external_payload_unavailable", nil)
 	}
 	reference, wire, err := c.http.UploadExternalPayload(ctx, discovery.Namespace.Storage.Transport, p.Input.Blob)
 	if err != nil {
-		return preparedCommand{}, clientRequestError(err)
+		return preparedCommand{}, transport.ClientError(err)
 	}
 	p.Input = payloadEnvelope{Codec: "avro", External: &wire, reference: reference}
 	return p, nil

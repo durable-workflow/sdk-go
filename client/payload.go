@@ -40,5 +40,5 @@ func (c *Client) decodePayload(operation, code string, boundary payload.Boundary
 			break
 		}
 	}
-	return c.wrapError(operation, code, err)
+	return c.http.WrapError(operation, code, err)
 }

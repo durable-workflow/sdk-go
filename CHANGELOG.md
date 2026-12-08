@@ -10,10 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Client requests and external-payload transfers now return the SDK's
-  `client.Error` type with HTTP status, failure code, and retry hints.
-  Context cancellation and deadline errors remain available through
-  `errors.Is`, and raw HTTP transport errors stay internal to the SDK.
+- Client requests and external-payload transfers retain HTTP status, failure
+  code, and retry hints in `client.Error`. Context cancellation and deadline
+  errors remain available through `errors.Is`, and raw HTTP errors stay
+  internal to the client transport.
 
 ## [0.29.0] - 2026-12-08
 

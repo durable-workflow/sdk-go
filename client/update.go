@@ -252,7 +252,7 @@ func (h *UpdateHandle[Out]) Result(ctx context.Context) (_ Out, err error) {
 	}
 	defer func() {
 		if cause := ctx.Err(); cause != nil && errors.Is(err, cause) {
-			err = h.client.wrapError(operation, "request_ended", err)
+			err = h.client.http.WrapError(operation, "request_ended", err)
 		}
 	}()
 	var discovery struct {

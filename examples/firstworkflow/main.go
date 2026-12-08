@@ -44,8 +44,8 @@ func printFailure(err error) {
 	}
 	switch {
 	case request.StatusCode == 0 && request.Code == "request_failed":
-		log.Printf("Check that dw server:start-dev is running at %s, or set DW_ENDPOINT to its listening address. Connection error: %v",
-			request.Endpoint, errors.Unwrap(request))
+		log.Printf("Connection error. Check that dw server:start-dev is running at %s, or set DW_ENDPOINT to its listening address.",
+			request.Endpoint)
 	case request.StatusCode == http.StatusUnauthorized:
 		log.Print("Set DW_AUTH_TOKEN to the contents of the dev server's token file.")
 	}
