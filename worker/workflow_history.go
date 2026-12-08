@@ -86,6 +86,7 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 	var groupInputRequired bool
 	var embeddedUpdateAdmissions map[string]int
 	closeCleanup := len(history)
+	selectionCleanup := selectionCleanupStart(history, options.selectionClosingTask)
 	if options.closedFailure {
 		for closeCleanup > start && history[closeCleanup-1].Kind == "ActivityCancelled" {
 			closeCleanup--
@@ -281,7 +282,7 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 			steps = append(steps, step)
 		case "ActivityCancelled", "TimerCancelled":
 			if payload.Index >= 1 && payload.Index <= len(steps) && steps[payload.Index-1].selectionHistory != nil {
-				if err := recordSelectionStop(event, payload, steps, i >= closeCleanup && payload.CancellationReason == "run_closed"); err != nil {
+				if err := recordSelectionStop(event, payload, steps, i >= selectionCleanup); err != nil {
 					return nil, err
 				}
 				continue

@@ -212,6 +212,36 @@ func TestSelectUsesRecordedWinnerAndCancelsExactLoser(t *testing.T) {
 			if dropped := replay(history[:len(history)-1], replayOptions{offline: true}); dropped.err == nil {
 				t.Fatal("dropping a recorded cancellation passed replay")
 			}
+			// The Server also settles a loser when the workflow closes without
+			// explicitly cancelling it. That stop has no selection receipt.
+			cleaned := slices.Clone(history[:len(history)-2])
+			stop := &cleaned[len(cleaned)-1]
+			stop.TaskID = json.RawMessage(`"closing-task"`)
+			if stop.Kind == "ActivityCancelled" {
+				var payload map[string]any
+				if err := json.Unmarshal(stop.Payload, &payload); err != nil {
+					t.Fatal(err)
+				}
+				payload["cancellation_reason"] = "run_closed"
+				body, err := json.Marshal(payload)
+				if err != nil {
+					t.Fatal(err)
+				}
+				stop.Payload = body
+			}
+			closed.TaskID = stop.TaskID
+			closed.Sequence--
+			for _, plan := range []*replayTurnPlan{nil, selectionTurnPlan(wake.Sequence, closed.Sequence)} {
+				events := cleaned
+				if plan != nil {
+					events = append(cleaned, closed)
+				}
+				result := replay(events, replayOptions{offline: true, turnPlan: plan, selectionClosingTask: "closing-task"})
+				if result.err != nil || !finished || len(result.prefix) != 0 || result.command == nil ||
+					result.command.Result.Blob != encodeHistoryValue(t, winner) {
+					t.Fatalf("run close cleanup changed the selection winner: %+v", result)
+				}
+			}
 		})
 	}
 }

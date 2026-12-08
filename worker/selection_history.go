@@ -224,6 +224,52 @@ func recordSelectionStop(event historyEvent, payload stepEvent, steps []replaySt
 	return nil
 }
 
+func selectionClosingTask(kind string, task json.RawMessage) string {
+	switch kind {
+	case "WorkflowCompleted", "WorkflowFailed", "WorkflowContinuedAsNew":
+		return selectionTaskID(task)
+	}
+	return ""
+}
+
+func selectionTaskID(task json.RawMessage) string {
+	var identity string
+	if json.Unmarshal(task, &identity) != nil {
+		return ""
+	}
+	return identity
+}
+
+// A run's own terminal command settles its remaining open work. Only a
+// trailing timer stop on the closing task or a run-close activity stop can
+// belong to that cleanup.
+func selectionCleanupStart(history []historyEvent, task string) int {
+	end := len(history)
+	if task == "" {
+		return end
+	}
+	for end > 0 {
+		event := history[end-1]
+		switch event.Kind {
+		case "ActivityCancelled":
+			var stop struct {
+				Reason string `json:"cancellation_reason"`
+			}
+			if json.Unmarshal(event.Payload, &stop) != nil || stop.Reason != "run_closed" {
+				return end
+			}
+		case "TimerCancelled":
+			if selectionTaskID(event.TaskID) != task {
+				return end
+			}
+		default:
+			return end
+		}
+		end--
+	}
+	return end
+}
+
 func recordSelectionCancellation(event historyEvent, steps []replayStep) error {
 	invalid := errors.New("selection cancellation receipt does not match its physical stop")
 	var receipt selectionReceipt

@@ -108,6 +108,7 @@ func (err *workflowPanicError) Error() string {
 
 type historyEvent struct {
 	ID        string          `json:"id"`
+	TaskID    json.RawMessage `json:"workflow_task_id,omitempty"`
 	CommandID string          `json:"workflow_command_id,omitempty"`
 	Sequence  int             `json:"sequence"`
 	Kind      string          `json:"event_type"`
@@ -234,27 +235,28 @@ type workflowReplay struct {
 }
 
 type replayOptions struct {
-	logger              *slog.Logger
-	watch               *workflowWatch
-	offline             bool
-	closedFailure       bool
-	embeddedHistory     bool
-	signal              *claimedSignal
-	payloadLimits       workerPayloadLimits
-	behaviorFlags       *replayBehaviorFlags
-	updateHandlers      map[string]registeredHandler[workflow.Context]
-	signalHandlers      map[string]registeredHandler[workflow.Context]
-	anchorConditions    bool
-	conditionUpdateWait string
-	conditionBindings   []ReplayConditionBinding
-	readConditionClock  bool
-	updateID            string
-	runID               string
-	fetchExternal       externalPayloadFetch
-	turnPlan            *replayTurnPlan
-	cancellation        *cancellationReplay
-	continuation        *recordedContinuation
-	observeContext      bool
+	logger               *slog.Logger
+	watch                *workflowWatch
+	offline              bool
+	closedFailure        bool
+	embeddedHistory      bool
+	signal               *claimedSignal
+	payloadLimits        workerPayloadLimits
+	behaviorFlags        *replayBehaviorFlags
+	updateHandlers       map[string]registeredHandler[workflow.Context]
+	signalHandlers       map[string]registeredHandler[workflow.Context]
+	anchorConditions     bool
+	conditionUpdateWait  string
+	conditionBindings    []ReplayConditionBinding
+	readConditionClock   bool
+	updateID             string
+	runID                string
+	fetchExternal        externalPayloadFetch
+	turnPlan             *replayTurnPlan
+	cancellation         *cancellationReplay
+	continuation         *recordedContinuation
+	observeContext       bool
+	selectionClosingTask string
 
 	cooperativeCancellation bool
 	timerSelection          bool
@@ -265,6 +267,10 @@ func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time
 }
 
 func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], options replayOptions) (replayResult, bool) {
+	if options.selectionClosingTask == "" && len(history) != 0 {
+		tail := history[len(history)-1]
+		options.selectionClosingTask = selectionClosingTask(tail.Kind, tail.TaskID)
+	}
 	commands := history
 	if options.turnPlan != nil && options.turnPlan.readOnly && len(history) != 0 {
 		switch history[len(history)-1].Kind {

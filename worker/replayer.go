@@ -263,6 +263,7 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 	history := make([]historyEvent, 0, len(events))
 	for _, event := range events {
 		event.Kind = event.Type
+		event.TaskID = event.WorkflowTaskID
 		history = append(history, event.historyEvent)
 	}
 	var outputBlob string
@@ -364,6 +365,7 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 		signalHandlers: declaration.SignalHandlers[bundle.Workflow.Type],
 		fetchExternal:  fetch, turnPlan: turns, conditionBindings: conditionBindings, readConditionClock: true,
 		runID: runID, cancellation: recordedCancellation, continuation: continuation,
+		selectionClosingTask: selectionClosingTask(terminal.Type, terminal.WorkflowTaskID),
 	})
 	source := workflowcontext.Source{File: handler.site.File, Line: handler.site.Line}
 	if recordedCancellation != nil {
