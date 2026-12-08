@@ -104,7 +104,14 @@ futures, and completes the workflow. The pending left activity is cancelled
 without an attempt. Both cases verify the writer's history prefix and replay
 offline with turn enrollment enabled and disabled.
 
-The version 6 receipt binds all thirteen cases and their pinned Native images. It includes
+In the selection cases, the writer stops after Native records the winner and
+before a workflow worker applies it. The replacement returns the recorded
+activity or timer outcome and calls `CancelLoser` twice. The history must
+contain one cancellation of the original losing operation and preserve the
+event that resolved the selection. A cancelled activity must stay
+unclaimable. Both winners run with turn enrollment enabled and disabled.
+
+The version 7 receipt binds all seventeen cases and their pinned Native images. It includes
 separate live and offline observations for all three behavior flag states and
 both SDK versions.
 

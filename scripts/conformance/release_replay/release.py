@@ -22,10 +22,12 @@ CONTINUATION_FAMILIES = TRACKED_FAMILIES + ["continue-as-new"]
 JOIN_FAMILIES = ["activity-future-join", "activity-future-join-untracked"]
 TRACKED_FUTURE_FAMILIES = ["activity-future-join", "activity-future-retry", "activity-future-failure"]
 FUTURE_FAMILIES = TRACKED_FUTURE_FAMILIES + [f"{family}-untracked" for family in TRACKED_FUTURE_FAMILIES]
+SELECTION_FAMILIES = ["select-activity", "select-timer", "select-activity-untracked", "select-timer-untracked"]
 FAMILIES_BY_SCHEMA = {3: TRACKED_FAMILIES, 4: CONTINUATION_FAMILIES,
-                      5: CONTINUATION_FAMILIES + JOIN_FAMILIES, 6: CONTINUATION_FAMILIES + FUTURE_FAMILIES}
+                      5: CONTINUATION_FAMILIES + JOIN_FAMILIES, 6: CONTINUATION_FAMILIES + FUTURE_FAMILIES,
+                      7: CONTINUATION_FAMILIES + FUTURE_FAMILIES + SELECTION_FAMILIES}
 DIRECTIONS = ("predecessor", "candidate", "upgrade", "rollback")
-CURRENT_RECEIPT_SCHEMA = 6
+CURRENT_RECEIPT_SCHEMA = 7
 FLAG_STATES = {"ordinary": [], "known": [1, 2], "unknown": [1]}
 FLAG_READERS = ("predecessor", "candidate")
 FLAG_EVIDENCE = {
@@ -168,6 +170,9 @@ def read_receipt(path):
                               for family in future_families for direction in DIRECTIONS)
         require(IMAGE.fullmatch(receipt.get("futures_server_image", "")),
                 "activity future cases need a pinned Native image")
+    if schema_version >= 7:
+        evidence_files.update(f"cases/{family}/{direction}.prefix.json"
+                              for family in SELECTION_FAMILIES for direction in DIRECTIONS)
     reorder = "cases/reordered-activity-results"
     evidence_files.update(f"{reorder}/{direction}.live-report.json" for direction in ("upgrade", "rollback"))
     evidence_files.add(f"{reorder}/offline-reports.jsonl")
