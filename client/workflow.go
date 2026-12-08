@@ -213,5 +213,6 @@ func (c *Client) fetchExternalPayload(ctx context.Context, reference transport.E
 	if err := c.request(ctx, "discover external payload transport", http.MethodGet, "/api/cluster/info", nil, &discovery); err != nil {
 		return nil, err
 	}
-	return c.http.FetchExternalPayload(ctx, discovery.WorkerProtocol.ServerCapabilities.ExternalPayload, reference)
+	data, err := c.http.FetchExternalPayload(ctx, discovery.WorkerProtocol.ServerCapabilities.ExternalPayload, reference)
+	return data, transport.ClientError(err)
 }

@@ -153,7 +153,7 @@ func (p preparedCommand) offload(ctx context.Context, c *Client) (preparedComman
 	}
 	reference, wire, err := c.http.UploadExternalPayload(ctx, discovery.Namespace.Storage.Transport, p.Input.Blob)
 	if err != nil {
-		return preparedCommand{}, err
+		return preparedCommand{}, transport.ClientError(err)
 	}
 	p.Input = payloadEnvelope{Codec: "avro", External: &wire, reference: reference}
 	return p, nil

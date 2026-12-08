@@ -1,0 +1,140 @@
+package client_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	dw "go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/client"
+)
+
+type clientRoundTrip func(*http.Request) (*http.Response, error)
+
+func (roundTrip clientRoundTrip) RoundTrip(request *http.Request) (*http.Response, error) {
+	return roundTrip(request)
+}
+
+type failedResponseBody struct{ error }
+
+func (body failedResponseBody) Read([]byte) (int, error) { return 0, body.error }
+
+func TestClientErrorKeepsOnlyContextFromHTTPFailures(t *testing.T) {
+	raw := errors.New("custom transport diagnostic")
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	expired, finish := context.WithDeadline(t.Context(), time.Unix(1, 0))
+	defer finish()
+	for _, test := range []struct {
+		name, code string
+		ctx        context.Context
+		status     int
+		contextErr error
+	}{
+		{name: "send", code: "request_failed", ctx: t.Context()},
+		{name: "read response", code: "response_read_failed", ctx: t.Context(), status: http.StatusOK},
+		{name: "cancelled", code: "request_failed", ctx: cancelled, contextErr: context.Canceled},
+		{name: "expired", code: "request_failed", ctx: expired, contextErr: context.DeadlineExceeded},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			sdk := newErrorFixtureClient(t, func(request *http.Request) (*http.Response, error) {
+				if test.status != 0 {
+					return &http.Response{StatusCode: test.status, Body: io.NopCloser(failedResponseBody{raw})}, nil
+				}
+				return nil, errors.Join(request.Context().Err(), raw)
+			})
+			_, err := sdk.StartNamed(test.ctx, "fixture.client.error", client.StartOptions{WorkflowID: "run", TaskQueue: "fixture"})
+			refusal := assertClientRequestError(t, err, raw, "start workflow", test.code, test.status)
+			if errors.Unwrap(refusal) != test.contextErr || (test.contextErr != nil && !errors.Is(err, test.contextErr)) {
+				t.Fatalf("client error did not preserve the expected context cause: %v", err)
+			}
+		})
+	}
+}
+
+func TestClientErrorPreservesHTTPRefusal(t *testing.T) {
+	sdk := newErrorFixtureClient(t, func(*http.Request) (*http.Response, error) {
+		body := `{"reason":"busy","retry_after_seconds":3}`
+		return &http.Response{
+			StatusCode: http.StatusTooManyRequests,
+			Body:       io.NopCloser(strings.NewReader(body)),
+		}, nil
+	})
+	_, err := sdk.StartNamed(t.Context(), "fixture.client.error", client.StartOptions{WorkflowID: "run", TaskQueue: "fixture"})
+	var refusal *client.Error
+	if !errors.As(err, &refusal) || refusal.StatusCode != http.StatusTooManyRequests ||
+		refusal.Code != "busy" || refusal.RetryAfterSeconds != 3 {
+		t.Fatalf("client error lost the Server's refusal fields: %v", err)
+	}
+}
+
+func TestExternalTransfersReturnClientErrors(t *testing.T) {
+	raw := errors.New("external transfer diagnostic")
+	const capability = `{"schema":"durable-workflow.v2.runtime-external-payload-transport.v1",
+		"version":1,"reference_schema":"durable-workflow.v2.runtime-external-payload-reference.v1",
+		"upload":{"method":"POST","path":"/api/external-payloads/v1","content_type":"application/octet-stream"},
+		"fetch":{"method":"GET","path_template":"/api/external-payloads/v1/{referenceId}","content_type":"application/octet-stream"},
+		"limits":{"max_payload_bytes":2048,"request_timeout_seconds":2}}`
+	sdk := newErrorFixtureClient(t, func(request *http.Request) (*http.Response, error) {
+		var body string
+		switch request.Method + " " + request.URL.Path {
+		case "GET /api/cluster/info":
+			body = `{"namespace":{"name":"fixture","exists":true,"external_payload_storage":{
+				"version":1,"schema":"durable-workflow.v2.runtime-external-payload-reference.v1",
+				"configured":true,"enabled":true,"status":"available","transport":` + capability + `}},
+				"worker_protocol":{"server_capabilities":{"runtime_external_payload_transport":` + capability + `}}}`
+		case "GET /api/workflows/example/runs/run-1":
+			body = `{"status":"completed","output_envelope":{"codec":"avro","external_payload":{
+				"schema":"durable-workflow.v2.runtime-external-payload-reference.v1",
+				"reference_id":"ep_01M6AMBC6WGHS4SECC1QCWFC39","codec":"avro","size_bytes":16,
+				"sha256":"` + strings.Repeat("0", 64) + `"}}}`
+		case "GET /api/external-payloads/v1/ep_01M6AMBC6WGHS4SECC1QCWFC39", "POST /api/external-payloads/v1":
+			return nil, raw
+		default:
+			t.Fatalf("unexpected fixture request %s %s", request.Method, request.URL.Path)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	handle, err := client.SelectRun[string](sdk, "example", "run-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	signal, err := client.PrepareSignal(handle, dw.Signal[dw.Unit]("notify"), dw.Unit{}, "request-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = signal.Offload(t.Context(), sdk)
+	assertClientRequestError(t, err, raw, "upload external payload", "request_failed", 0)
+	_, err = handle.Result(t.Context())
+	assertClientRequestError(t, err, raw, "fetch external payload", "request_failed", 0)
+}
+
+func newErrorFixtureClient(t *testing.T, roundTrip clientRoundTrip) *client.Client {
+	t.Helper()
+	sdk, err := client.New(client.Config{
+		Endpoint: "https://fixture.invalid", Namespace: "fixture", HTTPClient: &http.Client{Transport: roundTrip},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sdk
+}
+
+func assertClientRequestError(t *testing.T, err, raw error, operation, code string, status int) *client.Error {
+	t.Helper()
+	var refusal *client.Error
+	if !errors.As(err, &refusal) || refusal.Operation != operation || refusal.Code != code ||
+		refusal.Endpoint != "https://fixture.invalid" || refusal.StatusCode != status {
+		t.Fatalf("unexpected client failure: %v", err)
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) || errors.Is(err, raw) || strings.Contains(err.Error(), raw.Error()) {
+		t.Fatalf("client error exposed the transport cause: %v", err)
+	}
+	return refusal
+}

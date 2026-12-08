@@ -98,9 +98,27 @@ func (err *Error) Error() string {
 	return fmt.Sprintf("%s at %s: %s", err.Operation, err.Endpoint, err.Code)
 }
 
-// Unwrap exposes the underlying request, transport, or decoding error.
+// Unwrap returns the retained cause.
 func (err *Error) Unwrap() error {
 	return err.cause
+}
+
+// ClientError copies the HTTP failure's SDK fields and context cause. Other
+// errors pass through unchanged.
+func ClientError(err error) error {
+	var request *Error
+	if !errors.As(err, &request) {
+		return err
+	}
+	failure := *request
+	failure.cause = nil
+	switch {
+	case errors.Is(request.cause, context.Canceled):
+		failure.cause = context.Canceled
+	case errors.Is(request.cause, context.DeadlineExceeded):
+		failure.cause = context.DeadlineExceeded
+	}
+	return &failure
 }
 
 // Endpoint is the Server base URL.
