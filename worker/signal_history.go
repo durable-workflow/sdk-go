@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"encoding/base64"
 	"errors"
 	"time"
 
@@ -74,11 +75,11 @@ func (step *replayStep) recordSignal(event historyEvent, payload stepEvent, read
 			payload.CommandID != signal.event.CommandID || payload.Value.Codec != "avro" {
 			return errors.New("applied signal does not match its received signal")
 		}
-		value, err := reader.read(payloadcodec.SignalInput, payload.Value.Blob)
+		matches, err := reader.matchesSignalApplication(signal.event.Arguments, payload.Value, signal.input)
 		if err != nil {
 			return &workflowHistoryDecodeError{event: kind, sequence: event.Sequence, cause: err}
 		}
-		if !value.Equal(signal.input) {
+		if !matches {
 			return errors.New("applied signal input differs from its received arguments")
 		}
 		step.resolved = signal.received
@@ -159,4 +160,17 @@ func (reader replayPayloadReader) signalArguments(arguments avroEnvelope) ([]avr
 		return nil, errors.New("signal arguments must be an Avro array")
 	}
 	return items, nil
+}
+
+func (reader replayPayloadReader) matchesSignalApplication(arguments, applied avroEnvelope, received avro.Value) (bool, error) {
+	if reader.codec.Protector != nil {
+		frame, err := base64.StdEncoding.DecodeString(arguments.Blob)
+		if err == nil && avro.IsProtectedValue(frame) {
+			// Native reuses the full, already authenticated signal arguments
+			// as the application value. Its reader owns the plaintext.
+			return applied == arguments, nil
+		}
+	}
+	value, err := reader.read(payloadcodec.SignalInput, applied.Blob)
+	return err == nil && value.Equal(received), err
 }

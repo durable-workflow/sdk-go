@@ -244,6 +244,37 @@ func (p *replayFixtureProtector) Open(ctx payload.Context, frame avro.ProtectedV
 	return plain, nil
 }
 
+func TestProtectedSignalApplicationPreservesItsReceivedFrame(t *testing.T) {
+	protector := replayFixtureProtector{frames: make(map[payload.Boundary][]byte)}
+	reader := replayPayloadReader{namespace: replayFixtureNamespace, codec: payload.Codec{Protector: &protector}}
+	arguments := avroEnvelope{Codec: "avro", Blob: protector.frame(t, payload.SignalInput, encodeHistoryValue(t, []any{"received"}))}
+	received, err := reader.singleSignalInput(arguments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	matches, err := reader.matchesSignalApplication(arguments, arguments, received)
+	if err != nil || !matches {
+		t.Fatalf("application refused the received protected arguments: %v", err)
+	}
+	raw, err := base64.StdEncoding.DecodeString(arguments.Blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame, err := avro.DecodeProtectedValue(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame.Nonce[0]++
+	raw, err = avro.EncodeProtectedValue(frame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := avroEnvelope{Codec: "avro", Blob: base64.StdEncoding.EncodeToString(raw)}
+	if matches, err = reader.matchesSignalApplication(arguments, changed, received); err != nil || matches {
+		t.Fatalf("application accepted another valid frame for the received value: %v", err)
+	}
+}
+
 func assertActivityIntegrityFault(t *testing.T, err error) {
 	t.Helper()
 	var fault *workflowHistoryDecodeError

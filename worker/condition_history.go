@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"go.durable-workflow.com/sdk/avro"
-	payloadcodec "go.durable-workflow.com/sdk/payload"
 )
 
 type conditionSignal struct {
@@ -181,11 +180,11 @@ func (step *replayStep) recordConditionSignal(event historyEvent, payload stepEv
 		default:
 			return errors.New("Go condition signals support at most one input argument")
 		}
-		applied, err := reader.read(payloadcodec.SignalInput, payload.Value.Blob)
+		matches, err := reader.matchesSignalApplication(input.receipt.Arguments, payload.Value, received)
 		if err != nil {
 			return &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence, reason: "payload_type_mismatch", cause: err}
 		}
-		if !applied.Equal(received) {
+		if !matches {
 			return errors.New("applied condition signal differs from its receipt")
 		}
 		wait.signal = input
