@@ -239,17 +239,29 @@ func (r *Registration) reportQuery(ctx context.Context, task *queryClaim, result
 
 func (r *Registration) completeQuery(ctx context.Context, task *queryClaim, request queryReport, result []byte) error {
 	limit := r.payloadLimits.payload()
-	if base64.StdEncoding.EncodedLen(len(result)) <= limit {
-		request.Result = &avroEnvelope{Codec: "avro", Blob: base64.StdEncoding.EncodeToString(result)}
-		body, err := json.Marshal(request)
+	if base64.StdEncoding.EncodedLen(len(result)) > limit {
+		return errQueryResultTooLarge
+	}
+	request.Result = &avroEnvelope{Codec: "avro", Blob: base64.StdEncoding.EncodeToString(result)}
+	if r.payloadCodec.Protector != nil {
+		protected, err := r.commitPayload(payload.QueryResult, request.Result)
+		var oversized *workflowPayloadTooLarge
+		if errors.As(err, &oversized) {
+			return errQueryResultTooLarge
+		}
 		if err != nil {
 			return err
 		}
-		if len(body) <= limit {
-			return r.sendQueryReport(ctx, task, "complete", "completed", json.RawMessage(body))
-		}
+		request.Result = protected
 	}
-	return errQueryResultTooLarge
+	body, err := json.Marshal(request)
+	if err != nil {
+		return err
+	}
+	if len(body) > limit {
+		return errQueryResultTooLarge
+	}
+	return r.sendQueryReport(ctx, task, "complete", "completed", json.RawMessage(body))
 }
 
 func (r *Registration) sendQueryReport(ctx context.Context, task *queryClaim, action, outcome string, request any) error {

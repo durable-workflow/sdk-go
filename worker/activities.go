@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/tracewire"
 	"go.durable-workflow.com/sdk/internal/transport"
 	"go.durable-workflow.com/sdk/payload"
@@ -142,7 +143,7 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 			heartbeats = make(chan activityHeartbeatRequest)
 			activityContext = context.WithValue(activityContext, activityHeartbeatKey{}, activityHeartbeats{
 				activity: activityContext, fence: claim.fence(), requests: heartbeats,
-				maxBytes: r.payloadLimits.payload(),
+				maxBytes: r.payloadLimits.payload(), protected: r.payloadCodec.Protector != nil,
 			})
 		}
 		var stopObservation func() activityLifetime
@@ -195,6 +196,10 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 		outcome = "failed"
 		return true, r.failActivity(reportContext, claim, failed, activityContext.Err() != nil)
 	}
+	return true, r.completeActivity(reportContext, claim, result)
+}
+
+func (r *Registration) completeActivity(ctx context.Context, claim *activityClaim, result []byte) error {
 	request := struct {
 		AttemptID  string       `json:"activity_attempt_id"`
 		LeaseOwner string       `json:"lease_owner"`
@@ -203,7 +208,24 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 		AttemptID: claim.AttemptID, LeaseOwner: claim.LeaseOwner,
 		Result: avroEnvelope{Codec: "avro", Blob: base64.StdEncoding.EncodeToString(result)},
 	}
-	return true, r.recordActivity(reportContext, claim, "complete", "completed", request)
+	if r.payloadCodec.Protector == nil {
+		return r.recordActivity(ctx, claim, "complete", "completed", request)
+	}
+
+	protected, err := r.commitPayload(payload.ActivityResult, &request.Result)
+	if err != nil {
+		return err
+	}
+	request.Result = *protected
+	body, err := json.Marshal(request)
+	if err != nil {
+		return err
+	}
+	if limit := r.payloadLimits.payload(); len(body) > limit {
+		return &workflowPayloadTooLarge{part: "activity completion", bytes: len(body), limit: limit}
+	}
+	// The report may be retried. Reuse the sealed frame and exact body.
+	return r.recordActivity(ctx, claim, "complete", "completed", json.RawMessage(body))
 }
 
 func waitForActivityCallback(ctx context.Context, handler registeredHandler[context.Context], claim *activityClaim, reader replayPayloadReader, abandon <-chan struct{}) ([]byte, error, bool) {
@@ -278,12 +300,22 @@ func classifyActivityFailure(failed error) (failure.Application, bool) {
 }
 
 func (r *Registration) failActivity(ctx context.Context, claim *activityClaim, failed error, interrupted bool) error {
+	protected := r.payloadCodec.Protector != nil
+	if protected {
+		classified, _ := failure.ClassifyApplication(failed)
+		if classified != nil && classified.Details != nil {
+			return &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported, Message: "protected activity failure does not support details"}
+		}
+	}
 	report, classified := classifyActivityFailure(failed)
 	if interrupted && !classified {
-		release, _, err := failure.ReportApplication(&durableworkflow.ApplicationError{
+		lost := &durableworkflow.ApplicationError{
 			Type: "worker_lost", Message: "The worker stopped before the activity produced an outcome",
-			Details: map[string]string{"reason": "worker_lost", "cause": "worker_shutdown"},
-		})
+		}
+		if !protected {
+			lost.Details = map[string]string{"reason": "worker_lost", "cause": "worker_shutdown"}
+		}
+		release, _, err := failure.ReportApplication(lost)
 		if err != nil {
 			return err
 		}

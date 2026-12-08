@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	"go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/transport"
+	"go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/workflow"
 )
 
@@ -192,8 +194,13 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 		reason        string
 		message       string
 		transportCode string
+		protected     bool
+		limit         int
 	}{
 		{name: "complete"},
+		{name: "protected complete", protected: true},
+		{name: "protected body exceeds limit", protected: true, limit: 130,
+			reason: "query_result_exceeds_budget", message: "Go query result exceeds the Server limit"},
 		{name: "empty workflow arguments"},
 		{name: "negotiated flag reader"},
 		{name: "wrong receipt", transportCode: "invalid_query_receipt"},
@@ -260,11 +267,21 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 					if complete.Swap(true) {
 						t.Error("query was completed twice")
 					}
-					var body queryReport
+					var body struct {
+						queryReport
+						Projection json.RawMessage `json:"result"`
+					}
 					err := json.NewDecoder(request.Body).Decode(&body)
 					if err != nil || body.queryFence != claim.queryFence || body.Failure != nil || body.Result == nil ||
-						body.Result.Codec != "avro" || body.Result.Blob != encodeHistoryValue(t, int8(5)) {
+						body.Result.Codec != "avro" || body.Projection != nil {
 						t.Error("invalid fenced query completion")
+					} else if tc.protected {
+						frame, err := base64.StdEncoding.DecodeString(body.Result.Blob)
+						if err != nil || !avro.IsProtectedValue(frame) {
+							t.Error("query result is missing the protected Avro frame")
+						}
+					} else if body.Result.Blob != encodeHistoryValue(t, int8(5)) {
+						t.Error("incorrect query result")
 					}
 					if tc.name == "server limit" {
 						w.WriteHeader(http.StatusRequestEntityTooLarge)
@@ -335,7 +352,18 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 			if tc.name == "advertised limit" {
 				registration.payloadLimits.PayloadBytes = 180
 			}
+			protector := &commandPayloadProtector{}
+			if tc.protected {
+				registration.namespace = "Registered.Namespace"
+				registration.payloadCodec = payload.Codec{Protector: protector, AllowPlainRead: true}
+				registration.payloadLimits.PayloadBytes = tc.limit
+			}
 			worked, err := registration.RunOneQuery(t.Context())
+			if tc.protected && !slices.Equal(protector.contexts, []payload.Context{{
+				Namespace: registration.namespace, Boundary: payload.QueryResult,
+			}}) {
+				t.Fatalf("unexpected query seal contexts: %v", protector.contexts)
+			}
 			if registration.queryBusy.Load() {
 				t.Fatal("query slot stayed occupied after reporting the result")
 			}
