@@ -46,6 +46,7 @@ jobs:
           test "$(cd otel && go list -m)" = go.durable-workflow.com/sdk/otel
           test "$(cd workflowtest && go list -m)" = go.durable-workflow.com/sdk/workflowtest
           test "$(cd analyzer && go list -m)" = go.durable-workflow.com/sdk/analyzer
+          test "$(cd payloadcrypto && go list -m)" = go.durable-workflow.com/sdk/payloadcrypto
       - name: Check formatting
         env:
           GO_MATRIX_VERSION: ${{ matrix.go }}
@@ -86,6 +87,27 @@ jobs:
         run: |
           go vet ./...
           go test -race -count=1 ./...
+      - name: Verify the optional payload keyring
+        working-directory: payloadcrypto
+        env:
+          GOWORK: "off"
+          GOPROXY: https://proxy.golang.org
+          GOSUMDB: sum.golang.org
+        run: |
+          test "$(go list -m -f '{{if .Replace}}{{.Replace.Path}}{{end}}' go.durable-workflow.com/sdk)" = ""
+          go mod verify
+          go vet ./...
+          go test -race -count=1 ./...
+      - name: Check the keyring under strict FIPS mode
+        working-directory: payloadcrypto
+        shell: bash
+        env:
+          GOFIPS140: v1.0.0
+          GODEBUG: fips140=only
+          GOWORK: "off"
+        run: |
+          go test -v -count=1 -run '^TestStrictFIPSRefusesPayloadProtection$' ./... | tee strict-fips.log
+          grep -q '^--- PASS: TestStrictFIPSRefusesPayloadProtection ' strict-fips.log
       - name: Golden Avro Value vectors
         shell: bash
         run: |
