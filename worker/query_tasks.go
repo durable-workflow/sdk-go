@@ -52,6 +52,9 @@ type queryClaim struct {
 	QueryArguments json.RawMessage `json:"query_arguments"`
 	Deadline       time.Time       `json:"query_deadline_at"`
 	Lease          time.Time       `json:"lease_expires_at"`
+	Namespace      string          `json:"namespace"`
+	Queue          string          `json:"task_queue"`
+	Protected      *protectedQuery `json:"protected_query"`
 }
 
 // RunOneQuery polls one query, observes its frozen history, and reports its result.
@@ -102,6 +105,10 @@ func (r *Registration) runOneQuery(pollContext, taskParent context.Context, clai
 	if task.ID == "" || task.Run == "" || task.Attempt < 1 || task.LeaseOwner != r.workerID || task.Deadline.IsZero() || task.Lease.IsZero() {
 		return true, &transport.Error{Operation: "poll query", Endpoint: r.http.Endpoint(), Code: "invalid_query_claim"}
 	}
+	if task.Protected != nil && (!r.protectedQueries || r.payloadCodec.Protector == nil ||
+		task.Namespace != r.namespace || task.Queue != r.taskQueue) {
+		return true, r.http.WrapError("poll protected query", "invalid_protected_query_claim", nil)
+	}
 	if err := pollContext.Err(); err != nil {
 		return true, err
 	}
@@ -139,9 +146,20 @@ func (r *Registration) executeQuery(ctx context.Context, task *queryClaim) ([]by
 	if err != nil {
 		return nil, queryReplayFailure(err), false
 	}
-	queryArgs, err := r.payloadReader().handlerArgument(ctx, payload.QueryInput, task.Codec, task.QueryArguments, false)
-	if err != nil {
-		return nil, queryInputFailure(err), false
+	var queryArgs []byte
+	if task.Protected != nil {
+		var failure *queryFailure
+		queryArgs, failure = r.bindProtectedQuery(ctx, task, handler)
+		if failure != nil {
+			return nil, failure, false
+		}
+	} else {
+		reader := r.payloadReader()
+		reader.codec = payload.Codec{}
+		queryArgs, err = reader.handlerArgument(ctx, payload.QueryInput, task.Codec, task.QueryArguments, false)
+		if err != nil {
+			return nil, queryInputFailure(err), false
+		}
 	}
 	view, err, abandoned := r.replayObservation(ctx, &task.workflowObservation, workflowHandler)
 	if err != nil {
