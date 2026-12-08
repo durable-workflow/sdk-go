@@ -54,7 +54,7 @@ type scenario struct {
 	tracked         bool
 }
 
-func loadScenario(name string) (scenario, error) {
+func loadScenario(name, mode string) (scenario, error) {
 	fixture := scenario{
 		ref:         dw.Workflow[input, string]("qualification.release-replay." + name),
 		registry:    &worker.Registry{},
@@ -140,7 +140,7 @@ func loadScenario(name string) (scenario, error) {
 			_, err := workflow.AwaitSignal(ctx, answer)
 			return value.Value, err
 		}
-	case "version-marker", "staged-patch-legacy":
+	case "version-marker", "staged-patch-legacy", "deprecated-patch":
 		fixture.tracked = true
 		fixture.checkpointEvent = "VersionMarkerRecorded"
 		fixture.requiredEvents = []string{"SignalWaitOpened", "SignalApplied"}
@@ -153,6 +153,9 @@ func loadScenario(name string) (scenario, error) {
 			fixture.result = "legacy"
 		}
 		handler = versionMarkerHandler
+		if name == "deprecated-patch" && mode != "write" {
+			handler = deprecatedPatchHandler
+		}
 	case "saga-compensation":
 		fixture.tracked = true
 		fixture.checkpointEvent = "ChildRunFailed"
@@ -614,8 +617,8 @@ func writeCheckpoint(ctx context.Context, sdk *client.Client, registration *work
 	if selected.Sequence <= 0 {
 		return fmt.Errorf("history does not contain the persisted %s checkpoint", fixture.checkpointEvent)
 	}
-	if fixture.legacyPatch {
-		if err := verifyStagedPatchHistory(export, fixture.patchID, -1, false); err != nil {
+	if fixture.patchID != "" {
+		if err := verifyStagedPatchHistory(export, fixture.patchID, fixture.patchVersion(), false); err != nil {
 			return err
 		}
 		if err := writeHistoryPrefix(path, wire); err != nil {
@@ -736,10 +739,12 @@ func resumeCheckpoint(ctx context.Context, sdk *client.Client, registration *wor
 			return err
 		}
 	}
-	if fixture.legacyPatch {
+	if fixture.patchID != "" {
 		if err := verifyHistoryPrefix(path, data); err != nil {
 			return err
 		}
+	}
+	if fixture.legacyPatch {
 		if err := runActivePatchControl(ctx, sdk, registration, endpoint, token, key, path, fixture); err != nil {
 			return err
 		}
@@ -790,11 +795,7 @@ func validateResumedHistory(export history, selected checkpoint, fixture scenari
 		}
 	}
 	if fixture.patchID != "" {
-		version := 1
-		if fixture.legacyPatch {
-			version = -1
-		}
-		return verifyStagedPatchHistory(export, fixture.patchID, version, true)
+		return verifyStagedPatchHistory(export, fixture.patchID, fixture.patchVersion(), true)
 	}
 	if fixture.compensates {
 		child, started, failed := events["ChildWorkflowScheduled"], events["ChildRunStarted"], events["ChildRunFailed"]
@@ -857,7 +858,7 @@ func run(ctx context.Context, args []string) error {
 	if len(args) < 3 {
 		return errors.New("usage: fixture replay FAMILY EXPORT, or fixture (write|resume) FAMILY WORKFLOW_ID OUTPUT_PREFIX")
 	}
-	fixture, err := loadScenario(args[1])
+	fixture, err := loadScenario(args[1], args[0])
 	if err != nil {
 		return err
 	}

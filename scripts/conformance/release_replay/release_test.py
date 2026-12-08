@@ -39,6 +39,8 @@ class ReleaseReceiptTest(unittest.TestCase):
             receipt["families"] += ["parallel-timer", "parallel-timer-untracked"]
         if schema_version >= 10:
             receipt["families"].append("staged-patch-legacy")
+        if schema_version >= 11:
+            receipt["families"].append("deprecated-patch")
         entries = {"receipt.json": json.dumps(receipt).encode()}
         for family in receipt["families"]:
             for direction in ("predecessor", "candidate", "upgrade", "rollback"):
@@ -50,6 +52,8 @@ class ReleaseReceiptTest(unittest.TestCase):
                 if family == "staged-patch-legacy":
                     for suffix in ("prefix.json", "activated.history.json"):
                         entries[f"cases/{family}/{direction}.{suffix}"] = b"{}\n"
+                if schema_version >= 11 and family in ("version-marker", "deprecated-patch"):
+                    entries[f"cases/{family}/{direction}.prefix.json"] = b"[]\n"
                 if family.startswith(("activity-future-", "select-", "parallel-condition", "parallel-timer")):
                     entries[f"cases/{family}/{direction}.prefix.json"] = b"[]\n"
         for name in ("upgrade.live-report.json", "rollback.live-report.json", "offline-reports.jsonl"):
@@ -205,6 +209,16 @@ class ReleaseReceiptTest(unittest.TestCase):
         for suffix in ("prefix", "activated.history"):
             with self.subTest(suffix=suffix):
                 path = self.write_archive(schema_version=10, omit=f"cases/staged-patch-legacy/rollback.{suffix}.json")
+                with self.assertRaisesRegex(ValueError, "missing required case evidence"):
+                    read_receipt(path)
+
+    def test_deprecated_patch_archive_requires_both_writer_prefixes(self):
+        receipt = read_receipt(self.write_archive(schema_version=11))
+        self.assertEqual(len(receipt["families"]), 23)
+        self.assertEqual(receipt["families"][-1], "deprecated-patch")
+        for family in ("version-marker", "deprecated-patch"):
+            with self.subTest(family=family):
+                path = self.write_archive(schema_version=11, omit=f"cases/{family}/rollback.prefix.json")
                 with self.assertRaisesRegex(ValueError, "missing required case evidence"):
                     read_receipt(path)
 
