@@ -14,6 +14,7 @@ import (
 	"go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/internal/names"
 	"go.durable-workflow.com/sdk/internal/tracewire"
+	"go.durable-workflow.com/sdk/payload"
 )
 
 // UpdateOptions configures admission of a workflow update.
@@ -114,7 +115,7 @@ func StartUpdate[In, Out, RunOut any](ctx context.Context, h *Handle[RunOut], re
 		trimmed == "" || strings.HasPrefix(strings.ToLower(trimmed), "dw-bridge:") {
 		return nil, errors.New("update request ID must be a non-reserved UTF-8 identifier of at most 255 characters")
 	}
-	payload, err := encodeArguments([]any{input})
+	arguments, err := h.client.encodeArguments(payload.UpdateInput, []any{input})
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +123,7 @@ func StartUpdate[In, Out, RunOut any](ctx context.Context, h *Handle[RunOut], re
 		RequestID string              `json:"request_id"`
 		Input     payloadEnvelope     `json:"input"`
 		Trace     *tracewire.Envelope `json:"observability_context,omitempty"`
-	}{RequestID: requestID, Input: payload, Trace: h.client.traceContext(ctx, "update")}
+	}{RequestID: requestID, Input: arguments, Trace: h.client.traceContext(ctx, "update")}
 	path := "/api/workflows/" + url.PathEscape(h.WorkflowID) + "/runs/" + url.PathEscape(h.RunID) +
 		"/update/" + url.PathEscape(name)
 	var receipt updateReceipt
@@ -205,8 +206,7 @@ func (h *UpdateHandle[Out]) Result(ctx context.Context) (_ Out, err error) {
 
 func (h *UpdateHandle[Out]) decodeResult(ctx context.Context, operation string, output *payloadEnvelope) (Out, error) {
 	var result Out
-	handle := Handle[Out]{client: h.client}
-	err := handle.decodeOutput(ctx, operation, "", output, &result)
+	err := h.client.decodeOutput(ctx, operation, payload.UpdateResult, "", output, &result)
 	return result, err
 }
 

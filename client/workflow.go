@@ -11,10 +11,10 @@ import (
 	"time"
 
 	"go.durable-workflow.com/sdk"
-	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/names"
 	"go.durable-workflow.com/sdk/internal/tracewire"
 	"go.durable-workflow.com/sdk/internal/transport"
+	"go.durable-workflow.com/sdk/payload"
 )
 
 var workflowIDPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
@@ -101,7 +101,7 @@ func start[Out any](ctx context.Context, c *Client, name string, options StartOp
 	if !names.Valid(options.TaskQueue) {
 		return nil, errors.New("task queue must be a UTF-8 name of 1 to 255 bytes")
 	}
-	input, err := encodeArguments(arguments)
+	input, err := c.encodeArguments(payload.WorkflowInput, arguments)
 	if err != nil {
 		return nil, err
 	}
@@ -132,18 +132,6 @@ func start[Out any](ctx context.Context, c *Client, name string, options StartOp
 	return &Handle[Out]{WorkflowID: result.WorkflowID, RunID: result.RunID, client: c}, nil
 }
 
-func encodeArguments(arguments []any) (payloadEnvelope, error) {
-	value, err := avro.ValueOf(arguments)
-	if err != nil {
-		return payloadEnvelope{}, err
-	}
-	blob, err := avro.EncodeBlob(value)
-	if err != nil {
-		return payloadEnvelope{}, err
-	}
-	return payloadEnvelope{Codec: "avro", Blob: blob}, nil
-}
-
 // Result waits for the selected run's result until ctx ends. A closed run
 // with a different outcome is reported as an error.
 func (h *Handle[Out]) Result(ctx context.Context) (Out, error) {
@@ -170,7 +158,7 @@ func (h *Handle[Out]) Result(ctx context.Context) (Out, error) {
 		}
 		switch response.Status {
 		case "completed":
-			err := h.decodeOutput(ctx, operation, response.ClosedReason, response.Output, &result)
+			err := h.client.decodeOutput(ctx, operation, payload.WorkflowResult, response.ClosedReason, response.Output, &result)
 			return result, err
 		case "failed", "cancelled", "terminated":
 			return result, &Error{Operation: operation, Endpoint: h.client.http.Endpoint(), Code: response.Status}
@@ -187,8 +175,8 @@ func (h *Handle[Out]) Result(ctx context.Context) (Out, error) {
 	}
 }
 
-func (h *Handle[Out]) decodeOutput(ctx context.Context, operation, closedReason string, output *payloadEnvelope, result *Out) error {
-	failure := &Error{Operation: operation, Endpoint: h.client.http.Endpoint()}
+func (c *Client) decodeOutput(ctx context.Context, operation string, boundary payload.Boundary, closedReason string, output *payloadEnvelope, result any) error {
+	failure := &Error{Operation: operation, Endpoint: c.http.Endpoint()}
 	switch {
 	case closedReason == "continued":
 		failure.Code = "continued_as_new"
@@ -197,26 +185,19 @@ func (h *Handle[Out]) decodeOutput(ctx context.Context, operation, closedReason 
 	case output.ExternalStorage != nil:
 		failure.Code = "external_payload_unsupported"
 	case output.referenceError != nil:
-		return h.client.http.WrapError(operation, "external_payload_unsupported", output.referenceError)
+		return c.http.WrapError(operation, "external_payload_unsupported", output.referenceError)
 	case output.Codec != "avro":
 		failure.Code = "unsupported_payload_codec"
 	default:
 		blob := output.Blob
 		if output.External != nil {
-			data, err := h.client.fetchExternalOutput(ctx, output.reference)
+			data, err := c.fetchExternalOutput(ctx, output.reference)
 			if err != nil {
 				return err
 			}
 			blob = string(data)
 		}
-		value, err := avro.DecodeBlob(blob)
-		if err == nil {
-			err = value.Decode(result)
-		}
-		if err == nil {
-			return nil
-		}
-		return h.client.http.WrapError(operation, "invalid_workflow_output", err)
+		return c.decodePayload(operation, "invalid_workflow_output", boundary, blob, result)
 	}
 	return failure
 }

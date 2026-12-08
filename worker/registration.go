@@ -18,6 +18,7 @@ import (
 	"go.durable-workflow.com/sdk/internal/tracewire"
 	"go.durable-workflow.com/sdk/internal/transport"
 	"go.durable-workflow.com/sdk/metrics"
+	"go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/workflow"
 )
 
@@ -106,6 +107,8 @@ type Registration struct {
 	metrics         metrics.Recorder
 	readyAge        bool
 	payloadLimits   workerPayloadLimits
+	payloadCodec    payload.Codec
+	namespace       string
 	externalPayload transport.ExternalPayloadTransport
 	observeActivity bool
 	renewActivity   bool
@@ -404,6 +407,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		metrics:              config.Metrics,
 		readyAge:             string(ad.ServerCapabilities.ClaimedTaskReadyAge) == "true",
 		payloadLimits:        discovery.Limits,
+		namespace:            response.Namespace,
 		externalPayload:      ad.ServerCapabilities.ExternalPayload,
 		observeActivity:      activitySlots > 0 && (cooperativeActivity || cooperativeWorkflow),
 		workflowCancellation: cooperativeWorkflow,
