@@ -242,6 +242,29 @@ func TestSelectUsesRecordedWinnerAndCancelsExactLoser(t *testing.T) {
 					t.Fatalf("run close cleanup changed the selection winner: %+v", result)
 				}
 			}
+
+			// Both operations can resolve before the worker resumes. Equal
+			// timestamps still leave the recorded history sequence decisive.
+			history = slices.Clone(history[:wake.Sequence])
+			if winner == "timer" {
+				add("ActivityStarted", activity.parallelGroup, activityFields(map[string]any{"activity_attempt_id": "attempt-1"}))
+				add("ActivityCompleted", activity.parallelGroup, activityFields(map[string]any{
+					"activity_attempt_id": "attempt-1", "result": avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, "activity")},
+				}))
+			} else {
+				add("TimerFired", timer.parallelGroup, timerFields)
+			}
+			for index := terminal.Sequence; index < len(history); index++ {
+				history[index].Recorded = terminal.Recorded
+			}
+			for _, plan := range []*replayTurnPlan{nil, selectionTurnPlan(len(history), 0)} {
+				result := replay(history, replayOptions{timerSelection: true, turnPlan: plan})
+				if result.err != nil || !finished || len(result.prefix) != 0 || result.command == nil ||
+					result.command.Type != "complete_workflow" || result.command.Result.Blob != encodeHistoryValue(t, winner) ||
+					!result.observation.Now().Equal(terminal.Recorded) {
+					t.Fatalf("equal timestamps changed the recorded %s winner: %+v", winner, result)
+				}
+			}
 		})
 	}
 }
