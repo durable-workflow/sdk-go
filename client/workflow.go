@@ -191,7 +191,7 @@ func (c *Client) decodeOutput(ctx context.Context, operation string, boundary pa
 	default:
 		blob := output.Blob
 		if output.External != nil {
-			data, err := c.fetchExternalOutput(ctx, output.reference)
+			data, err := c.fetchExternalPayload(ctx, output.reference)
 			if err != nil {
 				return err
 			}
@@ -202,7 +202,7 @@ func (c *Client) decodeOutput(ctx context.Context, operation string, boundary pa
 	return failure
 }
 
-func (c *Client) fetchExternalOutput(ctx context.Context, reference transport.ExternalPayloadReference) ([]byte, error) {
+func (c *Client) fetchExternalPayload(ctx context.Context, reference transport.ExternalPayloadReference) ([]byte, error) {
 	var discovery struct {
 		WorkerProtocol struct {
 			ServerCapabilities struct {

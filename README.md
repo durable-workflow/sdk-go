@@ -64,6 +64,15 @@ DW_ENDPOINT="http://127.0.0.1:PORT" DW_AUTH_TOKEN="$(cat /path/to/workdir/token)
 - [Capability matrix](https://durable-workflow.com/docs/2.0/capabilities/)
 - [Compatibility guide](https://durable-workflow.com/docs/2.0/compatibility/)
 
+### Retry a keyed signal or update
+
+Use `client.PrepareSignal` or `client.PrepareUpdate` to encode the request once.
+Persist the prepared value as JSON before calling its `Submit` method. After an
+uncertain outcome, unmarshal it into the same prepared type and call `Submit`
+with an authenticated client for the original Server and namespace. The saved
+value includes the original request key and input. The client supplies its
+current authentication on each submission.
+
 ### Update input and replay failures
 
 Register an optional admission check with `worker.RegisterUpdateValidator`

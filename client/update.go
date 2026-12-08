@@ -24,6 +24,58 @@ type UpdateOptions struct {
 	RequestID string
 }
 
+// PreparedUpdate holds a keyed update with its original encoded input. Save
+// its JSON before submitting if the retry can cross a process boundary.
+type PreparedUpdate[Out any] struct{ command preparedCommand }
+
+// PrepareUpdate validates the destination and encodes the input without
+// submitting the update. It allocates a request ID when options omits one.
+func PrepareUpdate[In, Out, RunOut any](h *Handle[RunOut], ref durableworkflow.UpdateRef[In, Out], input In, options UpdateOptions) (PreparedUpdate[Out], error) {
+	name, err := updateTarget(h, ref)
+	if err != nil {
+		return PreparedUpdate[Out]{}, err
+	}
+	if !validPreparedRun(h.RunID) || !validPreparedName(name) || !validPreparedNamespace(h.client.http.Namespace()) {
+		return PreparedUpdate[Out]{}, errors.New("invalid prepared update destination")
+	}
+	requestID, err := updateRequestID(options)
+	if err != nil {
+		return PreparedUpdate[Out]{}, err
+	}
+	arguments, err := h.client.encodeArguments(payload.UpdateInput, []any{input})
+	if err != nil {
+		return PreparedUpdate[Out]{}, err
+	}
+	command := newPreparedCommand(h.client, "update", payload.UpdateInput, h.WorkflowID, h.RunID, name, requestID, arguments)
+	return PreparedUpdate[Out]{command: command}, nil
+}
+
+// RequestID returns the retained key for this submission.
+func (p PreparedUpdate[Out]) RequestID() string { return p.command.RequestID }
+
+// Submit sends the prepared input to the original Server and namespace.
+func (p PreparedUpdate[Out]) Submit(ctx context.Context, c *Client) (*UpdateHandle[Out], error) {
+	if err := p.command.checkClient(ctx, c); err != nil {
+		return nil, err
+	}
+	command := p.command
+	return submitUpdate[Out](ctx, c, command.WorkflowID, command.RunID, command.Name, command.RequestID, command.Input)
+}
+
+// MarshalJSON encodes the prepared request for storage.
+func (p PreparedUpdate[Out]) MarshalJSON() ([]byte, error) { return p.command.marshal() }
+
+// UnmarshalJSON restores a prepared update without encoding the input. Use the
+// result type of the update that created the saved request.
+func (p *PreparedUpdate[Out]) UnmarshalJSON(raw []byte) error {
+	command, err := readPreparedCommand(raw, "update", payload.UpdateInput, validUpdateRequestID)
+	if err != nil {
+		return err
+	}
+	p.command = command
+	return nil
+}
+
 // UpdateHandle identifies an admitted update. It can read its outcome after
 // the update moves to a successor run.
 type UpdateHandle[Out any] struct {
@@ -98,56 +150,83 @@ func (c *Client) requestUpdate(ctx context.Context, operation, method, path stri
 // StartUpdate submits typed input to a named handler on the selected run and
 // waits for admission. Result reads the admitted update without resubmission.
 func StartUpdate[In, Out, RunOut any](ctx context.Context, h *Handle[RunOut], ref durableworkflow.UpdateRef[In, Out], input In, options UpdateOptions) (*UpdateHandle[Out], error) {
-	const operation = "start workflow update"
-	if h == nil || h.client == nil || h.client.http == nil || !workflowIDPattern.MatchString(h.WorkflowID) || h.RunID == "" {
-		return nil, errors.New("start update requires a selected workflow run")
+	name, err := updateTarget(h, ref)
+	if err != nil {
+		return nil, err
 	}
-	name := names.TrimWire(ref.Name())
-	if !names.Valid(name) {
-		return nil, errors.New("update name must be a valid UTF-8 wire name")
+	requestID, err := updateRequestID(options)
+	if err != nil {
+		return nil, err
 	}
-	requestID := options.RequestID
-	if requestID == "" {
-		requestID = "sdk-go-update-" + rand.Text()
-	}
-	trimmed := strings.TrimSpace(requestID)
-	if !utf8.ValidString(requestID) || utf8.RuneCountInString(requestID) > 255 ||
-		trimmed == "" || strings.HasPrefix(strings.ToLower(trimmed), "dw-bridge:") {
-		return nil, errors.New("update request ID must be a non-reserved UTF-8 identifier of at most 255 characters")
+	if h.client.payloadCodec.Protector != nil {
+		return nil, ErrPreparedCommandRequired
 	}
 	arguments, err := h.client.encodeArguments(payload.UpdateInput, []any{input})
 	if err != nil {
 		return nil, err
 	}
+	return submitUpdate[Out](ctx, h.client, h.WorkflowID, h.RunID, name, requestID, arguments)
+}
+
+func updateTarget[In, Out, RunOut any](h *Handle[RunOut], ref durableworkflow.UpdateRef[In, Out]) (string, error) {
+	if h == nil || h.client == nil || h.client.http == nil || !workflowIDPattern.MatchString(h.WorkflowID) || h.RunID == "" {
+		return "", errors.New("start update requires a selected workflow run")
+	}
+	name := names.TrimWire(ref.Name())
+	if !names.Valid(name) {
+		return "", errors.New("update name must be a valid UTF-8 wire name")
+	}
+	return name, nil
+}
+
+func updateRequestID(options UpdateOptions) (string, error) {
+	requestID := options.RequestID
+	if requestID == "" {
+		requestID = "sdk-go-update-" + rand.Text()
+	}
+	if !validUpdateRequestID(requestID) {
+		return "", errors.New("update request ID must be a non-reserved UTF-8 identifier of at most 255 characters")
+	}
+	return requestID, nil
+}
+
+func validUpdateRequestID(requestID string) bool {
+	trimmed := strings.TrimSpace(requestID)
+	return utf8.ValidString(requestID) && utf8.RuneCountInString(requestID) <= 255 && trimmed != "" &&
+		!strings.HasPrefix(strings.ToLower(trimmed), "dw-bridge:")
+}
+
+func submitUpdate[Out any](ctx context.Context, c *Client, workflowID, runID, name, requestID string, arguments payloadEnvelope) (*UpdateHandle[Out], error) {
+	const operation = "start workflow update"
 	body := struct {
 		RequestID string              `json:"request_id"`
 		Input     payloadEnvelope     `json:"input"`
 		Trace     *tracewire.Envelope `json:"observability_context,omitempty"`
-	}{RequestID: requestID, Input: arguments, Trace: h.client.traceContext(ctx, "update")}
-	path := "/api/workflows/" + url.PathEscape(h.WorkflowID) + "/runs/" + url.PathEscape(h.RunID) +
+	}{RequestID: requestID, Input: arguments, Trace: c.traceContext(ctx, "update")}
+	path := "/api/workflows/" + url.PathEscape(workflowID) + "/runs/" + url.PathEscape(runID) +
 		"/update/" + url.PathEscape(name)
 	var receipt updateReceipt
-	if err := h.client.requestUpdate(ctx, operation, http.MethodPost, path, body, &receipt); err != nil {
+	if err := c.requestUpdate(ctx, operation, http.MethodPost, path, body, &receipt); err != nil {
 		return nil, &UpdateRequestError{RequestID: requestID, cause: err}
 	}
 	target := receipt.RequestedRunID
 	if target == "" {
 		target = receipt.RunID
 	}
-	if receipt.WorkflowID != h.WorkflowID || target != h.RunID || receipt.RunID == "" ||
+	if receipt.WorkflowID != workflowID || target != runID || receipt.RunID == "" ||
 		receipt.UpdateID == "" || receipt.Name != name ||
 		(receipt.RequestID != "" && receipt.RequestID != requestID) {
 		return nil, &UpdateRequestError{RequestID: requestID, cause: &Error{
-			Operation: operation, Endpoint: h.client.http.Endpoint(), Code: "invalid_update_receipt",
+			Operation: operation, Endpoint: c.http.Endpoint(), Code: "invalid_update_receipt",
 		}}
 	}
-	completed, err := updateOutput(h.client, operation, receipt)
+	completed, err := updateOutput(c, operation, receipt)
 	if err != nil {
 		return nil, &UpdateRequestError{RequestID: requestID, cause: err}
 	}
 	return &UpdateHandle[Out]{
 		WorkflowID: receipt.WorkflowID, RunID: receipt.RunID, UpdateID: receipt.UpdateID,
-		RequestID: requestID, Retained: receipt.Retained, client: h.client, completed: completed,
+		RequestID: requestID, Retained: receipt.Retained, client: c, completed: completed,
 	}, nil
 }
 
