@@ -58,10 +58,12 @@ func TestColdReplayReleasesItsCoroutinesAfterEveryOutcome(t *testing.T) {
 
 func assertReplayCoroutinesStopped(t *testing.T, started chan string, want int) {
 	t.Helper()
-	close(started)
+	if count := len(started); count != want {
+		t.Fatalf("recorded %d coroutine starts, want %d", count, want)
+	}
 	coroutines := make(map[string]struct{}, want)
-	for header := range started {
-		coroutines[header] = struct{}{}
+	for range want {
+		coroutines[<-started] = struct{}{}
 	}
 	if _, invalid := coroutines[""]; invalid || len(coroutines) != want {
 		t.Fatalf("recorded %d distinct coroutine headers, want %d valid headers", len(coroutines), want)

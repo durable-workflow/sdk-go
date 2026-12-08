@@ -32,15 +32,22 @@ func TestParallelConditionFalseWakePreservesEachSibling(t *testing.T) {
 			}
 			var calls int
 			var evaluations []string
+			started := make(chan string, 3)
+			panicOnWake := false
 			handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ dw.Unit) ([]string, error) {
+				started <- string(currentGoroutineHeader())
 				approvals := new(int)
 				ctx = workflow.WithValue(ctx, scopeKey{}, approvals)
 				makeBranch := func(name string, required int) func(workflow.Context) (string, error) {
 					return func(branch workflow.Context) (string, error) {
+						started <- string(currentGoroutineHeader())
 						ready, err := workflow.AwaitCondition(branch, workflow.ConditionOptions{
 							Key: "same-label", Revision: "fixture", Timeout: 10 * time.Second,
 						}, func() bool {
 							evaluations = append(evaluations, name)
+							if panicOnWake && calls != 0 {
+								panic("condition wake fixture")
+							}
 							return *approvals >= required
 						})
 						if err == nil && !ready {
@@ -77,8 +84,19 @@ func TestParallelConditionFalseWakePreservesEachSibling(t *testing.T) {
 					options.turnPlan = plan
 				}
 				result, abandoned := runWorkflowReplay(t.Context(), history, start, input, handler, options)
-				if abandoned || result.err != nil || calls != wantCalls {
+				if abandoned || calls != wantCalls {
 					t.Fatalf("condition replay = %+v, abandoned = %t, signal calls = %d, want %d", result, abandoned, calls, wantCalls)
+				}
+				assertReplayCoroutinesStopped(t, started, 3)
+				if panicOnWake {
+					var fault *workflowPanicError
+					if !errors.As(result.err, &fault) || fault.value != "condition wake fixture" || result.command != nil {
+						t.Fatalf("predicate panic did not unwind the group: %+v", result)
+					}
+					return result
+				}
+				if result.err != nil {
+					t.Fatal(result.err)
 				}
 				if completed {
 					want := []string{"left", "right", "left", "right", "left", "right", "right"}
@@ -167,6 +185,9 @@ func TestParallelConditionFalseWakePreservesEachSibling(t *testing.T) {
 				closeTurn()
 			}
 			checkParallelResult(t, replay(nil, 3, true))
+			panicOnWake = true
+			replay(nil, 1, true)
+			panicOnWake = false
 
 			if tracked {
 				// Moving one shared application to another turn cannot also
@@ -182,6 +203,7 @@ func TestParallelConditionFalseWakePreservesEachSibling(t *testing.T) {
 				if result.err == nil || calls != 0 {
 					t.Fatalf("replay used a condition input from the wrong turn: %+v", result)
 				}
+				assertReplayCoroutinesStopped(t, started, 0)
 			}
 
 			// The last satisfaction belongs to the right sibling even though
