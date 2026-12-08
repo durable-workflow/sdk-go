@@ -287,18 +287,33 @@ func (r *Registration) completeQuery(ctx context.Context, task *queryClaim, requ
 
 func (r *Registration) sendQueryReport(ctx context.Context, task *queryClaim, action, outcome string, request any) error {
 	const operation = "report query"
-	var receipt struct {
-		Task     string `json:"query_task_id"`
-		Attempt  int    `json:"query_task_attempt"`
-		Outcome  string `json:"outcome"`
-		Recorded bool   `json:"recorded"`
-	}
 	path := queryTaskPath + "/" + url.PathEscape(task.ID) + "/" + action
-	if err := r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, r.observationProtocol(), request, &receipt); err != nil {
+	var receipt queryReportReceipt
+	send := func() error {
+		receipt = queryReportReceipt{}
+		return r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, r.observationProtocol(), request, &receipt)
+	}
+	err := send()
+	retried := task.Protected != nil && r.protectedQueries && (outcome == "completed" || outcome == "failed") &&
+		retryTerminalReport(ctx, err)
+	if retried {
+		// Native compares the report with its retained terminal decision,
+		// including the sealed result or the failure fields.
+		err = send()
+	}
+	if err != nil {
 		return err
 	}
-	if receipt.Task != task.ID || receipt.Attempt != task.Attempt || receipt.Outcome != outcome || !receipt.Recorded {
+	if receipt.Task != task.ID || receipt.Attempt != task.Attempt || receipt.Outcome != outcome ||
+		receipt.Recorded == nil || (!*receipt.Recorded && !retried) {
 		return &transport.Error{Operation: operation, Endpoint: r.http.Endpoint(), Code: "invalid_query_receipt"}
 	}
 	return nil
+}
+
+type queryReportReceipt struct {
+	Task     string `json:"query_task_id"`
+	Attempt  int    `json:"query_task_attempt"`
+	Outcome  string `json:"outcome"`
+	Recorded *bool  `json:"recorded"`
 }
