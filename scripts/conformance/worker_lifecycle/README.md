@@ -31,6 +31,21 @@ Either mode can print the module identity before a receipt exists. Validation
 of a finished published receipt always requires all seven cells. The worker
 scenarios and the first published repeat are tracked in Go #7 and #1.
 
+The [installed drain workflow](../../../.github/workflows/worker-drain.yml)
+runs the SIGTERM drain and terminal report cases on each core version tag.
+You can also dispatch the workflow from main with a published SDK tag. It
+retains `go-worker-drain.json` after validating both cases with the shared
+checker. The receipt identifies the public module ZIP, compiled SDK dependency,
+and Native 3.49.0 amd64 image.
+
+To run those two cases locally, use Docker, jq, OpenSSL, and Python with the
+pinned corpus checkout above.
+
+```sh
+bash scripts/conformance/worker_lifecycle/run-drain.sh \
+  go-worker-drain.json "$CORPUS_CHECKOUT" "$GO_RELEASE_TAG"
+```
+
 For the Go SIGTERM driver's single observation, put the emitted object at
 `cases.sigterm_drain` in the shared receipt, copy the module identity into
 `sdk`, and supply the observed Native artifact identity in `runtime`.
