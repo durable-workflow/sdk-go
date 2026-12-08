@@ -53,6 +53,15 @@ func PrepareUpdate[In, Out, RunOut any](h *Handle[RunOut], ref durableworkflow.U
 // RequestID returns the retained key for this submission.
 func (p PreparedUpdate[Out]) RequestID() string { return p.command.RequestID }
 
+// Offload stores the encoded input in the original Server's external payload
+// storage and returns a copy with the same request key. Call it before the
+// first Submit and save the returned preparation for all submission retries.
+// The Server manages the lifetime of uploaded objects that remain unattached.
+func (p PreparedUpdate[Out]) Offload(ctx context.Context, c *Client) (PreparedUpdate[Out], error) {
+	command, err := p.command.offload(ctx, c)
+	return PreparedUpdate[Out]{command: command}, err
+}
+
 // Submit sends the prepared input to the original Server and namespace.
 func (p PreparedUpdate[Out]) Submit(ctx context.Context, c *Client) (*UpdateHandle[Out], error) {
 	if err := p.command.checkClient(ctx, c); err != nil {
