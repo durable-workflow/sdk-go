@@ -43,14 +43,14 @@ server=''
 environment="$out/runtime.env"
 databases="$out/.replay-storage"
 families=(single-activity signal-wait condition-timeout update-wait)
-extended_families=(version-marker saga-compensation)
+extended_families=(version-marker saga-compensation continue-as-new)
 reorder_family=reordered-activity-results
 fixture_dir="$source_dir/../../../testdata/replay-regressions"
 report="$source_dir/../../../worker/testdata/reordered-activity-results-after-checkpoint-report.json"
 
 for tag in "$predecessor" "$candidate"; do
     mkdir "$out/$tag"
-    cp "$source_dir"/{main.go,behavior_flags.go,go.mod,go.sum} "$out/$tag/"
+    cp "$source_dir"/{main.go,behavior_flags.go,continuation.go,go.mod,go.sum} "$out/$tag/"
 done
 if [[ -n "$candidate_revision" ]]; then
     mkdir "$out/candidate-module"
@@ -275,7 +275,7 @@ done
 jq -n --arg server "$server_image" --arg toolchain "$go_image" \
     --arg flag_server "$flag_server_image" --arg flag_corpus "$flag_corpus_revision" \
     --slurpfile predecessor "$out/$predecessor/identity.json" --slurpfile candidate "$out/$candidate/identity.json" '
-    {schema_version:3, server_image:$server, extended_server_image:$flag_server, toolchain_image:$toolchain, predecessor:$predecessor[0],
+    {schema_version:4, server_image:$server, extended_server_image:$flag_server, toolchain_image:$toolchain, predecessor:$predecessor[0],
       candidate:$candidate[0], families:$ARGS.positional,
       offline_replay:"passed", live_restart:"passed", reordered_results_after_restart:"passed",
       behavior_flags:{server_image:$flag_server, corpus_revision:$flag_corpus,

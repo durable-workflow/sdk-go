@@ -17,7 +17,10 @@ MODULE = "go.durable-workflow.com/sdk"
 WORKFLOW = ".github/workflows/release-replay.yml"
 ARTIFACT = "go-release-replay.tar.gz"
 BASE_FAMILIES = ["single-activity", "signal-wait", "condition-timeout", "update-wait"]
-FAMILIES = BASE_FAMILIES + ["version-marker", "saga-compensation"]
+TRACKED_FAMILIES = BASE_FAMILIES + ["version-marker", "saga-compensation"]
+FAMILIES = TRACKED_FAMILIES + ["continue-as-new"]
+DIRECTIONS = ("predecessor", "candidate", "upgrade", "rollback")
+CURRENT_RECEIPT_SCHEMA = 4
 FLAG_STATES = {"ordinary": [], "known": [1, 2], "unknown": [1]}
 FLAG_READERS = ("predecessor", "candidate")
 FLAG_EVIDENCE = {
@@ -142,14 +145,18 @@ def read_receipt(path):
                 flag_evidence[name.as_posix()] = json.load(archive.extractfile(member))
     require(isinstance(receipt, dict), "the replay archive is missing its receipt")
     schema_version = receipt.get("schema_version", 1)
-    require(type(schema_version) is int and schema_version in {1, 2, 3}, "unsupported replay receipt version")
-    families = FAMILIES if schema_version == 3 else BASE_FAMILIES
+    require(type(schema_version) is int and 1 <= schema_version <= CURRENT_RECEIPT_SCHEMA,
+            "unsupported replay receipt version")
+    families = {3: TRACKED_FAMILIES, 4: FAMILIES}.get(schema_version, BASE_FAMILIES)
     evidence_files = {
         f"cases/{family}/{direction}.{kind}.json"
         for family in families
-        for direction in ("predecessor", "candidate", "upgrade", "rollback")
+        for direction in DIRECTIONS
         for kind in ("checkpoint", "history", "result")
     }
+    if schema_version == 4:
+        evidence_files.update(f"cases/continue-as-new/{direction}.{kind}.json"
+                              for direction in DIRECTIONS for kind in ("original", "prefix"))
     reorder = "cases/reordered-activity-results"
     evidence_files.update(f"{reorder}/{direction}.live-report.json" for direction in ("upgrade", "rollback"))
     evidence_files.add(f"{reorder}/offline-reports.jsonl")
@@ -159,9 +166,9 @@ def read_receipt(path):
                 "live_restart", "offline_replay", "reordered_results_after_restart"
             )) and IMAGE.fullmatch(receipt.get("server_image", "")),
             "the replay receipt does not show every required result on a pinned Native image")
-    if schema_version == 3:
+    if schema_version >= 3:
         require(IMAGE.fullmatch(receipt.get("extended_server_image", "")),
-                "the version marker and saga cases need a pinned Native image")
+                "tracked replay cases need a pinned Native image")
     if schema_version >= 2:
         verify_flag_evidence(receipt, flag_evidence)
     else:
@@ -270,8 +277,8 @@ def main():
                        candidate_checksum=installed["candidate"]["checksum"], native_image=installed["server_image"])
 
         if args.publish_notes:
-            require(source.get("schema_version") == installed.get("schema_version") == 3,
-                    "publication requires both runs to verify all six replay families")
+            require(source.get("schema_version") == installed.get("schema_version") == CURRENT_RECEIPT_SCHEMA,
+                    "publication requires source and installed runs to verify all current replay families")
             notes = args.publish_notes.resolve(strict=True)
             extra_assets = [file.resolve(strict=True) for file in args.asset]
             require(notes.is_file() and all(file.is_file() for file in extra_assets),

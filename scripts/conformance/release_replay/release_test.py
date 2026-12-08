@@ -20,14 +20,19 @@ class ReleaseReceiptTest(unittest.TestCase):
             "reordered_results_after_restart": "passed",
             "server_image": "ghcr.io/durable-workflow/server@sha256:" + "a" * 64,
         }
-        if schema_version == 3:
+        if schema_version >= 3:
             receipt["families"] += ["version-marker", "saga-compensation"]
             receipt["extended_server_image"] = "ghcr.io/durable-workflow/server@sha256:" + "b" * 64
+        if schema_version == 4:
+            receipt["families"].append("continue-as-new")
         entries = {"receipt.json": json.dumps(receipt).encode()}
         for family in receipt["families"]:
             for direction in ("predecessor", "candidate", "upgrade", "rollback"):
                 for suffix in ("checkpoint.json", "history.json", "result.json"):
                     entries[f"cases/{family}/{direction}.{suffix}"] = b"{}\n"
+                if family == "continue-as-new":
+                    for suffix in ("original.json", "prefix.json"):
+                        entries[f"cases/{family}/{direction}.{suffix}"] = b"{}\n"
         for name in ("upgrade.live-report.json", "rollback.live-report.json", "offline-reports.jsonl"):
             entries[f"cases/reordered-activity-results/{name}"] = b"{}\n"
         if schema_version >= 2:
@@ -93,6 +98,17 @@ class ReleaseReceiptTest(unittest.TestCase):
         for family in ("version-marker", "saga-compensation"):
             with self.subTest(family=family):
                 path = self.write_archive(schema_version=3, omit=f"cases/{family}/rollback.history.json")
+                with self.assertRaisesRegex(ValueError, "missing required case evidence"):
+                    read_receipt(path)
+
+    def test_continuation_archive_passes(self):
+        receipt = read_receipt(self.write_archive(schema_version=4))
+        self.assertEqual(receipt["families"][-1], "continue-as-new")
+
+    def test_continuation_archive_requires_original_and_writer_prefix(self):
+        for kind in ("original", "prefix"):
+            with self.subTest(kind=kind):
+                path = self.write_archive(schema_version=4, omit=f"cases/continue-as-new/rollback.{kind}.json")
                 with self.assertRaisesRegex(ValueError, "missing required case evidence"):
                     read_receipt(path)
 

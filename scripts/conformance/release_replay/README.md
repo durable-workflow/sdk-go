@@ -1,22 +1,23 @@
 # Published Go SDK replay
 
-The fixture exercises all six shared replay families. The activity, signal,
-condition-timeout and update cases use the original pinned Native Server image.
-The version-marker and saga-compensation cases use the newer pinned image with
+The fixture exercises all six shared replay families and a tracked
+continue-as-new case. The activity, signal, condition-timeout and update cases
+use the original pinned Native Server image. The version-marker,
+saga-compensation and continue-as-new cases use the newer pinned image with
 workflow turn enrollment enabled. That image also reads the retained behavior
 flag histories.
 Run it with Bash, Docker, jq, OpenSSL, and Python 3.10 or later with SQLite
 support. Use a new output directory.
 
 ```sh
-bash scripts/conformance/release_replay/run.sh ./replay-evidence v0.18.0 v0.19.0
+bash scripts/conformance/release_replay/run.sh ./replay-evidence v0.28.0 v0.29.0
 ```
 
 To qualify a release before tagging, compare the published predecessor with the
 exact candidate commit. The runner builds a Git archive of that commit.
 
 ```sh
-bash scripts/conformance/release_replay/run.sh ./source-evidence v0.19.0 --source "$(git rev-parse HEAD)"
+bash scripts/conformance/release_replay/run.sh ./source-evidence v0.29.0 --source "$(git rev-parse HEAD)"
 ```
 
 On protected main, run the [Go release replay workflow](https://github.com/durable-workflow/sdk-go/actions/workflows/release-replay.yml)
@@ -77,7 +78,15 @@ marker. For saga compensation, the writer records the failed child and the
 reader compensates once on the same parent run. Both directions also replay the
 completed histories offline.
 
-The version 3 receipt binds all six families and both Native images. It includes
+In the continue-as-new case, the writer creates a linked successor, records
+one side effect in that successor and stops at its signal wait. The replacement
+completes the original successor and must preserve its recorded event prefix
+and avoid rerunning the side effect. Both directions replay the original and
+its linked successor offline and replay the successor to completion on its
+own. The evidence includes the original export and the writer's event prefix
+for each handoff.
+
+The version 4 receipt binds all seven cases and both Native images. It includes
 separate live and offline observations for all three behavior flag states and
 both SDK versions.
 

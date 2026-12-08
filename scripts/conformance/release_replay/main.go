@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	dw "go.durable-workflow.com/sdk"
@@ -44,6 +45,7 @@ type scenario struct {
 	resumeTurns     int
 	patchID         string
 	compensates     bool
+	continuation    *atomic.Int32
 }
 
 func loadScenario(name string) (scenario, error) {
@@ -177,6 +179,12 @@ func loadScenario(name string) (scenario, error) {
 			}
 			return workflow.CallActivity(ctx, compensate, arg)
 		}
+	case continuationFamily:
+		fixture.checkpointEvent = "SignalWaitOpened"
+		fixture.requiredEvents = []string{"SideEffectRecorded", "SignalReceived", "SignalApplied"}
+		fixture.result = continuationResult
+		fixture.continuation = new(atomic.Int32)
+		handler = continuationHandler(fixture.continuation)
 	default:
 		return scenario{}, fmt.Errorf("unknown replay family %q", name)
 	}
@@ -207,6 +215,8 @@ type checkpoint struct {
 	RunID      string `json:"run_id"`
 	Sequence   int64  `json:"checkpoint_history_sequence"`
 	UpdateID   string `json:"update_id,omitempty"`
+	Original   string `json:"original_run_id,omitempty"`
+	LinkID     string `json:"workflow_link_id,omitempty"`
 }
 
 type event struct {
@@ -222,6 +232,9 @@ type event struct {
 		ChildCallID     string `json:"child_call_id"`
 		ExceptionType   string `json:"exception_type"`
 		ActivityID      string `json:"activity_execution_id"`
+		ContinuedFrom   string `json:"continued_from_run_id"`
+		ContinuedTo     string `json:"continued_to_run_id"`
+		WorkflowLinkID  string `json:"workflow_link_id"`
 	} `json:"payload"`
 }
 
@@ -371,6 +384,11 @@ func writeCheckpoint(ctx context.Context, sdk *client.Client, registration *work
 	if err := advance(ctx, registration.RunOneWorkflow); err != nil {
 		return err
 	}
+	if fixture.continuation != nil {
+		return writeContinuation(ctx, registration, endpoint, token, path, fixture, checkpoint{
+			WorkflowID: handle.WorkflowID, RunID: handle.RunID,
+		})
+	}
 	if fixture.compensates {
 		childErr := advance(ctx, registration.RunOneWorkflow)
 		var joined interface{ Unwrap() []error }
@@ -424,6 +442,10 @@ func writeCheckpoint(ctx context.Context, sdk *client.Client, registration *work
 	if selected.Sequence <= 0 {
 		return fmt.Errorf("history does not contain the persisted %s checkpoint", fixture.checkpointEvent)
 	}
+	return saveCheckpoint(path, selected)
+}
+
+func saveCheckpoint(path string, selected checkpoint) error {
 	encoded, err := json.Marshal(selected)
 	if err != nil {
 		return err
@@ -496,12 +518,17 @@ func resumeCheckpoint(ctx context.Context, sdk *client.Client, registration *wor
 	if result != fixture.result {
 		return fmt.Errorf("fixture result %q differs from %q", result, fixture.result)
 	}
-	data, export, err := fetchHistory(ctx, endpoint, token, selected, fixture.patchID != "" || fixture.compensates)
+	data, export, err := fetchHistory(ctx, endpoint, token, selected, fixture.patchID != "" || fixture.compensates || fixture.continuation != nil)
 	if err != nil {
 		return err
 	}
 	if err := validateResumedHistory(export, selected, fixture); err != nil {
 		return err
+	}
+	if fixture.continuation != nil {
+		if err := verifyContinuation(path, selected, data, export, fixture); err != nil {
+			return err
+		}
 	}
 	if err := os.WriteFile(path+".history.json", data, 0600); err != nil {
 		return err
@@ -624,6 +651,9 @@ func run(ctx context.Context, args []string) error {
 		content, err := os.ReadFile(args[2])
 		if err != nil {
 			return err
+		}
+		if fixture.continuation != nil {
+			return replayContinuation(ctx, args[2], content, fixture)
 		}
 		err = worker.ReplayExport(ctx, fixture.registry, content)
 		if args[0] == "mismatch-offline" {
