@@ -6,6 +6,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-08
+
+### Added
+
+- The `payload` package defines typed namespace and operation context for the
+  shared Avro `ProtectedValue` v1 format. It exposes framing and provider hooks
+  for separate payload-protection modules.
+
+### Changed
+
+- Workflow replay reads recorded payloads through their typed boundaries and
+  preserves the original frames. The client, worker, and public replayer use
+  ordinary Avro.
+
 ## [0.25.0] - 2026-12-08
 
 ### Added
@@ -387,7 +401,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.25.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.26.0...HEAD
+[0.26.0]: https://github.com/durable-workflow/sdk-go/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/durable-workflow/sdk-go/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/durable-workflow/sdk-go/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/durable-workflow/sdk-go/compare/v0.22.0...v0.23.0
