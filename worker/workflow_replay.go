@@ -170,6 +170,7 @@ type replayStep struct {
 
 type activityStep struct {
 	name              string
+	inlineArguments   string
 	recordedArguments *avro.Value
 	schedule          activitySchedule
 	attempt           string
@@ -559,7 +560,7 @@ func (activity *activityStep) matches(name, arguments string, options workflowco
 		return false
 	}
 	if activity.recordedArguments == nil {
-		return activity.schedule.Arguments.Blob == arguments
+		return activity.inlineArguments == arguments
 	}
 	actual, err := avro.DecodeBlob(arguments)
 	return err == nil && activity.recordedArguments.Equal(actual)

@@ -1,15 +1,16 @@
 package worker
 
 import (
+	"encoding/json"
 	"slices"
 
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
 type activitySchedule struct {
-	Arguments          avroEnvelope `json:"arguments"`
-	Queue              string       `json:"queue"`
-	CancellationPolicy string       `json:"cancellation_policy"`
+	Arguments          json.RawMessage `json:"arguments"`
+	Queue              string          `json:"queue"`
+	CancellationPolicy string          `json:"cancellation_policy"`
 	Policy             struct {
 		workflowcontext.ActivityRetryPolicy
 		workflowcontext.ActivityTimeouts

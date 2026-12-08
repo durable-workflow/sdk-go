@@ -275,27 +275,27 @@ func (r *workflowReplay) applyConditionSignal(signal *conditionSignal, view work
 		return &conditionSignalFault{reason: "signal_handler_unavailable", sequence: signal.sequence,
 			message: "Go workflow signal handler is not registered"}
 	}
+	var frame []byte
 	var err error
-	if signal.receipt.Arguments.Codec != "avro" {
-		err = errors.New("signal arguments require the Avro codec")
+	if signal.arguments != nil {
+		frame, err = positionalArgumentFrame(*signal.arguments, handler.unitInput)
 	} else {
-		var frame []byte
-		frame, err = r.reader.argument(payload.SignalInput, signal.receipt.Arguments.Blob, handler.unitInput)
+		frame, err = r.reader.handlerArgument(r.taskContext, payload.SignalInput, "avro", signal.receipt.Arguments, handler.unitInput)
+	}
+	if err == nil {
+		err = r.executeConditionSignal(handler, view, frame, !signal.applied)
 		if err == nil {
-			err = r.executeConditionSignal(handler, view, frame, !signal.applied)
-			if err == nil {
-				return nil
+			return nil
+		}
+		var inputError *handlerInputError
+		if !errors.As(err, &inputError) {
+			fault := &conditionSignalFault{reason: "signal_handler_failed", message: "Go workflow signal handler failed",
+				sequence: signal.sequence, cause: err}
+			if signal.applied {
+				fault.reason = "recorded_command_detail_mismatch"
+				fault.message = "Go workflow signal handler no longer reproduces the recorded application"
 			}
-			var inputError *handlerInputError
-			if !errors.As(err, &inputError) {
-				fault := &conditionSignalFault{reason: "signal_handler_failed", message: "Go workflow signal handler failed",
-					sequence: signal.sequence, cause: err}
-				if signal.applied {
-					fault.reason = "recorded_command_detail_mismatch"
-					fault.message = "Go workflow signal handler no longer reproduces the recorded application"
-				}
-				return fault
-			}
+			return fault
 		}
 	}
 	return &workflowHistoryDecodeError{

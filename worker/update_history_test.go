@@ -61,7 +61,7 @@ func TestCommittedUpdateReplaysBeforeApplyingAnEarlierSignalReceipt(t *testing.T
 	type input struct{ Amount int }
 	start := time.Date(2026, 12, 8, 4, 0, 0, 0, time.UTC)
 	signalRef := durableworkflow.Signal[input]("finish")
-	signalArgs := avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, []any{input{Amount: 7}})}
+	signalArgs := inlineSignalTestEnvelope(encodeHistoryValue(t, []any{input{Amount: 7}}))
 	signalValue := avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, input{Amount: 7})}
 	update := acceptedWorkflowUpdate{
 		ID: "update-1", CommandID: "command-1", RunID: "run-1", Name: "record",

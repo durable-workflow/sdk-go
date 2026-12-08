@@ -1,0 +1,49 @@
+{
+  "$schema": "https://raw.githubusercontent.com/durable-workflow/.github/main/regression-corpus/evidence-schema.json",
+  "fixture_schema": "durable-workflow.replay-regression/v1",
+  "id": "referenced-signal-application",
+  "protocol_version": "1.20",
+  "bindings": ["go"],
+  "workflow": {"type": "fixture.reference-signal"},
+  "history": [
+    {"sequence": 1, "event_type": "StartAccepted", "recorded_at": "2026-12-03T12:00:00.000000Z"},
+    {"sequence": 2, "event_type": "WorkflowStarted", "recorded_at": "2026-12-03T12:00:00.000000Z"},
+    {
+      "sequence": 3, "event_type": "SignalWaitOpened", "recorded_at": "2026-12-03T12:00:00.000000Z",
+      "payload": {"sequence": 1, "signal_name": "input", "signal_wait_id": "wait-1"}
+    },
+    {
+      "sequence": 4, "event_type": "SignalReceived", "recorded_at": "2026-12-03T12:00:01.000000Z",
+      "payload": {
+        "signal_id": "signal-1", "signal_name": "input", "signal_wait_id": "wait-1",
+        "workflow_command_id": "command-1", "workflow_run_id": "run-1", "workflow_instance_id": "instance-1",
+        "arguments": {"codec": "avro", "external_payload": {
+          "schema": "durable-workflow.v2.runtime-external-payload-reference.v1",
+          "reference_id": "ep_01M6AMBC6WGHS4SECC1QCWFC39", "codec": "avro",
+          "size_bytes": 44, "sha256": "c7efd253c13c35b14eff94d191789a6a1fb2c46cfa3249b74b7ff93965fed577"
+        }}
+      }
+    },
+    {
+      "sequence": 5, "event_type": "MessageCursorAdvanced", "recorded_at": "2026-12-03T12:00:02.000000Z",
+      "payload": {"stream_key": "instance:instance-1", "previous_position": 0, "new_position": 1}
+    },
+    {
+      "sequence": 6, "event_type": "SignalApplied", "recorded_at": "2026-12-03T12:00:02.000000Z",
+      "payload": {
+        "sequence": 1, "signal_id": "signal-1", "signal_name": "input", "signal_wait_id": "wait-1",
+        "workflow_command_id": "command-1",
+        "value": {"codec": "avro", "external_payload": {
+          "schema": "durable-workflow.v2.runtime-external-payload-reference.v1",
+          "reference_id": "ep_01M6AMBC6WGHS4SECC1QCWFC40", "codec": "avro",
+          "size_bytes": 40, "sha256": "86a7aa676f3e4d182337be8d4680f293f6befcae01cc307d7aaad0e8fc7106e2"
+        }}
+      }
+    }
+  ],
+  "objects": {
+    "ep_01M6AMBC6WGHS4SECC1QCWFC39": "wwHioz3/VYAiNwwCDgIKVmFsdWUE/v//////////AQAA",
+    "ep_01M6AMBC6WGHS4SECC1QCWFC40": "wwHioz3/VYAiNw4CClZhbHVlBP7//////////wEA"
+  },
+  "expected": 9223372036854775807
+}

@@ -2,6 +2,7 @@ package worker
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 
 type conditionSignal struct {
 	receipt     signalPayload
+	arguments   *[]avro.Value
 	at          time.Time
 	sequence    int
 	application int
@@ -143,7 +145,7 @@ func (step *replayStep) validateCancelledConditionTimeout(payload stepEvent) err
 	return nil
 }
 
-func (step *replayStep) recordConditionSignal(event historyEvent, payload stepEvent, pending map[string]*conditionSignal, reader replayPayloadReader) error {
+func (step *replayStep) recordConditionSignal(ctx context.Context, event historyEvent, payload stepEvent, pending map[string]*conditionSignal, reader replayPayloadReader) error {
 	wait := step.condition
 	if !step.resolved.IsZero() {
 		return errors.New("signal event follows a resolved condition wait")
@@ -163,10 +165,10 @@ func (step *replayStep) recordConditionSignal(event historyEvent, payload stepEv
 	case "SignalApplied":
 		input := pending[payload.SignalID]
 		if wait.signal != nil || input == nil || wait.stream != "instance:"+input.receipt.WorkflowID || payload.SignalName != input.receipt.SignalName ||
-			payload.CommandID != input.receipt.CommandID || payload.Value.Codec != "avro" {
+			payload.CommandID != input.receipt.CommandID || len(payload.Value) == 0 {
 			return errors.New("applied condition signal does not match its receipt")
 		}
-		arguments, err := reader.signalArguments(input.receipt.Arguments)
+		arguments, protected, err := reader.signalArguments(ctx, input.receipt.Arguments)
 		if err != nil {
 			return &workflowHistoryDecodeError{event: "SignalReceived", sequence: input.sequence, reason: "payload_type_mismatch", cause: err}
 		}
@@ -180,7 +182,7 @@ func (step *replayStep) recordConditionSignal(event historyEvent, payload stepEv
 		default:
 			return errors.New("Go condition signals support at most one input argument")
 		}
-		matches, err := reader.matchesSignalApplication(input.receipt.Arguments, payload.Value, received)
+		matches, err := reader.matchesSignalApplication(ctx, input.receipt.Arguments, payload.Value, received, protected)
 		if err != nil {
 			return &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence, reason: "payload_type_mismatch", cause: err}
 		}
@@ -188,6 +190,7 @@ func (step *replayStep) recordConditionSignal(event historyEvent, payload stepEv
 			return errors.New("applied condition signal differs from its receipt")
 		}
 		wait.signal = input
+		input.arguments = &arguments
 		input.application = event.Sequence
 		input.applied = true
 		delete(pending, payload.SignalID)
@@ -237,7 +240,11 @@ func (step *replayStep) acceptConditionSignal(claim *claimedSignal, pending map[
 	input := pending[claim.ID]
 	wait := step.condition
 	if input == nil || wait.signal != nil || !step.resolved.IsZero() || input.receipt.RunID != claim.Run ||
-		input.receipt.SignalName != claim.Name || input.receipt.CommandID != claim.Command || input.receipt.Arguments != claim.Arguments {
+		input.receipt.SignalName != claim.Name || input.receipt.CommandID != claim.Command {
+		return errors.New("condition signal claim does not match a pending receipt")
+	}
+	matches, err := sameSignalEnvelope(input.receipt.Arguments, claim.Arguments)
+	if err != nil || !matches {
 		return errors.New("condition signal claim does not match a pending receipt")
 	}
 	wait.signal = input
