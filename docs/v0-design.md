@@ -54,6 +54,12 @@ methods. A compile-time test should show that a read-only context cannot be pass
 that emits commands. The distinct types prevent passing the workflow context to an ambient-clock API
 by accident. [Replay-safe clock](https://github.com/durable-workflow/.github/issues/215)
 
+Use `workflow.RandomInt64` and `workflow.RandomUUID` for values that must survive
+replay. Each call records a side-effect result in workflow history. A retry of
+an uncommitted task can generate a fresh value. For deterministic map traversal,
+use `slices.Sorted(maps.Keys(values))` for ordered keys, then read the map in
+that order.
+
 ## 4. Watchdog
 
 Measure the time spent running workflow code between SDK yield points, excluding codec work. After

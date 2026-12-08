@@ -13,10 +13,15 @@ import (
 // free of external writes and durable workflow operations.
 // The recorded value does not advance the workflow clock.
 func SideEffect[T any](ctx Context, callback func() (T, error)) (T, error) {
-	var result T
 	if callback == nil {
+		var result T
 		return result, errors.New("side effect requires a callback")
 	}
+	return sideEffect(ctx, workflowcontext.Caller(), callback)
+}
+
+func sideEffect[T any](ctx Context, source workflowcontext.Source, callback func() (T, error)) (T, error) {
+	var result T
 	compute := func() (avro.Value, error) {
 		value, err := callback()
 		if err != nil {
@@ -25,6 +30,6 @@ func SideEffect[T any](ctx Context, callback func() (T, error)) (T, error) {
 		defer workflowcontext.Pause(ctx)()
 		return avro.ValueOf(value)
 	}
-	err := workflowcontext.SideEffect(ctx, compute, &result, workflowcontext.Caller())
+	err := workflowcontext.SideEffect(ctx, compute, &result, source)
 	return result, err
 }
