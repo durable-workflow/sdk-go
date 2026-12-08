@@ -10,9 +10,96 @@ import (
 	"time"
 
 	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/transport"
+	"go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/workflow"
 )
+
+func TestProtectedSignalValidationChecksInputWithoutRunningHandler(t *testing.T) {
+	type input struct{ Amount int64 }
+	handler := bindHandler(RegistrationSite{}, func(workflow.Context, input) (durableworkflow.Unit, error) {
+		t.Error("validation invoked the signal handler")
+		return durableworkflow.Unit{}, nil
+	})
+	for _, test := range []struct {
+		name    string
+		value   avro.Value
+		plain   bool
+		outcome string
+		reason  string
+	}{
+		{name: "valid protected", value: avro.Map(map[string]avro.Value{"Amount": avro.Long(49)}), outcome: "approved"},
+		{name: "wrong Go type", value: avro.String("private input"), outcome: "rejected", reason: "invalid_signal_arguments"},
+		{name: "plain frames cannot be approved", value: avro.Map(nil), plain: true, outcome: "rejected", reason: "protected_signal_validation_failed"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			protector := replayFixtureProtector{frames: make(map[payload.Boundary][]byte)}
+			codec := payload.Codec{Protector: &protector, AllowPlainRead: true}
+			blob, err := avro.EncodeBlob(avro.Array(test.value))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !test.plain {
+				blob = protector.frame(t, payload.SignalInput, blob)
+			}
+			arguments, err := json.Marshal(avroEnvelope{Codec: "avro", Blob: blob})
+			if err != nil {
+				t.Fatal(err)
+			}
+			claim := updateValidationClaim{
+				updateValidationFence: updateValidationFence{LeaseOwner: "worker", Attempt: 2},
+				workflowObservation:   workflowObservation{Run: "original-run", Workflow: "flow", Codec: "avro"},
+				ID:                    "signal-task", Kind: "update_validation", Queue: "queue", Namespace: replayFixtureNamespace, Lease: time.Now().Add(time.Minute),
+				SignalName: "notify", Signal: &protectedSignalValidation{Contract: goSignalContract("notify")}, SignalArguments: arguments,
+			}
+			var reports atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == updateValidationPath+"/poll" {
+					_ = json.NewEncoder(w).Encode(map[string]any{"task": claim})
+					return
+				}
+				var report struct {
+					updateValidationFence
+					Token   string                   `json:"registration_token"`
+					Failure *updateValidationFailure `json:"failure"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&report); err != nil || report.updateValidationFence != claim.updateValidationFence ||
+					report.Token != "current-registration" {
+					t.Error("signal verdict changed the claim fence")
+				}
+				action := "approve"
+				if test.reason != "" {
+					action = "reject"
+					if report.Failure == nil || report.Failure.Reason != test.reason {
+						t.Error("rejection omitted the fixed diagnostic")
+					}
+				} else if report.Failure != nil {
+					t.Error("approval included a failure")
+				}
+				if r.URL.Path != updateValidationPath+"/signal-task/"+action {
+					t.Errorf("unexpected signal verdict route: %s", r.URL.Path)
+				}
+				reports.Add(1)
+				_ = json.NewEncoder(w).Encode(map[string]any{"update_validation_task_id": claim.ID, "update_id": claim.ID,
+					"update_validation_attempt": claim.Attempt, "outcome": test.outcome})
+			}))
+			defer server.Close()
+			client, err := transport.New(transport.Config{Endpoint: server.URL, Namespace: replayFixtureNamespace})
+			if err != nil {
+				t.Fatal(err)
+			}
+			registration := Registration{
+				http: client, workerID: "worker", token: "current-registration", taskQueue: "queue", namespace: replayFixtureNamespace,
+				protectedSignals: true, payloadCodec: codec, validationSlot: make(chan struct{}, 1),
+				signals: map[string]map[string]registeredHandler[workflow.Context]{"flow": {"notify": handler}},
+			}
+			if worked, err := registration.RunOneUpdateValidation(t.Context()); err != nil || !worked || reports.Load() != 1 {
+				t.Fatalf("signal validation: worked=%t, reports=%d, err=%v", worked, reports.Load(), err)
+			}
+		})
+	}
+}
 
 func TestRunOneUpdateValidationUsesFrozenStateAndFencesVerdict(t *testing.T) {
 	type stateKey struct{}

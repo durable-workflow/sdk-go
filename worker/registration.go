@@ -78,6 +78,8 @@ type RegistrationConfig struct {
 	// The callback may return a function to end the trace after the task is
 	// processed. Both callbacks run synchronously and should return promptly.
 	StartWorkflowTrace func(context.Context, WorkflowTrace) func()
+
+	stagedPayloadCodec payload.Codec
 }
 
 // Registration holds the Server's fence for one worker incarnation.
@@ -132,6 +134,7 @@ type Registration struct {
 
 	validationSlot    chan struct{}
 	validationRetired bool
+	protectedSignals  bool
 
 	// Keep the registration offer off until all supported waits and tracked
 	// claims can replay cooperative cancellation.
@@ -235,6 +238,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 				QueryTaskSlots            bool                               `json:"query_task_slot_reporting"`
 				WorkflowUpdates           bool                               `json:"workflow_updates"`
 				ValidationTasks           bool                               `json:"update_validation_tasks"`
+				ProtectedSignals          bool                               `json:"protected_signal_validation_v1"`
 				WorkflowTurns             capabilityDeclaration              `json:"workflow_task_turns"`
 				FlagReader                capabilityDeclaration              `json:"sdk_behavior_flags_reader"`
 				ChildTurnInputs           capabilityDeclaration              `json:"plain_child_turn_inputs"`
@@ -266,6 +270,10 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	}
 	if len(declaration.UpdateValidators) > 0 && (!ad.ServerCapabilities.WorkflowUpdates || !ad.ServerCapabilities.ValidationTasks) {
 		return nil, &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "update_validation_tasks_unavailable"}
+	}
+	protectedSignals := config.stagedPayloadCodec.Protector != nil && len(declaration.SignalHandlers) != 0
+	if protectedSignals && (!ad.ServerCapabilities.ValidationTasks || !ad.ServerCapabilities.ProtectedSignals) {
+		return nil, httpClient.WrapError(operation, "protected_signal_validation_unavailable", nil)
 	}
 
 	querySlot := make(chan struct{}, 1)
@@ -322,8 +330,17 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	if serveUpdates {
 		request.Capabilities = append(request.Capabilities, "workflow_updates")
 	}
-	if len(declaration.UpdateValidators) > 0 {
+	if protectedSignals || len(declaration.UpdateValidators) > 0 {
 		request.Capabilities = append(request.Capabilities, "update_validation_tasks")
+	}
+	if protectedSignals {
+		request.Capabilities = append(request.Capabilities, protectedSignalCapability)
+		for workflow, declaration := range request.WorkflowCommands {
+			for _, name := range declaration.Signals {
+				declaration.SignalContracts = append(declaration.SignalContracts, goSignalContract(name))
+			}
+			request.WorkflowCommands[workflow] = declaration
+		}
 	}
 	settleOnUpdate := serveUpdates && ad.ServerCapabilities.UpdateConditionSettlement
 	if settleOnUpdate {
@@ -365,12 +382,13 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		ServerCapabilities struct {
 			workerCancellationCapabilities
 			workerSelectionCapabilities
-			WorkflowTurns   capabilityDeclaration `json:"workflow_task_turns"`
-			FlagReader      capabilityDeclaration `json:"sdk_behavior_flags_reader"`
-			ChildTurnInputs capabilityDeclaration `json:"plain_child_turn_inputs"`
-			StagedPatches   capabilityDeclaration `json:"staged_workflow_patches"`
-			QueryTaskSlots  bool                  `json:"query_task_slot_reporting"`
-			ValidationTasks bool                  `json:"update_validation_tasks"`
+			WorkflowTurns    capabilityDeclaration `json:"workflow_task_turns"`
+			FlagReader       capabilityDeclaration `json:"sdk_behavior_flags_reader"`
+			ChildTurnInputs  capabilityDeclaration `json:"plain_child_turn_inputs"`
+			StagedPatches    capabilityDeclaration `json:"staged_workflow_patches"`
+			QueryTaskSlots   bool                  `json:"query_task_slot_reporting"`
+			ValidationTasks  bool                  `json:"update_validation_tasks"`
+			ProtectedSignals bool                  `json:"protected_signal_validation_v1"`
 		} `json:"server_capabilities"`
 	}
 	if err := httpClient.Request(ctx, operation, http.MethodPost, "/api/worker/register", protocolHeader, protocolVersion, request, &response); err != nil {
@@ -409,6 +427,8 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		metrics:              config.Metrics,
 		readyAge:             string(ad.ServerCapabilities.ClaimedTaskReadyAge) == "true",
 		payloadLimits:        discovery.Limits,
+		payloadCodec:         config.stagedPayloadCodec,
+		protectedSignals:     protectedSignals,
 		namespace:            response.Namespace,
 		externalPayload:      ad.ServerCapabilities.ExternalPayload,
 		payloadStorage:       discovery.Namespace,
@@ -439,6 +459,11 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		registrationErr = &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "workflow_cancellation_registration_mismatch"}
 	} else if offerFlagReader && !registered.flagReader {
 		registrationErr = &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "sdk_behavior_flags_reader_registration_mismatch"}
+	} else if protectedSignals && (!response.ServerCapabilities.ProtectedSignals ||
+		!response.ServerCapabilities.ValidationTasks ||
+		!slices.Contains(response.Capabilities, protectedSignalCapability) ||
+		!slices.Contains(response.Capabilities, "update_validation_tasks")) {
+		registrationErr = httpClient.WrapError(operation, "protected_signal_validation_registration_mismatch", nil)
 	} else if len(registered.validators) > 0 && (!response.ServerCapabilities.ValidationTasks ||
 		!slices.Contains(response.Capabilities, "update_validation_tasks")) {
 		registrationErr = &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "update_validation_registration_mismatch"}
