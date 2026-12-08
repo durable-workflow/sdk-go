@@ -83,7 +83,7 @@ func clockOperation(name string, mode executionMode) string {
 func workflowOperation(name string, mode executionMode) string {
 	switch name {
 	case "AwaitCondition", "AwaitSignal", "CallActivity", "CallActivityWithOptions", "CallChildWorkflow", "ContinueAsNew",
-		"DeprecatePatch", "Patched", "SideEffect", "Sleep":
+		"DeprecatePatch", "Patched", "RandomInt64", "RandomUUID", "SideEffect", "Sleep":
 		switch mode {
 		case readOnlyBody:
 			return "durable workflow operations are unavailable in read-only handlers and condition predicates"
