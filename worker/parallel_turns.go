@@ -26,6 +26,9 @@ func hasParallelWaits(history []historyEvent) bool {
 
 func parallelTurnGroupEnd(steps []replayStep, first int) int {
 	group := steps[first]
+	if group.selectionHistory != nil {
+		return first + selectionSize
+	}
 	if group.parallelBarrier.base == 0 && group.parallelCondition.base == 0 {
 		return first
 	}
@@ -51,7 +54,7 @@ func (plan replayTurnPlan) bindParallelBarrier(steps []replayStep, applications 
 	outcome := barrierOutcome(steps)
 	resume, applied := applications[outcome.sequence]
 	if !applied && outcome.sequence != 0 && steps[0].parallelBarrier.kind == "activity" && !steps[0].requiresGroupInput {
-		resume, applied = plan.legacyActivityBarrierTurn(steps[outcome.member], turnIndex, nextCommand)
+		resume, applied = plan.legacyGroupedWakeTurn(steps[outcome.member].resolvedAt, turnIndex, nextCommand)
 	}
 	if !applied {
 		if !mayWait {
@@ -74,19 +77,18 @@ func (plan replayTurnPlan) bindParallelBarrier(steps []replayStep, applications 
 	return resume, false, nil
 }
 
-// Native's legacy activity barrier makes the first qualifying resolution
-// available by the history cut, without recording an input application.
-// Reconstruct that first observable turn. A closed turn also needs a
-// following authored command, since a waiting turn proves no application.
-func (plan replayTurnPlan) legacyActivityBarrierTurn(wake replayStep, opened, nextCommand int) (int, bool) {
+// Legacy groups make their resolution available at the first subsequent
+// history cut. A closed turn also needs a following authored command,
+// since a waiting turn alone does not prove the outcome was applied.
+func (plan replayTurnPlan) legacyGroupedWakeTurn(wake, opened, nextCommand int) (int, bool) {
 	turns := plan.projection.Turns
 	for index := opened + 1; index < len(turns); index++ {
 		turn := turns[index]
-		if wake.resolvedAt > turn.HistoryStart {
+		if wake > turn.HistoryStart {
 			continue
 		}
 		priorEnd := turns[index-1].HistoryEnd
-		if priorEnd == nil || wake.resolvedAt <= *priorEnd {
+		if priorEnd == nil || wake <= *priorEnd {
 			return 0, false
 		}
 		if turn.HistoryEnd != nil {

@@ -204,6 +204,22 @@ Go workflow workers opt in when the Server advertises and confirms
 `workflow_cancellation_turn_release`. Workers that also run activities require
 `activity_cancellation_acknowledgement`.
 
+## Activity and timer selection
+
+`workflow.Select(ctx, activity, input, delay)` starts a remote activity and a
+durable timer together. A retry keeps the selection open. The first terminal
+outcome recorded by the Server wins, and replay consumes that same outcome.
+
+Call `selection.ActivityWon()` to identify the winner. `selection.Get()` returns
+the typed activity result or its recorded error. When the timer wins, `Get`
+returns `workflow.ErrSelectionTimerWon`. Call `selection.CancelLoser()` to
+explicitly cancel the original losing operation. A settled loser keeps its
+outcome.
+
+Live workers require the Server's `activity_timer_selection` version 1
+capability. Use selection in workflows without update handlers or cooperative
+cancellation delivery.
+
 ## Worker slots
 
 A managed worker running through `Worker.Run` reports free workflow and

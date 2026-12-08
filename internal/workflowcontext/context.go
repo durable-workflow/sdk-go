@@ -37,6 +37,7 @@ type Context struct {
 	patch        func(string, Source) (bool, error)
 	version      func(string, Source) (int, error)
 	parallel     func(Context, []func(Context) error, Source) error
+	selection    selectionRuntime
 	offline      bool
 	pause        func() func()
 	atOperation  func(ReadOnlyContext)

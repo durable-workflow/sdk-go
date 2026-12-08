@@ -118,6 +118,7 @@ type historyEvent struct {
 type workflowCommand struct {
 	workflowPatchMarker
 	parallelGroup
+	*selectionReceipt
 	updateCommand
 	conditionFields
 	workflowcontext.ActivityTimeouts
@@ -141,6 +142,8 @@ type workflowCommand struct {
 
 type replayStep struct {
 	id                      string
+	selection               selectionMember
+	selectionHistory        *selectionHistory
 	parallelBarrier         parallelBarrierMember
 	requiresGroupInput      bool
 	parallelCondition       parallelConditionMember
@@ -188,6 +191,7 @@ type replayResult struct {
 
 type workflowReplay struct {
 	steps               []replayStep
+	historySize         int
 	cursor              int
 	now                 time.Time
 	fault               error
@@ -223,8 +227,10 @@ type workflowReplay struct {
 	cancellation        *cancellationReplay
 	cancellationApplied bool
 	cancellationIntent  *cancellationBoundary
+	cancelSelections    []*selectionHistory
 
 	cooperativeCancellation bool
+	timerSelection          bool
 }
 
 type replayOptions struct {
@@ -251,6 +257,7 @@ type replayOptions struct {
 	observeContext      bool
 
 	cooperativeCancellation bool
+	timerSelection          bool
 }
 
 func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch) (replayResult, bool) {
@@ -298,7 +305,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		return replayResult{err: err}, false
 	}
 	r := workflowReplay{
-		steps: steps, now: start,
+		steps: steps, now: start, historySize: len(commands),
 		yielded: make(chan *workflowCommand), unwind: make(chan struct{}),
 		watch: options.watch, offline: options.offline, payloadLimits: options.payloadLimits,
 		behaviorFlags:   options.behaviorFlags,
@@ -307,6 +314,12 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		signalHandlers: options.signalHandlers, anchorConditions: options.anchorConditions,
 		conditionUpdateWait: options.conditionUpdateWait, conditionBindings: options.conditionBindings,
 		cancellation: options.cancellation, cooperativeCancellation: options.cooperativeCancellation,
+		timerSelection: options.timerSelection,
+	}
+	for _, step := range steps {
+		if step.selection.index == 0 && step.selectionHistory != nil && step.selectionHistory.cancelledAt != 0 {
+			r.cancelSelections = append(r.cancelSelections, step.selectionHistory)
+		}
 	}
 	if options.turnPlan != nil {
 		if err := options.turnPlan.bind(history, steps); err != nil {
@@ -377,6 +390,7 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 	ctx = workflowcontext.WithConditionRuntime(ctx, r.awaitCondition)
 	ctx = workflowcontext.WithChildRuntime(ctx, r.callChildWorkflow)
 	ctx = workflowcontext.WithParallelRuntime(ctx, r.parallel)
+	ctx = workflowcontext.WithSelectionRuntime(ctx, r.selectActivityTimer)
 	ctx = workflowcontext.WithPatchRuntime(ctx, func(id string, source workflowcontext.Source) (bool, error) {
 		var turn workflowTaskTurn
 		if len(r.turns) != 0 {
@@ -401,6 +415,9 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 	}
 	if r.cancellation != nil && r.cancellation.delivery != 0 && !r.cancellationApplied {
 		return replayResult{err: errors.New("workflow did not reach its recorded cancellation boundary")}
+	}
+	if r.nextSelectionCancellation() != nil {
+		return replayResult{err: errors.New("workflow returned without replaying a recorded selection cancellation")}
 	}
 	if err != nil {
 		return replayResult{err: err, workflowReturnedError: r.cursor == len(r.steps) && r.claimedUpdate == nil}
@@ -435,6 +452,9 @@ func (r *workflowReplay) sleep(duration time.Duration, source workflowcontext.So
 	}
 
 	step := r.steps[r.cursor]
+	if step.selectionHistory != nil {
+		return r.wrongCommand("timer", "activity/timer selection", source)
+	}
 	if step.parallelBarrier.base != 0 {
 		return r.wrongCommand("timer", "parallel timers", source)
 	}
@@ -484,6 +504,9 @@ func (r *workflowReplay) callActivity(name, arguments string, options workflowco
 		return r.yield(&command)
 	}
 	step := r.steps[r.cursor]
+	if step.selectionHistory != nil {
+		return r.wrongCommand("activity", "activity/timer selection", source)
+	}
 	if step.parallelBarrier.base != 0 {
 		return r.wrongCommand("activity", "parallel activities", source)
 	}
@@ -538,6 +561,17 @@ func (r *workflowReplay) decodeActivityResult(activity *activityStep, destinatio
 }
 
 func (r *workflowReplay) canRun() error {
+	if err := r.canExecute(); err != nil {
+		return err
+	}
+	if next := r.nextSelectionCancellation(); next != nil && next.cancelCursor <= r.cursor &&
+		(len(r.turns) == 0 || next.cancelTurn <= r.turnIndex) {
+		r.fault = errors.New("workflow advanced past its recorded selection cancellation")
+	}
+	return r.fault
+}
+
+func (r *workflowReplay) canExecute() error {
 	if r.suspended {
 		return errWorkflowSuspended
 	}
@@ -554,10 +588,12 @@ func (r *workflowReplay) canRun() error {
 }
 
 func (r *workflowReplay) nextSequence() int {
-	authored := len(r.prefix)
-	if authored > 0 && r.prefix[0].Type == "resolve_condition_wait" {
-		// The decision settles the recorded wait's existing sequence.
-		authored--
+	authored := 0
+	for _, command := range r.prefix {
+		// These commands settle an existing wait without opening a sequence.
+		if command.Type != "resolve_condition_wait" && command.Type != cancelSelectionCommand {
+			authored++
+		}
 	}
 	return r.cursor + authored + 1
 }
