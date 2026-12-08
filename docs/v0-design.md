@@ -39,6 +39,11 @@ On Native 3.46.0, a worker with a different authored revision can still claim a 
 same queue. Use separate task queues while incompatible revisions coexist, and keep compatible
 workers available for runs already on the old queue.
 
+An activity and timer `workflow.Select` resumes at the first terminal event that
+Native records as the winner. The workflow can explicitly cancel the losing
+operation using its recorded identity. Replay preserves the physical event
+reference that chose the winner and the turn that applied it.
+
 ## 3. Context
 
 Give workflow code a distinct `workflow.Context` with a replay-safe clock, durable cancellation, and
