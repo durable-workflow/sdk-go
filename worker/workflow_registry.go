@@ -193,12 +193,12 @@ func registerCommand[C, In, Out any](
 }
 
 type commandContract struct {
-	Signals          []string                  `json:"signals"`
-	SignalContracts  []protectedSignalContract `json:"signal_contracts,omitempty"`
-	Queries          []string                  `json:"queries"`
-	Updates          []string                  `json:"updates"`
-	UpdateContracts  []updateContract          `json:"update_contracts,omitempty"`
-	UpdateValidators []string                  `json:"update_validators"`
+	Signals          []string                   `json:"signals"`
+	SignalContracts  []protectedCommandContract `json:"signal_contracts,omitempty"`
+	Queries          []string                   `json:"queries"`
+	Updates          []string                   `json:"updates"`
+	UpdateContracts  []updateContract           `json:"update_contracts,omitempty"`
+	UpdateValidators []string                   `json:"update_validators"`
 }
 
 type updateContract struct {

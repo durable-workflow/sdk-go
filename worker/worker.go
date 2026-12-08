@@ -179,7 +179,7 @@ func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, s
 		pollers++
 		go func() { results <- r.poll(ctx, taskContext, r.runOneQuery) }()
 	}
-	if r.protectedSignals || len(r.validators) > 0 {
+	if r.protectedSignals || r.protectedUpdates || len(r.validators) > 0 {
 		pollers++
 		go func() { results <- r.poll(ctx, taskContext, r.runOneUpdateValidation) }()
 	}
