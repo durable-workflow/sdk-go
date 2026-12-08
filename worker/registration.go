@@ -79,7 +79,10 @@ type RegistrationConfig struct {
 	// processed. Both callbacks run synchronously and should return promptly.
 	StartWorkflowTrace func(context.Context, WorkflowTrace) func()
 
-	stagedPayloadCodec payload.Codec
+	// PayloadCodec opens protected inputs and seals new business payloads.
+	// Its zero value uses ordinary Avro. With a Protector, Namespace must
+	// use the exact spelling returned by the Server.
+	PayloadCodec payload.Codec
 }
 
 // Registration holds the Server's fence for one worker incarnation.
@@ -276,15 +279,16 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	if len(declaration.UpdateValidators) > 0 && (!ad.ServerCapabilities.WorkflowUpdates || !ad.ServerCapabilities.ValidationTasks) {
 		return nil, &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "update_validation_tasks_unavailable"}
 	}
-	protectedSignals := config.stagedPayloadCodec.Protector != nil && len(declaration.SignalHandlers) != 0
+	protected := config.PayloadCodec.Protector != nil
+	protectedSignals := protected && len(declaration.SignalHandlers) != 0
 	if protectedSignals && (!ad.ServerCapabilities.ValidationTasks || !ad.ServerCapabilities.ProtectedSignals) {
 		return nil, httpClient.WrapError(operation, "protected_signal_validation_unavailable", nil)
 	}
-	protectedUpdates := config.stagedPayloadCodec.Protector != nil && len(declaration.UpdateHandlers) != 0
+	protectedUpdates := protected && len(declaration.UpdateHandlers) != 0
 	if protectedUpdates && (!ad.ServerCapabilities.WorkflowUpdates || !ad.ServerCapabilities.ValidationTasks || !ad.ServerCapabilities.ProtectedUpdates) {
 		return nil, httpClient.WrapError(operation, "protected_update_validation_unavailable", nil)
 	}
-	protectedQueries := config.stagedPayloadCodec.Protector != nil && len(declaration.QueryHandlers) != 0
+	protectedQueries := protected && len(declaration.QueryHandlers) != 0
 
 	querySlot := make(chan struct{}, 1)
 	activitySlots := 0
@@ -454,7 +458,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		metrics:              config.Metrics,
 		readyAge:             string(ad.ServerCapabilities.ClaimedTaskReadyAge) == "true",
 		payloadLimits:        discovery.Limits,
-		payloadCodec:         config.stagedPayloadCodec,
+		payloadCodec:         config.PayloadCodec,
 		protectedSignals:     protectedSignals,
 		protectedUpdates:     protectedUpdates,
 		protectedQueries:     protectedQueries,
@@ -483,7 +487,9 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		registered.traceCapability = capability
 	}
 	var registrationErr error
-	if cooperativeWorkflow && (!supportsWorkerProtocol(response.ProtocolVersion) ||
+	if protected && response.Namespace != httpClient.Namespace() {
+		registrationErr = httpClient.WrapError(operation, "protected_payload_namespace_mismatch", nil)
+	} else if cooperativeWorkflow && (!supportsWorkerProtocol(response.ProtocolVersion) ||
 		!slices.Contains(response.Capabilities, "cooperative_cancellation") ||
 		!response.ServerCapabilities.supportsWorkflowCancellation(activitySlots > 0)) {
 		registrationErr = &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "workflow_cancellation_registration_mismatch"}

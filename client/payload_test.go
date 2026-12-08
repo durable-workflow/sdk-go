@@ -88,11 +88,10 @@ func TestClientRoutesUseTypedPayloadBoundaries(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(route.reply)
 	}))
 	defer server.Close()
-	c, err := New(Config{Endpoint: server.URL, Namespace: "Fixture.Namespace"})
+	c, err := New(Config{Endpoint: server.URL, Namespace: "Fixture.Namespace", PayloadCodec: codec})
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.payloadCodec = codec
 	run, err := Start(t.Context(), c, durableworkflow.Workflow[durableworkflow.Unit, int64]("example"),
 		StartOptions{WorkflowID: "workflow", TaskQueue: "queue"}, durableworkflow.Unit{})
 	if err != nil {

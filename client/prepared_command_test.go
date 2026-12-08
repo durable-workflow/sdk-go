@@ -113,12 +113,12 @@ func TestPreparedCommandsReuseTheOriginalFrameAfterLostResponses(t *testing.T) {
 		})
 	}))
 	defer server.Close()
-	first, err := New(Config{Endpoint: server.URL, Namespace: namespace, Token: "first-token"})
+	sealer := &countingPreparedProtector{}
+	first, err := New(Config{Endpoint: server.URL, Namespace: namespace, Token: "first-token",
+		PayloadCodec: payload.Codec{Protector: sealer}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sealer := &countingPreparedProtector{}
-	first.payloadCodec = payload.Codec{Protector: sealer}
 	run, err := SelectRun[dw.Unit](first, "workflow", "run/1")
 	if err != nil {
 		t.Fatal(err)
@@ -184,12 +184,12 @@ func TestPreparedCommandsReuseTheOriginalFrameAfterLostResponses(t *testing.T) {
 			t.Fatal("a different destination or a client without a protector sent the prepared command")
 		}
 	}
-	replacement, err := New(Config{Endpoint: server.URL + "/", Namespace: namespace, Token: "replacement-token"})
+	fresh := &countingPreparedProtector{}
+	replacement, err := New(Config{Endpoint: server.URL + "/", Namespace: namespace, Token: "replacement-token",
+		PayloadCodec: payload.Codec{Protector: fresh}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	fresh := &countingPreparedProtector{}
-	replacement.payloadCodec = payload.Codec{Protector: fresh}
 	receipt, err := restoredSignal.Submit(t.Context(), replacement)
 	if err != nil || !receipt.Retained || receipt.CommandID != "signal-1" {
 		t.Fatalf("unexpected retained signal: %+v, %v", receipt, err)

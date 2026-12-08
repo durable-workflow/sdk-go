@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Offline replay can open protected Avro frames using a caller-supplied
   payload codec and the exact namespace that owned the history.
+- Go clients and workers can opt into protected Avro frames with a shared
+  namespace and payload codec. Prepare protected updates and keyed signals
+  before submission so retries keep their original ciphertext.
 
 ## [0.28.0] - 2026-12-08
 
