@@ -161,7 +161,7 @@ func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, s
 		}()
 	}
 
-	results := make(chan error, 3)
+	results := make(chan error, 4)
 	pollers := 0
 	if len(r.workflows) > 0 {
 		pollers++
@@ -177,6 +177,10 @@ func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, s
 	if len(r.queries) > 0 {
 		pollers++
 		go func() { results <- r.poll(ctx, taskContext, r.runOneQuery) }()
+	}
+	if len(r.validators) > 0 {
+		pollers++
+		go func() { results <- r.poll(ctx, taskContext, r.runOneUpdateValidation) }()
 	}
 	if pollers == 0 {
 		return errors.New("worker has no workflow or activity handlers")
@@ -222,7 +226,7 @@ func (r *Registration) poll(pollContext, taskContext context.Context, runOne fun
 			}
 			continue
 		}
-		if pollContext.Err() != nil || errors.Is(err, errWorkflowSlotRetired) || errors.Is(err, errQuerySlotRetired) {
+		if pollContext.Err() != nil || errors.Is(err, errWorkflowSlotRetired) || errors.Is(err, errQuerySlotRetired) || errors.Is(err, errUpdateValidationSlotRetired) {
 			return nil
 		}
 		if worked {

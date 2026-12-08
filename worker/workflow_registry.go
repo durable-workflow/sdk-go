@@ -20,6 +20,7 @@ type registeredWorkflow struct {
 	signals     map[string]registeredHandler[workflow.Context]
 	queries     map[string]registeredHandler[workflow.ReadOnlyContext]
 	updates     map[string]registeredHandler[workflow.Context]
+	validators  map[string]registeredHandler[workflow.ReadOnlyContext]
 }
 
 // RegisterWorkflow binds a workflow type and its optional aliases to a handler.
@@ -95,6 +96,7 @@ func registerWorkflow[In, Out any](
 		signals:     make(map[string]registeredHandler[workflow.Context]),
 		queries:     make(map[string]registeredHandler[workflow.ReadOnlyContext]),
 		updates:     make(map[string]registeredHandler[workflow.Context]),
+		validators:  make(map[string]registeredHandler[workflow.ReadOnlyContext]),
 	}
 	if registry.workflows == nil {
 		registry.workflows = make(map[string]*registeredWorkflow)
@@ -139,6 +141,23 @@ func RegisterUpdate[WI, WO, In, Out any](registry *Registry, target durableworkf
 	_, file, line, _ := runtime.Caller(1)
 	return registerCommand(registry, target.Name(), ref.Name(), "update", RegistrationSite{File: file, Line: line}, handler,
 		func(entry *registeredWorkflow) map[string]registeredHandler[workflow.Context] { return entry.updates })
+}
+
+// RegisterUpdateValidator binds a read-only validator to an update on a
+// registered workflow. The update must also have a handler. The Server admits
+// the update only after the validator returns nil.
+func RegisterUpdateValidator[WI, WO, In, Out any](registry *Registry, target durableworkflow.WorkflowRef[WI, WO], ref durableworkflow.UpdateRef[In, Out], handler func(workflow.ReadOnlyContext, In) error) error {
+	_, file, line, _ := runtime.Caller(1)
+	var callback func(workflow.ReadOnlyContext, In) (durableworkflow.Unit, error)
+	if handler != nil {
+		callback = func(ctx workflow.ReadOnlyContext, in In) (durableworkflow.Unit, error) {
+			return durableworkflow.Unit{}, handler(ctx, in)
+		}
+	}
+	return registerCommand(registry, target.Name(), ref.Name(), "update validator", RegistrationSite{File: file, Line: line}, callback,
+		func(entry *registeredWorkflow) map[string]registeredHandler[workflow.ReadOnlyContext] {
+			return entry.validators
+		})
 }
 
 func registerCommand[C, In, Out any](
@@ -201,6 +220,7 @@ type registryDeclaration struct {
 	QueryHandlers          map[string]map[string]registeredHandler[workflow.ReadOnlyContext]
 	SignalHandlers         map[string]map[string]registeredHandler[workflow.Context]
 	UpdateHandlers         map[string]map[string]registeredHandler[workflow.Context]
+	UpdateValidators       map[string]map[string]registeredHandler[workflow.ReadOnlyContext]
 	DefinitionFingerprints map[string]string
 }
 
@@ -223,6 +243,7 @@ func (registry *Registry) declaration() (registryDeclaration, error) {
 		QueryHandlers:          make(map[string]map[string]registeredHandler[workflow.ReadOnlyContext]),
 		SignalHandlers:         make(map[string]map[string]registeredHandler[workflow.Context]),
 		UpdateHandlers:         make(map[string]map[string]registeredHandler[workflow.Context]),
+		UpdateValidators:       make(map[string]map[string]registeredHandler[workflow.ReadOnlyContext]),
 		DefinitionFingerprints: make(map[string]string),
 	}
 	for name, entry := range registry.workflows {
@@ -236,6 +257,16 @@ func (registry *Registry) declaration() (registryDeclaration, error) {
 		if len(entry.updates) > 0 {
 			declaration.UpdateHandlers[name] = maps.Clone(entry.updates)
 		}
+		validators := sortedNames(entry.validators)
+		for _, validator := range validators {
+			if _, exists := entry.updates[validator]; !exists {
+				return registryDeclaration{}, &RegistrationError{Kind: "update validator", Name: validator,
+					Site: entry.validators[validator].site, reason: "update handler is not registered"}
+			}
+		}
+		if len(validators) > 0 {
+			declaration.UpdateValidators[name] = maps.Clone(entry.validators)
+		}
 		if entry.fingerprint != "" {
 			declaration.DefinitionFingerprints[name] = entry.fingerprint
 		}
@@ -243,7 +274,7 @@ func (registry *Registry) declaration() (registryDeclaration, error) {
 			Signals:          sortedNames(entry.signals),
 			Queries:          sortedNames(entry.queries),
 			Updates:          sortedNames(entry.updates),
-			UpdateValidators: []string{},
+			UpdateValidators: validators,
 		}
 		for _, update := range commands.Updates {
 			// The Server's array contract admits the Avro map used for the

@@ -93,6 +93,7 @@ type Registration struct {
 	queries         map[string]map[string]registeredHandler[workflow.ReadOnlyContext]
 	signals         map[string]map[string]registeredHandler[workflow.Context]
 	updates         map[string]map[string]registeredHandler[workflow.Context]
+	validators      map[string]map[string]registeredHandler[workflow.ReadOnlyContext]
 	serveUpdates    bool
 	anchorWaits     bool
 	settleOnUpdate  bool
@@ -124,6 +125,9 @@ type Registration struct {
 	workflowTrace   func(context.Context, WorkflowTrace) func()
 	activityTrace   bool
 	traceCapability tracewire.Capability
+
+	validationSlot    chan struct{}
+	validationRetired bool
 
 	// Keep the registration offer off until all supported waits and tracked
 	// claims can replay cooperative cancellation.
@@ -225,6 +229,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 				QueryTasks                bool                               `json:"query_tasks"`
 				QueryTaskSlots            bool                               `json:"query_task_slot_reporting"`
 				WorkflowUpdates           bool                               `json:"workflow_updates"`
+				ValidationTasks           bool                               `json:"update_validation_tasks"`
 				WorkflowTurns             capabilityDeclaration              `json:"workflow_task_turns"`
 				FlagReader                capabilityDeclaration              `json:"sdk_behavior_flags_reader"`
 				ChildTurnInputs           capabilityDeclaration              `json:"plain_child_turn_inputs"`
@@ -253,6 +258,9 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	}
 	if len(declaration.QueryHandlers) > 0 && !ad.ServerCapabilities.QueryTasks {
 		return nil, &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "query_tasks_unavailable"}
+	}
+	if len(declaration.UpdateValidators) > 0 && (!ad.ServerCapabilities.WorkflowUpdates || !ad.ServerCapabilities.ValidationTasks) {
+		return nil, &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "update_validation_tasks_unavailable"}
 	}
 
 	querySlot := make(chan struct{}, 1)
@@ -309,6 +317,9 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	if serveUpdates {
 		request.Capabilities = append(request.Capabilities, "workflow_updates")
 	}
+	if len(declaration.UpdateValidators) > 0 {
+		request.Capabilities = append(request.Capabilities, "update_validation_tasks")
+	}
 	settleOnUpdate := serveUpdates && ad.ServerCapabilities.UpdateConditionSettlement
 	if settleOnUpdate {
 		request.Capabilities = append(request.Capabilities, "condition_wait_update_settlement")
@@ -354,6 +365,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 			ChildTurnInputs capabilityDeclaration `json:"plain_child_turn_inputs"`
 			StagedPatches   capabilityDeclaration `json:"staged_workflow_patches"`
 			QueryTaskSlots  bool                  `json:"query_task_slot_reporting"`
+			ValidationTasks bool                  `json:"update_validation_tasks"`
 		} `json:"server_capabilities"`
 	}
 	if err := httpClient.Request(ctx, operation, http.MethodPost, "/api/worker/register", protocolHeader, protocolVersion, request, &response); err != nil {
@@ -378,6 +390,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		queries:         declaration.QueryHandlers,
 		signals:         declaration.SignalHandlers,
 		updates:         declaration.UpdateHandlers,
+		validators:      declaration.UpdateValidators,
 		serveUpdates:    serveUpdates,
 		anchorWaits:     ad.ServerCapabilities.ConditionDeadline,
 		settleOnUpdate:  settleOnUpdate,
@@ -397,6 +410,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		renewActivity:        activitySlots > 0 && ad.ServerCapabilities.ActivityLeaseRenewal,
 		activitySlot:         make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1),
 		querySlot:      querySlot,
+		validationSlot: make(chan struct{}, 1),
 		sendQuerySlots: request.QuerySlots > 0 && response.ServerCapabilities.QueryTaskSlots,
 		warningAfter:   warningAfter, logger: logger,
 	}
@@ -418,6 +432,9 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		registrationErr = &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "workflow_cancellation_registration_mismatch"}
 	} else if offerFlagReader && !registered.flagReader {
 		registrationErr = &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "sdk_behavior_flags_reader_registration_mismatch"}
+	} else if len(registered.validators) > 0 && (!response.ServerCapabilities.ValidationTasks ||
+		!slices.Contains(response.Capabilities, "update_validation_tasks")) {
+		registrationErr = &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "update_validation_registration_mismatch"}
 	} else if config.OnRegistered != nil {
 		names := HandlerTypes{Workflows: declaration.Workflows, Activities: declaration.Activities}
 		registrationErr = notifyRegistration(config.OnRegistered, names)
@@ -491,6 +508,12 @@ func (r *Registration) Deregister(ctx context.Context) error {
 		return err
 	}
 	defer func() { <-r.querySlot }()
+	if r.validationSlot != nil {
+		if err := enterSlot(ctx, r.validationSlot); err != nil {
+			return err
+		}
+		defer func() { <-r.validationSlot }()
+	}
 	path := "/api/worker/registrations/" + url.PathEscape(r.workerID) + "/deregister"
 	body := struct {
 		Token string `json:"registration_token"`

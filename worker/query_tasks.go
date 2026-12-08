@@ -7,7 +7,6 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"slices"
 	"time"
 
 	"go.durable-workflow.com/sdk/internal/transport"
@@ -15,7 +14,7 @@ import (
 
 const queryTaskPath = "/api/worker/query-tasks"
 
-func (r *Registration) queryProtocol() string {
+func (r *Registration) observationProtocol() string {
 	if r.flagReader {
 		return workflowTurnsProtocol
 	}
@@ -46,19 +45,12 @@ type queryFence struct {
 
 type queryClaim struct {
 	queryFence
-	workflowTurnProjection
-	ID                string          `json:"query_task_id"`
-	Run               string          `json:"run_id"`
-	Workflow          string          `json:"workflow_type"`
-	Name              string          `json:"query_name"`
-	Codec             string          `json:"payload_codec"`
-	WorkflowArguments json.RawMessage `json:"workflow_arguments"`
-	QueryArguments    json.RawMessage `json:"query_arguments"`
-	History           []historyEvent  `json:"history_events"`
-	LastSequence      int             `json:"last_history_sequence"`
-	Clock             replayClock     `json:"replay_clock"`
-	Deadline          time.Time       `json:"query_deadline_at"`
-	Lease             time.Time       `json:"lease_expires_at"`
+	workflowObservation
+	ID             string          `json:"query_task_id"`
+	Name           string          `json:"query_name"`
+	QueryArguments json.RawMessage `json:"query_arguments"`
+	Deadline       time.Time       `json:"query_deadline_at"`
+	Lease          time.Time       `json:"lease_expires_at"`
 }
 
 // RunOneQuery polls one query, observes its frozen history, and reports its result.
@@ -92,7 +84,7 @@ func (r *Registration) runOneQuery(pollContext, taskParent context.Context, clai
 		Task *queryClaim `json:"task"`
 	}
 	pollStart := time.Now()
-	err = r.pollTransport().Request(pollContext, "poll query", http.MethodPost, queryTaskPath+"/poll", protocolHeader, r.queryProtocol(), request, &response)
+	err = r.pollTransport().Request(pollContext, "poll query", http.MethodPost, queryTaskPath+"/poll", protocolHeader, r.observationProtocol(), request, &response)
 	r.recordPoll(pollContext, "query", pollStart, response.Task != nil, err)
 	if err != nil {
 		return false, err
@@ -142,63 +134,17 @@ func (r *Registration) executeQuery(ctx context.Context, task *queryClaim) ([]by
 	if !found {
 		return nil, newQueryFailure("rejected_unknown_query", "Go query is not registered", nil), false
 	}
-	workflowHandler, registered := r.workflows[task.Workflow]
-	if !registered {
-		return nil, queryReplayFailure(errors.New("workflow type is not registered")), false
-	}
-	if len(task.History) == 0 || task.History[len(task.History)-1].Sequence != task.LastSequence || !task.Clock.validFor(task.Run) {
-		return nil, queryReplayFailure(errors.New("query task requires a complete history snapshot and its replay clock")), false
+	workflowHandler, err := r.observedWorkflow(&task.workflowObservation)
+	if err != nil {
+		return nil, queryReplayFailure(err), false
 	}
 	queryArgs, err := decodeSingleArgument(task.Codec, task.QueryArguments)
 	if err != nil {
 		return nil, queryInputFailure(err), false
 	}
-	workflowArgs, err := decodeHandlerArgument(task.Codec, task.WorkflowArguments, workflowHandler.unitInput)
+	view, err, abandoned := r.replayObservation(ctx, &task.workflowObservation, workflowHandler)
 	if err != nil {
-		return nil, queryReplayFailure(err), false
-	}
-	prefix := task.History
-	if !task.Clock.matchesHistory(prefix) {
-		return nil, queryReplayFailure(errors.New("query history does not match its canonical replay clock")), false
-	}
-	var turns *replayTurnPlan
-	var flags *replayBehaviorFlags
-	tail := prefix[len(prefix)-1]
-	flagSnapshot := r.flagReader && slices.ContainsFunc(prefix, func(event historyEvent) bool {
-		return event.Kind == sdkBehaviorFlagActivation
-	})
-	if task.Turns != nil || task.Inputs != nil || flagSnapshot {
-		childInputs := r.childTurnInputs && task.workflowTurnProjection.hasChildInputs(prefix, nil)
-		parallelInputs := r.turnHistory && hasParallelWaits(prefix)
-		if (!r.stagedPatches && !childInputs && !flagSnapshot && !parallelInputs) || len(task.Turns) == 0 || task.Inputs == nil {
-			return nil, queryReplayFailure(errors.New("query requires a negotiated logical turn snapshot")), false
-		}
-		if err := r.checkRecordedStagedPatches(prefix); err != nil {
-			return nil, queryReplayFailure(err), false
-		}
-		flags, err = task.workflowTurnProjection.snapshotBehaviorFlags(prefix, true)
-		if err != nil {
-			return nil, queryReplayFailure(err), false
-		}
-		turns = &replayTurnPlan{projection: task.workflowTurnProjection, readOnly: true}
-	} else {
-		switch prefix[len(prefix)-1].Kind {
-		case "WorkflowCompleted", "WorkflowFailed", "WorkflowContinuedAsNew", "WorkflowTerminated", "WorkflowTimedOut", "WorkflowCancelled":
-			prefix = prefix[:len(prefix)-1]
-		}
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, queryReplayFailure(err), false
-	}
-	replay, abandoned := runWorkflowReplay(ctx, prefix, task.Clock.Start, workflowArgs, workflowHandler, replayOptions{
-		offline: true, updateHandlers: r.updates[task.Workflow], runID: task.Run,
-		signalHandlers: r.signals[task.Workflow],
-		fetchExternal:  r.fetchExternalPayload, turnPlan: turns, behaviorFlags: flags,
-		observeContext:       true,
-		selectionClosingTask: selectionClosingTask(tail.Kind, tail.TaskID),
-	})
-	if replay.err != nil {
-		return nil, queryReplayFailure(replay.err), abandoned
+		return nil, queryReplayFailure(err), abandoned
 	}
 	type result struct {
 		frame []byte
@@ -213,7 +159,7 @@ func (r *Registration) executeQuery(ctx context.Context, task *queryClaim) ([]by
 			}
 			done <- answer
 		}()
-		frame, err := handler.call(replay.observation, queryArgs)
+		frame, err := handler.call(view, queryArgs)
 		answer = result{frame: frame, fault: queryCallbackFailure(err)}
 	}()
 	select {
@@ -314,7 +260,7 @@ func (r *Registration) sendQueryReport(ctx context.Context, task *queryClaim, ac
 		Recorded bool   `json:"recorded"`
 	}
 	path := queryTaskPath + "/" + url.PathEscape(task.ID) + "/" + action
-	if err := r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, r.queryProtocol(), request, &receipt); err != nil {
+	if err := r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, r.observationProtocol(), request, &receipt); err != nil {
 		return err
 	}
 	if receipt.Task != task.ID || receipt.Attempt != task.Attempt || receipt.Outcome != outcome || !receipt.Recorded {

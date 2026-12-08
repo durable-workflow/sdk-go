@@ -1,0 +1,197 @@
+package worker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"time"
+
+	"go.durable-workflow.com/sdk/internal/transport"
+)
+
+const updateValidationPath = "/api/worker/update-validation-tasks"
+
+var errUpdateValidationSlotRetired = errors.New("update validation slot is retired")
+
+type updateValidationFence struct {
+	LeaseOwner string `json:"lease_owner"`
+	Attempt    int    `json:"update_validation_attempt"`
+}
+
+type updateValidationClaim struct {
+	updateValidationFence
+	workflowObservation
+	ID        string          `json:"update_validation_task_id"`
+	UpdateID  string          `json:"update_id"`
+	Kind      string          `json:"task_kind"`
+	Queue     string          `json:"task_queue"`
+	Name      string          `json:"update_name"`
+	Arguments json.RawMessage `json:"update_arguments"`
+	Protected json.RawMessage `json:"protected_update"`
+	Lease     time.Time       `json:"lease_expires_at"`
+}
+
+type updateValidationFailure struct {
+	Message         string `json:"message"`
+	Reason          string `json:"reason,omitempty"`
+	ChangeID        string `json:"change_id,omitempty"`
+	RecordedVersion *int   `json:"recorded_version,omitempty"`
+}
+
+// RunOneUpdateValidation polls one validation task and reports its verdict.
+func (r *Registration) RunOneUpdateValidation(ctx context.Context) (bool, error) {
+	return r.runOneUpdateValidation(ctx, ctx, nil)
+}
+
+func (r *Registration) runOneUpdateValidation(pollContext, taskParent context.Context, claimed *claimedTask) (bool, error) {
+	if r == nil || r.http == nil {
+		return false, errors.New("worker is not registered")
+	}
+	if err := enterSlot(pollContext, r.validationSlot); err != nil {
+		return false, err
+	}
+	defer func() { <-r.validationSlot }()
+	if r.closing.Load() {
+		return false, errors.New("worker registration is closing")
+	}
+	if r.validationRetired {
+		return false, errUpdateValidationSlotRetired
+	}
+	if len(r.validators) == 0 {
+		return false, errors.New("worker has no registered update validators")
+	}
+	request := struct {
+		WorkerID       string `json:"worker_id"`
+		TaskQueue      string `json:"task_queue"`
+		TimeoutSeconds int    `json:"timeout_seconds"`
+	}{WorkerID: r.workerID, TaskQueue: r.taskQueue, TimeoutSeconds: r.pollTimeoutSeconds()}
+	var response struct {
+		Task *updateValidationClaim `json:"task"`
+	}
+	start := time.Now()
+	err := r.pollTransport().Request(pollContext, "poll update validation", http.MethodPost, updateValidationPath+"/poll", protocolHeader, r.observationProtocol(), request, &response)
+	r.recordPoll(pollContext, "update_validation", start, response.Task != nil, err)
+	if err != nil || response.Task == nil {
+		return false, err
+	}
+	task := response.Task
+	if claimed != nil {
+		claimed.validation = task
+	}
+	if task.ID == "" || task.UpdateID != task.ID || task.Run == "" || task.Kind != "update_validation" || task.Name == "" ||
+		task.Queue != r.taskQueue || task.Attempt < 1 || task.LeaseOwner != r.workerID || task.Lease.IsZero() ||
+		(len(task.Protected) != 0 && string(task.Protected) != "null") {
+		return true, &transport.Error{Operation: "poll update validation", Endpoint: r.http.Endpoint(), Code: "invalid_update_validation_claim"}
+	}
+	if err := pollContext.Err(); err != nil {
+		return true, err
+	}
+	ctx, cancel := context.WithDeadline(taskParent, task.Lease)
+	defer cancel()
+	verdict, fault, abandoned := r.executeUpdateValidation(ctx, task)
+	if abandoned {
+		r.validationRetired = true
+		r.logger.WarnContext(taskParent, "Retired Go update validation slot", (&claimedTask{validation: task}).attrs()...)
+	}
+	if err := ctx.Err(); err != nil {
+		return true, err
+	}
+	var patch *unsupportedStagedPatch
+	if errors.As(fault, &patch) {
+		failure := &updateValidationFailure{Reason: unsupportedStagedPatchReason, Message: "Worker lacks support for this patch.",
+			ChangeID: patch.changeID, RecordedVersion: &patch.version}
+		return true, r.reportUpdateValidation(ctx, task, failure, "released")
+	}
+	if fault != nil {
+		return true, fault
+	}
+	outcome := "approved"
+	if verdict != nil {
+		outcome = "rejected"
+	}
+	return true, r.reportUpdateValidation(ctx, task, verdict, outcome)
+}
+
+func (r *Registration) executeUpdateValidation(ctx context.Context, task *updateValidationClaim) (*updateValidationFailure, error, bool) {
+	handler, ok := r.validators[task.Workflow][task.Name]
+	if !ok {
+		return nil, errors.New("Go update validator is not registered"), false
+	}
+	workflowHandler, err := r.observedWorkflow(&task.workflowObservation)
+	if err != nil {
+		return nil, err, false
+	}
+	args, err := decodeSingleArgument(task.Codec, task.Arguments)
+	if err != nil {
+		return &updateValidationFailure{Message: "Go update arguments could not be decoded"}, nil, false
+	}
+	view, err, abandoned := r.replayObservation(ctx, &task.workflowObservation, workflowHandler)
+	if err != nil {
+		return nil, err, abandoned
+	}
+	if abandoned {
+		return nil, errors.New("Go validation replay exceeded its task budget"), true
+	}
+	type callbackResult struct {
+		rejection error
+		fault     error
+	}
+	done := make(chan callbackResult, 1)
+	go func() {
+		result := callbackResult{fault: errors.New("Go update validator ended without returning")}
+		defer func() {
+			if recover() != nil {
+				result.fault = errors.New("Go update validator panicked")
+			}
+			done <- result
+		}()
+		_, rejection := handler.call(view, args)
+		result = callbackResult{rejection: rejection}
+	}()
+	select {
+	case result := <-done:
+		if result.rejection == nil {
+			return nil, result.fault, false
+		}
+		var inputError *handlerInputError
+		if errors.As(result.rejection, &inputError) {
+			return &updateValidationFailure{Message: "Go update arguments could not be decoded"}, nil, false
+		}
+		message := boundedHandlerText(result.rejection.Error(), 4096)
+		if message == "" {
+			message = "Go update validator rejected the request"
+		}
+		return &updateValidationFailure{Message: message}, nil, false
+	case <-ctx.Done():
+		return nil, ctx.Err(), true
+	}
+}
+
+func (r *Registration) reportUpdateValidation(ctx context.Context, task *updateValidationClaim, failure *updateValidationFailure, outcome string) error {
+	const operation = "report update validation"
+	request := struct {
+		updateValidationFence
+		RegistrationToken string                   `json:"registration_token"`
+		Failure           *updateValidationFailure `json:"failure,omitempty"`
+	}{updateValidationFence: task.updateValidationFence, RegistrationToken: r.token, Failure: failure}
+	var receipt struct {
+		Task     string `json:"update_validation_task_id"`
+		UpdateID string `json:"update_id"`
+		Attempt  int    `json:"update_validation_attempt"`
+		Outcome  string `json:"outcome"`
+	}
+	action := "approve"
+	if failure != nil {
+		action = "reject"
+	}
+	path := updateValidationPath + "/" + url.PathEscape(task.ID) + "/" + action
+	if err := r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, r.observationProtocol(), request, &receipt); err != nil {
+		return err
+	}
+	if receipt.Task != task.ID || receipt.UpdateID != task.UpdateID || receipt.Attempt != task.Attempt || receipt.Outcome != outcome {
+		return &transport.Error{Operation: operation, Endpoint: r.http.Endpoint(), Code: "invalid_update_validation_receipt"}
+	}
+	return nil
+}
