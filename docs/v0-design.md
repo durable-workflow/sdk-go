@@ -22,8 +22,8 @@ and `Parallel` in v0. Defer a general workflow goroutine API. The dispatcher con
 branch runs and gives each branch an identity based on its authored order. History determines
 recorded winners and cancellations. At a task boundary, suspended coroutines unwind at SDK yield
 points and the dispatcher joins them. The event sequence orders recorded events within a run.
-Tracked histories also retain the turn that applied an input. [Dispatcher and
-replay](https://github.com/durable-workflow/sdk-go/issues/4)
+Tracked histories retain turn boundaries. When the history records an input application, replay
+uses its recorded turn. [Dispatcher and replay](https://github.com/durable-workflow/sdk-go/issues/4)
 
 ### Activity and timer selection
 
