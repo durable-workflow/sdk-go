@@ -17,6 +17,7 @@ import (
 
 	"go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/transport"
 	"go.durable-workflow.com/sdk/workflow"
 )
 
@@ -73,7 +74,7 @@ func TestWorkflowSignalNeedsTheClaimOrItsAppliedHistory(t *testing.T) {
 	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 	receive := start.Add(time.Second)
 	input := signalInput{Value: 9007199254740993}
-	args := avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, []any{input})}
+	args := inlineSignalTestEnvelope(encodeHistoryValue(t, []any{input}))
 	value := avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, input)}
 	event := func(kind string, i int, at time.Time, payload any) historyEvent {
 		t.Helper()
@@ -152,6 +153,74 @@ func TestWorkflowSignalNeedsTheClaimOrItsAppliedHistory(t *testing.T) {
 	claim.ID = "unrelated-signal"
 	if bad := replay(history[:4], claim); bad.err == nil || bad.command != nil {
 		t.Fatalf("mismatched claim advanced the workflow: %+v", bad)
+	}
+}
+
+func TestReferencedSignalWaitReplaysTheRecordedApplication(t *testing.T) {
+	raw, err := os.ReadFile("../testdata/replay-regressions/referenced-signal-application.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		History  []historyEvent    `json:"history"`
+		Objects  map[string]string `json:"objects"`
+		Expected int64             `json:"expected"`
+	}
+	if err := json.Unmarshal(raw, &fixture); err != nil || len(fixture.History) != 6 {
+		t.Fatalf("invalid referenced signal fixture: %v", err)
+	}
+	var received signalPayload
+	if err := json.Unmarshal(fixture.History[3].Payload, &received); err != nil {
+		t.Fatal(err)
+	}
+	claim := &claimedSignal{
+		Run: "run-1", ID: received.SignalID, Name: received.SignalName, Command: received.CommandID, Arguments: received.Arguments,
+	}
+	type signalInput struct{ Value int64 }
+	handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (int64, error) {
+		value, err := workflow.AwaitSignal(ctx, durableworkflow.Signal[signalInput]("input"))
+		return value.Value, err
+	})
+	for _, tc := range []struct {
+		name      string
+		claim     *claimedSignal
+		history   []historyEvent
+		corrupt   string
+		wantFault int
+		wantFetch int
+	}{
+		{name: "live", claim: claim, history: fixture.History[:4], wantFetch: 1},
+		{name: "replay", history: fixture.History, wantFetch: 2},
+		{name: "corrupt application", history: fixture.History, corrupt: "ep_01M6AMBC6WGHS4SECC1QCWFC40", wantFault: 6, wantFetch: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fetches := 0
+			reader := replayPayloadReader{fetchExternal: func(_ context.Context, ref transport.ExternalPayloadReference) ([]byte, error) {
+				fetches++
+				body := []byte(fixture.Objects[ref.ID])
+				if ref.ID == tc.corrupt {
+					body[0] ^= 1
+				}
+				return body, ref.Verify(body)
+			}}
+			result, abandoned := runWorkflowReplay(t.Context(), tc.history, tc.history[0].Recorded, workflowUpdateTestInput(t), handler,
+				replayOptions{signal: tc.claim, reader: reader})
+			if abandoned || fetches != tc.wantFetch {
+				t.Fatalf("abandoned=%v, fetched %d objects, want %d", abandoned, fetches, tc.wantFetch)
+			}
+			if tc.wantFault != 0 {
+				var fault *workflowHistoryDecodeError
+				if !errors.As(result.err, &fault) || fault.sequence != tc.wantFault || result.command != nil {
+					t.Fatalf("corrupt application became a replay outcome: %+v", result)
+				}
+				return
+			}
+			var output int64
+			if result.err != nil || result.command == nil || result.command.Result == nil ||
+				decodeTestResult(result.command.Result.Blob, &output) != nil || output != fixture.Expected {
+				t.Fatalf("verified signal result = %d, replay error %v", output, result.err)
+			}
+		})
 	}
 }
 
@@ -245,7 +314,9 @@ func TestRecordedSignalDecodeFaultIdentifiesOriginalReceipt(t *testing.T) {
 		t.Fatalf("invalid recorded signal fixture: %v", err)
 	}
 	sharedEvent, sharedFailure, sharedPayload := pinnedSignalDecodeFault(t)
-	var applied stepEvent
+	var applied struct {
+		Value avroEnvelope `json:"value"`
+	}
 	if err := json.Unmarshal(fixture.History[5].Payload, &applied); err != nil {
 		t.Fatal(err)
 	}

@@ -1,7 +1,9 @@
 package worker
 
 import (
+	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -11,26 +13,26 @@ import (
 )
 
 type claimedSignal struct {
-	ResumeKind string       `json:"resume_source_kind"`
-	Name       string       `json:"signal_name"`
-	ID         string       `json:"workflow_signal_id"`
-	Command    string       `json:"workflow_command_id"`
-	Arguments  avroEnvelope `json:"signal_arguments"`
-	Run        string       `json:"-"`
+	ResumeKind string          `json:"resume_source_kind"`
+	Name       string          `json:"signal_name"`
+	ID         string          `json:"workflow_signal_id"`
+	Command    string          `json:"workflow_command_id"`
+	Arguments  json.RawMessage `json:"signal_arguments"`
+	Run        string          `json:"-"`
 }
 
 type signalPayload struct {
-	SignalName string       `json:"signal_name"`
-	WaitID     string       `json:"signal_wait_id"`
-	SignalID   string       `json:"signal_id"`
-	CommandID  string       `json:"workflow_command_id"`
-	RunID      string       `json:"workflow_run_id"`
-	WorkflowID string       `json:"workflow_instance_id"`
-	Arguments  avroEnvelope `json:"arguments"`
-	Value      avroEnvelope `json:"value"`
-	Stream     string       `json:"stream_key"`
-	Previous   *int         `json:"previous_position"`
-	Position   int          `json:"new_position"`
+	SignalName string          `json:"signal_name"`
+	WaitID     string          `json:"signal_wait_id"`
+	SignalID   string          `json:"signal_id"`
+	CommandID  string          `json:"workflow_command_id"`
+	RunID      string          `json:"workflow_run_id"`
+	WorkflowID string          `json:"workflow_instance_id"`
+	Arguments  json.RawMessage `json:"arguments"`
+	Value      json.RawMessage `json:"value"`
+	Stream     string          `json:"stream_key"`
+	Previous   *int            `json:"previous_position"`
+	Position   int             `json:"new_position"`
 }
 
 type signalStep struct {
@@ -39,12 +41,13 @@ type signalStep struct {
 	received           time.Time
 	event              signalPayload
 	input              avro.Value
+	protected          bool
 	advanced           bool
 	pendingApplication bool
 	receiptSequence    int
 }
 
-func (step *replayStep) recordSignal(event historyEvent, payload stepEvent, reader replayPayloadReader) error {
+func (step *replayStep) recordSignal(ctx context.Context, event historyEvent, payload stepEvent, reader replayPayloadReader) error {
 	kind, at := event.Kind, event.Recorded
 	signal := step.signal
 	if signal == nil || !step.resolved.IsZero() {
@@ -58,11 +61,15 @@ func (step *replayStep) recordSignal(event historyEvent, payload stepEvent, read
 			at.IsZero() || !signal.received.IsZero() {
 			return errors.New("signal receipt does not match its open wait")
 		}
-		input, err := reader.singleSignalInput(payload.Arguments)
+		arguments, protected, err := reader.signalArguments(ctx, payload.Arguments)
 		if err != nil {
 			return &workflowHistoryDecodeError{event: kind, sequence: event.Sequence, cause: err}
 		}
-		signal.event, signal.received, signal.input = payload.signalPayload, at, input
+		if len(arguments) != 1 {
+			return &workflowHistoryDecodeError{event: kind, sequence: event.Sequence, cause: errors.New("Go signals require exactly one input argument")}
+		}
+		signal.event, signal.received, signal.input = payload.signalPayload, at, arguments[0]
+		signal.protected = protected
 		signal.receiptSequence = event.Sequence
 	case "MessageCursorAdvanced":
 		if signal.received.IsZero() || signal.advanced || payload.Previous == nil ||
@@ -73,10 +80,10 @@ func (step *replayStep) recordSignal(event historyEvent, payload stepEvent, read
 	case "SignalApplied":
 		if !signal.advanced || payload.Index != signal.index || payload.WaitID != step.id ||
 			payload.SignalName != signal.name || payload.SignalID != signal.event.SignalID ||
-			payload.CommandID != signal.event.CommandID || payload.Value.Codec != "avro" {
+			payload.CommandID != signal.event.CommandID || len(payload.Value) == 0 {
 			return errors.New("applied signal does not match its received signal")
 		}
-		matches, err := reader.matchesSignalApplication(signal.event.Arguments, payload.Value, signal.input)
+		matches, err := reader.matchesSignalApplication(ctx, signal.event.Arguments, payload.Value, signal.input, signal.protected)
 		if err != nil {
 			return &workflowHistoryDecodeError{event: kind, sequence: event.Sequence, cause: err}
 		}
@@ -129,8 +136,11 @@ func (step *replayStep) acceptClaimedSignal(claim *claimedSignal) error {
 	signal := step.signal
 	if signal == nil || signal.received.IsZero() || !step.resolved.IsZero() ||
 		signal.event.RunID != claim.Run || signal.name != claim.Name ||
-		signal.event.SignalID != claim.ID || signal.event.CommandID != claim.Command ||
-		signal.event.Arguments != claim.Arguments {
+		signal.event.SignalID != claim.ID || signal.event.CommandID != claim.Command {
+		return errors.New("signal claim does not match the received input for its wait")
+	}
+	matches, err := sameSignalEnvelope(signal.event.Arguments, claim.Arguments)
+	if err != nil || !matches {
 		return errors.New("signal claim does not match the received input for its wait")
 	}
 	signal.pendingApplication = true
@@ -138,41 +148,43 @@ func (step *replayStep) acceptClaimedSignal(claim *claimedSignal) error {
 	return nil
 }
 
-func (reader replayPayloadReader) singleSignalInput(arguments avroEnvelope) (avro.Value, error) {
-	items, err := reader.signalArguments(arguments)
+func (reader replayPayloadReader) signalArguments(ctx context.Context, arguments json.RawMessage) ([]avro.Value, bool, error) {
+	envelope, err := parseReplayEnvelope(arguments)
 	if err != nil {
-		return avro.Value{}, err
+		return nil, false, err
 	}
-	if len(items) != 1 {
-		return avro.Value{}, errors.New("Go signals require exactly one input argument")
-	}
-	return items[0], nil
-}
-
-func (reader replayPayloadReader) signalArguments(arguments avroEnvelope) ([]avro.Value, error) {
-	if arguments.Codec != "avro" {
-		return nil, errors.New("signal arguments require the Avro codec")
-	}
-	value, err := reader.read(payloadcodec.SignalInput, arguments.Blob)
+	value, blob, err := reader.openEnvelope(ctx, payloadcodec.SignalInput, envelope)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	items, ok := value.Items()
 	if !ok {
-		return nil, errors.New("signal arguments must be an Avro array")
+		return nil, false, errors.New("signal arguments must be an Avro array")
 	}
-	return items, nil
+	if reader.codec.Protector == nil || len(blob) < 16 {
+		return items, false, nil
+	}
+	// The first four base64 groups contain the complete Avro frame header.
+	var header [12]byte
+	n, err := base64.StdEncoding.Decode(header[:], []byte(blob[:16]))
+	return items, err == nil && avro.IsProtectedValue(header[:n]), nil
 }
 
-func (reader replayPayloadReader) matchesSignalApplication(arguments, applied avroEnvelope, received avro.Value) (bool, error) {
-	if reader.codec.Protector != nil {
-		frame, err := base64.StdEncoding.DecodeString(arguments.Blob)
-		if err == nil && avro.IsProtectedValue(frame) {
-			// Native reuses the full, already authenticated signal arguments
-			// as the application value. Its reader owns the plaintext.
-			return applied == arguments, nil
-		}
+func sameSignalEnvelope(left, right json.RawMessage) (bool, error) {
+	original, err := parseReplayEnvelope(left)
+	if err != nil {
+		return false, err
 	}
-	value, err := reader.read(payloadcodec.SignalInput, applied.Blob)
+	other, err := parseReplayEnvelope(right)
+	return err == nil && original == other, err
+}
+
+func (reader replayPayloadReader) matchesSignalApplication(ctx context.Context, arguments, applied json.RawMessage, received avro.Value, protected bool) (bool, error) {
+	if protected {
+		// Native reuses the full, already authenticated signal arguments
+		// as its application value, including the original object reference.
+		return sameSignalEnvelope(arguments, applied)
+	}
+	value, err := reader.readEnvelope(ctx, payloadcodec.SignalInput, applied)
 	return err == nil && value.Equal(received), err
 }

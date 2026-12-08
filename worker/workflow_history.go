@@ -217,7 +217,7 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 				if err != nil {
 					return nil, err
 				}
-				step, err := recordedStep(event, payload, options.readConditionClock, options.reader)
+				step, err := recordedStep(ctx, event, payload, options.readConditionClock, options.reader)
 				if err != nil {
 					return nil, err
 				}
@@ -266,7 +266,7 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 				(selected.base == 0 && !acceptsNextSchedule(steps, member)) {
 				return nil, errors.New("commands are outside sequential replay order")
 			}
-			step, err := recordedStep(event, payload, options.readConditionClock, options.reader)
+			step, err := recordedStep(ctx, event, payload, options.readConditionClock, options.reader)
 			if err != nil {
 				return nil, err
 			}
@@ -392,7 +392,7 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 				return nil, errors.New("signal event does not have an open wait")
 			}
 			if conditionGroup != nil {
-				if err := conditionGroup.recordSignal(steps, event, payload, conditionSignals, options.reader); err != nil {
+				if err := conditionGroup.recordSignal(ctx, steps, event, payload, conditionSignals, options.reader); err != nil {
 					return nil, err
 				}
 				continue
@@ -410,7 +410,7 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 					}
 					payload.InputReceiptSequence = receipt
 				}
-				if err := step.recordConditionSignal(event, payload, conditionSignals, options.reader); err != nil {
+				if err := step.recordConditionSignal(ctx, event, payload, conditionSignals, options.reader); err != nil {
 					return nil, err
 				}
 				continue
@@ -418,7 +418,7 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 			if event.Kind == "ConditionWaitSatisfied" {
 				return nil, errors.New("condition satisfaction has no matching wait")
 			}
-			if err := step.recordSignal(event, payload, options.reader); err != nil {
+			if err := step.recordSignal(ctx, event, payload, options.reader); err != nil {
 				return nil, err
 			}
 			if !steps[len(steps)-1].resolved.IsZero() {
@@ -523,7 +523,7 @@ func readRedriveStart(event historyEvent) (*redriveStart, error) {
 	return &start, nil
 }
 
-func recordedStep(event historyEvent, payload stepEvent, readConditionClock bool, reader replayPayloadReader) (replayStep, error) {
+func recordedStep(ctx context.Context, event historyEvent, payload stepEvent, readConditionClock bool, reader replayPayloadReader) (replayStep, error) {
 	kind := event.Kind
 	if kind == "VersionMarkerRecorded" {
 		return recordedPatchMarker(event, &payload.workflowPatchMarker)
@@ -557,20 +557,33 @@ func recordedStep(event historyEvent, payload stepEvent, readConditionClock bool
 		}
 		return replayStep{id: payload.TimerID, delay: payload.Delay, timerFireAt: payload.FireAt}, nil
 	}
-	args := payload.Execution.Arguments
-	if payload.ActivityID == "" || payload.Activity == "" || args.Codec != "avro" || args.Blob == "" {
+	if payload.ActivityID == "" || payload.Activity == "" {
 		return replayStep{}, errors.New("invalid activity schedule")
 	}
-	activity := &activityStep{name: payload.Activity, schedule: payload.Execution}
-	if reader.codec.Protector != nil {
+	args, err := parseReplayEnvelope(payload.Execution.Arguments)
+	if err != nil {
+		return replayStep{}, &workflowHistoryDecodeError{event: kind, sequence: event.Sequence, cause: err}
+	}
+	if args.reference.ID == "" && args.blob == "" {
+		return replayStep{}, errors.New("invalid activity schedule")
+	}
+	protected := reader.codec.Protector != nil
+	if protected {
 		if err := checkProtectedActivityMode(event, payload); err != nil {
 			return replayStep{}, err
 		}
-		arguments, err := reader.read(payloadcodec.ActivityInput, args.Blob)
+	}
+	activity := &activityStep{name: payload.Activity, schedule: payload.Execution, inlineArguments: args.blob}
+	if protected || args.reference.ID != "" {
+		arguments, blob, err := reader.openEnvelope(ctx, payloadcodec.ActivityInput, args)
 		if err != nil {
 			return replayStep{}, &workflowHistoryDecodeError{event: kind, sequence: event.Sequence, cause: err}
 		}
-		activity.recordedArguments = &arguments
+		if protected {
+			activity.recordedArguments = &arguments
+		} else {
+			activity.inlineArguments = blob
+		}
 	}
 	return replayStep{id: payload.ActivityID, activity: activity}, nil
 }
