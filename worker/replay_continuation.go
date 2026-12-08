@@ -44,7 +44,10 @@ func ReplayContinuation(ctx context.Context, registry *Registry, original, succe
 	if err != nil {
 		return fmt.Errorf("successor continuation export: %w", err)
 	}
-	reader := (replayPayloadReader{}).withOfflinePayloads(options)
+	reader, err := offlineReplayReader(options)
+	if err != nil {
+		return err
+	}
 	continuation, err := readContinuation(ctx, first, next, reader)
 	if err != nil {
 		return err
