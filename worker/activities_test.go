@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -187,6 +188,141 @@ func TestProtectedActivityCompletionReusesItsSealedReport(t *testing.T) {
 	frame, err := base64.StdEncoding.DecodeString(receipt.Result.Blob)
 	if err != nil || receipt.Result.Codec != "avro" || !avro.IsProtectedValue(frame) || !bytes.Equal(first, second) {
 		t.Fatal("retry did not reuse the exact protected wire body")
+	}
+}
+
+func TestProtectedActivityOffloadKeepsTheClaimAndSealedBytes(t *testing.T) {
+	t.Parallel()
+	const refID = "ep_01M6AMBC6WGHS4SECC1QCWFC39"
+	const discovery = `{"name":"fixture","exists":true,"external_payload_storage":{
+		"schema":"durable-workflow.v2.runtime-external-payload-reference.v1","version":1,"configured":true,"enabled":true,
+		"threshold_bytes":0,"status":"available","transport":{
+			"schema":"durable-workflow.v2.runtime-external-payload-transport.v1","version":1,
+			"reference_schema":"durable-workflow.v2.runtime-external-payload-reference.v1",
+			"upload":{"method":"POST","path":"/api/external-payloads/v1","content_type":"application/octet-stream",
+				"completion_context":{"schema":"durable-workflow.v2.payload-completion-context.v1",
+				"header":"X-Durable-Workflow-Payload-Completion","use":"retry_draining_refusal_for_current_worker_completion_only",
+				"max_bytes_per_lease":4096,"max_slots_per_lease":1}},
+			"limits":{"max_payload_bytes":4096,"request_timeout_seconds":2}}}}`
+	argument := encodeHistoryValue(t, []any{input{Value: "activity input"}})
+	for _, tc := range []struct {
+		name        string
+		state       string
+		uploads     int
+		reports     int
+		limited     bool
+		wrongTenant bool
+	}{
+		{name: "ordinary upload", uploads: 1, reports: 2},
+		{name: "draining retains original bytes", state: "draining", uploads: 2, reports: 2},
+		{name: "fenced refuses", state: "fenced", uploads: 1},
+		{name: "draining allowance exceeded", state: "draining", limited: true, uploads: 1},
+		{name: "other namespace refuses", wrongTenant: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			callbacks := 0
+			var uploads, reports atomic.Int32
+			var mu sync.Mutex
+			blob := ""
+			var report []byte
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				switch req.URL.Path {
+				case "/api/worker/activity-tasks/poll":
+					namespace := "fixture"
+					if tc.wrongTenant {
+						namespace = "other"
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{"task": map[string]any{
+						"task_id": "task-1", "activity_attempt_id": "attempt-1", "lease_owner": "owner", "namespace": namespace,
+						"lease_expires_at": time.Now().Add(time.Minute), "activity_type": "example.echo", "payload_codec": "avro",
+						"arguments": avroEnvelope{Codec: "avro", Blob: argument},
+					}})
+				case "/api/external-payloads/v1":
+					count := uploads.Add(1)
+					body, err := io.ReadAll(req.Body)
+					if err != nil {
+						t.Error(err)
+					}
+					digest := fmt.Sprintf("%x", sha256.Sum256(body))
+					if req.Header.Get("X-Durable-Workflow-Payload-SHA256") != digest ||
+						req.Header.Get("X-Durable-Workflow-Payload-Size") != fmt.Sprint(len(body)) {
+						t.Error("upload did not declare its exact bytes")
+					}
+					header := req.Header.Get("X-Durable-Workflow-Payload-Completion")
+					if count == 1 {
+						blob = string(body)
+						frame, err := base64.StdEncoding.DecodeString(blob)
+						if err != nil || !avro.IsProtectedValue(frame) || header != "" {
+							t.Error("initial upload must contain one sealed result and use ordinary admission")
+						}
+						if tc.state != "" {
+							w.WriteHeader(http.StatusServiceUnavailable)
+							_, _ = fmt.Fprintf(w, `{"reason":"storage_pressure","storage_state":%q,"request_admitted":false}`, tc.state)
+							return
+						}
+					} else {
+						const expected = `{"schema":"durable-workflow.v2.payload-completion-context.v1","kind":"activity","task_id":"task-1","attempt":"attempt-1","lease_owner":"owner","operation":"complete","slot":["result"]}`
+						if count != 2 || string(body) != blob || header != expected {
+							t.Error("completion upload changed the frame or claim identity")
+						}
+					}
+					var envelope struct {
+						Reference json.RawMessage `json:"external_payload"`
+					}
+					if err := json.Unmarshal(externalPayloadTestEnvelope(refID, blob), &envelope); err != nil {
+						t.Error(err)
+					}
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusCreated)
+					_, _ = fmt.Fprintf(w, `{"schema":"durable-workflow.v2.runtime-external-payload-upload.v1","transport_version":1,"reference":%s}`, envelope.Reference)
+				case "/api/worker/activity-tasks/task-1/complete":
+					body, err := io.ReadAll(req.Body)
+					if err != nil {
+						t.Error(err)
+					}
+					if reports.Add(1) == 1 {
+						report = body
+						want := fmt.Sprintf(`{"activity_attempt_id":"attempt-1","lease_owner":"owner","result":%s}`,
+							externalPayloadTestEnvelope(refID, blob))
+						var compact bytes.Buffer
+						if err := json.Compact(&compact, []byte(want)); err != nil || !bytes.Equal(body, compact.Bytes()) {
+							t.Error("completion did not use the exact uploaded reference")
+						}
+						w.WriteHeader(http.StatusServiceUnavailable)
+						_, _ = io.WriteString(w, `{"reason":"backend_unavailable"}`)
+						return
+					}
+					if !bytes.Equal(body, report) {
+						t.Error("report retry changed the reference or claim identity")
+					}
+					_, _ = io.WriteString(w, `{"task_id":"task-1","activity_attempt_id":"attempt-1","recorded":true,"outcome":"completed"}`)
+				default:
+					t.Errorf("unexpected request %s", req.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+
+			protector := &commandPayloadProtector{}
+			r := activityTestRegistration(t, server, bindHandler(RegistrationSite{},
+				func(context.Context, input) (string, error) { callbacks++; return "private result", nil }))
+			r.namespace = "fixture"
+			r.payloadCodec = payload.Codec{Protector: protector, AllowPlainRead: true}
+			if err := json.Unmarshal([]byte(discovery), &r.payloadStorage); err != nil {
+				t.Fatal(err)
+			}
+			if tc.limited {
+				r.payloadStorage.Storage.Transport.Upload.Completion.MaxBytesPerLease = 1
+			}
+			worked, err := r.RunOneActivity(t.Context())
+			if !worked || (err == nil) != (tc.reports > 0) || callbacks != 1 || len(protector.contexts) != 1 ||
+				int(uploads.Load()) != tc.uploads || int(reports.Load()) != tc.reports {
+				t.Fatalf("worked=%v callbacks=%d seals=%d uploads=%d reports=%d err=%v",
+					worked, callbacks, len(protector.contexts), uploads.Load(), reports.Load(), err)
+			}
+		})
 	}
 }
 

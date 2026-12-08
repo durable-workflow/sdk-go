@@ -10,7 +10,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strings"
 	"unicode/utf8"
 
 	"go.durable-workflow.com/sdk/avro"
@@ -144,29 +143,15 @@ func (p preparedCommand) offload(ctx context.Context, c *Client) (preparedComman
 	}
 	const operation = "discover prepared command payload storage"
 	var discovery struct {
-		Namespace struct {
-			Name    string `json:"name"`
-			Exists  bool   `json:"exists"`
-			Storage struct {
-				Schema     string                             `json:"schema"`
-				Version    int                                `json:"version"`
-				Configured bool                               `json:"configured"`
-				Enabled    bool                               `json:"enabled"`
-				Status     string                             `json:"status"`
-				Transport  transport.ExternalPayloadTransport `json:"transport"`
-			} `json:"external_payload_storage"`
-		} `json:"namespace"`
+		Namespace transport.ExternalPayloadNamespace `json:"namespace"`
 	}
 	if err := c.request(ctx, operation, http.MethodGet, "/api/cluster/info", nil, &discovery); err != nil {
 		return preparedCommand{}, err
 	}
-	namespace := discovery.Namespace
-	storage := namespace.Storage
-	if !namespace.Exists || !strings.EqualFold(namespace.Name, p.Namespace) || !storage.Configured ||
-		!storage.Enabled || storage.Status != "available" || storage.Version != 1 || storage.Schema != storage.Transport.ReferenceSchema {
+	if !discovery.Namespace.AvailableFor(p.Namespace) {
 		return preparedCommand{}, c.http.WrapError(operation, "external_payload_unavailable", nil)
 	}
-	reference, wire, err := c.http.UploadExternalPayload(ctx, storage.Transport, p.Input.Blob)
+	reference, wire, err := c.http.UploadExternalPayload(ctx, discovery.Namespace.Storage.Transport, p.Input.Blob)
 	if err != nil {
 		return preparedCommand{}, err
 	}
