@@ -203,6 +203,8 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 			reason: "query_result_exceeds_budget", message: "Go query result exceeds the Server limit"},
 		{name: "protected body exceeds limit", protected: true, limit: 130,
 			reason: "query_result_exceeds_budget", message: "Go query result exceeds the Server limit"},
+		{name: "protected handler error", protected: true,
+			reason: "query_rejected", message: "Go query handler failed"},
 		{name: "empty workflow arguments"},
 		{name: "negotiated flag reader"},
 		{name: "wrong receipt", transportCode: "invalid_query_receipt"},
@@ -331,7 +333,7 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 				switch tc.name {
 				case "panic":
 					panic("fixture detail")
-				case "handler error":
+				case "handler error", "protected handler error":
 					return nil, errors.New(longMessage)
 				case "invalid output":
 					return math.NaN(), nil
@@ -361,9 +363,11 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 				registration.payloadLimits.PayloadBytes = tc.limit
 			}
 			worked, err := registration.RunOneQuery(t.Context())
-			if tc.protected && !slices.Equal(protector.contexts, []payload.Context{{
-				Namespace: registration.namespace, Boundary: payload.QueryResult,
-			}}) {
+			var wantContexts []payload.Context
+			if tc.protected && (wantComplete || tc.limit != 0) {
+				wantContexts = []payload.Context{{Namespace: registration.namespace, Boundary: payload.QueryResult}}
+			}
+			if !slices.Equal(protector.contexts, wantContexts) {
 				t.Fatalf("unexpected query seal contexts: %v", protector.contexts)
 			}
 			if registration.queryBusy.Load() {

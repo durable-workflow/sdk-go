@@ -161,7 +161,7 @@ func (r *Registration) executeQuery(ctx context.Context, task *queryClaim) ([]by
 			done <- answer
 		}()
 		frame, err := handler.call(view, queryArgs)
-		answer = result{frame: frame, fault: queryCallbackFailure(err)}
+		answer = result{frame: frame, fault: queryCallbackFailure(err, r.payloadCodec.Protector != nil)}
 	}()
 	select {
 	case answer := <-done:
@@ -179,7 +179,7 @@ func queryInputFailure(err error) *queryFailure {
 	return newQueryFailure("query_payload_decode_failed", "Go query arguments could not be decoded", err)
 }
 
-func queryCallbackFailure(err error) *queryFailure {
+func queryCallbackFailure(err error, protected bool) *queryFailure {
 	if err == nil {
 		return nil
 	}
@@ -190,6 +190,8 @@ func queryCallbackFailure(err error) *queryFailure {
 		return queryInputFailure(err)
 	case errors.As(err, &output):
 		return newQueryFailure("query_rejected", "Go query result could not be encoded", err)
+	case protected:
+		return newQueryFailure("query_rejected", "Go query handler failed", err)
 	}
 	message := boundedHandlerText(err.Error(), 4096)
 	if message == "" {
