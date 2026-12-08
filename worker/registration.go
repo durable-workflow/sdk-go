@@ -436,12 +436,12 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	if err := httpClient.Request(ctx, operation, http.MethodPost, "/api/worker/register", protocolHeader, protocolVersion, request, &response); err != nil {
 		return nil, err
 	}
-	if leaseToken && response.Token != "" {
-		httpClient.SetLeaseRegistrationToken(response.Token)
-	}
 	if !response.Registered || response.WorkerID != config.WorkerID || response.TaskQueue != config.TaskQueue ||
 		!strings.EqualFold(response.Namespace, httpClient.Namespace()) || response.Runtime != "go" || !registrationTokenPattern.MatchString(response.Token) {
 		return nil, &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "invalid_registration_receipt"}
+	}
+	if leaseToken {
+		httpClient.SetLeaseRegistrationToken(response.Token)
 	}
 	// An older receipt can omit the cadence. Start a heartbeat only when
 	// the registration supplies one within the supported range.

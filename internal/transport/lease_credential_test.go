@@ -27,6 +27,7 @@ func TestLeaseRequestsCarryTheRegistrationToken(t *testing.T) {
 		"/api/worker/activity-tasks/t-1/continuation/history", "/api/worker/activity-tasks/t-1/continuation/complete",
 		"/api/worker/query-tasks/q-1/complete", "/api/worker/query-tasks/q-1/fail",
 		"/api/worker/update-validation-tasks/t-1/approve", "/api/worker/update-validation-tasks/t-1/reject",
+		"/api/worker/heartbeat",
 	} {
 		proven, err := client.withLeaseCredential(http.MethodPost, path, body)
 		if err != nil {

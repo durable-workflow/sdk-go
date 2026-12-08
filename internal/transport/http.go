@@ -49,6 +49,10 @@ var leaseRequestPath = regexp.MustCompile(`^/api/worker/(?:workflow|activity|que
 	`(?:complete|fail|heartbeat|history|deliver-cancellation|cancellation-scopes/(?:open|prepare|deliver|checkpoint)` +
 	`|renew-lease|acknowledge-cancellation|continuation/(?:history|complete)|approve|reject)$`)
 
+// workerHeartbeatPath is the fleet heartbeat, which proves the worker's
+// registration with the same token.
+const workerHeartbeatPath = "/api/worker/heartbeat"
+
 // SetLeaseRegistrationToken attaches token to every later lease request this
 // client sends, or stops attaching one when token is empty. A lease owner and
 // attempt are visible to other workers; the token proves the request comes
@@ -57,10 +61,10 @@ func (c *HTTP) SetLeaseRegistrationToken(token string) {
 	c.leaseToken = token
 }
 
-// withLeaseCredential adds registration_token to a lease request body that
-// does not already carry one.
+// withLeaseCredential adds registration_token to a lease request or fleet
+// heartbeat body that does not already carry one.
 func (c *HTTP) withLeaseCredential(method, path string, data []byte) ([]byte, error) {
-	if c.leaseToken == "" || method != http.MethodPost || !leaseRequestPath.MatchString(path) {
+	if c.leaseToken == "" || method != http.MethodPost || (!leaseRequestPath.MatchString(path) && path != workerHeartbeatPath) {
 		return data, nil
 	}
 	var fields map[string]json.RawMessage
