@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -37,6 +38,44 @@ type HTTP struct {
 	logger      *slog.Logger
 	metrics     metrics.Recorder
 	metricPlane string
+	// leaseToken is the worker's registration token, attached to its lease
+	// requests when the server advertises lease_registration_token.
+	leaseToken string
+}
+
+// leaseRequestPath matches the worker lease requests that prove the lease
+// with the owner's registration token.
+var leaseRequestPath = regexp.MustCompile(`^/api/worker/(?:workflow|activity|query|update-validation)-tasks/[^/]+/` +
+	`(?:complete|fail|heartbeat|history|deliver-cancellation|cancellation-scopes/(?:open|prepare|deliver|checkpoint)` +
+	`|renew-lease|acknowledge-cancellation|continuation/(?:history|complete)|approve|reject)$`)
+
+// SetLeaseRegistrationToken attaches token to every later lease request this
+// client sends, or stops attaching one when token is empty. A lease owner and
+// attempt are visible to other workers; the token proves the request comes
+// from the registration that holds the lease.
+func (c *HTTP) SetLeaseRegistrationToken(token string) {
+	c.leaseToken = token
+}
+
+// withLeaseCredential adds registration_token to a lease request body that
+// does not already carry one.
+func (c *HTTP) withLeaseCredential(method, path string, data []byte) ([]byte, error) {
+	if c.leaseToken == "" || method != http.MethodPost || !leaseRequestPath.MatchString(path) {
+		return data, nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil || fields == nil {
+		return data, nil
+	}
+	if _, present := fields["registration_token"]; present {
+		return data, nil
+	}
+	token, err := json.Marshal(c.leaseToken)
+	if err != nil {
+		return nil, err
+	}
+	fields["registration_token"] = token
+	return json.Marshal(fields)
 }
 
 // New constructs a client without sending a request. Endpoint is the Server
@@ -170,6 +209,9 @@ func (c *HTTP) Request(ctx context.Context, operation, method, path, header, ver
 	if body != nil {
 		data, err := json.Marshal(body)
 		if err != nil {
+			return err
+		}
+		if data, err = c.withLeaseCredential(method, path, data); err != nil {
 			return err
 		}
 		input = bytes.NewReader(data)
