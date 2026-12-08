@@ -239,12 +239,13 @@ func (r *Registration) reportQuery(ctx context.Context, task *queryClaim, result
 
 func (r *Registration) completeQuery(ctx context.Context, task *queryClaim, request queryReport, result []byte) error {
 	limit := r.payloadLimits.payload()
-	if base64.StdEncoding.EncodedLen(len(result)) > limit {
+	protected := r.payloadCodec.Protector != nil
+	if !protected && base64.StdEncoding.EncodedLen(len(result)) > limit {
 		return errQueryResultTooLarge
 	}
 	request.Result = &avroEnvelope{Codec: "avro", Blob: base64.StdEncoding.EncodeToString(result)}
-	if r.payloadCodec.Protector != nil {
-		protected, err := r.commitPayload(payload.QueryResult, request.Result)
+	if protected {
+		envelope, err := r.commitPayload(payload.QueryResult, request.Result)
 		var oversized *workflowPayloadTooLarge
 		if errors.As(err, &oversized) {
 			return errQueryResultTooLarge
@@ -252,7 +253,7 @@ func (r *Registration) completeQuery(ctx context.Context, task *queryClaim, requ
 		if err != nil {
 			return err
 		}
-		request.Result = protected
+		request.Result = envelope
 	}
 	body, err := json.Marshal(request)
 	if err != nil {

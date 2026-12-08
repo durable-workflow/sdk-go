@@ -199,6 +199,8 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 	}{
 		{name: "complete"},
 		{name: "protected complete", protected: true},
+		{name: "protected frame exceeds limit", protected: true, limit: 6,
+			reason: "query_result_exceeds_budget", message: "Go query result exceeds the Server limit"},
 		{name: "protected body exceeds limit", protected: true, limit: 130,
 			reason: "query_result_exceeds_budget", message: "Go query result exceeds the Server limit"},
 		{name: "empty workflow arguments"},
