@@ -54,6 +54,100 @@ func TestWorkflowUpdateProjectionSeparatesAdmissionFromApplication(t *testing.T)
 	}
 }
 
+func TestCommittedUpdateReplaysBeforeApplyingAnEarlierSignalReceipt(t *testing.T) {
+	type stateKey struct{}
+	type input struct{ Amount int }
+	start := time.Date(2026, 12, 8, 4, 0, 0, 0, time.UTC)
+	signalRef := durableworkflow.Signal[input]("finish")
+	signalArgs := avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, []any{input{Amount: 7}})}
+	signalValue := avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, input{Amount: 7})}
+	update := acceptedWorkflowUpdate{
+		ID: "update-1", CommandID: "command-1", RunID: "run-1", Name: "record",
+		Arguments: json.RawMessage(`{"codec":"avro","blob":"` + encodeHistoryValue(t, []any{input{Amount: 42}}) + `"}`),
+	}
+	event := func(kind string, seq int, fields any) historyEvent {
+		t.Helper()
+		body, err := json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return historyEvent{Kind: kind, Sequence: seq, Recorded: start.Add(time.Duration(seq) * time.Second), Payload: body}
+	}
+	appliedSignal := func(seq int) historyEvent {
+		return event("SignalApplied", seq, map[string]any{
+			"sequence": 1, "signal_wait_id": "wait-1", "signal_id": "signal-1", "signal_name": "finish",
+			"workflow_command_id": "signal-command", "value": signalValue,
+		})
+	}
+	cursor := func(seq, position int) historyEvent {
+		return event("MessageCursorAdvanced", seq, map[string]any{
+			"stream_key": "instance:instance-1", "previous_position": position - 1, "new_position": position,
+		})
+	}
+	result := encodeHistoryValue(t, 42)
+	opened := []historyEvent{
+		{Sequence: 1, Kind: "StartAccepted"},
+		{Sequence: 2, Kind: "WorkflowStarted"},
+		event("SignalWaitOpened", 3, map[string]any{"sequence": 1, "signal_name": "finish", "signal_wait_id": "wait-1"}),
+		event("UpdateAccepted", 4, update),
+		event("SignalReceived", 5, map[string]any{
+			"signal_id": "signal-1", "signal_name": "finish", "signal_wait_id": "wait-1",
+			"workflow_command_id": "signal-command", "workflow_run_id": "run-1",
+			"workflow_instance_id": "instance-1", "arguments": signalArgs,
+		}),
+	}
+	history := append(append([]historyEvent{}, opened...), event("UpdateApplied", 6, update), updateOutcomeFixture(t, 7, "", result), cursor(8, 1))
+	claim := &claimedSignal{Run: "run-1", Name: "finish", ID: "signal-1", Command: "signal-command", Arguments: signalArgs}
+	var updateCalls atomic.Int32
+	wf := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (int, error) {
+		state := new(input)
+		ctx = workflow.WithValue(ctx, stateKey{}, state)
+		answer, err := workflow.AwaitSignal(ctx, signalRef)
+		return state.Amount + answer.Amount, err
+	})
+	updateHandler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, arg input) (int, error) {
+		updateCalls.Add(1)
+		state := ctx.Value(stateKey{}).(*input)
+		state.Amount += arg.Amount
+		return state.Amount, nil
+	})
+	wfInput, err := avro.Marshal(durableworkflow.Unit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := replayOptions{runID: "run-1", updateHandlers: map[string]registeredHandler[workflow.Context]{"record": updateHandler}}
+	for _, test := range []struct {
+		name    string
+		history []historyEvent
+		signal  *claimedSignal
+	}{
+		{"live claim", history, claim},
+		{"recorded application", append(append([]historyEvent{}, history...), cursor(9, 2), appliedSignal(10)), nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			options.signal = test.signal
+			options.offline = test.signal == nil
+			updateCalls.Store(0)
+			replayed, abandoned := runWorkflowReplay(t.Context(), test.history, start, wfInput, wf, options)
+			if abandoned || replayed.err != nil || replayed.command == nil || replayed.command.Result == nil {
+				t.Fatalf("expected a replayed completion, got %+v", replayed)
+			}
+			var output int
+			if err := decodeTestResult(replayed.command.Result.Blob, &output); err != nil || output != 49 || updateCalls.Load() != 1 {
+				t.Fatalf("completed with result %d after %d update calls: %v", output, updateCalls.Load(), err)
+			}
+		})
+	}
+	closed := append(append([]historyEvent{}, opened...), cursor(6, 1), appliedSignal(7),
+		event("UpdateApplied", 8, update), updateOutcomeFixture(t, 9, "", result), cursor(10, 2))
+	updateCalls.Store(0)
+	options.signal = nil
+	replayed, _ := runWorkflowReplay(t.Context(), closed, start, wfInput, wf, options)
+	if replayed.err == nil || !strings.Contains(replayed.err.Error(), "does not belong to an open durable wait") || updateCalls.Load() != 0 {
+		t.Fatalf("recorded application accepted an update after the wait closed: %+v", replayed)
+	}
+}
+
 func TestWorkflowUpdateInheritsValuesAndReplaysBeforeTimerResolution(t *testing.T) {
 	type stateKey struct{}
 	type value struct{ Number int64 }
