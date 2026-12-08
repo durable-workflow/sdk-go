@@ -22,7 +22,8 @@ const (
 	workerDeregisterBudget = 4 * time.Second
 )
 
-// Worker runs one slot per registered workflow, activity, and query task family.
+// Worker runs one slot per registered workflow, activity, query, and update
+// validation task family.
 type Worker struct {
 	registry *Registry
 	config   RegistrationConfig
