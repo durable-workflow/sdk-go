@@ -19,11 +19,13 @@ ARTIFACT = "go-release-replay.tar.gz"
 BASE_FAMILIES = ["single-activity", "signal-wait", "condition-timeout", "update-wait"]
 TRACKED_FAMILIES = BASE_FAMILIES + ["version-marker", "saga-compensation"]
 CONTINUATION_FAMILIES = TRACKED_FAMILIES + ["continue-as-new"]
-FUTURE_FAMILIES = ["activity-future-join", "activity-future-join-untracked"]
+JOIN_FAMILIES = ["activity-future-join", "activity-future-join-untracked"]
+TRACKED_FUTURE_FAMILIES = ["activity-future-join", "activity-future-retry", "activity-future-failure"]
+FUTURE_FAMILIES = TRACKED_FUTURE_FAMILIES + [f"{family}-untracked" for family in TRACKED_FUTURE_FAMILIES]
 FAMILIES_BY_SCHEMA = {3: TRACKED_FAMILIES, 4: CONTINUATION_FAMILIES,
-                      5: CONTINUATION_FAMILIES + FUTURE_FAMILIES}
+                      5: CONTINUATION_FAMILIES + JOIN_FAMILIES, 6: CONTINUATION_FAMILIES + FUTURE_FAMILIES}
 DIRECTIONS = ("predecessor", "candidate", "upgrade", "rollback")
-CURRENT_RECEIPT_SCHEMA = 5
+CURRENT_RECEIPT_SCHEMA = 6
 FLAG_STATES = {"ordinary": [], "known": [1, 2], "unknown": [1]}
 FLAG_READERS = ("predecessor", "candidate")
 FLAG_EVIDENCE = {
@@ -161,8 +163,9 @@ def read_receipt(path):
         evidence_files.update(f"cases/continue-as-new/{direction}.{kind}.json"
                               for direction in DIRECTIONS for kind in ("original", "prefix"))
     if schema_version >= 5:
+        future_families = JOIN_FAMILIES if schema_version == 5 else FUTURE_FAMILIES
         evidence_files.update(f"cases/{family}/{direction}.prefix.json"
-                              for family in FUTURE_FAMILIES for direction in DIRECTIONS)
+                              for family in future_families for direction in DIRECTIONS)
         require(IMAGE.fullmatch(receipt.get("futures_server_image", "")),
                 "activity future cases need a pinned Native image")
     reorder = "cases/reordered-activity-results"

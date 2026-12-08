@@ -44,7 +44,7 @@ jobs:
             revision=$(jq -er '.candidate.source_revision | select(test("^[a-f0-9]{40}$"))' "$output/receipt.json")
             git merge-base --is-ancestor "$revision" "$GITHUB_SHA"
           fi
-          jq -e '.schema_version == 5 and .behavior_flags.unknown_flag_release == "passed"' "$output/receipt.json"
+          jq -e '.schema_version == 6 and .behavior_flags.unknown_flag_release == "passed"' "$output/receipt.json"
           tar -C "$output" -czf "$RUNNER_TEMP/go-release-replay.tar.gz" receipt.json cases
       - name: Keep the replay evidence
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
