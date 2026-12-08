@@ -52,9 +52,6 @@ func New(config Config) (*Client, error) {
 	return &Client{http: http, payloadCodec: config.PayloadCodec}, nil
 }
 
-// Error reports a failed control-plane request.
-type Error = transport.Error
-
 func (c *Client) request(ctx context.Context, operation, method, path string, body, output any) error {
-	return c.http.Request(ctx, operation, method, path, "X-Durable-Workflow-Control-Plane-Version", "2", body, output)
+	return clientRequestError(c.http.Request(ctx, operation, method, path, "X-Durable-Workflow-Control-Plane-Version", "2", body, output))
 }
