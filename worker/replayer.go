@@ -70,6 +70,13 @@ type ReplayOptions struct {
 	// used for replay, keyed by runtime reference ID. Keep the map and its slices
 	// unchanged while replay runs. Replay does not make network requests.
 	ExternalPayloads map[string][]byte
+	// PayloadCodec opens protected Avro frames. The zero value reads ordinary
+	// Avro. Replay uses the codec only to read recorded frames.
+	PayloadCodec payload.Codec
+	// PayloadNamespace is the exact namespace that owned the recorded payloads.
+	// It is required when PayloadCodec has a Protector. Supply it from trusted
+	// configuration. Replay does not derive it from the export.
+	PayloadNamespace string
 	// ConditionBindings associate recorded predicates with equivalent Go
 	// predicates for this offline replay. Each binding matches one occurrence
 	// and its recorded fingerprint.
@@ -122,6 +129,10 @@ func ReplayDirectory(ctx context.Context, registry *Registry, directory fs.FS, o
 	if err != nil {
 		return err
 	}
+	reader, err := offlineReplayReader(options)
+	if err != nil {
+		return err
+	}
 	entries, err := fs.ReadDir(directory, ".")
 	if err != nil {
 		return err
@@ -140,7 +151,7 @@ func ReplayDirectory(ctx context.Context, registry *Registry, directory fs.FS, o
 		if err != nil {
 			return err
 		}
-		if err := replayExport(ctx, registry, bundle, options, replayPayloadReader{}); err != nil {
+		if err := replayExport(ctx, registry, bundle, options, reader); err != nil {
 			return fmt.Errorf("replay history export %q: %w", name, err)
 		}
 	}
@@ -211,7 +222,11 @@ func ReplayExport(ctx context.Context, registry *Registry, export []byte, option
 	if int64(len(export)) > limit {
 		return &ExportTooLarge{Limit: limit}
 	}
-	return replayExport(ctx, registry, export, options, replayPayloadReader{})
+	reader, err := offlineReplayReader(options)
+	if err != nil {
+		return err
+	}
+	return replayExport(ctx, registry, export, options, reader)
 }
 
 func replayExport(ctx context.Context, registry *Registry, export []byte, options []ReplayOptions, reader replayPayloadReader) error {
@@ -222,7 +237,7 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 	if err != nil {
 		return err
 	}
-	return replayDecodedExport(ctx, registry, export, options, bundle, portable, reader.withOfflinePayloads(options), nil)
+	return replayDecodedExport(ctx, registry, export, options, bundle, portable, reader, nil)
 }
 
 func replayDecodedExport(ctx context.Context, registry *Registry, export []byte, options []ReplayOptions, bundle *exportedHistoryBundle, portable bool, reader replayPayloadReader, continuation *recordedContinuation) error {

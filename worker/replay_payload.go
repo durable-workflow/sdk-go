@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"unicode/utf8"
 
 	dw "go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
@@ -76,12 +77,20 @@ func positionalArgumentFrame(items []avro.Value, allowEmptyUnit bool) ([]byte, e
 // the exact stored bytes.
 type externalPayloadFetch func(context.Context, transport.ExternalPayloadReference) ([]byte, error)
 
-func (r replayPayloadReader) withOfflinePayloads(options []ReplayOptions) replayPayloadReader {
-	if len(options) != 1 || options[0].ExternalPayloads == nil {
-		return r
+func offlineReplayReader(options []ReplayOptions) (replayPayloadReader, error) {
+	if len(options) == 0 {
+		return replayPayloadReader{}, nil
 	}
-	objects := options[0].ExternalPayloads
-	r.fetchExternal = func(ctx context.Context, ref transport.ExternalPayloadReference) ([]byte, error) {
+	config := options[0]
+	reader := replayPayloadReader{codec: config.PayloadCodec, namespace: config.PayloadNamespace}
+	if reader.codec.Protector != nil && (reader.namespace == "" || !utf8.ValidString(reader.namespace)) {
+		return replayPayloadReader{}, payload.ErrInvalidContext
+	}
+	objects := config.ExternalPayloads
+	if objects == nil {
+		return reader, nil
+	}
+	reader.fetchExternal = func(ctx context.Context, ref transport.ExternalPayloadReference) ([]byte, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -91,7 +100,7 @@ func (r replayPayloadReader) withOfflinePayloads(options []ReplayOptions) replay
 		}
 		return body, ref.Verify(body)
 	}
-	return r
+	return reader, nil
 }
 
 // payloadReferenceReadError identifies a no-outcome failure while resolving or

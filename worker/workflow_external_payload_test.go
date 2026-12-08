@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	dw "go.durable-workflow.com/sdk"
@@ -265,10 +266,9 @@ func testActivityHistoryFetchAndOfflineReplay(t *testing.T, protected bool) {
 		inputID: []byte(workflowArgs), activityID: []byte(activityArgs), referenceID: []byte(blob), outputID: []byte(workflowOutput),
 	}}
 	replay := func(reader replayPayloadReader) error {
-		if !protected {
-			return ReplayExport(t.Context(), &registry, bundle, supplied)
-		}
-		return replayExport(t.Context(), &registry, bundle, []ReplayOptions{supplied}, reader)
+		options := supplied
+		options.PayloadCodec, options.PayloadNamespace = reader.codec, reader.namespace
+		return ReplayExport(t.Context(), &registry, bundle, options)
 	}
 	if err := replay(reader); err != nil {
 		t.Fatal(err)
@@ -278,10 +278,21 @@ func testActivityHistoryFetchAndOfflineReplay(t *testing.T, protected bool) {
 		if err := ReplayExport(t.Context(), &registry, bundle, supplied); !errors.Is(err, &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported}) {
 			t.Fatalf("ordinary replayer accepted a protected workflow: %v", err)
 		}
+		withoutNamespace := reader
+		withoutNamespace.namespace = ""
+		if err := replay(withoutNamespace); !errors.Is(err, payload.ErrInvalidContext) || callbacks.Load() != called {
+			t.Fatalf("offline replay ran without a configured namespace: %v", err)
+		}
 		wrongNamespace := reader
 		wrongNamespace.namespace = strings.ToLower(reader.namespace)
 		if err := replay(wrongNamespace); !errors.Is(err, payload.ErrAuthenticationFailed) || callbacks.Load() != called {
 			t.Fatalf("offline replay ran with a substituted namespace: %v", err)
+		}
+		directory := fstest.MapFS{"fixture.json": &fstest.MapFile{Data: bundle}}
+		options := supplied
+		options.PayloadCodec, options.PayloadNamespace = reader.codec, reader.namespace
+		if err := ReplayDirectory(t.Context(), &registry, directory, options); err != nil || callbacks.Load() != called+1 {
+			t.Fatalf("directory replay failed to open protected history: %v", err)
 		}
 		changeInput.Store(true)
 		var mismatch *ShapeMismatch

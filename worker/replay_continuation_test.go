@@ -11,6 +11,7 @@ import (
 	"time"
 
 	dw "go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/workflow"
 )
 
@@ -23,6 +24,7 @@ func TestReplayContinuationVerifiesTheRecordedSuccessor(t *testing.T) {
 		successorArg  string
 		tamper        bool
 		referenced    bool
+		protected     bool
 		corruptObject bool
 		options       ReplayOptions
 		want          string
@@ -30,6 +32,7 @@ func TestReplayContinuationVerifiesTheRecordedSuccessor(t *testing.T) {
 	}{
 		{name: "exact pair", successorLink: "link", successorArg: "carried", calls: 1},
 		{name: "referenced successor", successorLink: "link", successorArg: "carried", referenced: true, calls: 1},
+		{name: "protected referenced successor", successorLink: "link", successorArg: "carried", referenced: true, protected: true, calls: 1},
 		{name: "corrupt successor object", successorLink: "link", successorArg: "carried", referenced: true,
 			corruptObject: true, want: "external_payload_integrity_mismatch"},
 		{name: "unlinked successor", successorLink: "other", successorArg: "carried", want: "same continuation"},
@@ -41,6 +44,14 @@ func TestReplayContinuationVerifiesTheRecordedSuccessor(t *testing.T) {
 			blob := encodeHistoryValue(t, []any{continuationInput{Value: test.successorArg}})
 			var successor any = blob
 			options := test.options
+			var protector *replayFixtureProtector
+			if test.protected {
+				protector = &replayFixtureProtector{frames: make(map[payload.Boundary][]byte)}
+				blob = protector.frame(t, payload.WorkflowInput, blob)
+				successor = blob
+				options.PayloadCodec = payload.Codec{Protector: protector, AllowPlainRead: true}
+				options.PayloadNamespace = replayFixtureNamespace
+			}
 			if test.referenced {
 				const id = "ep_01M6AMBC6WGHS4SECC1QCWFC39"
 				successor = externalPayloadTestEnvelope(id, blob)
@@ -76,6 +87,9 @@ func TestReplayContinuationVerifiesTheRecordedSuccessor(t *testing.T) {
 			}
 			if count := calls.Load(); count != test.calls {
 				t.Fatalf("workflow invoked %d times, want %d", count, test.calls)
+			}
+			if protector != nil && (protector.inputOpened.Load() != 1 || protector.sealed.Load() != 0) {
+				t.Fatal("continuation did not open the recorded successor exactly once without sealing")
 			}
 			if err := ReplayExport(t.Context(), &registry, first); err == nil {
 				t.Fatal("single-export replay accepted a continuation")
