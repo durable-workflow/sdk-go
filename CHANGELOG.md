@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-08
+
+### Added
+
+- `workflow.Parallel` runs sibling activities and returns typed results in
+  authored order. The group wakes on final success or the first terminal
+  failure. Retries leave the group waiting.
+- `workflow.Select` races a typed activity against a durable timer. Native
+  records the winner for live and offline replay, and `CancelLoser` targets the
+  original losing operation. Live workers require Native's version 1
+  `activity_timer_selection` capability.
+
 ## [0.22.0] - 2026-12-07
 
 ### Added
@@ -350,7 +362,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/durable-workflow/sdk-go/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/durable-workflow/sdk-go/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/durable-workflow/sdk-go/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/durable-workflow/sdk-go/compare/v0.19.0...v0.20.0
