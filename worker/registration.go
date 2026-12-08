@@ -260,6 +260,10 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 				FencedDeregistration      struct {
 					Supported bool `json:"supported"`
 				} `json:"worker_deregistration_fencing"`
+				LeaseRegistrationToken struct {
+					Supported bool   `json:"supported"`
+					Field     string `json:"field"`
+				} `json:"lease_registration_token"`
 			} `json:"server_capabilities"`
 		} `json:"worker_protocol"`
 	}
@@ -381,6 +385,13 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	if cooperativeActivity || cooperativeWorkflow {
 		request.Capabilities = append(request.Capabilities, "cooperative_cancellation")
 	}
+	// Prove lease requests with the registration token when the server
+	// verifies it: a lease owner and attempt are visible to other workers.
+	leaseToken := ad.ServerCapabilities.LeaseRegistrationToken.Supported &&
+		ad.ServerCapabilities.LeaseRegistrationToken.Field == "registration_token"
+	if leaseToken {
+		request.Capabilities = append(request.Capabilities, "lease_registration_token")
+	}
 	offerTurns := workflowSlots > 0 && ad.ServerCapabilities.WorkflowTurns.supportsWorkflowTurns()
 	if offerTurns {
 		request.CapabilityManifest[workflowTurnsCapability] = capabilityDeclaration{Supported: true, MinimumProtocolVersion: workflowTurnsProtocol}
@@ -428,6 +439,9 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 	if !response.Registered || response.WorkerID != config.WorkerID || response.TaskQueue != config.TaskQueue ||
 		!strings.EqualFold(response.Namespace, httpClient.Namespace()) || response.Runtime != "go" || !registrationTokenPattern.MatchString(response.Token) {
 		return nil, &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "invalid_registration_receipt"}
+	}
+	if leaseToken {
+		httpClient.SetLeaseRegistrationToken(response.Token)
 	}
 	// An older receipt can omit the cadence. Start a heartbeat only when
 	// the registration supplies one within the supported range.
