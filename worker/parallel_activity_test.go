@@ -34,7 +34,13 @@ func testActivityBarrierReplay(t *testing.T, useFutures bool) {
 	}
 	left, right := parallelActivityInput{"left"}, parallelActivityInput{"right"}
 	calls := 0
+	started := make(chan string, 3)
+	wantCoroutines := 3
+	if useFutures {
+		wantCoroutines = 1
+	}
 	run := func(ctx workflow.Context, _ dw.Unit) ([]string, error) {
+		started <- string(currentGoroutineHeader())
 		if useFutures {
 			first, err := workflow.PrepareActivity(ref, left)
 			if err != nil {
@@ -68,6 +74,7 @@ func testActivityBarrierReplay(t *testing.T, useFutures bool) {
 		}
 		branch := func(in parallelActivityInput) func(workflow.Context) (string, error) {
 			return func(ctx workflow.Context) (string, error) {
+				started <- string(currentGoroutineHeader())
 				value, err := workflow.CallActivity(ctx, ref, in)
 				if err == nil {
 					calls++
@@ -120,16 +127,17 @@ func testActivityBarrierReplay(t *testing.T, useFutures bool) {
 		activity(7, "ActivityRetryScheduled", 0, map[string]any{"activity_attempt_id": "left-1"}),
 		activity(8, "ActivityStarted", 0, map[string]any{"activity_attempt_id": "left-2"}),
 		completed(9, 1, "right-1", "right"), completed(10, 0, "left-2", "left"))
-	replay := func(events []historyEvent, options replayOptions) replayResult {
+	replay := func(events []historyEvent, options replayOptions, want int) replayResult {
 		t.Helper()
 		calls = 0
 		result, abandoned := runWorkflowReplay(t.Context(), events, start, input, handler, options)
 		if abandoned {
 			t.Fatal("activity group abandoned a branch")
 		}
+		assertReplayCoroutinesStopped(t, started, want)
 		return result
 	}
-	opened := replay(history[:2], replayOptions{})
+	opened := replay(history[:2], replayOptions{}, wantCoroutines)
 	if opened.err != nil || opened.command != nil || len(opened.prefix) != 2 || calls != 0 {
 		t.Fatalf("activity group was not opened atomically: %+v", opened)
 	}
@@ -140,7 +148,7 @@ func testActivityBarrierReplay(t *testing.T, useFutures bool) {
 		}
 	}
 	for _, cut := range []int{4, 7, 9} {
-		if pending := replay(history[:cut], replayOptions{}); pending.err != nil || pending.command != nil || len(pending.prefix) != 0 || calls != 0 {
+		if pending := replay(history[:cut], replayOptions{}, wantCoroutines); pending.err != nil || pending.command != nil || len(pending.prefix) != 0 || calls != 0 {
 			t.Fatalf("group woke at history cut %d: %+v", cut, pending)
 		}
 	}
@@ -151,25 +159,25 @@ func testActivityBarrierReplay(t *testing.T, useFutures bool) {
 		current:    &turn, pending: &workflowTaskTurnInput{HistorySequence: 10, TurnSequence: 2},
 	}
 	for _, options := range []replayOptions{{}, {turnPlan: &plan}} {
-		result := replay(history, options)
+		result := replay(history, options, wantCoroutines)
 		if result.err != nil || calls != 2 || !result.observation.Now().Equal(history[9].Recorded) {
 			t.Fatalf("group did not wake at the final success: %+v", result)
 		}
 		checkParallelResult(t, result)
 	}
 	plan.pending.HistorySequence = 9
-	if premature := replay(history, replayOptions{turnPlan: &plan}); premature.err == nil || premature.command != nil || calls != 0 {
+	if premature := replay(history, replayOptions{turnPlan: &plan}, 0); premature.err == nil || premature.command != nil || calls != 0 {
 		t.Fatalf("group accepted an early completion as its applying input: %+v", premature)
 	}
 	plan.pending = nil
 	turn.HistoryStart = 9
 	plan.projection.Turns[1] = turn
-	if early := replay(history[:9], replayOptions{turnPlan: &plan}); early.err != nil || early.command != nil || calls != 0 {
+	if early := replay(history[:9], replayOptions{turnPlan: &plan}, wantCoroutines); early.err != nil || early.command != nil || calls != 0 {
 		t.Fatalf("legacy claim applied a result before its barrier opened: %+v", early)
 	}
 	turn.HistoryStart = 10
 	plan.projection.Turns[1] = turn
-	checkParallelResult(t, replay(history, replayOptions{turnPlan: &plan}))
+	checkParallelResult(t, replay(history, replayOptions{turnPlan: &plan}, wantCoroutines))
 	marked := slices.Clone(history)
 	var payload map[string]any
 	if err := json.Unmarshal(marked[2].Payload, &payload); err != nil {
@@ -180,7 +188,7 @@ func testActivityBarrierReplay(t *testing.T, useFutures bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if unbound := replay(marked, replayOptions{turnPlan: &plan}); unbound.err != nil || unbound.command != nil || calls != 0 {
+	if unbound := replay(marked, replayOptions{turnPlan: &plan}, wantCoroutines); unbound.err != nil || unbound.command != nil || calls != 0 {
 		t.Fatalf("marked group accepted an implicit legacy application: %+v", unbound)
 	}
 	end := len(history) + 1
@@ -188,9 +196,9 @@ func testActivityBarrierReplay(t *testing.T, useFutures bool) {
 	plan.projection.Turns[1].HistoryEnd = &end
 	plan.projection.Inputs = []workflowTaskTurnInput{{HistorySequence: 10, TurnSequence: 2}}
 	terminal := historyEvent{Sequence: end, Kind: "WorkflowCompleted", Payload: json.RawMessage("{}")}
-	checkParallelResult(t, replay(append(slices.Clone(history), terminal), replayOptions{turnPlan: &plan, offline: true}))
+	checkParallelResult(t, replay(append(slices.Clone(history), terminal), replayOptions{turnPlan: &plan, offline: true}, wantCoroutines))
 	plan.projection.Inputs = nil
-	checkParallelResult(t, replay(append(slices.Clone(history), terminal), replayOptions{turnPlan: &plan, offline: true}))
+	checkParallelResult(t, replay(append(slices.Clone(history), terminal), replayOptions{turnPlan: &plan, offline: true}, wantCoroutines))
 
 	failure := activity(7, "ActivityFailed", 1, map[string]any{
 		"activity_attempt_id": "right-1", "failure_id": "right-failed", "exception_type": "fixture.failure",
@@ -203,7 +211,7 @@ func testActivityBarrierReplay(t *testing.T, useFutures bool) {
 		current:    &turn, pending: &workflowTaskTurnInput{HistorySequence: 7, TurnSequence: 2},
 	}
 	for _, options := range []replayOptions{{}, {turnPlan: &plan}} {
-		got := replay(failed, options)
+		got := replay(failed, options, wantCoroutines)
 		var cause *dw.ActivityError
 		if !errors.As(got.err, &cause) || cause.FailureID != "right-failed" ||
 			got.command != nil || calls != 0 || !got.workflowReturnedError || !got.observation.Now().Equal(failure.Recorded) {
@@ -214,13 +222,13 @@ func testActivityBarrierReplay(t *testing.T, useFutures bool) {
 		"activity_attempt_id": "left-1", "cancellation_reason": "run_closed",
 	})
 	closedGroup := append(slices.Clone(failed[:7]), cleanup)
-	if live := replay(closedGroup, replayOptions{}); live.err == nil || live.workflowReturnedError {
+	if live := replay(closedGroup, replayOptions{}, 0); live.err == nil || live.workflowReturnedError {
 		t.Fatalf("run-close cleanup was accepted as a live activity outcome: %+v", live)
 	}
 	terminal = historyEvent{Sequence: 9, Kind: "WorkflowFailed", Payload: json.RawMessage("{}")}
 	plan.current, plan.pending = nil, nil
 	plan.projection.Turns[1].HistoryEnd = &terminal.Sequence
-	got := replay(append(closedGroup, terminal), replayOptions{turnPlan: &plan, offline: true, closedFailure: true})
+	got := replay(append(closedGroup, terminal), replayOptions{turnPlan: &plan, offline: true, closedFailure: true}, wantCoroutines)
 	var cause *dw.ActivityError
 	if !errors.As(got.err, &cause) || cause.FailureID != "right-failed" || calls != 0 || !got.workflowReturnedError {
 		t.Fatalf("run-close cleanup changed the recorded activity failure: %v", got.err)
@@ -248,6 +256,7 @@ func testActivityBarrierReplay(t *testing.T, useFutures bool) {
 			result.command.Result == nil || result.command.Result.Blob != encodeHistoryValue(t, []string{"caught"}) {
 			t.Fatalf("completed run lost its caught activity failure: %+v", result)
 		}
+		assertReplayCoroutinesStopped(t, started, wantCoroutines)
 	}
 	wrongCleanup := activity(8, "ActivityCancelled", 0, map[string]any{
 		"activity_attempt_id": "unrelated-attempt", "cancellation_reason": "run_closed",
@@ -257,4 +266,5 @@ func testActivityBarrierReplay(t *testing.T, useFutures bool) {
 	if result.err == nil || result.command != nil {
 		t.Fatalf("close cleanup accepted an unrelated activity attempt: %+v", result)
 	}
+	assertReplayCoroutinesStopped(t, started, 0)
 }

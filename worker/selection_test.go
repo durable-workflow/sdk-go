@@ -28,9 +28,11 @@ func TestSelectUsesRecordedWinnerAndCancelsExactLoser(t *testing.T) {
 				t.Fatal(err)
 			}
 			var finished bool
+			started := make(chan string, 1)
 			requestCancellation := true
 			waitAfterCancellation := false
 			handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ dw.Unit) (string, error) {
+				started <- string(currentGoroutineHeader())
 				selection, err := workflow.Select(ctx, ref, in, time.Second)
 				if err != nil {
 					return "", err
@@ -64,6 +66,7 @@ func TestSelectUsesRecordedWinnerAndCancelsExactLoser(t *testing.T) {
 				if abandoned {
 					t.Fatal("selection abandoned its workflow coroutine")
 				}
+				assertReplayCoroutinesStopped(t, started, 1)
 				return result
 			}
 			initial := turnFixtureHistory("StartAccepted", "WorkflowStarted")
