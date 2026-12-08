@@ -640,7 +640,7 @@ func (step *replayStep) record(ctx context.Context, event historyEvent, payload 
 		step.resolved = recorded
 		return nil
 	}
-	result, err := reader.result(ctx, payloadcodec.ActivityResult, payload.Result)
+	result, err := reader.readEnvelope(ctx, payloadcodec.ActivityResult, payload.Result)
 	if err != nil {
 		return &workflowHistoryDecodeError{event: kind, sequence: event.Sequence, reason: "payload_type_mismatch", cause: err}
 	}

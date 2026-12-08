@@ -281,7 +281,7 @@ func TestNativeSagaGoEntryBinding(t *testing.T) {
 	// Go's typed Unit occupies one argument slot. Use this input when a Go
 	// author records the equivalent scenario, leaving the producer export intact.
 	const goUnitArguments = "wwHioz3/VYAiNwwCDgAA"
-	input, err := (replayPayloadReader{}).handlerArgument(payload.WorkflowInput, "avro", json.RawMessage(`"`+goUnitArguments+`"`), false)
+	input, err := (replayPayloadReader{}).handlerArgument(t.Context(), payload.WorkflowInput, "avro", json.RawMessage(`"`+goUnitArguments+`"`), false)
 	if err != nil {
 		t.Fatal(err)
 	}

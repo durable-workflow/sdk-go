@@ -139,7 +139,7 @@ func (r *Registration) executeQuery(ctx context.Context, task *queryClaim) ([]by
 	if err != nil {
 		return nil, queryReplayFailure(err), false
 	}
-	queryArgs, err := r.payloadReader().handlerArgument(payload.QueryInput, task.Codec, task.QueryArguments, false)
+	queryArgs, err := r.payloadReader().handlerArgument(ctx, payload.QueryInput, task.Codec, task.QueryArguments, false)
 	if err != nil {
 		return nil, queryInputFailure(err), false
 	}

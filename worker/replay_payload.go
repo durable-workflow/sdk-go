@@ -31,19 +31,19 @@ func unsupportedFailureDetails() error {
 	return &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported, Message: "protected payload replay does not support failure details"}
 }
 
-func (r replayPayloadReader) handlerArgument(boundary payload.Boundary, codec string, arguments json.RawMessage, allowEmptyUnit bool) ([]byte, error) {
+func (r replayPayloadReader) handlerArgument(ctx context.Context, boundary payload.Boundary, codec string, arguments json.RawMessage, allowEmptyUnit bool) ([]byte, error) {
 	if codec != "avro" {
 		return nil, errors.New("Go handlers require Avro arguments")
 	}
 	var blob string
-	if err := json.Unmarshal(arguments, &blob); err != nil {
-		var envelope avroEnvelope
-		if err := json.Unmarshal(arguments, &envelope); err != nil || envelope.Codec != "avro" {
-			return nil, errors.New("invalid Avro argument envelope")
-		}
-		blob = envelope.Blob
+	if err := json.Unmarshal(arguments, &blob); err == nil {
+		return r.argument(boundary, blob, allowEmptyUnit)
 	}
-	return r.argument(boundary, blob, allowEmptyUnit)
+	value, err := r.readEnvelope(ctx, boundary, arguments)
+	if err != nil {
+		return nil, err
+	}
+	return handlerArgumentFrame(value, allowEmptyUnit)
 }
 
 func (r replayPayloadReader) argument(boundary payload.Boundary, blob string, allowEmptyUnit bool) ([]byte, error) {
@@ -51,6 +51,10 @@ func (r replayPayloadReader) argument(boundary payload.Boundary, blob string, al
 	if err != nil {
 		return nil, err
 	}
+	return handlerArgumentFrame(value, allowEmptyUnit)
+}
+
+func handlerArgumentFrame(value avro.Value, allowEmptyUnit bool) ([]byte, error) {
 	items, ok := value.Items()
 	if ok && len(items) == 0 && allowEmptyUnit {
 		return avro.Marshal(dw.Unit{})
@@ -65,31 +69,42 @@ func (r replayPayloadReader) argument(boundary payload.Boundary, blob string, al
 // the exact stored bytes.
 type externalPayloadFetch func(context.Context, transport.ExternalPayloadReference) ([]byte, error)
 
-func (r replayPayloadReader) result(ctx context.Context, boundary payload.Boundary, raw json.RawMessage) (avro.Value, error) {
+// payloadReferenceReadError identifies a no-outcome failure while resolving or
+// opening a referenced object. The attempt can be retried with the original input.
+type payloadReferenceReadError struct{ cause error }
+
+func (err *payloadReferenceReadError) Error() string { return err.cause.Error() }
+func (err *payloadReferenceReadError) Unwrap() error { return err.cause }
+
+func (r replayPayloadReader) readEnvelope(ctx context.Context, boundary payload.Boundary, raw json.RawMessage) (avro.Value, error) {
 	var envelope struct {
 		avroEnvelope
 		External json.RawMessage `json:"external_payload"`
 		Provider json.RawMessage `json:"external_storage"`
 	}
 	if json.Unmarshal(raw, &envelope) != nil || envelope.Codec != "avro" {
-		return avro.Value{}, errors.New("workflow result requires the Avro codec")
+		return avro.Value{}, errors.New("payload envelope requires the Avro codec")
 	}
 	if len(envelope.Provider) != 0 {
-		return avro.Value{}, errors.New("external_payload_unsupported")
+		return avro.Value{}, &payloadReferenceReadError{cause: errors.New("external_payload_unsupported")}
 	}
 	if len(envelope.External) == 0 {
 		return r.read(boundary, envelope.Blob)
 	}
 	if r.fetchExternal == nil {
-		return avro.Value{}, errors.New("external_payload_unsupported")
+		return avro.Value{}, &payloadReferenceReadError{cause: errors.New("external_payload_unsupported")}
 	}
 	ref, err := transport.ParseExternalPayloadEnvelope(raw)
 	if err != nil {
-		return avro.Value{}, err
+		return avro.Value{}, &payloadReferenceReadError{cause: err}
 	}
 	body, err := r.fetchExternal(ctx, ref)
 	if err != nil {
-		return avro.Value{}, err
+		return avro.Value{}, &payloadReferenceReadError{cause: err}
 	}
-	return r.read(boundary, string(body))
+	value, err := r.read(boundary, string(body))
+	if err != nil {
+		return avro.Value{}, &payloadReferenceReadError{cause: err}
+	}
+	return value, nil
 }

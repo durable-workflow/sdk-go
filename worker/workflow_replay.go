@@ -191,6 +191,7 @@ type replayResult struct {
 }
 
 type workflowReplay struct {
+	taskContext         context.Context
 	steps               []replayStep
 	historySize         int
 	cursor              int
@@ -312,7 +313,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		return replayResult{err: err}, false
 	}
 	r := workflowReplay{
-		steps: steps, now: start, historySize: len(commands),
+		taskContext: ctx, steps: steps, now: start, historySize: len(commands),
 		yielded: make(chan *workflowCommand), unwind: make(chan struct{}),
 		watch: options.watch, offline: options.offline, payloadLimits: options.payloadLimits, reader: options.reader,
 		behaviorFlags:   options.behaviorFlags,
@@ -693,7 +694,13 @@ func (r *workflowReplay) yieldAfterUpdates(command *workflowCommand) error {
 		}
 		// The input belongs to the caller. Refuse this update on the
 		// original fence while allowing the workflow to continue.
-		command, _ = r.applyWorkflowUpdate(*r.claimedUpdate, r.payloadLimits.payload(), true)
+		result, fault := r.applyWorkflowUpdate(*r.claimedUpdate, r.payloadLimits.payload(), true)
+		var referenceFailure *payloadReferenceReadError
+		if fault != nil && errors.As(fault, &referenceFailure) {
+			r.fault = fault
+			return r.fault
+		}
+		command = result
 	}
 	r.stopWorkflowLogging()
 	r.suspended = true

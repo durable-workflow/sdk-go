@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -14,6 +15,7 @@ import (
 
 	"go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/transport"
 	"go.durable-workflow.com/sdk/workflow"
 )
 
@@ -405,6 +407,58 @@ func TestClaimedWorkflowUpdateFailureOutcomes(t *testing.T) {
 				t.Fatal("failed update lost its non-retryable classification")
 			}
 		})
+	}
+}
+
+func TestClaimedUpdateReferenceFailureLeavesAdmissionRecoverable(t *testing.T) {
+	const referenceID = "ep_01M6AMBC6WGHS4SECC1QCWFC39"
+	const argument = "accepted input"
+	blob := encodeHistoryValue(t, []any{argument})
+	claim := newWorkflowClaimFixture(t)
+	history := append(claim.Events,
+		timerEvent(3, "TimerScheduled", 1, "timer-1", 1, claim.Clock.Start),
+		historyEvent{Sequence: 4, Kind: "UpdateAccepted", Payload: json.RawMessage(`{
+			"workflow_run_id":"run-1","workflow_command_id":"command-1","update_id":"update-1","update_name":"record",
+			"arguments":` + string(externalPayloadTestEnvelope(referenceID, blob)) + `}`)})
+	wf := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (string, error) {
+		return "", workflow.Sleep(ctx, time.Second)
+	})
+	var calls atomic.Int32
+	update := bindHandler(RegistrationSite{}, func(_ workflow.Context, value string) (string, error) {
+		calls.Add(1)
+		return value, nil
+	})
+	for _, corrupt := range []bool{true, false} {
+		reader := replayPayloadReader{
+			fetchExternal: func(ctx context.Context, ref transport.ExternalPayloadReference) ([]byte, error) {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				data := []byte(blob)
+				if corrupt {
+					data[0] ^= 1
+				}
+				return data, ref.Verify(data)
+			},
+		}
+		result, abandoned := runWorkflowReplay(t.Context(), history, claim.Clock.Start, workflowUpdateTestInput(t), wf,
+			replayOptions{reader: reader, runID: "run-1", updateID: "update-1",
+				updateHandlers: map[string]registeredHandler[workflow.Context]{"record": update}})
+		if abandoned {
+			t.Fatal("replay abandoned the fixture")
+		}
+		if corrupt {
+			var failure *payloadReferenceReadError
+			if !errors.As(result.err, &failure) || result.command != nil || calls.Load() != 0 {
+				t.Fatalf("corrupt input created an update outcome: %+v", result)
+			}
+			continue
+		}
+		if result.err != nil || result.command == nil || result.command.Type != "complete_update" ||
+			result.command.UpdateID != "update-1" || result.command.Result == nil ||
+			result.command.Result.Blob != encodeHistoryValue(t, argument) || calls.Load() != 1 {
+			t.Fatalf("verified input did not complete the original update: %+v", result)
+		}
 	}
 }
 
