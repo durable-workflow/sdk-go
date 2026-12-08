@@ -44,8 +44,8 @@ func ReplayContinuation(ctx context.Context, registry *Registry, original, succe
 	if err != nil {
 		return fmt.Errorf("successor continuation export: %w", err)
 	}
-	reader := replayPayloadReader{}
-	continuation, err := readContinuation(first, next, reader)
+	reader := (replayPayloadReader{}).withOfflinePayloads(options)
+	continuation, err := readContinuation(ctx, first, next, reader)
 	if err != nil {
 		return err
 	}
@@ -74,7 +74,7 @@ func decodeNativeContinuationExport(wire []byte, signingKey string) (*exportedHi
 	return &bundle, nil
 }
 
-func readContinuation(first, next *exportedHistoryBundle, reader replayPayloadReader) (recordedContinuation, error) {
+func readContinuation(ctx context.Context, first, next *exportedHistoryBundle, reader replayPayloadReader) (recordedContinuation, error) {
 	terminal, start := first.Events[len(first.Events)-1], next.Events[0]
 	var closed struct {
 		Sequence int    `json:"sequence"`
@@ -108,12 +108,17 @@ func readContinuation(first, next *exportedHistoryBundle, reader replayPayloadRe
 		opened.PreviousRun != first.Workflow.RunID || opened.LinkID != closed.LinkID {
 		return recordedContinuation{}, errors.New("workflow exports do not record the same continuation link")
 	}
-	var blob string
-	if next.Payloads.Codec != "avro" || !next.Payloads.Arguments.Available ||
-		json.Unmarshal(next.Payloads.Arguments.Data, &blob) != nil || blob == "" {
+	if next.Payloads.Codec != "avro" || !next.Payloads.Arguments.Available {
 		return recordedContinuation{}, errors.New("workflow continuation is missing its recorded successor input")
 	}
-	input, err := reader.read(payload.WorkflowInput, blob)
+	envelope, err := parseExportPayload(next.Payloads.Arguments.Data)
+	if err != nil {
+		return recordedContinuation{}, fmt.Errorf("decode recorded successor input: %w", err)
+	}
+	if envelope == (replayEnvelope{}) {
+		return recordedContinuation{}, errors.New("workflow continuation is missing its recorded successor input")
+	}
+	input, _, err := reader.openEnvelope(ctx, payload.WorkflowInput, envelope)
 	if err != nil {
 		return recordedContinuation{}, fmt.Errorf("decode recorded successor input: %w", err)
 	}

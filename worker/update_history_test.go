@@ -16,6 +16,7 @@ import (
 	"go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/transport"
+	"go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/workflow"
 )
 
@@ -458,6 +459,62 @@ func TestClaimedUpdateReferenceFailureLeavesAdmissionRecoverable(t *testing.T) {
 			result.command.UpdateID != "update-1" || result.command.Result == nil ||
 			result.command.Result.Blob != encodeHistoryValue(t, argument) || calls.Load() != 1 {
 			t.Fatalf("verified input did not complete the original update: %+v", result)
+		}
+	}
+}
+
+func TestProtectedReferencedUpdateResultIsVerifiedBeforeReplayingHandlers(t *testing.T) {
+	const referenceID = "ep_01M6AMBC6WGHS4SECC1QCWFC39"
+	const argument = "accepted input"
+	claim := newWorkflowClaimFixture(t)
+	admission := updateAdmissionFixture(t, argument)
+	protector := replayFixtureProtector{frames: make(map[payload.Boundary][]byte)}
+	blob := protector.frame(t, payload.UpdateResult, encodeHistoryValue(t, argument))
+	history := append(claim.Events,
+		timerEvent(3, "TimerScheduled", 1, "timer-1", 1, claim.Clock.Start),
+		admission,
+		historyEvent{Sequence: 5, Kind: "UpdateApplied", Payload: admission.Payload},
+		historyEvent{Sequence: 6, Kind: "UpdateCompleted", Payload: json.RawMessage(`{
+			"workflow_run_id":"run-1","workflow_command_id":"command-1","update_id":"update-1","update_name":"record",
+			"result":` + string(externalPayloadTestEnvelope(referenceID, blob)) + `}`)},
+		timerEvent(7, "TimerFired", 1, "timer-1", 1, claim.Clock.Start.Add(time.Second)))
+	var workflows, updates atomic.Int32
+	wf := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (string, error) {
+		workflows.Add(1)
+		return "completed", workflow.Sleep(ctx, time.Second)
+	})
+	update := bindHandler(RegistrationSite{}, func(_ workflow.Context, value string) (string, error) {
+		updates.Add(1)
+		return value, nil
+	})
+	for _, corrupt := range []bool{true, false} {
+		reader := replayPayloadReader{
+			codec: payload.Codec{Protector: &protector, AllowPlainRead: true}, namespace: replayFixtureNamespace,
+			fetchExternal: func(_ context.Context, ref transport.ExternalPayloadReference) ([]byte, error) {
+				data := []byte(blob)
+				if corrupt {
+					data[0] ^= 1
+				}
+				return data, ref.Verify(data)
+			},
+		}
+		result, abandoned := runWorkflowReplay(t.Context(), history, claim.Clock.Start, workflowUpdateTestInput(t), wf,
+			replayOptions{reader: reader, runID: "run-1", offline: true,
+				updateHandlers: map[string]registeredHandler[workflow.Context]{"record": update}})
+		if abandoned {
+			t.Fatal("replay abandoned the fixture")
+		}
+		if corrupt {
+			var fault *workflowHistoryDecodeError
+			if !errors.As(result.err, &fault) || fault.event != "UpdateCompleted" || fault.sequence != 6 ||
+				result.command != nil || workflows.Load() != 0 || updates.Load() != 0 {
+				t.Fatalf("corrupt update result reached a handler: %+v", result)
+			}
+			continue
+		}
+		if result.err != nil || result.command == nil || result.command.Type != "complete_workflow" ||
+			workflows.Load() != 1 || updates.Load() != 1 {
+			t.Fatalf("verified update result did not replay: %+v", result)
 		}
 	}
 }

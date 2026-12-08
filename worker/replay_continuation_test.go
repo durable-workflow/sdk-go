@@ -22,18 +22,35 @@ func TestReplayContinuationVerifiesTheRecordedSuccessor(t *testing.T) {
 		successorLink string
 		successorArg  string
 		tamper        bool
+		referenced    bool
+		corruptObject bool
 		options       ReplayOptions
 		want          string
 		calls         int32
 	}{
 		{name: "exact pair", successorLink: "link", successorArg: "carried", calls: 1},
+		{name: "referenced successor", successorLink: "link", successorArg: "carried", referenced: true, calls: 1},
+		{name: "corrupt successor object", successorLink: "link", successorArg: "carried", referenced: true,
+			corruptObject: true, want: "external_payload_integrity_mismatch"},
 		{name: "unlinked successor", successorLink: "other", successorArg: "carried", want: "same continuation"},
 		{name: "changed successor bytes", successorLink: "link", successorArg: "carried", tamper: true, want: "checksum verification failed"},
 		{name: "unsigned pair with a signing key", successorLink: "link", successorArg: "carried", options: ReplayOptions{SigningKey: "synthetic-qualification-key"}, want: "signature is required"},
 		{name: "different recorded input", successorLink: "link", successorArg: "other", want: "continuation input differs", calls: 1},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			first, next := continuationExports(t, test.successorLink, test.successorArg)
+			blob := encodeHistoryValue(t, []any{continuationInput{Value: test.successorArg}})
+			var successor any = blob
+			options := test.options
+			if test.referenced {
+				const id = "ep_01M6AMBC6WGHS4SECC1QCWFC39"
+				successor = externalPayloadTestEnvelope(id, blob)
+				body := []byte(blob)
+				if test.corruptObject {
+					body[0] ^= 1
+				}
+				options.ExternalPayloads = map[string][]byte{id: body}
+			}
+			first, next := continuationExports(t, test.successorLink, successor)
 			if test.tamper {
 				next = bytes.Replace(next, []byte(`"run_number":2`), []byte(`"run_number":3`), 1)
 			}
@@ -49,7 +66,7 @@ func TestReplayContinuationVerifiesTheRecordedSuccessor(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			err := ReplayContinuation(t.Context(), &registry, first, next, test.options)
+			err := ReplayContinuation(t.Context(), &registry, first, next, options)
 			if test.want == "" {
 				if err != nil {
 					t.Fatal(err)
@@ -70,7 +87,7 @@ func TestReplayContinuationVerifiesTheRecordedSuccessor(t *testing.T) {
 	}
 }
 
-func continuationExports(t *testing.T, successorLink, successorArg string) ([]byte, []byte) {
+func continuationExports(t *testing.T, successorLink string, successorArgument any) ([]byte, []byte) {
 	t.Helper()
 	const workflowType = "fixture.continuation"
 	start := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
@@ -79,7 +96,7 @@ func continuationExports(t *testing.T, successorLink, successorArg string) ([]by
 			"type": typ, "sequence": sequence, "recorded_at": start, "payload": payload,
 		}
 	}
-	makeBundle := func(id string, number int, reason, argument string, events ...map[string]any) []byte {
+	makeBundle := func(id string, number int, reason string, arguments any, events ...map[string]any) []byte {
 		end := len(events)
 		document := map[string]any{
 			"schema": "durable-workflow.v2.history-export", "schema_version": 3,
@@ -93,7 +110,7 @@ func continuationExports(t *testing.T, successorLink, successorArg string) ([]by
 			"history_events": events,
 			"payloads": map[string]any{
 				"codec": "avro", "arguments": map[string]any{
-					"available": true, "data": encodeHistoryValue(t, []any{continuationInput{Value: argument}}),
+					"available": true, "data": arguments,
 				},
 			},
 			"workflow_task_turns": []workflowTaskTurn{
@@ -124,14 +141,14 @@ func continuationExports(t *testing.T, successorLink, successorArg string) ([]by
 		}
 		return raw
 	}
-	original := makeBundle("original-run", 1, "continued", "original",
+	original := makeBundle("original-run", 1, "continued", encodeHistoryValue(t, []any{continuationInput{Value: "original"}}),
 		event("StartAccepted", 1, nil), event("WorkflowStarted", 2, nil),
 		event("WorkflowContinuedAsNew", 3, map[string]any{
 			"sequence": 1, "continued_to_run_id": "next-run", "continued_to_run_number": 2,
 			"workflow_link_id": "link", "closed_reason": "continued",
 		}),
 	)
-	successor := makeBundle("next-run", 2, "completed", successorArg,
+	successor := makeBundle("next-run", 2, "completed", successorArgument,
 		event("WorkflowStarted", 1, map[string]any{
 			"workflow_run_id": "next-run", "workflow_instance_id": "instance",
 			"workflow_type": workflowType, "continued_from_run_id": "original-run",

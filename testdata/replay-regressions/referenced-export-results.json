@@ -1,0 +1,59 @@
+{
+  "$schema": "https://raw.githubusercontent.com/durable-workflow/.github/main/regression-corpus/evidence-schema.json",
+  "fixture_schema": "durable-workflow.replay-regression/v1",
+  "id": "referenced-export-results",
+  "protocol_version": "1.20",
+  "bindings": ["go"],
+  "export": {
+    "schema": "durable-workflow.v2.history-export",
+    "schema_version": 2,
+    "history_complete": true,
+    "redaction": {"applied": false},
+    "workflow": {
+      "workflow_type": "fixture.referenced-results",
+      "status": "completed",
+      "started_at": "2026-12-08T05:30:00Z",
+      "last_history_sequence": 4
+    },
+    "payloads": {
+      "codec": "avro",
+      "arguments": {"available": true, "data": "wwHioz3/VYAiNwwCDgAA"},
+      "output": {"available": true, "codec": "avro", "data": {
+        "codec": "avro", "external_payload": {
+          "schema": "durable-workflow.v2.runtime-external-payload-reference.v1",
+          "reference_id": "ep_01M6AMBC6WGHS4SECC1QCWFC39", "codec": "avro",
+          "size_bytes": 16, "sha256": "2e77febe85b680d374ffacf6fda1a73cb891c4eb3c88f95508d33831a4172299"
+        }
+      }}
+    },
+    "history_events": [
+      {"sequence": 1, "type": "StartAccepted", "recorded_at": "2026-12-08T05:30:00Z"},
+      {"sequence": 2, "type": "WorkflowStarted", "recorded_at": "2026-12-08T05:30:00Z"},
+      {
+        "sequence": 3, "type": "SideEffectRecorded", "recorded_at": "2026-12-08T05:30:00Z",
+        "payload": {"sequence": 1, "result": {
+          "codec": "avro", "external_payload": {
+            "schema": "durable-workflow.v2.runtime-external-payload-reference.v1",
+            "reference_id": "ep_01M6AMBC6WGHS4SECC1QCWFC40", "codec": "avro",
+            "size_bytes": 16, "sha256": "2e77febe85b680d374ffacf6fda1a73cb891c4eb3c88f95508d33831a4172299"
+          }
+        }}
+      },
+      {
+        "sequence": 4, "type": "WorkflowCompleted", "recorded_at": "2026-12-08T05:30:00Z",
+        "payload": {"output": {
+          "codec": "avro", "external_payload": {
+            "schema": "durable-workflow.v2.runtime-external-payload-reference.v1",
+            "reference_id": "ep_01M6AMBC6WGHS4SECC1QCWFC39", "codec": "avro",
+            "size_bytes": 16, "sha256": "2e77febe85b680d374ffacf6fda1a73cb891c4eb3c88f95508d33831a4172299"
+          }
+        }}
+      }
+    ]
+  },
+  "objects": {
+    "ep_01M6AMBC6WGHS4SECC1QCWFC39": "wwHioz3/VYAiNwQO",
+    "ep_01M6AMBC6WGHS4SECC1QCWFC40": "wwHioz3/VYAiNwQO"
+  },
+  "expected": 7
+}

@@ -542,11 +542,7 @@ func recordedStep(ctx context.Context, event historyEvent, payload stepEvent, re
 		return replayStep{id: payload.WaitID, signal: &signalStep{index: payload.Index, name: payload.SignalName}}, nil
 	}
 	if kind == "SideEffectRecorded" {
-		var result avroEnvelope
-		if err := json.Unmarshal(payload.Result, &result); err != nil && len(payload.Result) != 0 {
-			return replayStep{}, errors.New("invalid recorded side-effect result")
-		}
-		return recordedSideEffect(event, result, reader)
+		return recordedSideEffect(ctx, event, payload.Result, reader)
 	}
 	if kind == "ChildWorkflowScheduled" {
 		return recordedChildStep(payload)

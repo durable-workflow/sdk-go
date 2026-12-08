@@ -129,33 +129,18 @@ func (r *workflowReplay) applyRecordedUpdates() error {
 				"workflow update no longer reproduces its recorded success", source)
 			return r.fault
 		}
-		matches, err := r.reader.sameUpdateResult(recorded.result, outcome.Result)
+		actual, err := avro.DecodeBlob(outcome.Result.Blob)
 		if err != nil {
 			r.fault = &workflowHistoryDecodeError{
 				event: "UpdateCompleted", sequence: recorded.finishedAt, reason: "payload_type_mismatch", cause: err,
 			}
 			return r.fault
 		}
-		if !matches {
+		if !recorded.value.Equal(actual) {
 			r.fault = shapeMismatch(r.cursor+1, "update outcome", "recorded update outcome",
 				"recorded_command_detail_mismatch", "workflow update did not reproduce its recorded result", source)
 			return r.fault
 		}
 	}
 	return nil
-}
-
-func (reader replayPayloadReader) sameUpdateResult(want, got *avroEnvelope) (bool, error) {
-	if want == nil || want.Codec != "avro" {
-		return false, errors.New("recorded update result requires the Avro codec")
-	}
-	if reader.codec.Protector == nil && want.Blob == got.Blob {
-		return true, nil
-	}
-	expected, err := reader.read(payload.UpdateResult, want.Blob)
-	if err != nil {
-		return false, err
-	}
-	actual, err := avro.DecodeBlob(got.Blob)
-	return err == nil && expected.Equal(actual), err
 }
