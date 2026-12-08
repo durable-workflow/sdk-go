@@ -8,6 +8,7 @@ import (
 
 	"go.durable-workflow.com/sdk/internal/transport"
 	"go.durable-workflow.com/sdk/metrics"
+	"go.durable-workflow.com/sdk/payload"
 )
 
 // Config configures a client for a Server endpoint and namespace.
@@ -30,7 +31,8 @@ type Config struct {
 
 // Client sends control-plane requests for one namespace.
 type Client struct {
-	http *transport.HTTP
+	http         *transport.HTTP
+	payloadCodec payload.Codec
 }
 
 // New constructs a client without sending a request. Endpoint is the Server

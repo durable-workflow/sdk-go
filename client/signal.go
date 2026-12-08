@@ -12,6 +12,7 @@ import (
 	"go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/internal/names"
 	"go.durable-workflow.com/sdk/internal/tracewire"
+	"go.durable-workflow.com/sdk/payload"
 )
 
 // SignalReceipt identifies an admitted signal. Retained reports that the Server
@@ -65,7 +66,7 @@ func sendSignal[In, Out any](ctx context.Context, h *Handle[Out], ref durablewor
 	if !names.Valid(name) || reflect.TypeFor[In]().Kind() != reflect.Struct {
 		return SignalReceipt{}, errors.New("signal requires a valid wire name and one input struct")
 	}
-	payload, err := encodeArguments([]any{input})
+	arguments, err := h.client.encodeArguments(payload.SignalInput, []any{input})
 	if err != nil {
 		return SignalReceipt{}, err
 	}
@@ -82,7 +83,7 @@ func sendSignal[In, Out any](ctx context.Context, h *Handle[Out], ref durablewor
 		Input     payloadEnvelope     `json:"input"`
 		RequestID string              `json:"request_id,omitempty"`
 		Trace     *tracewire.Envelope `json:"observability_context,omitempty"`
-	}{Input: payload, RequestID: requestID, Trace: h.client.traceContext(ctx, "signal")}
+	}{Input: arguments, RequestID: requestID, Trace: h.client.traceContext(ctx, "signal")}
 	path := "/api/workflows/" + url.PathEscape(h.WorkflowID) + "/runs/" + url.PathEscape(h.RunID) + "/signal/" + url.PathEscape(name)
 	var receipt struct {
 		CommandID      string `json:"command_id"`

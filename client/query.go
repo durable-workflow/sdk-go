@@ -8,8 +8,8 @@ import (
 	"reflect"
 
 	"go.durable-workflow.com/sdk"
-	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/names"
+	"go.durable-workflow.com/sdk/payload"
 )
 
 // Query asks a selected run for a typed observation.
@@ -23,13 +23,13 @@ func Query[In, Out, RunOut any](ctx context.Context, h *Handle[RunOut], ref dura
 	if !names.Valid(name) || reflect.TypeFor[In]().Kind() != reflect.Struct {
 		return result, errors.New("query requires a valid wire name and one input struct")
 	}
-	payload, err := encodeArguments([]any{input})
+	arguments, err := h.client.encodeArguments(payload.QueryInput, []any{input})
 	if err != nil {
 		return result, err
 	}
 	request := struct {
 		Input payloadEnvelope `json:"input"`
-	}{Input: payload}
+	}{Input: arguments}
 	path := "/api/workflows/" + url.PathEscape(h.WorkflowID) + "/runs/" + url.PathEscape(h.RunID) + "/query/" + url.PathEscape(name)
 	var response struct {
 		WorkflowID string          `json:"workflow_id"`
@@ -46,12 +46,6 @@ func Query[In, Out, RunOut any](ctx context.Context, h *Handle[RunOut], ref dura
 	if response.Result.Codec != "avro" {
 		return result, &Error{Operation: operation, Endpoint: h.client.http.Endpoint(), Code: "unsupported_payload_codec"}
 	}
-	value, err := avro.DecodeBlob(response.Result.Blob)
-	if err == nil {
-		err = value.Decode(&result)
-	}
-	if err != nil {
-		return result, h.client.http.WrapError(operation, "invalid_query_result", err)
-	}
-	return result, nil
+	err = h.client.decodePayload(operation, "invalid_query_result", payload.QueryResult, response.Result.Blob, &result)
+	return result, err
 }

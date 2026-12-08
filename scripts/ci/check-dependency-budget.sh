@@ -12,9 +12,10 @@ cd "${1:-.}"
 module="$(go list -m)"
 status=0
 
-# Core packages: the root package plus the payload codec once it exists.
+# Core packages: the root package and both layers of the payload codec.
 core_dirs=(.)
 [[ -d avro ]] && core_dirs+=(./avro)
+[[ -d payload ]] && core_dirs+=(./payload)
 
 core_paths=()
 for dir in "${core_dirs[@]}"; do
