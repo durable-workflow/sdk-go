@@ -14,6 +14,7 @@ import (
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/transport"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
+	"go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/worker/internal/failure"
 )
 
@@ -140,7 +141,7 @@ func ReplayDirectory(ctx context.Context, registry *Registry, directory fs.FS, o
 		if err != nil {
 			return err
 		}
-		if err := replayExport(ctx, registry, bundle, options); err != nil {
+		if err := replayExport(ctx, registry, bundle, options, replayPayloadReader{}); err != nil {
 			return fmt.Errorf("replay history export %q: %w", name, err)
 		}
 	}
@@ -211,10 +212,10 @@ func ReplayExport(ctx context.Context, registry *Registry, export []byte, option
 	if int64(len(export)) > limit {
 		return &ExportTooLarge{Limit: limit}
 	}
-	return replayExport(ctx, registry, export, options)
+	return replayExport(ctx, registry, export, options, replayPayloadReader{})
 }
 
-func replayExport(ctx context.Context, registry *Registry, export []byte, options []ReplayOptions) error {
+func replayExport(ctx context.Context, registry *Registry, export []byte, options []ReplayOptions, reader replayPayloadReader) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -222,10 +223,10 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 	if err != nil {
 		return err
 	}
-	return replayDecodedExport(ctx, registry, export, options, bundle, portable, nil)
+	return replayDecodedExport(ctx, registry, export, options, bundle, portable, reader, nil)
 }
 
-func replayDecodedExport(ctx context.Context, registry *Registry, export []byte, options []ReplayOptions, bundle *exportedHistoryBundle, portable bool, continuation *recordedContinuation) error {
+func replayDecodedExport(ctx context.Context, registry *Registry, export []byte, options []ReplayOptions, bundle *exportedHistoryBundle, portable bool, reader replayPayloadReader, continuation *recordedContinuation) error {
 	var err error
 	tracked := bundle.Version == 3 || (portable && (bundle.Turns != nil || bundle.Inputs != nil))
 	var turns *replayTurnPlan
@@ -274,9 +275,9 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 	case continuation != nil:
 		// ReplayContinuation already verified the outcome and the successor.
 	case bundle.Workflow.Status == "completed" && terminal.Type == "WorkflowCompleted":
-		outputBlob, recordedOutput, err = readExportCompletion(terminal, bundle.Payloads.Output)
+		outputBlob, recordedOutput, err = readExportCompletion(terminal, bundle.Payloads.Output, reader)
 	case bundle.Workflow.Status == "failed" && terminal.Type == "WorkflowFailed":
-		recordedFailure, err = readExportFailure(terminal, bundle.Payloads.Output)
+		recordedFailure, err = readExportFailure(terminal, bundle.Payloads.Output, reader)
 	case bundle.Workflow.Status == "cancelled" && terminal.Type == "WorkflowCancelled":
 		recordedCancellation, err = readCancellationReplay(bundle, history, terminal.historyEvent)
 	default:
@@ -302,7 +303,7 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 	if !found {
 		return errors.New("exported workflow type is not registered")
 	}
-	input, err := decodeHandlerArgument(bundle.Payloads.Codec, bundle.Payloads.Arguments.Data, handler.unitInput)
+	input, err := reader.handlerArgument(payload.WorkflowInput, bundle.Payloads.Codec, bundle.Payloads.Arguments.Data, handler.unitInput)
 	if err != nil {
 		return err
 	}
@@ -337,9 +338,8 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 	}
 	execution, cancel := replayExecutionContext(ctx)
 	defer cancel()
-	var fetch externalPayloadFetch
 	if len(options) == 1 && options[0].ExternalPayloads != nil {
-		fetch = func(_ context.Context, ref transport.ExternalPayloadReference) ([]byte, error) {
+		reader.fetchExternal = func(_ context.Context, ref transport.ExternalPayloadReference) ([]byte, error) {
 			body, found := options[0].ExternalPayloads[ref.ID]
 			if !found {
 				return nil, errors.New("external_payload_not_found")
@@ -363,7 +363,7 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 		offline: true, closedFailure: recordedFailure != nil, embeddedHistory: embedded && !portable, behaviorFlags: flags,
 		updateHandlers: declaration.UpdateHandlers[bundle.Workflow.Type],
 		signalHandlers: declaration.SignalHandlers[bundle.Workflow.Type],
-		fetchExternal:  fetch, turnPlan: turns, conditionBindings: conditionBindings, readConditionClock: true,
+		reader:         reader, turnPlan: turns, conditionBindings: conditionBindings, readConditionClock: true,
 		runID: runID, cancellation: recordedCancellation, continuation: continuation,
 		closingTask: workflowClosingTask(terminal.Type, terminal.WorkflowTaskID),
 	})
@@ -402,7 +402,7 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 	return nil
 }
 
-func readExportCompletion(terminal exportedHistoryEvent, output exportedPayload) (string, avro.Value, error) {
+func readExportCompletion(terminal exportedHistoryEvent, output exportedPayload, reader replayPayloadReader) (string, avro.Value, error) {
 	var completed struct {
 		Output avroEnvelope `json:"output"`
 	}
@@ -416,11 +416,11 @@ func readExportCompletion(terminal exportedHistoryEvent, output exportedPayload)
 	if !output.Available || output.Codec != "avro" || completed.Output.Codec != "avro" || blob == "" || blob != completed.Output.Blob {
 		return "", avro.Value{}, errors.New("workflow history export has an inconsistent Avro completion")
 	}
-	value, err := avro.DecodeBlob(blob)
+	value, err := reader.read(payload.WorkflowResult, blob)
 	return blob, value, err
 }
 
-func readExportFailure(terminal exportedHistoryEvent, output exportedPayload) (*failure.Application, error) {
+func readExportFailure(terminal exportedHistoryEvent, output exportedPayload, reader replayPayloadReader) (*failure.Application, error) {
 	var event struct {
 		Type         string `json:"exception_type"`
 		Message      string `json:"message"`
@@ -438,6 +438,9 @@ func readExportFailure(terminal exportedHistoryEvent, output exportedPayload) (*
 	}
 	details := event.Exception.Details
 	if details != nil {
+		if reader.codec.Protector != nil {
+			return nil, unsupportedFailureDetails()
+		}
 		if details.Codec != "avro" {
 			return nil, errors.New("workflow failure details require the Avro codec")
 		}

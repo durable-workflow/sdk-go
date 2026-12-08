@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
+	"go.durable-workflow.com/sdk/payload"
 )
 
 type conditionBranch struct {
@@ -279,7 +280,7 @@ func (r *workflowReplay) applyConditionSignal(signal *conditionSignal, view work
 		err = errors.New("signal arguments require the Avro codec")
 	} else {
 		var frame []byte
-		frame, err = decodeArgumentBlob(signal.receipt.Arguments.Blob, handler.unitInput)
+		frame, err = r.reader.argument(payload.SignalInput, signal.receipt.Arguments.Blob, handler.unitInput)
 		if err == nil {
 			err = r.executeConditionSignal(handler, view, frame, !signal.applied)
 			if err == nil {

@@ -12,6 +12,7 @@ import (
 	"go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
+	"go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/workflow"
 )
 
@@ -280,7 +281,7 @@ func TestNativeSagaGoEntryBinding(t *testing.T) {
 	// Go's typed Unit occupies one argument slot. Use this input when a Go
 	// author records the equivalent scenario, leaving the producer export intact.
 	const goUnitArguments = "wwHioz3/VYAiNwwCDgAA"
-	input, err := decodeSingleArgument("avro", json.RawMessage(`"`+goUnitArguments+`"`))
+	input, err := (replayPayloadReader{}).handlerArgument(payload.WorkflowInput, "avro", json.RawMessage(`"`+goUnitArguments+`"`), false)
 	if err != nil {
 		t.Fatal(err)
 	}

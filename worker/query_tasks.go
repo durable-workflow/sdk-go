@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.durable-workflow.com/sdk/internal/transport"
+	"go.durable-workflow.com/sdk/payload"
 )
 
 const queryTaskPath = "/api/worker/query-tasks"
@@ -138,7 +139,7 @@ func (r *Registration) executeQuery(ctx context.Context, task *queryClaim) ([]by
 	if err != nil {
 		return nil, queryReplayFailure(err), false
 	}
-	queryArgs, err := decodeSingleArgument(task.Codec, task.QueryArguments)
+	queryArgs, err := r.payloadReader().handlerArgument(payload.QueryInput, task.Codec, task.QueryArguments, false)
 	if err != nil {
 		return nil, queryInputFailure(err), false
 	}

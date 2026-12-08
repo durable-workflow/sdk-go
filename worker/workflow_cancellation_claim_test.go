@@ -11,6 +11,7 @@ import (
 	"time"
 
 	dw "go.durable-workflow.com/sdk"
+	payloadcodec "go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/workflow"
 )
 
@@ -261,7 +262,7 @@ func TestTrackedCancellationContinuesAfterACommittedPrefix(t *testing.T) {
 		}
 		return dw.Unit{}, workflow.Sleep(ctx, time.Second)
 	})
-	input, err := decodeHandlerArgument(claim.PayloadCodec, claim.Arguments, handler.unitInput)
+	input, err := (replayPayloadReader{}).handlerArgument(payloadcodec.WorkflowInput, claim.PayloadCodec, claim.Arguments, handler.unitInput)
 	if err != nil {
 		t.Fatal(err)
 	}

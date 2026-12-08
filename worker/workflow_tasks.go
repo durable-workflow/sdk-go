@@ -11,6 +11,7 @@ import (
 
 	"go.durable-workflow.com/sdk/internal/tracewire"
 	"go.durable-workflow.com/sdk/internal/transport"
+	"go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/worker/internal/failure"
 )
 
@@ -248,7 +249,7 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 	if claim.UpdateID != "" && !r.serveUpdates {
 		return replayResult{err: errors.New("workflow update delivery requires Server negotiation")}, false
 	}
-	input, err := decodeHandlerArgument(claim.PayloadCodec, claim.Arguments, handler.unitInput)
+	input, err := r.payloadReader().handlerArgument(payload.WorkflowInput, claim.PayloadCodec, claim.Arguments, handler.unitInput)
 	if err != nil {
 		return replayResult{err: err, skipReport: hasCancellation}, false
 	}
@@ -323,7 +324,7 @@ func (r *Registration) claimReplayOptions(claim *workflowClaim, history workflow
 		payloadLimits: r.payloadLimits, behaviorFlags: flags,
 		updateHandlers: r.updates[claim.Type], updateID: claim.UpdateID, runID: claim.RunID,
 		signalHandlers: r.signals[claim.Type], anchorConditions: r.anchorWaits,
-		fetchExternal: r.fetchExternalPayload, turnPlan: turns, cancellation: cancel,
+		reader: r.payloadReader(), turnPlan: turns, cancellation: cancel,
 		cooperativeCancellation: r.workflowCancellation,
 		timerSelection:          r.timerSelection,
 	}

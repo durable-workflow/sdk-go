@@ -8,6 +8,7 @@ import (
 	dw "go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
+	payloadcodec "go.durable-workflow.com/sdk/payload"
 )
 
 type childHistory struct {
@@ -46,7 +47,7 @@ func recordedChildStep(payload stepEvent) (replayStep, error) {
 	return replayStep{child: &childStep{identity: identity}}, nil
 }
 
-func (step *replayStep) recordChild(ctx context.Context, event historyEvent, payload stepEvent, fetch externalPayloadFetch) error {
+func (step *replayStep) recordChild(ctx context.Context, event historyEvent, payload stepEvent, reader replayPayloadReader) error {
 	child, next := step.child, payload.childHistory
 	if child == nil || event.Recorded.IsZero() || !step.resolved.IsZero() {
 		return errors.New("invalid child lifecycle event or duplicate resolution")
@@ -88,7 +89,7 @@ func (step *replayStep) recordChild(ctx context.Context, event historyEvent, pay
 		return errors.New("child outcome disagrees with its terminal status")
 	}
 	if status == "completed" {
-		result, err := decodeHistoryResult(ctx, payload.Result, fetch)
+		result, err := reader.result(ctx, payloadcodec.WorkflowResult, payload.Result)
 		if err != nil {
 			return &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence, reason: "payload_type_mismatch", cause: err}
 		}
@@ -102,7 +103,7 @@ func (step *replayStep) recordChild(ctx context.Context, event historyEvent, pay
 			CallID: next.CallID, FailureID: payload.FailureID, ClosedReason: next.ClosedReason,
 		}
 		if next.FailureCategory == "application" {
-			cause, err := recordedApplicationFailure(event, payload, "child workflow")
+			cause, err := recordedApplicationFailure(event, payload, "child workflow", reader)
 			if err != nil {
 				return err
 			}

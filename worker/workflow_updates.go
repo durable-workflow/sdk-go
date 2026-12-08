@@ -8,6 +8,7 @@ import (
 
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
+	"go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/worker/internal/failure"
 )
 
@@ -57,7 +58,7 @@ func (r *workflowReplay) applyWorkflowUpdate(update acceptedWorkflowUpdate, limi
 		failed.ExceptionClass, failed.Message = "GoUnknownUpdate", "Go update handler is not registered"
 		return failed, nil
 	}
-	input, err := decodeHandlerArgument("avro", update.Arguments, r.embeddedHistory && !live && handler.unitInput)
+	input, err := r.reader.handlerArgument(payload.UpdateInput, "avro", update.Arguments, r.embeddedHistory && !live && handler.unitInput)
 	if err != nil {
 		return failedUpdateArguments(failed, update, err)
 	}
@@ -128,7 +129,7 @@ func (r *workflowReplay) applyRecordedUpdates() error {
 				"workflow update no longer reproduces its recorded success", source)
 			return r.fault
 		}
-		matches, err := sameUpdateResult(recorded.result, outcome.Result)
+		matches, err := r.reader.sameUpdateResult(recorded.result, outcome.Result)
 		if err != nil {
 			r.fault = &workflowHistoryDecodeError{
 				event: "UpdateCompleted", sequence: recorded.finishedAt, reason: "payload_type_mismatch", cause: err,
@@ -144,14 +145,14 @@ func (r *workflowReplay) applyRecordedUpdates() error {
 	return nil
 }
 
-func sameUpdateResult(want, got *avroEnvelope) (bool, error) {
+func (reader replayPayloadReader) sameUpdateResult(want, got *avroEnvelope) (bool, error) {
 	if want == nil || want.Codec != "avro" {
 		return false, errors.New("recorded update result requires the Avro codec")
 	}
-	if want.Blob == got.Blob {
+	if reader.codec.Protector == nil && want.Blob == got.Blob {
 		return true, nil
 	}
-	expected, err := avro.DecodeBlob(want.Blob)
+	expected, err := reader.read(payload.UpdateResult, want.Blob)
 	if err != nil {
 		return false, err
 	}

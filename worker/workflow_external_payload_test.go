@@ -1,42 +1,73 @@
 package worker
 
 import (
+	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	dw "go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/transport"
+	"go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/workflow"
 )
 
 func TestActivityHistoryFetchAndOfflineReplayAgree(t *testing.T) {
+	t.Run("ordinary", func(t *testing.T) { testActivityHistoryFetchAndOfflineReplay(t, false) })
+	t.Run("protected", func(t *testing.T) { testActivityHistoryFetchAndOfflineReplay(t, true) })
+}
+
+func testActivityHistoryFetchAndOfflineReplay(t *testing.T, protected bool) {
 	const referenceID = "ep_01M6AMBC6WGHS4SECC1QCWFC39"
 	const result = "recorded activity result"
+	type activityInput struct{ Value string }
+	expectedInput := activityInput{Value: "retained"}
 	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
-	blob := encodeHistoryValue(t, result)
+	plainResult := encodeHistoryValue(t, result)
+	workflowArgs := encodeHistoryValue(t, []any{dw.Unit{}})
+	activityArgs := encodeHistoryValue(t, []any{expectedInput})
+	blob, workflowOutput := plainResult, plainResult
+	var reader replayPayloadReader
+	protector := replayFixtureProtector{frames: make(map[payload.Boundary][]byte)}
+	if protected {
+		reader = replayPayloadReader{namespace: replayFixtureNamespace, codec: payload.Codec{Protector: &protector}}
+		workflowArgs = protector.frame(t, payload.WorkflowInput, workflowArgs)
+		activityArgs = protector.frame(t, payload.ActivityInput, activityArgs)
+		blob = protector.frame(t, payload.ActivityResult, blob)
+		workflowOutput = protector.frame(t, payload.WorkflowResult, workflowOutput)
+	}
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(blob)))
-	args := encodeHistoryValue(t, []any{dw.Unit{}})
 	completed := fmt.Sprintf(`{"activity_attempt_id":"attempt-1","result":{"codec":"avro","external_payload":{
 		"schema":"durable-workflow.v2.runtime-external-payload-reference.v1","reference_id":%q,
 		"codec":"avro","size_bytes":%d,"sha256":%q}}}`, referenceID, len(blob), digest)
 	history := []historyEvent{
 		{Sequence: 1, Kind: "StartAccepted"},
 		{Sequence: 2, Kind: "WorkflowStarted"},
-		historyActivity(3, "ActivityScheduled", start, `{"activity":{"arguments":{"codec":"avro","blob":"`+args+`"}}}`),
+		historyActivity(3, "ActivityScheduled", start, `{"activity":{"arguments":{"codec":"avro","blob":"`+activityArgs+`"}}}`),
 		historyActivity(4, "ActivityStarted", start, `{"activity_attempt_id":"attempt-1"}`),
 		historyActivity(5, "ActivityCompleted", start.Add(time.Second), completed),
 	}
-	activity := dw.Activity[dw.Unit, string]("echo")
-	handler := func(ctx workflow.Context, unit dw.Unit) (string, error) {
-		return workflow.CallActivity(ctx, activity, unit)
+	activity := dw.Activity[activityInput, string]("echo")
+	var changeInput atomic.Bool
+	var callbacks atomic.Int32
+	handler := func(ctx workflow.Context, _ dw.Unit) (string, error) {
+		callbacks.Add(1)
+		input := expectedInput
+		if changeInput.Load() {
+			input.Value = "changed"
+		}
+		return workflow.CallActivity(ctx, activity, input)
 	}
 	var registry Registry
 	if err := RegisterWorkflow(&registry, dw.Workflow[dw.Unit, string]("fixture.activity"), handler); err != nil {
@@ -44,7 +75,7 @@ func TestActivityHistoryFetchAndOfflineReplayAgree(t *testing.T) {
 	}
 	claim := &workflowClaim{
 		workflowHistoryPage: workflowHistoryPage{Events: history},
-		RunID:               "fixture-run", Type: "fixture.activity", PayloadCodec: "avro", Arguments: json.RawMessage(fmt.Sprintf("%q", args)),
+		RunID:               "fixture-run", Type: "fixture.activity", PayloadCodec: "avro", Arguments: json.RawMessage(fmt.Sprintf("%q", workflowArgs)),
 		LastSequence: len(history),
 		Clock:        replayClock{Schema: "durable-workflow.worker-replay-clock/v1", Source: "run_started_at", RunID: "fixture-run", Start: start},
 	}
@@ -53,7 +84,7 @@ func TestActivityHistoryFetchAndOfflineReplayAgree(t *testing.T) {
 			if request.URL.Path != "/api/external-payloads/v1/"+referenceID {
 				t.Error("worker did not use the authenticated runtime endpoint")
 			}
-			if corrupt {
+			if corrupt && !protected {
 				w.WriteHeader(http.StatusUnprocessableEntity)
 				_, _ = io.WriteString(w, `{"schema":"durable-workflow.v2.runtime-external-payload-error.v1","status":422,"reason":"external_payload_integrity_mismatch"}`)
 				return
@@ -62,7 +93,11 @@ func TestActivityHistoryFetchAndOfflineReplayAgree(t *testing.T) {
 			w.Header().Set("X-Durable-Workflow-Payload-Codec", "avro")
 			w.Header().Set("X-Durable-Workflow-Payload-Size", fmt.Sprint(len(blob)))
 			w.Header().Set("X-Durable-Workflow-Payload-SHA256", digest)
-			_, _ = io.WriteString(w, blob)
+			body := []byte(blob)
+			if corrupt {
+				body[0] ^= 1
+			}
+			_, _ = w.Write(body)
 		}))
 		defer server.Close()
 		client, err := transport.New(transport.Config{Endpoint: server.URL})
@@ -70,7 +105,8 @@ func TestActivityHistoryFetchAndOfflineReplayAgree(t *testing.T) {
 			t.Fatal(err)
 		}
 		registration := &Registration{
-			http: client, workflows: map[string]registeredHandler[workflow.Context]{
+			http: client, namespace: reader.namespace, payloadCodec: reader.codec,
+			workflows: map[string]registeredHandler[workflow.Context]{
 				claim.Type: bindHandler(RegistrationSite{}, handler),
 			},
 		}
@@ -81,6 +117,8 @@ func TestActivityHistoryFetchAndOfflineReplayAgree(t *testing.T) {
 			"limits":{"max_payload_bytes":1024,"request_timeout_seconds":2}}`), &registration.externalPayload); err != nil {
 			t.Fatal(err)
 		}
+		called := callbacks.Load()
+		resultOpened := protector.resultOpened.Load()
 		replay, abandoned := registration.replayClaim(t.Context(), workflowTaskPath+"/task-1", claim)
 		if corrupt {
 			assertActivityIntegrityFault(t, replay.err)
@@ -88,10 +126,13 @@ func TestActivityHistoryFetchAndOfflineReplayAgree(t *testing.T) {
 				t.Fatal("a refusal emitted a workflow command")
 			}
 			assertRecoverablePayloadFault(t, replay.err, "external_payload_integrity_mismatch")
+			if callbacks.Load() != called || protector.resultOpened.Load() != resultOpened {
+				t.Fatal("a changed external object reached the payload provider or workflow")
+			}
 			continue
 		}
 		if abandoned || replay.err != nil || replay.command == nil || replay.command.Type != "complete_workflow" ||
-			replay.command.Result == nil || replay.command.Result.Blob != blob {
+			replay.command.Result == nil || replay.command.Result.Blob != plainResult {
 			t.Fatalf("verified bytes did not complete the original history: %+v", replay)
 		}
 	}
@@ -100,7 +141,7 @@ func TestActivityHistoryFetchAndOfflineReplayAgree(t *testing.T) {
 		events = append(events, exportedHistoryEvent{historyEvent: event, Type: event.Kind})
 	}
 	events = append(events, exportedHistoryEvent{
-		historyEvent: historyEvent{Sequence: 6, Payload: json.RawMessage(fmt.Sprintf(`{"output":{"codec":"avro","blob":%q}}`, blob))},
+		historyEvent: historyEvent{Sequence: 6, Payload: json.RawMessage(fmt.Sprintf(`{"output":{"codec":"avro","blob":%q}}`, workflowOutput))},
 		Type:         "WorkflowCompleted",
 	})
 	bundle, err := json.Marshal(map[string]any{
@@ -108,8 +149,8 @@ func TestActivityHistoryFetchAndOfflineReplayAgree(t *testing.T) {
 		"redaction": map[string]bool{"applied": false},
 		"workflow":  map[string]any{"workflow_type": claim.Type, "status": "completed", "started_at": start, "last_history_sequence": 6},
 		"payloads": map[string]any{
-			"codec": "avro", "arguments": map[string]any{"available": true, "data": args},
-			"output": map[string]any{"available": true, "codec": "avro", "data": blob},
+			"codec": "avro", "arguments": map[string]any{"available": true, "data": workflowArgs},
+			"output": map[string]any{"available": true, "codec": "avro", "data": workflowOutput},
 		},
 		"history_events": events,
 	})
@@ -117,11 +158,90 @@ func TestActivityHistoryFetchAndOfflineReplayAgree(t *testing.T) {
 		t.Fatal(err)
 	}
 	supplied := ReplayOptions{ExternalPayloads: map[string][]byte{referenceID: []byte(blob)}}
-	if err := ReplayExport(t.Context(), &registry, bundle, supplied); err != nil {
+	replay := func(reader replayPayloadReader) error {
+		if !protected {
+			return ReplayExport(t.Context(), &registry, bundle, supplied)
+		}
+		return replayExport(t.Context(), &registry, bundle, []ReplayOptions{supplied}, reader)
+	}
+	if err := replay(reader); err != nil {
 		t.Fatal(err)
 	}
+	if protected {
+		called := callbacks.Load()
+		if err := ReplayExport(t.Context(), &registry, bundle, supplied); !errors.Is(err, &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported}) {
+			t.Fatalf("ordinary replayer accepted a protected workflow: %v", err)
+		}
+		wrongNamespace := reader
+		wrongNamespace.namespace = strings.ToLower(reader.namespace)
+		if err := replay(wrongNamespace); !errors.Is(err, payload.ErrAuthenticationFailed) || callbacks.Load() != called {
+			t.Fatalf("offline replay ran with a substituted namespace: %v", err)
+		}
+		changeInput.Store(true)
+		var mismatch *ShapeMismatch
+		if err := replay(reader); !errors.As(err, &mismatch) || mismatch.Reason != "activity_identity_mismatch" {
+			t.Fatalf("protected replay accepted a changed activity input: %v", err)
+		}
+		changeInput.Store(false)
+		local := slices.Clone(history)
+		local[2] = historyActivity(3, "ActivityScheduled", start, fmt.Sprintf(`{"local_activity":true,
+			"activity":{"arguments":{"codec":"avro","blob":%q}}}`, activityArgs))
+		if _, err := collectWorkflowSteps(t.Context(), local, replayOptions{reader: reader}); !errors.Is(err, &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported}) {
+			t.Fatalf("protected replay accepted local activity history: %v", err)
+		}
+	}
+	called := callbacks.Load()
+	resultOpened := protector.resultOpened.Load()
 	supplied.ExternalPayloads[referenceID][0] ^= 1
-	assertActivityIntegrityFault(t, ReplayExport(t.Context(), &registry, bundle, supplied))
+	assertActivityIntegrityFault(t, replay(reader))
+	if callbacks.Load() != called || protector.resultOpened.Load() != resultOpened {
+		t.Fatal("a changed external object reached the payload provider or workflow")
+	}
+	if protector.sealed.Load() != 0 {
+		t.Fatal("replay tried to seal a new frame")
+	}
+}
+
+const replayFixtureNamespace = "Recorded.Namespace"
+
+// replayFixtureProtector records framing and context without providing crypto.
+type replayFixtureProtector struct {
+	frames       map[payload.Boundary][]byte
+	resultOpened atomic.Int32
+	sealed       atomic.Int32
+}
+
+func (p *replayFixtureProtector) frame(t *testing.T, boundary payload.Boundary, plain string) string {
+	t.Helper()
+	frame, err := base64.StdEncoding.DecodeString(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.frames[boundary] = frame
+	wire, err := avro.EncodeProtectedValue(avro.ProtectedValue{
+		KeyID: string(boundary), Nonce: make([]byte, 24), Ciphertext: []byte("test-frame-bytes"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return base64.StdEncoding.EncodeToString(wire)
+}
+
+func (p *replayFixtureProtector) Seal(payload.Context, []byte) (avro.ProtectedValue, error) {
+	p.sealed.Add(1)
+	return avro.ProtectedValue{}, payload.ErrProtectionFailed
+}
+
+func (p *replayFixtureProtector) Open(ctx payload.Context, frame avro.ProtectedValue) ([]byte, error) {
+	if ctx.Boundary == payload.ActivityResult {
+		p.resultOpened.Add(1)
+	}
+	plain, found := p.frames[ctx.Boundary]
+	if ctx.Namespace != replayFixtureNamespace || frame.KeyID != string(ctx.Boundary) || !found ||
+		!bytes.Equal(frame.Ciphertext, []byte("test-frame-bytes")) {
+		return nil, payload.ErrAuthenticationFailed
+	}
+	return plain, nil
 }
 
 func assertActivityIntegrityFault(t *testing.T, err error) {
