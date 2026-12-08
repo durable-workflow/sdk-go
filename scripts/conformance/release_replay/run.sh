@@ -53,13 +53,15 @@ selection_untracked=(select-activity-untracked select-timer-untracked)
 selection_families=("${selection_tracked[@]}" "${selection_untracked[@]}")
 condition_families=(parallel-condition parallel-condition-untracked)
 timer_families=(parallel-timer parallel-timer-untracked)
+patch_family=staged-patch-legacy
 reorder_family=reordered-activity-results
 fixture_dir="$source_dir/../../../testdata/replay-regressions"
 report="$source_dir/../../../worker/testdata/reordered-activity-results-after-checkpoint-report.json"
 
 for tag in "$predecessor" "$candidate"; do
     mkdir "$out/$tag"
-    cp "$source_dir"/{main.go,behavior_flags.go,continuation.go,activity_join.go,selection.go,parallel_condition.go,parallel_timer.go,go.mod,go.sum} "$out/$tag/"
+    cp "$source_dir"/{main.go,behavior_flags.go,continuation.go,activity_join.go,selection.go} \
+        "$source_dir"/{parallel_condition.go,parallel_timer.go,staged_patch.go,go.mod,go.sum} "$out/$tag/"
 done
 if [[ -n "$candidate_revision" ]]; then
     mkdir "$out/candidate-module"
@@ -216,7 +218,7 @@ docker stop --time 3 "$server" >/dev/null
 server_started=0
 start_server futures-tracked "$future_server_image" futures-tracked true
 run_live futures-tracked "$live_families" \
-    "${future_tracked[@]}" "${selection_tracked[@]}" "${condition_families[0]}" "${timer_families[0]}"
+    "${future_tracked[@]}" "${selection_tracked[@]}" "${condition_families[0]}" "${timer_families[0]}" "$patch_family"
 
 docker stop --time 3 "$server" >/dev/null
 server_started=0
@@ -230,19 +232,28 @@ docker run --rm --init --name "$prefix-offline" --network none --cpus 1 --memory
     predecessor=$1
     candidate=$2
     reorder_family=$3
-    shift 3
+    patch_family=$4
+    shift 4
+    replay_case() {
+        local reader="$1" family="$2" label="$3"
+        local evidence="/work/cases/$family/$label"
+        "/work/$reader/fixture" replay "$family" "$evidence.history.json"
+        if [[ "$family" == "$patch_family" ]]; then
+            "/work/$reader/fixture" replay "$family" "$evidence.activated.history.json"
+        fi
+    }
     for family in "$@"; do
-        "/work/$candidate/fixture" replay "$family" "/work/cases/$family/predecessor.history.json"
-        "/work/$predecessor/fixture" replay "$family" "/work/cases/$family/candidate.history.json"
-        "/work/$candidate/fixture" replay "$family" "/work/cases/$family/upgrade.history.json"
-        "/work/$predecessor/fixture" replay "$family" "/work/cases/$family/rollback.history.json"
+        replay_case "$candidate" "$family" predecessor
+        replay_case "$predecessor" "$family" candidate
+        replay_case "$candidate" "$family" upgrade
+        replay_case "$predecessor" "$family" rollback
         printf "%s offline replay passed in both directions\n" "$family"
     done
     "/work/$candidate/fixture" replay "$reorder_family" "/work/cases/$reorder_family/upgrade.history.json"
     "/work/$predecessor/fixture" replay "$reorder_family" "/work/cases/$reorder_family/rollback.history.json"
-' replay "$predecessor" "$candidate" "$reorder_family" \
+' replay "$predecessor" "$candidate" "$reorder_family" "$patch_family" \
     "${families[@]}" "${extended_families[@]}" "${future_families[@]}" "${selection_families[@]}" \
-    "${condition_families[@]}" "${timer_families[@]}"
+    "${condition_families[@]}" "${timer_families[@]}" "$patch_family"
 
 docker run --rm --init --name "$prefix-offline-reordered" --network none --cpus 1 --memory 512m --pids-limit 120 \
     --user "$(id -u):$(id -g)" -v "$out:/work:ro" -w /work \
@@ -301,7 +312,7 @@ jq -n --arg server "$server_image" --arg toolchain "$go_image" \
     --arg flag_server "$flag_server_image" --arg flag_corpus "$flag_corpus_revision" \
     --arg future_server "$future_server_image" \
     --slurpfile predecessor "$out/$predecessor/identity.json" --slurpfile candidate "$out/$candidate/identity.json" '
-    {schema_version:9, server_image:$server, extended_server_image:$flag_server, futures_server_image:$future_server,
+    {schema_version:10, server_image:$server, extended_server_image:$flag_server, futures_server_image:$future_server,
       toolchain_image:$toolchain, predecessor:$predecessor[0],
       candidate:$candidate[0], families:$ARGS.positional,
       offline_replay:"passed", live_restart:"passed", reordered_results_after_restart:"passed",
@@ -309,4 +320,4 @@ jq -n --arg server "$server_image" --arg toolchain "$go_image" \
         states:["ordinary","known","unknown"], live_restart:"passed", offline_replay:"passed",
         unknown_flag_release:"passed"}}' --args \
     "${families[@]}" "${extended_families[@]}" "${future_families[@]}" "${selection_families[@]}" \
-    "${condition_families[@]}" "${timer_families[@]}" > "$out/receipt.json"
+    "${condition_families[@]}" "${timer_families[@]}" "$patch_family" > "$out/receipt.json"

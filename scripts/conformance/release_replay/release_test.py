@@ -37,6 +37,8 @@ class ReleaseReceiptTest(unittest.TestCase):
             receipt["families"] += ["parallel-condition", "parallel-condition-untracked"]
         if schema_version >= 9:
             receipt["families"] += ["parallel-timer", "parallel-timer-untracked"]
+        if schema_version >= 10:
+            receipt["families"].append("staged-patch-legacy")
         entries = {"receipt.json": json.dumps(receipt).encode()}
         for family in receipt["families"]:
             for direction in ("predecessor", "candidate", "upgrade", "rollback"):
@@ -44,6 +46,9 @@ class ReleaseReceiptTest(unittest.TestCase):
                     entries[f"cases/{family}/{direction}.{suffix}"] = b"{}\n"
                 if family == "continue-as-new":
                     for suffix in ("original.json", "prefix.json"):
+                        entries[f"cases/{family}/{direction}.{suffix}"] = b"{}\n"
+                if family == "staged-patch-legacy":
+                    for suffix in ("prefix.json", "activated.history.json"):
                         entries[f"cases/{family}/{direction}.{suffix}"] = b"{}\n"
                 if family.startswith(("activity-future-", "select-", "parallel-condition", "parallel-timer")):
                     entries[f"cases/{family}/{direction}.prefix.json"] = b"[]\n"
@@ -188,6 +193,18 @@ class ReleaseReceiptTest(unittest.TestCase):
         for family in ("parallel-timer", "parallel-timer-untracked"):
             with self.subTest(family=family):
                 path = self.write_archive(schema_version=9, omit=f"cases/{family}/upgrade.prefix.json")
+                with self.assertRaisesRegex(ValueError, "missing required case evidence"):
+                    read_receipt(path)
+
+    def test_staged_patch_archive_passes(self):
+        receipt = read_receipt(self.write_archive(schema_version=10))
+        self.assertEqual(len(receipt["families"]), 22)
+        self.assertEqual(receipt["families"][-1], "staged-patch-legacy")
+
+    def test_staged_patch_archive_requires_inactive_prefix_and_activated_control(self):
+        for suffix in ("prefix", "activated.history"):
+            with self.subTest(suffix=suffix):
+                path = self.write_archive(schema_version=10, omit=f"cases/staged-patch-legacy/rollback.{suffix}.json")
                 with self.assertRaisesRegex(ValueError, "missing required case evidence"):
                     read_receipt(path)
 

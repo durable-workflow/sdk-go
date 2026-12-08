@@ -44,6 +44,7 @@ type scenario struct {
 	activityTurns   int
 	resumeTurns     int
 	patchID         string
+	legacyPatch     bool
 	compensates     bool
 	continuation    *atomic.Int32
 	activityJoin    joinOutcome
@@ -139,25 +140,19 @@ func loadScenario(name string) (scenario, error) {
 			_, err := workflow.AwaitSignal(ctx, answer)
 			return value.Value, err
 		}
-	case "version-marker":
+	case "version-marker", "staged-patch-legacy":
 		fixture.tracked = true
 		fixture.checkpointEvent = "VersionMarkerRecorded"
 		fixture.requiredEvents = []string{"SignalWaitOpened", "SignalApplied"}
 		fixture.result = "patched"
 		fixture.patchID = releasePatchID
-		handler = func(ctx workflow.Context, _ input) (string, error) {
-			patched := workflow.Patched(ctx, releasePatchID)
-			if _, err := workflow.AwaitSignal(ctx, answer); err != nil {
-				return "", err
-			}
-			if workflow.Patched(ctx, releasePatchID) != patched {
-				return "", errors.New("the recorded patch decision changed across the wait")
-			}
-			if patched {
-				return "patched", nil
-			}
-			return "legacy", nil
+		if name == "staged-patch-legacy" {
+			fixture.legacyPatch = true
+			fixture.checkpointEvent = "SignalWaitOpened"
+			fixture.requiredEvents = []string{"SignalApplied"}
+			fixture.result = "legacy"
 		}
+		handler = versionMarkerHandler
 	case "saga-compensation":
 		fixture.tracked = true
 		fixture.checkpointEvent = "ChildRunFailed"
@@ -282,6 +277,7 @@ type event struct {
 		UpdateID        string `json:"update_id"`
 		ChangeID        string `json:"change_id"`
 		Version         int    `json:"version"`
+		StagedPatch     bool   `json:"staged_workflow_patch"`
 		ChildCallID     string `json:"child_call_id"`
 		ExceptionType   string `json:"exception_type"`
 		ActivityID      string `json:"activity_execution_id"`
@@ -496,8 +492,13 @@ func live(ctx context.Context, mode, key, path string, fixture scenario) (err er
 
 	if mode == "write" {
 		if fixture.patchID != "" {
-			if err := activateFixturePatch(ctx, endpoint, token, key, fixture.patchID); err != nil {
+			if err := configureFixturePatch(ctx, endpoint, token, key, fixture.patchID, ""); err != nil {
 				return err
+			}
+			if !fixture.legacyPatch {
+				if err := configureFixturePatch(ctx, endpoint, token, key, fixture.patchID, "/activate"); err != nil {
+					return err
+				}
 			}
 		}
 		return writeCheckpoint(ctx, sdk, registration, endpoint, token, key, path, fixture)
@@ -508,29 +509,27 @@ func live(ctx context.Context, mode, key, path string, fixture scenario) (err er
 	return resumeCheckpoint(ctx, sdk, registration, endpoint, token, key, path, fixture)
 }
 
-func activateFixturePatch(ctx context.Context, endpoint, token, queue, patchID string) error {
-	path := "/api/task-queues/" + url.PathEscape(queue) + "/staged-workflow-patches"
+func configureFixturePatch(ctx context.Context, endpoint, token, queue, patchID, action string) error {
+	path := "/api/task-queues/" + url.PathEscape(queue) + "/staged-workflow-patches" + action
 	body, err := json.Marshal(map[string]string{"change_id": patchID})
 	if err != nil {
 		return err
 	}
-	for _, route := range []string{path, path + "/activate"} {
-		request, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(endpoint, "/")+route, bytes.NewReader(body))
-		if err != nil {
-			return err
-		}
-		request.Header.Set("Authorization", "Bearer "+token)
-		request.Header.Set("Content-Type", "application/json")
-		request.Header.Set("X-Namespace", "default")
-		request.Header.Set("X-Durable-Workflow-Control-Plane-Version", "2")
-		response, err := http.DefaultClient.Do(request)
-		if err != nil {
-			return err
-		}
-		response.Body.Close()
-		if response.StatusCode < 200 || response.StatusCode >= 300 {
-			return fmt.Errorf("staged patch setup %s returned HTTP %d", route, response.StatusCode)
-		}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(endpoint, "/")+path, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("X-Namespace", "default")
+	request.Header.Set("X-Durable-Workflow-Control-Plane-Version", "2")
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return err
+	}
+	response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return fmt.Errorf("staged patch setup %s returned HTTP %d", path, response.StatusCode)
 	}
 	return nil
 }
@@ -594,7 +593,7 @@ func writeCheckpoint(ctx context.Context, sdk *client.Client, registration *work
 		}
 		selected.UpdateID = update.UpdateID
 	}
-	_, export, err := fetchHistory(ctx, endpoint, token, selected, fixture.tracked)
+	wire, export, err := fetchHistory(ctx, endpoint, token, selected, fixture.tracked)
 	if err != nil {
 		return err
 	}
@@ -614,6 +613,14 @@ func writeCheckpoint(ctx context.Context, sdk *client.Client, registration *work
 	}
 	if selected.Sequence <= 0 {
 		return fmt.Errorf("history does not contain the persisted %s checkpoint", fixture.checkpointEvent)
+	}
+	if fixture.legacyPatch {
+		if err := verifyStagedPatchHistory(export, fixture.patchID, -1, false); err != nil {
+			return err
+		}
+		if err := writeHistoryPrefix(path, wire); err != nil {
+			return err
+		}
 	}
 	return saveCheckpoint(path, selected)
 }
@@ -649,6 +656,11 @@ func resumeCheckpoint(ctx context.Context, sdk *client.Client, registration *wor
 	handle, err := client.SelectRun[string](sdk, selected.WorkflowID, selected.RunID)
 	if err != nil {
 		return err
+	}
+	if fixture.legacyPatch {
+		if err := configureFixturePatch(ctx, endpoint, token, key, fixture.patchID, "/activate"); err != nil {
+			return err
+		}
 	}
 	if fixture.activityJoin != "" {
 		if err := resumeActivityJoin(ctx, registration, endpoint, token, key, fixture.activityJoin); err != nil {
@@ -724,6 +736,14 @@ func resumeCheckpoint(ctx context.Context, sdk *client.Client, registration *wor
 			return err
 		}
 	}
+	if fixture.legacyPatch {
+		if err := verifyHistoryPrefix(path, data); err != nil {
+			return err
+		}
+		if err := runActivePatchControl(ctx, sdk, registration, endpoint, token, key, path, fixture); err != nil {
+			return err
+		}
+	}
 	if err := os.WriteFile(path+".history.json", data, 0600); err != nil {
 		return err
 	}
@@ -770,11 +790,11 @@ func validateResumedHistory(export history, selected checkpoint, fixture scenari
 		}
 	}
 	if fixture.patchID != "" {
-		marker := events["VersionMarkerRecorded"]
-		if marker.Payload.ChangeID != fixture.patchID || marker.Payload.Version != 1 ||
-			marker.Sequence >= events["SignalWaitOpened"].Sequence {
-			return errors.New("the recorded active patch did not precede the signal checkpoint")
+		version := 1
+		if fixture.legacyPatch {
+			version = -1
 		}
+		return verifyStagedPatchHistory(export, fixture.patchID, version, true)
 	}
 	if fixture.compensates {
 		child, started, failed := events["ChildWorkflowScheduled"], events["ChildRunStarted"], events["ChildRunFailed"]
