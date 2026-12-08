@@ -1,7 +1,9 @@
 package worker
 
 import (
+	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -15,16 +17,11 @@ type sideEffectStep struct {
 	sequence int
 }
 
-func recordedSideEffect(event historyEvent, result avroEnvelope, reader replayPayloadReader) (replayStep, error) {
+func recordedSideEffect(ctx context.Context, event historyEvent, result json.RawMessage, reader replayPayloadReader) (replayStep, error) {
 	if event.Recorded.IsZero() {
 		return replayStep{}, errors.New("side-effect history has no recording time")
 	}
-	if result.Codec != "avro" {
-		return replayStep{}, &workflowHistoryDecodeError{
-			event: event.Kind, sequence: event.Sequence, cause: errors.New("side-effect result requires the Avro codec"),
-		}
-	}
-	value, err := reader.read(payload.SideEffectResult, result.Blob)
+	value, err := reader.readEnvelope(ctx, payload.SideEffectResult, result)
 	if err != nil {
 		return replayStep{}, &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence, cause: err}
 	}

@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"go.durable-workflow.com/sdk/avro"
-	"go.durable-workflow.com/sdk/internal/transport"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	"go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/worker/internal/failure"
@@ -223,7 +222,7 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 	if err != nil {
 		return err
 	}
-	return replayDecodedExport(ctx, registry, export, options, bundle, portable, reader, nil)
+	return replayDecodedExport(ctx, registry, export, options, bundle, portable, reader.withOfflinePayloads(options), nil)
 }
 
 func replayDecodedExport(ctx context.Context, registry *Registry, export []byte, options []ReplayOptions, bundle *exportedHistoryBundle, portable bool, reader replayPayloadReader, continuation *recordedContinuation) error {
@@ -271,11 +270,13 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 	var recordedOutput avro.Value
 	var recordedFailure *failure.Application
 	var recordedCancellation *cancellationReplay
+	execution, cancel := replayExecutionContext(ctx)
+	defer cancel()
 	switch {
 	case continuation != nil:
 		// ReplayContinuation already verified the outcome and the successor.
 	case bundle.Workflow.Status == "completed" && terminal.Type == "WorkflowCompleted":
-		outputBlob, recordedOutput, err = readExportCompletion(terminal, bundle.Payloads.Output, reader)
+		outputBlob, recordedOutput, err = readExportCompletion(execution, terminal, bundle.Payloads.Output, reader)
 	case bundle.Workflow.Status == "failed" && terminal.Type == "WorkflowFailed":
 		recordedFailure, err = readExportFailure(terminal, bundle.Payloads.Output, reader)
 	case bundle.Workflow.Status == "cancelled" && terminal.Type == "WorkflowCancelled":
@@ -302,20 +303,6 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 	handler, found := declaration.WorkflowHandlers[bundle.Workflow.Type]
 	if !found {
 		return errors.New("exported workflow type is not registered")
-	}
-	execution, cancel := replayExecutionContext(ctx)
-	defer cancel()
-	if len(options) == 1 && options[0].ExternalPayloads != nil {
-		reader.fetchExternal = func(ctx context.Context, ref transport.ExternalPayloadReference) ([]byte, error) {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			body, found := options[0].ExternalPayloads[ref.ID]
-			if !found {
-				return nil, errors.New("external_payload_not_found")
-			}
-			return body, ref.Verify(body)
-		}
 	}
 	input, err := reader.handlerArgument(execution, payload.WorkflowInput, bundle.Payloads.Codec, bundle.Payloads.Arguments.Data, handler.unitInput)
 	if err != nil {
@@ -405,21 +392,28 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 	return nil
 }
 
-func readExportCompletion(terminal exportedHistoryEvent, output exportedPayload, reader replayPayloadReader) (string, avro.Value, error) {
+func readExportCompletion(ctx context.Context, terminal exportedHistoryEvent, output exportedPayload, reader replayPayloadReader) (string, avro.Value, error) {
 	var completed struct {
-		Output avroEnvelope `json:"output"`
+		Output json.RawMessage `json:"output"`
 	}
 	if err := json.Unmarshal(terminal.Payload, &completed); err != nil {
 		return "", avro.Value{}, err
 	}
-	var blob string
-	if err := json.Unmarshal(output.Data, &blob); err != nil {
-		return "", avro.Value{}, err
-	}
-	if !output.Available || output.Codec != "avro" || completed.Output.Codec != "avro" || blob == "" || blob != completed.Output.Blob {
+	if !output.Available || output.Codec != "avro" {
 		return "", avro.Value{}, errors.New("workflow history export has an inconsistent Avro completion")
 	}
-	value, err := reader.read(payload.WorkflowResult, blob)
+	result, err := parseReplayEnvelope(completed.Output)
+	if err != nil {
+		return "", avro.Value{}, err
+	}
+	summary, err := parseExportPayload(output.Data)
+	if err != nil {
+		return "", avro.Value{}, err
+	}
+	if result == (replayEnvelope{}) || result != summary {
+		return "", avro.Value{}, errors.New("workflow history export has an inconsistent Avro completion")
+	}
+	value, blob, err := reader.openEnvelope(ctx, payload.WorkflowResult, result)
 	return blob, value, err
 }
 

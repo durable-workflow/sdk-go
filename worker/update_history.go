@@ -1,10 +1,14 @@
 package worker
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
+
+	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/payload"
 )
 
 type acceptedWorkflowUpdate struct {
@@ -20,7 +24,8 @@ type workflowUpdateOutcome struct {
 	accepted   acceptedWorkflowUpdate
 	appliedAt  int
 	finishedAt int
-	result     *avroEnvelope
+	result     *json.RawMessage
+	value      avro.Value
 	failure    string
 }
 
@@ -36,8 +41,8 @@ func projectWorkflowUpdates(history []historyEvent, runID string) (map[string]*w
 		}
 		var payload struct {
 			acceptedWorkflowUpdate
-			Result    *avroEnvelope `json:"result"`
-			FailureID string        `json:"failure_id"`
+			Result    *json.RawMessage `json:"result"`
+			FailureID string           `json:"failure_id"`
 		}
 		if err := json.Unmarshal(event.Payload, &payload); err != nil {
 			return nil, fmt.Errorf("decode %s at history sequence %d: %w", event.Kind, event.Sequence, err)
@@ -80,7 +85,7 @@ func projectWorkflowUpdates(history []historyEvent, runID string) (map[string]*w
 	return byID, nil
 }
 
-func bindWorkflowUpdates(history []historyEvent, steps []replayStep, runID, claimedID string) (*acceptedWorkflowUpdate, error) {
+func bindWorkflowUpdates(ctx context.Context, history []historyEvent, steps []replayStep, runID, claimedID string, reader replayPayloadReader) (*acceptedWorkflowUpdate, error) {
 	updates, err := projectWorkflowUpdates(history, runID)
 	if err != nil {
 		return nil, err
@@ -120,6 +125,13 @@ func bindWorkflowUpdates(history []historyEvent, steps []replayStep, runID, clai
 		if step.cancellation != nil && update.finishedAt >= step.cancellation.delivery {
 			return nil, errors.New("workflow update application overlaps a recorded cancellation")
 		}
+		value, err := reader.readEnvelope(ctx, payload.UpdateResult, *update.result)
+		if err != nil {
+			return nil, &workflowHistoryDecodeError{
+				event: "UpdateCompleted", sequence: update.finishedAt, reason: "payload_type_mismatch", cause: err,
+			}
+		}
+		update.value = value
 		step.updates = append(step.updates, update)
 	}
 	if claimedID == "" {

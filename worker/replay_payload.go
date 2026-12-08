@@ -76,6 +76,24 @@ func positionalArgumentFrame(items []avro.Value, allowEmptyUnit bool) ([]byte, e
 // the exact stored bytes.
 type externalPayloadFetch func(context.Context, transport.ExternalPayloadReference) ([]byte, error)
 
+func (r replayPayloadReader) withOfflinePayloads(options []ReplayOptions) replayPayloadReader {
+	if len(options) != 1 || options[0].ExternalPayloads == nil {
+		return r
+	}
+	objects := options[0].ExternalPayloads
+	r.fetchExternal = func(ctx context.Context, ref transport.ExternalPayloadReference) ([]byte, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		body, found := objects[ref.ID]
+		if !found {
+			return nil, errors.New("external_payload_not_found")
+		}
+		return body, ref.Verify(body)
+	}
+	return r
+}
+
 // payloadReferenceReadError identifies a no-outcome failure while resolving or
 // opening a referenced object. The attempt can be retried with the original input.
 type payloadReferenceReadError struct{ cause error }
@@ -88,6 +106,23 @@ func (err *payloadReferenceReadError) Unwrap() error { return err.cause }
 type replayEnvelope struct {
 	blob      string
 	reference transport.ExternalPayloadReference
+}
+
+// Export summaries use a bare string for inline bytes and a full envelope for
+// a runtime reference. The corresponding terminal event carries an envelope.
+func parseExportPayload(raw json.RawMessage) (replayEnvelope, error) {
+	var blob string
+	if err := json.Unmarshal(raw, &blob); err == nil {
+		return replayEnvelope{blob: blob}, nil
+	}
+	envelope, err := parseReplayEnvelope(raw)
+	if err != nil {
+		return replayEnvelope{}, err
+	}
+	if envelope.reference.ID == "" {
+		return replayEnvelope{}, errors.New("export payload requires a bare Avro blob or a runtime reference")
+	}
+	return envelope, nil
 }
 
 func parseReplayEnvelope(raw json.RawMessage) (replayEnvelope, error) {

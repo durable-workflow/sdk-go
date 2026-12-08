@@ -306,7 +306,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 	if err != nil {
 		return replayResult{err: err}, false
 	}
-	update, err := bindWorkflowUpdates(commands, steps, options.runID, options.updateID)
+	update, err := bindWorkflowUpdates(ctx, commands, steps, options.runID, options.updateID, options.reader)
 	if err != nil {
 		return replayResult{err: err}, false
 	}
