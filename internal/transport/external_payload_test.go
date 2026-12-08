@@ -116,3 +116,72 @@ func TestFetchExternalPayloadVerifiesRuntimeMetadataAndBytes(t *testing.T) {
 		t.Fatalf("received %d requests, want %d", received, len(tests))
 	}
 }
+
+func TestUploadExternalPayloadRefusesUnverifiedReceipts(t *testing.T) {
+	const blob = "wwEs92HXjrs/eA=="
+	const refID = "ep_01M6AMBC6WGHS4SECC1QCWFC39"
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(blob)))
+	var capability ExternalPayloadTransport
+	capability.Schema = externalTransportSchema
+	capability.Version = 1
+	capability.ReferenceSchema = externalReferenceSchema
+	capability.Upload.Method = http.MethodPost
+	capability.Upload.Path = externalUploadPath
+	capability.Upload.ContentType = externalContentType
+	capability.Limits.MaxBytes = int64(len(blob))
+	capability.Limits.TimeoutSeconds = 2
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("a runtime upload followed a redirect")
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer target.Close()
+	for _, tc := range []struct {
+		name    string
+		code    string
+		status  int
+		version int
+		size    int
+		digest  string
+	}{
+		{name: "wrong size", code: externalIntegrityCode, status: http.StatusCreated, version: 1, size: len(blob) - 1, digest: digest},
+		{name: "wrong digest", code: externalIntegrityCode, status: http.StatusCreated, version: 1, size: len(blob), digest: strings.Repeat("0", 64)},
+		{name: "unknown version", code: "invalid_external_payload_receipt", status: http.StatusCreated, version: 2, size: len(blob), digest: digest},
+		{name: "unconfirmed creation", code: "invalid_external_payload_receipt", status: http.StatusOK, version: 1, size: len(blob), digest: digest},
+		{name: "redirect", code: "request_refused", status: http.StatusTemporaryRedirect},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.status == http.StatusTemporaryRedirect {
+					http.Redirect(w, r, target.URL, tc.status)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = fmt.Fprintf(w, `{"schema":%q,"transport_version":%d,"reference":{"schema":%q,"reference_id":%q,"codec":"avro","size_bytes":%d,"sha256":%q}}`,
+					externalUploadSchema, tc.version, externalReferenceSchema, refID, tc.size, tc.digest)
+			}))
+			defer runtime.Close()
+			client, err := New(Config{Endpoint: runtime.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ref, wire, err := client.UploadExternalPayload(t.Context(), capability, blob)
+			var refusal *Error
+			if ref.ID != "" || len(wire) != 0 || !errors.As(err, &refusal) || refusal.Code != tc.code || refusal.StatusCode != tc.status {
+				t.Fatalf("upload returned a reference or unexpected refusal: %v", err)
+			}
+		})
+	}
+	client, err := New(Config{Endpoint: target.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var refusal *Error
+	if _, _, err := client.UploadExternalPayload(t.Context(), capability, blob+"x"); !errors.As(err, &refusal) || refusal.Code != "external_payload_oversized" {
+		t.Fatalf("upload outside the advertised bound returned %v", err)
+	}
+	capability.Upload.Path = "/other"
+	if _, _, err := client.UploadExternalPayload(t.Context(), capability, blob); !errors.As(err, &refusal) || refusal.Code != "external_payload_unsupported" {
+		t.Fatalf("unknown upload route returned %v", err)
+	}
+}

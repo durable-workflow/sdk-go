@@ -9,10 +9,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
+	"strings"
 	"unicode/utf8"
 
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/names"
+	"go.durable-workflow.com/sdk/internal/transport"
 	"go.durable-workflow.com/sdk/payload"
 )
 
@@ -130,6 +133,45 @@ func (p preparedCommand) marshal() ([]byte, error) {
 		return nil, errors.New("prepared command has no request")
 	}
 	return json.Marshal(p)
+}
+
+func (p preparedCommand) offload(ctx context.Context, c *Client) (preparedCommand, error) {
+	if err := p.checkClient(ctx, c); err != nil {
+		return preparedCommand{}, err
+	}
+	if p.Input.External != nil {
+		return p, nil
+	}
+	const operation = "discover prepared command payload storage"
+	var discovery struct {
+		Namespace struct {
+			Name    string `json:"name"`
+			Exists  bool   `json:"exists"`
+			Storage struct {
+				Schema     string                             `json:"schema"`
+				Version    int                                `json:"version"`
+				Configured bool                               `json:"configured"`
+				Enabled    bool                               `json:"enabled"`
+				Status     string                             `json:"status"`
+				Transport  transport.ExternalPayloadTransport `json:"transport"`
+			} `json:"external_payload_storage"`
+		} `json:"namespace"`
+	}
+	if err := c.request(ctx, operation, http.MethodGet, "/api/cluster/info", nil, &discovery); err != nil {
+		return preparedCommand{}, err
+	}
+	namespace := discovery.Namespace
+	storage := namespace.Storage
+	if !namespace.Exists || !strings.EqualFold(namespace.Name, p.Namespace) || !storage.Configured ||
+		!storage.Enabled || storage.Status != "available" || storage.Version != 1 || storage.Schema != storage.Transport.ReferenceSchema {
+		return preparedCommand{}, c.http.WrapError(operation, "external_payload_unavailable", nil)
+	}
+	reference, wire, err := c.http.UploadExternalPayload(ctx, storage.Transport, p.Input.Blob)
+	if err != nil {
+		return preparedCommand{}, err
+	}
+	p.Input = payloadEnvelope{Codec: "avro", External: &wire, reference: reference}
+	return p, nil
 }
 
 func (p preparedCommand) checkClient(ctx context.Context, c *Client) error {

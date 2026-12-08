@@ -73,6 +73,11 @@ with an authenticated client for the original Server and namespace. The saved
 value includes the original request key and input. The client supplies its
 current authentication on each submission.
 
+If the namespace has external payload storage enabled, call `Offload` on the
+prepared value before its first submission. Save the returned value and use it
+for every retry. It keeps the request key and records the verified reference to
+the original encoded input.
+
 ### Update input and replay failures
 
 Register an optional admission check with `worker.RegisterUpdateValidator`

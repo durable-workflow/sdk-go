@@ -220,17 +220,37 @@ func TestPreparedSignalVerifiesAndReusesAnExternalReference(t *testing.T) {
 		"reference_id":%q,"codec":"avro","size_bytes":%d,"sha256":%q}`, refID, len(blob), digest))
 	var posts atomic.Int32
 	var corrupt atomic.Bool
+	var disabled atomic.Bool
+	var uploads atomic.Int32
+	disabled.Store(true)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /api/cluster/info":
-			_, _ = io.WriteString(w, `{
-				"capabilities":{"command_request_keys":true},
-				"worker_protocol":{"server_capabilities":{"runtime_external_payload_transport":{
+			const transport = `{
 					"schema":"durable-workflow.v2.runtime-external-payload-transport.v1",
+					"version":1,
 					"reference_schema":"durable-workflow.v2.runtime-external-payload-reference.v1",
+					"upload":{"method":"POST","path":"/api/external-payloads/v1","content_type":"application/octet-stream"},
 					"fetch":{"method":"GET","path_template":"/api/external-payloads/v1/{referenceId}","content_type":"application/octet-stream"},
-					"limits":{"max_payload_bytes":1024,"request_timeout_seconds":5}
-				}}}}`)
+					"limits":{"max_payload_bytes":1024,"request_timeout_seconds":5}}`
+			_, _ = fmt.Fprintf(w, `{"capabilities":{"command_request_keys":true},
+				"namespace":{"name":"fixture.namespace","exists":true,"external_payload_storage":{
+					"schema":"durable-workflow.v2.runtime-external-payload-reference.v1","version":1,
+					"configured":true,"enabled":%t,"status":"available","transport":%s}},
+				"worker_protocol":{"server_capabilities":{"runtime_external_payload_transport":%s}}}`, !disabled.Load(), transport, transport)
+		case "POST /api/external-payloads/v1":
+			uploads.Add(1)
+			body, err := io.ReadAll(r.Body)
+			if err != nil || string(body) != blob || r.Header.Get("X-Namespace") != namespace ||
+				r.Header.Get("Authorization") != "Bearer upload-token" || r.Header.Get("Content-Type") != "application/octet-stream" ||
+				r.Header.Get("X-Durable-Workflow-Payload-Codec") != "avro" ||
+				r.Header.Get("X-Durable-Workflow-Payload-Size") != fmt.Sprint(len(blob)) ||
+				r.Header.Get("X-Durable-Workflow-Payload-SHA256") != digest {
+				t.Errorf("upload changed the prepared frame or omitted request metadata: %v", err)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = fmt.Fprintf(w, `{"schema":"durable-workflow.v2.runtime-external-payload-upload.v1","transport_version":1,"reference":%s}`, reference)
 		case "GET /api/external-payloads/v1/" + refID:
 			w.Header().Set("Content-Type", "application/octet-stream")
 			w.Header().Set("X-Durable-Workflow-Payload-Codec", "avro")
@@ -262,14 +282,23 @@ func TestPreparedSignalVerifiesAndReusesAnExternalReference(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	client, err := New(Config{Endpoint: server.URL, Namespace: namespace})
+	client, err := New(Config{Endpoint: server.URL, Namespace: namespace, Token: "upload-token"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	client.payloadCodec = codec
 	document := PreparedSignal{command: newPreparedCommand(client, "signal", payload.SignalInput,
-		"workflow", "run-1", "notify", "offloaded-key", payloadEnvelope{Codec: "avro", External: &reference})}
-	saved, err := json.Marshal(document)
+		"workflow", "run-1", "notify", "offloaded-key", payloadEnvelope{Codec: "avro", Blob: blob})}
+	var refusal *Error
+	if _, err := document.Offload(t.Context(), client); !errors.As(err, &refusal) || refusal.Code != "external_payload_unavailable" || uploads.Load() != 0 {
+		t.Fatalf("disabled storage accepted offload: %v", err)
+	}
+	disabled.Store(false)
+	offloaded, err := document.Offload(t.Context(), client)
+	if err != nil || offloaded.RequestID() != document.RequestID() || document.command.Input.Blob != blob || offloaded.command.Input.Blob != "" {
+		t.Fatalf("offload changed the original preparation or lost its key: %v", err)
+	}
+	saved, err := json.Marshal(offloaded)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,8 +309,10 @@ func TestPreparedSignalVerifiesAndReusesAnExternalReference(t *testing.T) {
 	if _, err := restored.Submit(t.Context(), client); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := restored.Offload(t.Context(), client); err != nil || uploads.Load() != 1 {
+		t.Fatalf("restored preparation uploaded again: %v", err)
+	}
 	corrupt.Store(true)
-	var refusal *Error
 	if _, err := restored.Submit(t.Context(), client); !errors.As(err, &refusal) || refusal.Code != "external_payload_integrity_mismatch" {
 		t.Fatalf("unexpected corrupt external object result: %v", err)
 	}

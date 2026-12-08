@@ -72,6 +72,15 @@ func PrepareSignal[In, Out any](h *Handle[Out], ref durableworkflow.SignalRef[In
 // RequestID returns the retained key for this submission.
 func (p PreparedSignal) RequestID() string { return p.command.RequestID }
 
+// Offload stores the encoded input in the original Server's external payload
+// storage and returns a copy with the same request key. Call it before the
+// first Submit and save the returned preparation for all submission retries.
+// The Server manages the lifetime of uploaded objects that remain unattached.
+func (p PreparedSignal) Offload(ctx context.Context, c *Client) (PreparedSignal, error) {
+	command, err := p.command.offload(ctx, c)
+	return PreparedSignal{command: command}, err
+}
+
 // Submit sends the prepared input to the original Server and namespace.
 func (p PreparedSignal) Submit(ctx context.Context, c *Client) (SignalReceipt, error) {
 	if err := p.command.checkClient(ctx, c); err != nil {
