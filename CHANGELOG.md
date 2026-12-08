@@ -6,6 +6,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-08
+
+### Added
+
+- `worker.RegisterUpdateValidator` gives an ordinary update a typed admission
+  check with the workflow's read-only replay context. Native admits the update
+  after the validator approves it.
+- `workflow.RandomInt64` and `workflow.RandomUUID` record their values in
+  history for replay. The workflow analyzer checks their use in read-only
+  predicates and `SideEffect` callbacks.
+
 ## [0.23.0] - 2026-12-08
 
 ### Added
@@ -362,7 +373,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.23.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/durable-workflow/sdk-go/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/durable-workflow/sdk-go/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/durable-workflow/sdk-go/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/durable-workflow/sdk-go/compare/v0.20.0...v0.21.0
