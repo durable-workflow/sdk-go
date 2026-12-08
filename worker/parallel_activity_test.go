@@ -17,6 +17,15 @@ type parallelActivityInput struct {
 }
 
 func TestParallelActivitiesReplayTheBarrierInAuthoredOrder(t *testing.T) {
+	testActivityBarrierReplay(t, false)
+}
+
+func TestAllActivityFuturesReplayTheBarrierInAuthoredOrder(t *testing.T) {
+	testActivityBarrierReplay(t, true)
+}
+
+func testActivityBarrierReplay(t *testing.T, useFutures bool) {
+	t.Helper()
 	start := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
 	ref := dw.Activity[parallelActivityInput, string]("echo")
 	input, err := avro.Marshal(dw.Unit{})
@@ -25,7 +34,38 @@ func TestParallelActivitiesReplayTheBarrierInAuthoredOrder(t *testing.T) {
 	}
 	left, right := parallelActivityInput{"left"}, parallelActivityInput{"right"}
 	calls := 0
-	handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ dw.Unit) ([]string, error) {
+	run := func(ctx workflow.Context, _ dw.Unit) ([]string, error) {
+		if useFutures {
+			first, err := workflow.PrepareActivity(ref, left)
+			if err != nil {
+				return nil, err
+			}
+			second, err := workflow.PrepareActivity(ref, right)
+			if err != nil {
+				return nil, err
+			}
+			values, err := workflow.All(ctx, first, second, first)
+			if err != nil {
+				var activity *dw.ActivityError
+				if errors.As(err, &activity) {
+					for _, future := range []*workflow.Future[string]{first, second} {
+						if _, repeated := future.Get(ctx); repeated != err {
+							return nil, errors.New("future changed the recorded group failure")
+						}
+					}
+				}
+				return nil, err
+			}
+			if !slices.Equal(values, []string{"left", "right", "left"}) {
+				return nil, errors.New("futures returned results out of input order")
+			}
+			value, err := second.Get(ctx)
+			if err != nil || value != values[1] {
+				return nil, errors.New("future Get changed its recorded result")
+			}
+			calls += 2
+			return values[:2], nil
+		}
 		branch := func(in parallelActivityInput) func(workflow.Context) (string, error) {
 			return func(ctx workflow.Context) (string, error) {
 				value, err := workflow.CallActivity(ctx, ref, in)
@@ -36,7 +76,8 @@ func TestParallelActivitiesReplayTheBarrierInAuthoredOrder(t *testing.T) {
 			}
 		}
 		return workflow.Parallel(ctx, branch(left), branch(right))
-	})
+	}
+	handler := bindHandler(RegistrationSite{}, run)
 	history := turnFixtureHistory("StartAccepted", "WorkflowStarted")
 	activity := func(sequence int, kind string, index int, fields map[string]any) historyEvent {
 		t.Helper()
@@ -183,5 +224,37 @@ func TestParallelActivitiesReplayTheBarrierInAuthoredOrder(t *testing.T) {
 	var cause *dw.ActivityError
 	if !errors.As(got.err, &cause) || cause.FailureID != "right-failed" || calls != 0 || !got.workflowReturnedError {
 		t.Fatalf("run-close cleanup changed the recorded activity failure: %v", got.err)
+	}
+
+	catcher := bindHandler(RegistrationSite{}, func(ctx workflow.Context, unit dw.Unit) ([]string, error) {
+		value, err := run(ctx, unit)
+		var failed *dw.ActivityError
+		if errors.As(err, &failed) && failed.FailureID == "right-failed" {
+			return []string{"caught"}, nil
+		}
+		return value, err
+	})
+	terminal = historyEvent{Sequence: 9, Kind: "WorkflowCompleted", Payload: json.RawMessage(`{}`), TaskID: json.RawMessage(`"closing-task"`)}
+	plan.projection.Turns[1].HistoryEnd = &terminal.Sequence
+	for _, test := range []struct {
+		events  []historyEvent
+		options replayOptions
+	}{
+		{closedGroup, replayOptions{offline: true, closingTask: "closing-task"}},
+		{append(slices.Clone(closedGroup), terminal), replayOptions{offline: true, turnPlan: &plan}},
+	} {
+		result, abandoned := runWorkflowReplay(t.Context(), test.events, start, input, catcher, test.options)
+		if abandoned || result.err != nil || result.command == nil || result.command.Type != "complete_workflow" ||
+			result.command.Result == nil || result.command.Result.Blob != encodeHistoryValue(t, []string{"caught"}) {
+			t.Fatalf("completed run lost its caught activity failure: %+v", result)
+		}
+	}
+	wrongCleanup := activity(8, "ActivityCancelled", 0, map[string]any{
+		"activity_attempt_id": "unrelated-attempt", "cancellation_reason": "run_closed",
+	})
+	invalid := append(slices.Clone(failed[:7]), wrongCleanup)
+	result, _ := runWorkflowReplay(t.Context(), invalid, start, input, catcher, replayOptions{offline: true, closingTask: "closing-task"})
+	if result.err == nil || result.command != nil {
+		t.Fatalf("close cleanup accepted an unrelated activity attempt: %+v", result)
 	}
 }

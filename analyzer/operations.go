@@ -37,7 +37,7 @@ func callDiagnostic(callee *types.Func, mode executionMode) string {
 	}
 	switch path {
 	case workflowPackage:
-		return workflowOperation(name, mode)
+		return workflowOperation(callee, mode)
 	case "time":
 		if callee.Signature().Recv() == nil {
 			return clockOperation(name, mode)
@@ -80,16 +80,31 @@ func clockOperation(name string, mode executionMode) string {
 	return ""
 }
 
-func workflowOperation(name string, mode executionMode) string {
-	switch name {
-	case "AwaitCondition", "AwaitSignal", "CallActivity", "CallActivityWithOptions", "CallChildWorkflow", "ContinueAsNew",
+func workflowOperation(callee *types.Func, mode executionMode) string {
+	switch callee.Name() {
+	case "All", "AwaitCondition", "AwaitSignal", "CallActivity", "CallActivityWithOptions", "CallChildWorkflow", "ContinueAsNew",
 		"DeprecatePatch", "Patched", "RandomInt64", "RandomUUID", "SideEffect", "Sleep":
-		switch mode {
-		case readOnlyBody:
-			return "durable workflow operations are unavailable in read-only handlers and condition predicates"
-		case recordedObservation:
-			return "durable workflow operations are unavailable in a SideEffect callback"
+	case "Get":
+		receiver := callee.Origin().Signature().Recv()
+		if receiver == nil {
+			return ""
 		}
+		pointer, ok := receiver.Type().(*types.Pointer)
+		if !ok {
+			return ""
+		}
+		future, ok := pointer.Elem().(*types.Named)
+		if !ok || future.Obj().Name() != "Future" {
+			return ""
+		}
+	default:
+		return ""
+	}
+	switch mode {
+	case readOnlyBody:
+		return "durable workflow operations are unavailable in read-only handlers and condition predicates"
+	case recordedObservation:
+		return "durable workflow operations are unavailable in a SideEffect callback"
 	}
 	return ""
 }

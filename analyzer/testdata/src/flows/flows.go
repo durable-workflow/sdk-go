@@ -41,6 +41,9 @@ func workflow(ctx Context, input map[string]string, mailbox chan int) error {
 	}
 
 	_, _ = durable.SideEffect(ctx, currentTime)
+	var future *durable.Future[int]
+	_, _ = future.Get(ctx)
+	_, _ = durable.All(ctx, future)
 	_, _ = durable.RandomInt64(ctx)
 	_, _ = durable.RandomUUID(ctx)
 	_, _ = durable.SideEffect(ctx, func() (time.Time, error) {
@@ -53,6 +56,7 @@ func workflow(ctx Context, input map[string]string, mailbox chan int) error {
 		_ = os.Getenv("QUEUE")
 		_ = durable.Sleep(ctx, time.Second) // want "durable workflow operations are unavailable in a SideEffect callback"
 		_, _ = durable.RandomInt64(ctx)     // want "durable workflow operations are unavailable in a SideEffect callback"
+		_, _ = future.Get(ctx)              // want "durable workflow operations are unavailable in a SideEffect callback"
 		_ = os.WriteFile("", nil, 0)        // want "move filesystem and process I/O into an activity"
 		return time.Now(), nil
 	})
@@ -61,6 +65,7 @@ func workflow(ctx Context, input map[string]string, mailbox chan int) error {
 	_, _ = durable.AwaitCondition(ctx, durable.ConditionOptions{}, func() bool {
 		_ = durable.Sleep(ctx, time.Second) // want "durable workflow operations are unavailable in read-only handlers"
 		_, _ = durable.RandomUUID(ctx)      // want "durable workflow operations are unavailable in read-only handlers"
+		_, _ = durable.All(ctx, future)     // want "durable workflow operations are unavailable in read-only handlers"
 		return time.Now().IsZero()          // want "time.Now reads the wall clock"
 	})
 	return durable.Sleep(ctx, time.Second)

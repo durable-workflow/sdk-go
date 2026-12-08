@@ -365,7 +365,7 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 		signalHandlers: declaration.SignalHandlers[bundle.Workflow.Type],
 		fetchExternal:  fetch, turnPlan: turns, conditionBindings: conditionBindings, readConditionClock: true,
 		runID: runID, cancellation: recordedCancellation, continuation: continuation,
-		selectionClosingTask: selectionClosingTask(terminal.Type, terminal.WorkflowTaskID),
+		closingTask: workflowClosingTask(terminal.Type, terminal.WorkflowTaskID),
 	})
 	source := workflowcontext.Source{File: handler.site.File, Line: handler.site.Line}
 	if recordedCancellation != nil {

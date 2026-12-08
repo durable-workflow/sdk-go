@@ -33,6 +33,17 @@ barrier pending. Failed groups stop their parked callbacks and return the record
 On Native's legacy tracked activity path, the first later turn whose history cut includes
 the qualifying outcome can resume the group. Offline replay also requires evidence of the
 next authored command on that turn. A marked history requires its recorded input application.
+
+`workflow.PrepareActivity` snapshots arguments and options for a typed future.
+Its first `Get` schedules one activity. `workflow.All` schedules pending futures
+as one activity barrier using the same recorded ordering as `Parallel`.
+Repeating a future in `All` repeats its output in that position and schedules
+one activity. A terminal group failure is returned by each future scheduled by
+that `All` call. A workflow can catch the group failure and complete. Offline
+replay preserves that failure and treats the terminal cleanup of pending siblings
+as part of closing the run. Create futures inside the workflow and return
+suspension errors to the worker.
+
 Tracked condition groups apply the shared signal once, then evaluate the affected predicates in
 authored order. A false wake can reopen a physical wait with the same occurrence and deadline.
 On Native 3.46.0, a worker with a different authored revision can still claim a task from the

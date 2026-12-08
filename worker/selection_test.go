@@ -236,7 +236,7 @@ func TestSelectUsesRecordedWinnerAndCancelsExactLoser(t *testing.T) {
 				if plan != nil {
 					events = append(cleaned, closed)
 				}
-				result := replay(events, replayOptions{offline: true, turnPlan: plan, selectionClosingTask: "closing-task"})
+				result := replay(events, replayOptions{offline: true, turnPlan: plan, closingTask: "closing-task"})
 				if result.err != nil || !finished || len(result.prefix) != 0 || result.command == nil ||
 					result.command.Result.Blob != encodeHistoryValue(t, winner) {
 					t.Fatalf("run close cleanup changed the selection winner: %+v", result)

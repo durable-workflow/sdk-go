@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -197,6 +198,53 @@ func TestWorkflowReplaysActivityBeforeTimer(t *testing.T) {
 	history[4] = historyActivity(5, "ActivityHeartbeatRecorded", start, `{"activity_attempt_id":"other-attempt"}`)
 	if got := replay(5, original, false); got.err == nil || got.command != nil {
 		t.Fatalf("progress on another attempt should be refused, got %+v", got)
+	}
+}
+
+func TestActivityFutureGetReusesTheOriginalScheduleAndResult(t *testing.T) {
+	type input struct{ Labels map[string]string }
+	start := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
+	ref := durableworkflow.Activity[input, string]("echo")
+	arguments := encodeHistoryValue(t, []any{input{Labels: map[string]string{"key": "original"}}})
+	result := encodeHistoryValue(t, "recorded")
+	history := []historyEvent{
+		{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"},
+		historyActivity(3, "ActivityScheduled", start, `{"activity":{"arguments":{"codec":"avro","blob":"`+arguments+`"}}}`),
+		historyActivity(4, "ActivityStarted", start, `{"activity_attempt_id":"attempt-1"}`),
+		historyActivity(5, "ActivityCompleted", start.Add(time.Second), `{"activity_attempt_id":"attempt-1","result":{"codec":"avro","blob":"`+result+`"}}`),
+	}
+	handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (string, error) {
+		labels := map[string]string{"key": "original"}
+		future, err := workflow.PrepareActivity(ref, input{Labels: labels})
+		if err != nil {
+			return "", err
+		}
+		labels["key"] = "changed"
+		value, err := future.Get(ctx)
+		if err != nil {
+			return "", err
+		}
+		values, err := workflow.All(ctx, future, future)
+		if err != nil || !slices.Equal(values, []string{value, value}) {
+			return "", errors.New("All did not return the completed future at both positions")
+		}
+		return future.Get(ctx)
+	})
+	unit, err := avro.Marshal(durableworkflow.Unit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, abandoned := replayWorkflow(t.Context(), history[:2], start, unit, handler, nil)
+	if abandoned || opened.err != nil || opened.command == nil || opened.command.Type != "schedule_activity" ||
+		opened.command.Arguments == nil || opened.command.Arguments.Blob != arguments || len(opened.prefix) != 0 {
+		t.Fatalf("future emitted a different original schedule: %+v", opened)
+	}
+	for _, offline := range []bool{false, true} {
+		replayed, abandoned := runWorkflowReplay(t.Context(), history, start, unit, handler, replayOptions{offline: offline})
+		if abandoned || replayed.err != nil || replayed.command == nil || replayed.command.Type != "complete_workflow" ||
+			replayed.command.Result == nil || replayed.command.Result.Blob != result || len(replayed.prefix) != 0 {
+			t.Fatalf("future replay with offline=%t: %+v", offline, replayed)
+		}
 	}
 }
 
