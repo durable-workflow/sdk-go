@@ -63,15 +63,18 @@ func TestQueryReadsWorkflowContextAtItsHistoryCut(t *testing.T) {
 		t.Fatal(err)
 	}
 	task := &queryClaim{
-		Run: "run-1", Workflow: ref.Name(), Name: query.Name(), Codec: "avro",
-		Clock: replayClock{
-			Schema: "durable-workflow.worker-replay-clock/v1", Source: "run_started_at", RunID: "run-1", Start: start,
-		},
-		QueryArguments: arguments, WorkflowArguments: arguments, LastSequence: 4,
-		History: []historyEvent{
-			{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"},
-			timerEvent(3, "TimerScheduled", 1, "timer-1", 1, start),
-			timerEvent(4, "TimerFired", 1, "timer-1", 1, wake),
+		Name: query.Name(), QueryArguments: arguments,
+		workflowObservation: workflowObservation{
+			Run: "run-1", Workflow: ref.Name(), Codec: "avro",
+			Clock: replayClock{
+				Schema: "durable-workflow.worker-replay-clock/v1", Source: "run_started_at", RunID: "run-1", Start: start,
+			},
+			WorkflowArguments: arguments, LastSequence: 4,
+			History: []historyEvent{
+				{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"},
+				timerEvent(3, "TimerScheduled", 1, "timer-1", 1, start),
+				timerEvent(4, "TimerFired", 1, "timer-1", 1, wake),
+			},
 		},
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
@@ -145,21 +148,24 @@ func TestQueryUsesTheBehaviorFlagsOfItsSnapshotTurn(t *testing.T) {
 	}
 	end := 4
 	task := &queryClaim{
-		Run: "run-1", Workflow: ref.Name(), Name: query.Name(), Codec: "avro",
-		Clock: replayClock{
-			Schema: "durable-workflow.worker-replay-clock/v1", Source: "run_started_at", RunID: "run-1", Start: start,
-		},
-		QueryArguments: arguments, WorkflowArguments: arguments, LastSequence: end,
-		History: []historyEvent{
-			{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"},
-			timerEvent(3, "TimerScheduled", 1, "timer-1", 1, start),
-			{Sequence: 4, Kind: sdkBehaviorFlagActivation, Recorded: start, Payload: json.RawMessage(`{
+		Name: query.Name(), QueryArguments: arguments,
+		workflowObservation: workflowObservation{
+			Run: "run-1", Workflow: ref.Name(), Codec: "avro",
+			Clock: replayClock{
+				Schema: "durable-workflow.worker-replay-clock/v1", Source: "run_started_at", RunID: "run-1", Start: start,
+			},
+			WorkflowArguments: arguments, LastSequence: end,
+			History: []historyEvent{
+				{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"},
+				timerEvent(3, "TimerScheduled", 1, "timer-1", 1, start),
+				{Sequence: 4, Kind: sdkBehaviorFlagActivation, Recorded: start, Payload: json.RawMessage(`{
 				"schema_version":1,"turn_sequence":1,"effective_history_sequence":4,"added_sdk_behavior_flags":["go.fixture.future"]
 			}`)},
-		},
-		workflowTurnProjection: workflowTurnProjection{
-			Turns:  []workflowTaskTurn{{Sequence: 1, HistoryStart: 2, HistoryEnd: &end}},
-			Inputs: []workflowTaskTurnInput{},
+			},
+			workflowTurnProjection: workflowTurnProjection{
+				Turns:  []workflowTaskTurn{{Sequence: 1, HistoryStart: 2, HistoryEnd: &end}},
+				Inputs: []workflowTaskTurnInput{},
+			},
 		},
 	}
 	frame, fault, abandoned := worker.executeQuery(t.Context(), task)
@@ -207,10 +213,12 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			base := newWorkflowClaimFixture(t)
 			claim := queryClaim{
-				queryFence: queryFence{LeaseOwner: "owner", Attempt: 2}, ID: "query-1", Run: base.RunID,
-				Workflow: base.Type, Name: queryName, Codec: base.PayloadCodec,
-				WorkflowArguments: base.Arguments, History: base.Events, LastSequence: base.LastSequence,
-				Clock: base.Clock, Deadline: base.LeaseExpires, Lease: base.LeaseExpires,
+				queryFence: queryFence{LeaseOwner: "owner", Attempt: 2}, ID: "query-1", Name: queryName,
+				Deadline: base.LeaseExpires, Lease: base.LeaseExpires,
+				workflowObservation: workflowObservation{
+					Run: base.RunID, Workflow: base.Type, Codec: base.PayloadCodec,
+					WorkflowArguments: base.Arguments, History: base.Events, LastSequence: base.LastSequence, Clock: base.Clock,
+				},
 				QueryArguments: json.RawMessage(`"` + encodeHistoryValue(t, []any{queryInput{N: 5}}) + `"`),
 			}
 			switch tc.name {

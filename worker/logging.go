@@ -50,9 +50,10 @@ func activityTraceAttrs(claim *activityClaim) []any {
 // claimedTask is the operational identity of the task a poll claimed. Log
 // records built from it carry identifiers only, never arguments or results.
 type claimedTask struct {
-	activity *activityClaim
-	workflow *workflowClaim
-	query    *queryClaim
+	activity   *activityClaim
+	workflow   *workflowClaim
+	query      *queryClaim
+	validation *updateValidationClaim
 }
 
 func (task *claimedTask) attrs() []any {
@@ -79,6 +80,11 @@ func (task *claimedTask) attrs() []any {
 		claim := task.query
 		return []any{"task_kind", "query", "workflow_type", claim.Workflow,
 			"query_task_id", claim.ID, "query_task_attempt", claim.Attempt,
+			"workflow_run_id", claim.Run}
+	case task.validation != nil:
+		claim := task.validation
+		return []any{"task_kind", "update_validation", "workflow_type", claim.Workflow,
+			"update_validation_task_id", claim.ID, "update_validation_attempt", claim.Attempt,
 			"workflow_run_id", claim.Run}
 	}
 	return nil

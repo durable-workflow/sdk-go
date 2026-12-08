@@ -66,6 +66,11 @@ DW_ENDPOINT="http://127.0.0.1:PORT" DW_AUTH_TOKEN="$(cat /path/to/workdir/token)
 
 ### Update input and replay failures
 
+Register an optional admission check with `worker.RegisterUpdateValidator`
+using the same typed reference as `worker.RegisterUpdate`. The validator
+receives a `workflow.ReadOnlyContext` with the replayed clock and workflow
+values. Returning an error refuses the request before the update handler runs.
+
 If the worker cannot decode the arguments of a newly claimed update or bind
 them to the handler's input type, it fails the update before calling the
 handler. The worker reports `update_argument_decode_failed` with a fixed
