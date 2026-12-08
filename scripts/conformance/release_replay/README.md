@@ -57,6 +57,12 @@ complete on the legacy branch with the original version `-1` marker. A new
 run on that queue must take the patched branch and record version `1`.
 Both terminal histories replay offline in each release direction.
 
+The patch deprecation case records an active marker with `Patched` and
+parks the run on a signal. The replacement uses `DeprecatePatch` at both
+original call sites and keeps the patched behavior. The completed history
+must retain the writer's prefix, one marker, and the same patched result.
+The offline replayer uses the replacement implementation.
+
 In the update-wait case, the writer stops after the Server admits an update.
 The reader applies the same update and retrieves its retained result before
 signaling the workflow to finish. The history must retain the original update

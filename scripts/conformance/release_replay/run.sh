@@ -54,6 +54,7 @@ selection_families=("${selection_tracked[@]}" "${selection_untracked[@]}")
 condition_families=(parallel-condition parallel-condition-untracked)
 timer_families=(parallel-timer parallel-timer-untracked)
 patch_family=staged-patch-legacy
+deprecated_patch_family=deprecated-patch
 reorder_family=reordered-activity-results
 fixture_dir="$source_dir/../../../testdata/replay-regressions"
 report="$source_dir/../../../worker/testdata/reordered-activity-results-after-checkpoint-report.json"
@@ -218,7 +219,8 @@ docker stop --time 3 "$server" >/dev/null
 server_started=0
 start_server futures-tracked "$future_server_image" futures-tracked true
 run_live futures-tracked "$live_families" \
-    "${future_tracked[@]}" "${selection_tracked[@]}" "${condition_families[0]}" "${timer_families[0]}" "$patch_family"
+    "${future_tracked[@]}" "${selection_tracked[@]}" "${condition_families[0]}" "${timer_families[0]}" \
+    "$patch_family" "$deprecated_patch_family"
 
 docker stop --time 3 "$server" >/dev/null
 server_started=0
@@ -253,7 +255,7 @@ docker run --rm --init --name "$prefix-offline" --network none --cpus 1 --memory
     "/work/$predecessor/fixture" replay "$reorder_family" "/work/cases/$reorder_family/rollback.history.json"
 ' replay "$predecessor" "$candidate" "$reorder_family" "$patch_family" \
     "${families[@]}" "${extended_families[@]}" "${future_families[@]}" "${selection_families[@]}" \
-    "${condition_families[@]}" "${timer_families[@]}" "$patch_family"
+    "${condition_families[@]}" "${timer_families[@]}" "$patch_family" "$deprecated_patch_family"
 
 docker run --rm --init --name "$prefix-offline-reordered" --network none --cpus 1 --memory 512m --pids-limit 120 \
     --user "$(id -u):$(id -g)" -v "$out:/work:ro" -w /work \
@@ -312,7 +314,7 @@ jq -n --arg server "$server_image" --arg toolchain "$go_image" \
     --arg flag_server "$flag_server_image" --arg flag_corpus "$flag_corpus_revision" \
     --arg future_server "$future_server_image" \
     --slurpfile predecessor "$out/$predecessor/identity.json" --slurpfile candidate "$out/$candidate/identity.json" '
-    {schema_version:10, server_image:$server, extended_server_image:$flag_server, futures_server_image:$future_server,
+    {schema_version:11, server_image:$server, extended_server_image:$flag_server, futures_server_image:$future_server,
       toolchain_image:$toolchain, predecessor:$predecessor[0],
       candidate:$candidate[0], families:$ARGS.positional,
       offline_replay:"passed", live_restart:"passed", reordered_results_after_restart:"passed",
@@ -320,4 +322,4 @@ jq -n --arg server "$server_image" --arg toolchain "$go_image" \
         states:["ordinary","known","unknown"], live_restart:"passed", offline_replay:"passed",
         unknown_flag_release:"passed"}}' --args \
     "${families[@]}" "${extended_families[@]}" "${future_families[@]}" "${selection_families[@]}" \
-    "${condition_families[@]}" "${timer_families[@]}" "$patch_family" > "$out/receipt.json"
+    "${condition_families[@]}" "${timer_families[@]}" "$patch_family" "$deprecated_patch_family" > "$out/receipt.json"

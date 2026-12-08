@@ -25,6 +25,22 @@ func versionMarkerHandler(ctx workflow.Context, _ input) (string, error) {
 	return "legacy", nil
 }
 
+func deprecatedPatchHandler(ctx workflow.Context, _ input) (string, error) {
+	workflow.DeprecatePatch(ctx, releasePatchID)
+	if _, err := workflow.AwaitSignal(ctx, answer); err != nil {
+		return "", err
+	}
+	workflow.DeprecatePatch(ctx, releasePatchID)
+	return "patched", nil
+}
+
+func (fixture scenario) patchVersion() int {
+	if fixture.legacyPatch {
+		return -1
+	}
+	return 1
+}
+
 func verifyStagedPatchHistory(export history, changeID string, version int, complete bool) error {
 	if export.Version != 3 || export.Complete != complete {
 		return errors.New("staged patch history did not have the expected tracked checkpoint")
