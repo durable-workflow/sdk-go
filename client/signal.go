@@ -32,12 +32,66 @@ func Signal[In, Out any](ctx context.Context, h *Handle[Out], ref durableworkflo
 // Reuse the key with the same selected run, signal and input after an uncertain
 // outcome. A Server without command request keys receives no signal submission.
 func SignalWithRequestID[In, Out any](ctx context.Context, h *Handle[Out], ref durableworkflow.SignalRef[In], input In, requestID string) (SignalReceipt, error) {
-	trimmed := strings.TrimSpace(requestID)
-	if !utf8.ValidString(requestID) || utf8.RuneCountInString(requestID) > 255 || trimmed == "" ||
-		strings.HasPrefix(strings.ToLower(trimmed), "dw-bridge:") || strings.HasPrefix(requestID, "workflow-signal:") {
+	if !validSignalRequestID(requestID) {
 		return SignalReceipt{}, errors.New("signal request ID must be a non-reserved UTF-8 identifier of at most 255 characters")
 	}
 	return sendSignal(ctx, h, ref, input, requestID)
+}
+
+func validSignalRequestID(requestID string) bool {
+	trimmed := strings.TrimSpace(requestID)
+	return utf8.ValidString(requestID) && utf8.RuneCountInString(requestID) <= 255 && trimmed != "" &&
+		!strings.HasPrefix(strings.ToLower(trimmed), "dw-bridge:") && !strings.HasPrefix(requestID, "workflow-signal:")
+}
+
+// PreparedSignal holds a keyed signal with its original encoded input. Save
+// its JSON before submitting if the retry can cross a process boundary.
+type PreparedSignal struct{ command preparedCommand }
+
+// PrepareSignal validates the destination and encodes the input without
+// submitting the signal.
+func PrepareSignal[In, Out any](h *Handle[Out], ref durableworkflow.SignalRef[In], input In, requestID string) (PreparedSignal, error) {
+	if !validSignalRequestID(requestID) {
+		return PreparedSignal{}, errors.New("signal request ID must be a non-reserved UTF-8 identifier of at most 255 characters")
+	}
+	name, err := signalTarget(h, ref)
+	if err != nil {
+		return PreparedSignal{}, err
+	}
+	if !validPreparedRun(h.RunID) || !validPreparedName(name) || !validPreparedNamespace(h.client.http.Namespace()) {
+		return PreparedSignal{}, errors.New("invalid prepared signal destination")
+	}
+	arguments, err := h.client.encodeArguments(payload.SignalInput, []any{input})
+	if err != nil {
+		return PreparedSignal{}, err
+	}
+	command := newPreparedCommand(h.client, "signal", payload.SignalInput, h.WorkflowID, h.RunID, name, requestID, arguments)
+	return PreparedSignal{command: command}, nil
+}
+
+// RequestID returns the retained key for this submission.
+func (p PreparedSignal) RequestID() string { return p.command.RequestID }
+
+// Submit sends the prepared input to the original Server and namespace.
+func (p PreparedSignal) Submit(ctx context.Context, c *Client) (SignalReceipt, error) {
+	if err := p.command.checkClient(ctx, c); err != nil {
+		return SignalReceipt{}, err
+	}
+	command := p.command
+	return submitSignal(ctx, c, command.WorkflowID, command.RunID, command.Name, command.RequestID, command.Input)
+}
+
+// MarshalJSON encodes the prepared request for storage.
+func (p PreparedSignal) MarshalJSON() ([]byte, error) { return p.command.marshal() }
+
+// UnmarshalJSON restores a prepared signal without encoding the input.
+func (p *PreparedSignal) UnmarshalJSON(raw []byte) error {
+	command, err := readPreparedCommand(raw, "signal", payload.SignalInput, validSignalRequestID)
+	if err != nil {
+		return err
+	}
+	p.command = command
+	return nil
 }
 
 // SupportsCommandRequestKeys checks whether the Server durably retains caller
@@ -57,34 +111,49 @@ func (c *Client) SupportsCommandRequestKeys(ctx context.Context) (bool, error) {
 	return discovery.Capabilities.CommandRequestKeys, nil
 }
 
-func sendSignal[In, Out any](ctx context.Context, h *Handle[Out], ref durableworkflow.SignalRef[In], input In, requestID string) (SignalReceipt, error) {
-	const operation = "signal workflow"
+func signalTarget[In, Out any](h *Handle[Out], ref durableworkflow.SignalRef[In]) (string, error) {
 	if h == nil || h.client == nil || h.client.http == nil || !workflowIDPattern.MatchString(h.WorkflowID) || h.RunID == "" {
-		return SignalReceipt{}, errors.New("signal requires a selected workflow run")
+		return "", errors.New("signal requires a selected workflow run")
 	}
 	name := names.TrimWire(ref.Name())
 	if !names.Valid(name) || reflect.TypeFor[In]().Kind() != reflect.Struct {
-		return SignalReceipt{}, errors.New("signal requires a valid wire name and one input struct")
+		return "", errors.New("signal requires a valid wire name and one input struct")
+	}
+	return name, nil
+}
+
+func sendSignal[In, Out any](ctx context.Context, h *Handle[Out], ref durableworkflow.SignalRef[In], input In, requestID string) (SignalReceipt, error) {
+	name, err := signalTarget(h, ref)
+	if err != nil {
+		return SignalReceipt{}, err
+	}
+	if requestID != "" && h.client.payloadCodec.Protector != nil {
+		return SignalReceipt{}, ErrPreparedCommandRequired
 	}
 	arguments, err := h.client.encodeArguments(payload.SignalInput, []any{input})
 	if err != nil {
 		return SignalReceipt{}, err
 	}
+	return submitSignal(ctx, h.client, h.WorkflowID, h.RunID, name, requestID, arguments)
+}
+
+func submitSignal(ctx context.Context, c *Client, workflowID, runID, name, requestID string, arguments payloadEnvelope) (SignalReceipt, error) {
+	const operation = "signal workflow"
 	if requestID != "" {
-		supported, err := h.client.SupportsCommandRequestKeys(ctx)
+		supported, err := c.SupportsCommandRequestKeys(ctx)
 		if err != nil {
 			return SignalReceipt{}, err
 		}
 		if !supported {
-			return SignalReceipt{}, &Error{Operation: operation, Endpoint: h.client.http.Endpoint(), Code: "command_request_keys_unavailable"}
+			return SignalReceipt{}, &Error{Operation: operation, Endpoint: c.http.Endpoint(), Code: "command_request_keys_unavailable"}
 		}
 	}
 	request := struct {
 		Input     payloadEnvelope     `json:"input"`
 		RequestID string              `json:"request_id,omitempty"`
 		Trace     *tracewire.Envelope `json:"observability_context,omitempty"`
-	}{Input: arguments, RequestID: requestID, Trace: h.client.traceContext(ctx, "signal")}
-	path := "/api/workflows/" + url.PathEscape(h.WorkflowID) + "/runs/" + url.PathEscape(h.RunID) + "/signal/" + url.PathEscape(name)
+	}{Input: arguments, RequestID: requestID, Trace: c.traceContext(ctx, "signal")}
+	path := "/api/workflows/" + url.PathEscape(workflowID) + "/runs/" + url.PathEscape(runID) + "/signal/" + url.PathEscape(name)
 	var receipt struct {
 		CommandID      string `json:"command_id"`
 		WorkflowID     string `json:"workflow_id"`
@@ -94,12 +163,12 @@ func sendSignal[In, Out any](ctx context.Context, h *Handle[Out], ref durablewor
 		Retained       bool   `json:"retained"`
 		IntentVerified bool   `json:"intent_verified"`
 	}
-	if err := h.client.request(ctx, operation, http.MethodPost, path, request, &receipt); err != nil {
+	if err := c.request(ctx, operation, http.MethodPost, path, request, &receipt); err != nil {
 		return SignalReceipt{}, err
 	}
-	if receipt.CommandID == "" || receipt.WorkflowID != h.WorkflowID || receipt.RunID != h.RunID || receipt.SignalName != name ||
+	if receipt.CommandID == "" || receipt.WorkflowID != workflowID || receipt.RunID != runID || receipt.SignalName != name ||
 		(requestID != "" && (receipt.RequestID != requestID || !receipt.IntentVerified)) {
-		return SignalReceipt{}, &Error{Operation: operation, Endpoint: h.client.http.Endpoint(), Code: "invalid_signal_receipt"}
+		return SignalReceipt{}, &Error{Operation: operation, Endpoint: c.http.Endpoint(), Code: "invalid_signal_receipt"}
 	}
 	return SignalReceipt{CommandID: receipt.CommandID, Retained: receipt.Retained}, nil
 }

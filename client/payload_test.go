@@ -107,7 +107,11 @@ func TestClientRoutesUseTypedPayloadBoundaries(t *testing.T) {
 	if got, err := Query(t.Context(), run, durableworkflow.Query[durableworkflow.Unit, int64]("state"), durableworkflow.Unit{}); err != nil || got != 20 {
 		t.Fatalf("query result = %d, %v", got, err)
 	}
-	update, err := StartUpdate(t.Context(), run, durableworkflow.Update[int64, int64]("apply"), 3, UpdateOptions{})
+	prepared, err := PrepareUpdate(run, durableworkflow.Update[int64, int64]("apply"), 3, UpdateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	update, err := prepared.Submit(t.Context(), c)
 	if err != nil {
 		t.Fatal(err)
 	}
