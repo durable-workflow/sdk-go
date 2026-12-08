@@ -97,11 +97,23 @@ func bindWorkflowUpdates(history []historyEvent, steps []replayStep, runID, clai
 	sort.Slice(completed, func(i, j int) bool { return completed[i].appliedAt < completed[j].appliedAt })
 	index := 0
 	for _, update := range completed {
-		for index < len(steps) && steps[index].resolvedAt != 0 && steps[index].resolvedAt < update.appliedAt {
+		var waitClosedAt int
+		for index < len(steps) {
+			step := &steps[index]
+			waitClosedAt = step.resolvedAt
+			if step.signal != nil && step.signal.pendingApplication {
+				// A live signal claim can make the wait runnable using the
+				// receipt sequence. The wait stays open in committed history
+				// until the Server records its application.
+				waitClosedAt = 0
+			}
+			if waitClosedAt == 0 || waitClosedAt >= update.appliedAt {
+				break
+			}
 			index++
 		}
 		if index == len(steps) || steps[index].openedAt >= update.appliedAt ||
-			(steps[index].resolvedAt != 0 && steps[index].resolvedAt <= update.finishedAt) {
+			(waitClosedAt != 0 && waitClosedAt <= update.finishedAt) {
 			return nil, errors.New("workflow update application does not belong to an open durable wait")
 		}
 		step := &steps[index]

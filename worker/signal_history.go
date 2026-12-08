@@ -34,13 +34,14 @@ type signalPayload struct {
 }
 
 type signalStep struct {
-	index           int
-	name            string
-	received        time.Time
-	event           signalPayload
-	input           avro.Value
-	advanced        bool
-	receiptSequence int
+	index              int
+	name               string
+	received           time.Time
+	event              signalPayload
+	input              avro.Value
+	advanced           bool
+	pendingApplication bool
+	receiptSequence    int
 }
 
 func (step *replayStep) recordSignal(event historyEvent, payload stepEvent, reader replayPayloadReader) error {
@@ -132,6 +133,7 @@ func (step *replayStep) acceptClaimedSignal(claim *claimedSignal) error {
 		signal.event.Arguments != claim.Arguments {
 		return errors.New("signal claim does not match the received input for its wait")
 	}
+	signal.pendingApplication = true
 	step.resolved = signal.received
 	return nil
 }
