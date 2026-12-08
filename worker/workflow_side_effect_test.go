@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -144,6 +145,76 @@ func TestSideEffectRecordsOnceAndDoesNotRunDuringReplay(t *testing.T) {
 	var mismatch *ShapeMismatch
 	if abandoned || missing.command != nil || !errors.As(missing.err, &mismatch) || mismatch.Reason != "side_effect_result_missing" || computations != 1 {
 		t.Fatalf("missing recorded marker result=%+v abandoned=%t computations=%d", missing, abandoned, computations)
+	}
+}
+
+func TestRandomValuesReplayFromRecordedSideEffects(t *testing.T) {
+	type result struct {
+		Number int64
+		ID     string
+	}
+	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	history := []historyEvent{{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"}}
+	input, err := avro.Marshal(durableworkflow.Unit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (result, error) {
+		number, err := workflow.RandomInt64(ctx)
+		if err != nil {
+			return result{}, err
+		}
+		id, err := workflow.RandomUUID(ctx)
+		if err != nil {
+			return result{}, err
+		}
+		if err := workflow.Sleep(ctx, time.Second); err != nil {
+			return result{}, err
+		}
+		return result{Number: number, ID: id}, nil
+	})
+	initial, abandoned := replayWorkflow(t.Context(), history, start, input, handler, nil)
+	if abandoned || initial.err != nil || len(initial.prefix) != 2 || initial.command == nil ||
+		initial.command.Type != "start_timer" || initial.command.Sequence != 3 {
+		t.Fatalf("random values and timer = %+v, abandoned = %t", initial, abandoned)
+	}
+	for i, marker := range initial.prefix {
+		if marker.Type != "record_side_effect" || marker.Result == nil || marker.Result.Codec != "avro" {
+			t.Fatalf("marker %d = %+v", i, marker)
+		}
+		payload, err := json.Marshal(struct {
+			Sequence int          `json:"sequence"`
+			Result   avroEnvelope `json:"result"`
+		}{Sequence: i + 1, Result: *marker.Result})
+		if err != nil {
+			t.Fatal(err)
+		}
+		history = append(history, historyEvent{Sequence: i + 3, Kind: "SideEffectRecorded", Recorded: start, Payload: payload})
+	}
+	var want result
+	for i, dest := range []any{&want.Number, &want.ID} {
+		value, err := avro.DecodeBlob(initial.prefix[i].Result.Blob)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := value.Decode(dest); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`).MatchString(want.ID) {
+		t.Fatalf("recorded UUID %q is not a version 4 UUID", want.ID)
+	}
+	history = append(history,
+		timerEvent(5, "TimerScheduled", 3, "timer-3", 1, start),
+		timerEvent(6, "TimerFired", 3, "timer-3", 1, start.Add(time.Second)),
+	)
+	frame := encodeHistoryValue(t, want)
+	for _, offline := range []bool{false, true} {
+		replayed, abandoned := runWorkflowReplay(t.Context(), history, start, input, handler, replayOptions{offline: offline})
+		if abandoned || replayed.err != nil || len(replayed.prefix) != 0 || replayed.command == nil ||
+			replayed.command.Type != "complete_workflow" || replayed.command.Result == nil || replayed.command.Result.Blob != frame {
+			t.Fatalf("offline = %t: replay = %+v, abandoned = %t, want %v", offline, replayed, abandoned, want)
+		}
 	}
 }
 
