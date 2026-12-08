@@ -325,6 +325,7 @@ func (r *Registration) claimReplayOptions(claim *workflowClaim, history workflow
 		signalHandlers: r.signals[claim.Type], anchorConditions: r.anchorWaits,
 		fetchExternal: r.fetchExternalPayload, turnPlan: turns, cancellation: cancel,
 		cooperativeCancellation: r.workflowCancellation,
+		timerSelection:          r.timerSelection,
 	}
 	if r.logger != nil {
 		options.logger = r.logger.With((&claimedTask{workflow: claim}).attrs()...)

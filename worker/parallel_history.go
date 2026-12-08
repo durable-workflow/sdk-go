@@ -9,6 +9,7 @@ import (
 const parallelBatchLimit = 1000
 
 type parallelGroupFrame struct {
+	selectionMemberFields
 	ID     string `json:"parallel_group_id,omitempty"`
 	Kind   string `json:"parallel_group_kind,omitempty"`
 	Base   int    `json:"parallel_group_base_sequence,omitempty"`
@@ -96,6 +97,9 @@ func acceptsNextSchedule(steps []replayStep, member parallelBarrierMember) bool 
 		return beginning
 	}
 	previous := steps[len(steps)-1]
+	if previous.selectionHistory != nil {
+		return beginning && previous.selection.index == selectionSize-1 && previous.selectionHistory.resolvedAt != 0
+	}
 	group := previous.parallelBarrier
 	if group.base == 0 {
 		return beginning && !previous.resolved.IsZero()

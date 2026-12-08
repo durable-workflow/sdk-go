@@ -163,6 +163,7 @@ func (r *Registration) executeQuery(ctx context.Context, task *queryClaim) ([]by
 	}
 	var turns *replayTurnPlan
 	var flags *replayBehaviorFlags
+	tail := prefix[len(prefix)-1]
 	flagSnapshot := r.flagReader && slices.ContainsFunc(prefix, func(event historyEvent) bool {
 		return event.Kind == sdkBehaviorFlagActivation
 	})
@@ -193,7 +194,8 @@ func (r *Registration) executeQuery(ctx context.Context, task *queryClaim) ([]by
 		offline: true, updateHandlers: r.updates[task.Workflow], runID: task.Run,
 		signalHandlers: r.signals[task.Workflow],
 		fetchExternal:  r.fetchExternalPayload, turnPlan: turns, behaviorFlags: flags,
-		observeContext: true,
+		observeContext:       true,
+		selectionClosingTask: selectionClosingTask(tail.Kind, tail.TaskID),
 	})
 	if replay.err != nil {
 		return nil, queryReplayFailure(replay.err), abandoned

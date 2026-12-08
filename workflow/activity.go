@@ -39,18 +39,23 @@ func CallActivityWithOptions[In, Out any](ctx Context, ref durableworkflow.Activ
 
 func callActivity[In, Out any](ctx Context, ref durableworkflow.ActivityRef[In, Out], input In, options workflowcontext.ActivityOptions, source workflowcontext.Source) (Out, error) {
 	var out Out
-	name := names.TrimWire(ref.Name())
-	if !names.Valid(name) || reflect.TypeFor[In]().Kind() != reflect.Struct {
-		return out, errors.New("workflow activity requires a name and one input struct")
-	}
-	args, err := avro.ValueOf([]any{input})
-	if err != nil {
-		return out, err
-	}
-	blob, err := avro.EncodeBlob(args)
+	name, blob, err := activityArguments(ref, input)
 	if err != nil {
 		return out, err
 	}
 	err = workflowcontext.CallActivity(ctx, name, blob, options, &out, source)
 	return out, err
+}
+
+func activityArguments[In, Out any](ref durableworkflow.ActivityRef[In, Out], input In) (string, string, error) {
+	name := names.TrimWire(ref.Name())
+	if !names.Valid(name) || reflect.TypeFor[In]().Kind() != reflect.Struct {
+		return "", "", errors.New("workflow activity requires a name and one input struct")
+	}
+	args, err := avro.ValueOf([]any{input})
+	if err != nil {
+		return "", "", err
+	}
+	blob, err := avro.EncodeBlob(args)
+	return name, blob, err
 }

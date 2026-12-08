@@ -86,6 +86,7 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 	var groupInputRequired bool
 	var embeddedUpdateAdmissions map[string]int
 	closeCleanup := len(history)
+	selectionCleanup := selectionCleanupStart(history, options.selectionClosingTask)
 	if options.closedFailure {
 		for closeCleanup > start && history[closeCleanup-1].Kind == "ActivityCancelled" {
 			closeCleanup--
@@ -174,6 +175,14 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 			// A control-plane repair can replace the delivering task while
 			// leaving the authored commands and their inputs intact.
 			continue
+		case "SelectionResolved":
+			if err := recordSelectionWinner(history, event, steps); err != nil {
+				return nil, err
+			}
+		case "SelectionOperationCancelled":
+			if err := recordSelectionCancellation(event, steps); err != nil {
+				return nil, err
+			}
 		case "UpdateAccepted", "UpdateApplied", "UpdateCompleted", "UpdateRejected":
 			// The update projection handles outcomes independently of authored
 			// workflow commands.
@@ -219,16 +228,23 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 			}
 			conditionGroup = nil
 			var member parallelBarrierMember
+			var selected selectionMember
 			if event.Kind == "TimerScheduled" || event.Kind == "ActivityScheduled" {
 				kind := "timer"
 				if event.Kind == "ActivityScheduled" {
 					kind = "activity"
 				}
-				member, err = payload.parallelGroup.barrier(payload.Index, kind)
+				selected, err = payload.parallelGroup.selection(payload.Index, kind)
 				if err != nil {
 					return nil, err
 				}
-				if member.base != 0 && options.cancellation != nil {
+				if selected.base == 0 {
+					member, err = payload.parallelGroup.barrier(payload.Index, kind)
+					if err != nil {
+						return nil, err
+					}
+				}
+				if (member.base != 0 || selected.base != 0) && options.cancellation != nil {
 					return nil, errors.New("parallel barrier replay does not support cancellation delivery")
 				}
 			}
@@ -240,7 +256,9 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 					previous.resolved, previous.resolvedAt = previous.cancellation.at, previous.cancellation.delivery
 				}
 			}
-			if payload.Index != len(steps)+1 || !acceptsNextSchedule(steps, member) {
+			group, selectionSchedule := nextSelection(steps, selected)
+			if payload.Index != len(steps)+1 || !selectionSchedule ||
+				(selected.base == 0 && !acceptsNextSchedule(steps, member)) {
 				return nil, errors.New("commands are outside sequential replay order")
 			}
 			step, err := recordedStep(event, payload, options.readConditionClock)
@@ -254,6 +272,7 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 				step.numericVersion = hasNumericVersionFields(event.Payload)
 			}
 			step.openedAt = event.Sequence
+			step.selection, step.selectionHistory = selected, group
 			step.parallelBarrier = member
 			groupInputRequired = groupInputRequired || payload.GroupInputRequired
 			step.requiresGroupInput = groupInputRequired
@@ -261,7 +280,18 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 				step.resolvedAt = event.Sequence
 			}
 			steps = append(steps, step)
-		case "ActivityCancelled", "ActivityCancellationAcknowledged":
+		case "ActivityCancelled", "TimerCancelled":
+			if payload.Index >= 1 && payload.Index <= len(steps) && steps[payload.Index-1].selectionHistory != nil {
+				if err := recordSelectionStop(event, payload, steps, i >= selectionCleanup); err != nil {
+					return nil, err
+				}
+				continue
+			}
+			if event.Kind == "TimerCancelled" {
+				return nil, fmt.Errorf("workflow history event %q is unsupported by sequential replay", event.Kind)
+			}
+			fallthrough
+		case "ActivityCancellationAcknowledged":
 			if i >= closeCleanup && payload.CancellationReason == "run_closed" {
 				if err := recordBarrierCloseCleanup(event, payload, steps); err != nil {
 					return nil, err
@@ -276,6 +306,12 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 				return nil, err
 			}
 		case "TimerFired":
+			if payload.Index >= 1 && payload.Index <= len(steps) && steps[payload.Index-1].selectionHistory != nil {
+				if err := recordSelectionOutcome(ctx, event, payload, steps, options.fetchExternal, "timer"); err != nil {
+					return nil, err
+				}
+				continue
+			}
 			member, err := payload.parallelGroup.barrier(payload.Index, "timer")
 			if err != nil {
 				return nil, err
@@ -295,6 +331,12 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 				return nil, errors.New("workflow event has no matching schedule")
 			}
 			step := &steps[payload.Index-1]
+			if step.selectionHistory != nil {
+				if err := recordSelectionOutcome(ctx, event, payload, steps, options.fetchExternal, "activity"); err != nil {
+					return nil, err
+				}
+				continue
+			}
 			member, err := payload.parallelGroup.barrier(payload.Index, "activity")
 			if err != nil {
 				return nil, err
@@ -380,6 +422,9 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 		default:
 			return nil, fmt.Errorf("workflow history event %q is unsupported by sequential replay", event.Kind)
 		}
+	}
+	if err := checkSelectionHistory(steps); err != nil {
+		return nil, err
 	}
 	if conditionGroup != nil && (conditionGroup.initial != len(conditionGroup.latest) || conditionGroup.stream != "") {
 		return nil, errors.New("condition group history ends inside a schedule or signal application")

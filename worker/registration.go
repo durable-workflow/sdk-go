@@ -100,6 +100,7 @@ type Registration struct {
 	flagReader      bool
 	childTurnInputs bool
 	stagedPatches   bool
+	timerSelection  bool
 	patchIDs        map[string]struct{}
 	metrics         metrics.Recorder
 	readyAge        bool
@@ -133,6 +134,16 @@ type workerCancellationCapabilities struct {
 	CooperativeCancellation         bool `json:"cooperative_cancellation"`
 	CancellationAcknowledgement     bool `json:"activity_cancellation_acknowledgement"`
 	WorkflowCancellationTurnRelease bool `json:"workflow_cancellation_turn_release"`
+}
+
+type workerSelectionCapabilities struct {
+	ActivityTimerSelection json.RawMessage `json:"activity_timer_selection"`
+	SupportedCommands      []string        `json:"supported_workflow_task_commands"`
+}
+
+func (capabilities workerSelectionCapabilities) supportsActivityTimerSelection() bool {
+	return string(capabilities.ActivityTimerSelection) == "1" &&
+		slices.Contains(capabilities.SupportedCommands, cancelSelectionCommand)
 }
 
 func (capabilities workerCancellationCapabilities) supportsWorkflowCancellation(hasActivities bool) bool {
@@ -210,6 +221,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 			Version            string `json:"version"`
 			ServerCapabilities struct {
 				workerCancellationCapabilities
+				workerSelectionCapabilities
 				QueryTasks                bool                               `json:"query_tasks"`
 				QueryTaskSlots            bool                               `json:"query_task_slot_reporting"`
 				WorkflowUpdates           bool                               `json:"workflow_updates"`
@@ -336,6 +348,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		HeartbeatSeconds   int      `json:"heartbeat_interval_seconds"`
 		ServerCapabilities struct {
 			workerCancellationCapabilities
+			workerSelectionCapabilities
 			WorkflowTurns   capabilityDeclaration `json:"workflow_task_turns"`
 			FlagReader      capabilityDeclaration `json:"sdk_behavior_flags_reader"`
 			ChildTurnInputs capabilityDeclaration `json:"plain_child_turn_inputs"`
@@ -362,16 +375,18 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		http: httpClient, workerID: response.WorkerID, taskQueue: response.TaskQueue, pollTimeout: pollTimeout, token: response.Token,
 		heartbeatEvery: heartbeatEvery,
 		activities:     declaration.ActivityHandlers, workflows: declaration.WorkflowHandlers,
-		queries:              declaration.QueryHandlers,
-		signals:              declaration.SignalHandlers,
-		updates:              declaration.UpdateHandlers,
-		serveUpdates:         serveUpdates,
-		anchorWaits:          ad.ServerCapabilities.ConditionDeadline,
-		settleOnUpdate:       settleOnUpdate,
-		turnHistory:          turnHistory,
-		flagReader:           turnHistory && offerFlagReader && response.ServerCapabilities.FlagReader.supportsWorkflowTurns(),
-		childTurnInputs:      turnHistory && offerChildInputs && response.ServerCapabilities.ChildTurnInputs.supportsWorkflowTurns(),
-		stagedPatches:        turnHistory && offerStaged && response.ServerCapabilities.StagedPatches.supportsWorkflowTurns(),
+		queries:         declaration.QueryHandlers,
+		signals:         declaration.SignalHandlers,
+		updates:         declaration.UpdateHandlers,
+		serveUpdates:    serveUpdates,
+		anchorWaits:     ad.ServerCapabilities.ConditionDeadline,
+		settleOnUpdate:  settleOnUpdate,
+		turnHistory:     turnHistory,
+		flagReader:      turnHistory && offerFlagReader && response.ServerCapabilities.FlagReader.supportsWorkflowTurns(),
+		childTurnInputs: turnHistory && offerChildInputs && response.ServerCapabilities.ChildTurnInputs.supportsWorkflowTurns(),
+		stagedPatches:   turnHistory && offerStaged && response.ServerCapabilities.StagedPatches.supportsWorkflowTurns(),
+		timerSelection: ad.ServerCapabilities.supportsActivityTimerSelection() &&
+			response.ServerCapabilities.supportsActivityTimerSelection(),
 		patchIDs:             patchIDs,
 		metrics:              config.Metrics,
 		readyAge:             string(ad.ServerCapabilities.ClaimedTaskReadyAge) == "true",
