@@ -25,13 +25,15 @@ FUTURE_FAMILIES = TRACKED_FUTURE_FAMILIES + [f"{family}-untracked" for family in
 SELECTION_FAMILIES = ["select-activity", "select-timer", "select-activity-untracked", "select-timer-untracked"]
 CONDITION_FAMILIES = ["parallel-condition", "parallel-condition-untracked"]
 TIMER_FAMILIES = ["parallel-timer", "parallel-timer-untracked"]
+STAGED_PATCH_FAMILY = "staged-patch-legacy"
+TIMER_RECEIPT_FAMILIES = CONTINUATION_FAMILIES + FUTURE_FAMILIES + SELECTION_FAMILIES + CONDITION_FAMILIES + TIMER_FAMILIES
 FAMILIES_BY_SCHEMA = {3: TRACKED_FAMILIES, 4: CONTINUATION_FAMILIES,
                       5: CONTINUATION_FAMILIES + JOIN_FAMILIES, 6: CONTINUATION_FAMILIES + FUTURE_FAMILIES,
                       7: CONTINUATION_FAMILIES + FUTURE_FAMILIES + SELECTION_FAMILIES,
                       8: CONTINUATION_FAMILIES + FUTURE_FAMILIES + SELECTION_FAMILIES + CONDITION_FAMILIES,
-                      9: CONTINUATION_FAMILIES + FUTURE_FAMILIES + SELECTION_FAMILIES + CONDITION_FAMILIES + TIMER_FAMILIES}
+                      9: TIMER_RECEIPT_FAMILIES, 10: TIMER_RECEIPT_FAMILIES + [STAGED_PATCH_FAMILY]}
 DIRECTIONS = ("predecessor", "candidate", "upgrade", "rollback")
-CURRENT_RECEIPT_SCHEMA = 9
+CURRENT_RECEIPT_SCHEMA = 10
 FLAG_STATES = {"ordinary": [], "known": [1, 2], "unknown": [1]}
 FLAG_READERS = ("predecessor", "candidate")
 FLAG_EVIDENCE = {
@@ -183,6 +185,9 @@ def read_receipt(path):
     if schema_version >= 9:
         evidence_files.update(f"cases/{family}/{direction}.prefix.json"
                               for family in TIMER_FAMILIES for direction in DIRECTIONS)
+    if schema_version >= 10:
+        evidence_files.update(f"cases/{STAGED_PATCH_FAMILY}/{direction}.{kind}.json"
+                              for direction in DIRECTIONS for kind in ("prefix", "activated.history"))
     reorder = "cases/reordered-activity-results"
     evidence_files.update(f"{reorder}/{direction}.live-report.json" for direction in ("upgrade", "rollback"))
     evidence_files.add(f"{reorder}/offline-reports.jsonl")

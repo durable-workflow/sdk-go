@@ -50,6 +50,13 @@ and the single terminal result. The live processes share a loopback interface
 with no external network. The offline replayer consumes the other version's
 original history with networking disabled.
 
+The staged-patch case starts a tracked run with the patch declared but
+inactive. The replacement activates the patch on the same queue before
+resuming the original run. Its history must retain the writer's prefix and
+complete on the legacy branch with the original version `-1` marker. A new
+run on that queue must take the patched branch and record version `1`.
+Both terminal histories replay offline in each release direction.
+
 In the update-wait case, the writer stops after the Server admits an update.
 The reader applies the same update and retrieves its retained result before
 signaling the workflow to finish. The history must retain the original update
