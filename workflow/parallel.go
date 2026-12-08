@@ -18,6 +18,10 @@ import (
 // Parallel groups require a workflow without update handlers or cancellation
 // delivery. Use the branch context supplied to each callback.
 func Parallel[T any](ctx Context, branches ...func(Context) (T, error)) ([]T, error) {
+	return parallel(ctx, workflowcontext.Caller(), branches)
+}
+
+func parallel[T any](ctx Context, source workflowcontext.Source, branches []func(Context) (T, error)) ([]T, error) {
 	results := make([]T, len(branches))
 	callbacks := make([]func(Context) error, len(branches))
 	for index, branch := range branches {
@@ -30,7 +34,7 @@ func Parallel[T any](ctx Context, branches ...func(Context) (T, error)) ([]T, er
 			return err
 		}
 	}
-	if err := workflowcontext.Parallel(ctx, callbacks, workflowcontext.Caller()); err != nil {
+	if err := workflowcontext.Parallel(ctx, callbacks, source); err != nil {
 		return nil, err
 	}
 	return results, nil

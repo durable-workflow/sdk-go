@@ -17,6 +17,15 @@ type parallelActivityInput struct {
 }
 
 func TestParallelActivitiesReplayTheBarrierInAuthoredOrder(t *testing.T) {
+	testActivityBarrierReplay(t, false)
+}
+
+func TestAllActivityFuturesReplayTheBarrierInAuthoredOrder(t *testing.T) {
+	testActivityBarrierReplay(t, true)
+}
+
+func testActivityBarrierReplay(t *testing.T, useFutures bool) {
+	t.Helper()
 	start := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
 	ref := dw.Activity[parallelActivityInput, string]("echo")
 	input, err := avro.Marshal(dw.Unit{})
@@ -26,6 +35,37 @@ func TestParallelActivitiesReplayTheBarrierInAuthoredOrder(t *testing.T) {
 	left, right := parallelActivityInput{"left"}, parallelActivityInput{"right"}
 	calls := 0
 	handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ dw.Unit) ([]string, error) {
+		if useFutures {
+			first, err := workflow.PrepareActivity(ref, left)
+			if err != nil {
+				return nil, err
+			}
+			second, err := workflow.PrepareActivity(ref, right)
+			if err != nil {
+				return nil, err
+			}
+			values, err := workflow.All(ctx, first, second, first)
+			if err != nil {
+				var activity *dw.ActivityError
+				if errors.As(err, &activity) {
+					for _, future := range []*workflow.Future[string]{first, second} {
+						if _, repeated := future.Get(ctx); repeated != err {
+							return nil, errors.New("future changed the recorded group failure")
+						}
+					}
+				}
+				return nil, err
+			}
+			if !slices.Equal(values, []string{"left", "right", "left"}) {
+				return nil, errors.New("futures returned results out of input order")
+			}
+			value, err := second.Get(ctx)
+			if err != nil || value != values[1] {
+				return nil, errors.New("future Get changed its recorded result")
+			}
+			calls += 2
+			return values[:2], nil
+		}
 		branch := func(in parallelActivityInput) func(workflow.Context) (string, error) {
 			return func(ctx workflow.Context) (string, error) {
 				value, err := workflow.CallActivity(ctx, ref, in)
