@@ -37,6 +37,7 @@ go_image=golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a
 server_image=ghcr.io/durable-workflow/server@sha256:3803f4807b3028b7d935a9155c0b1b516ada210affc09a416b2bb7f82df036b4
 prefix="${DW_REPLAY_RESOURCE_PREFIX:-dw-go-release-replay}-$$"
 flag_server_image=ghcr.io/durable-workflow/server@sha256:74b2f95da8b3e6ab6a93e2d21dfe048f2d11382c80c4439f2274f61d8ffd2009
+future_server_image=ghcr.io/durable-workflow/server@sha256:7d5395642d56a75c73db6bac43cd0a3a0d1ce8f0c46a5529025294cef9349ef5
 flag_corpus_revision=a356fa8795c45c8d6ea1deea699f61e603145ba2
 flag_cases=(ordinary known unknown)
 server=''
@@ -44,13 +45,14 @@ environment="$out/runtime.env"
 databases="$out/.replay-storage"
 families=(single-activity signal-wait condition-timeout update-wait)
 extended_families=(version-marker saga-compensation continue-as-new)
+future_families=(activity-future-join activity-future-join-untracked)
 reorder_family=reordered-activity-results
 fixture_dir="$source_dir/../../../testdata/replay-regressions"
 report="$source_dir/../../../worker/testdata/reordered-activity-results-after-checkpoint-report.json"
 
 for tag in "$predecessor" "$candidate"; do
     mkdir "$out/$tag"
-    cp "$source_dir"/{main.go,behavior_flags.go,continuation.go,go.mod,go.sum} "$out/$tag/"
+    cp "$source_dir"/{main.go,behavior_flags.go,continuation.go,activity_join.go,go.mod,go.sum} "$out/$tag/"
 done
 if [[ -n "$candidate_revision" ]]; then
     mkdir "$out/candidate-module"
@@ -203,6 +205,16 @@ server_started=0
 start_server extended "$flag_server_image" extended true
 run_live extended "$live_families" "${extended_families[@]}"
 
+docker stop --time 3 "$server" >/dev/null
+server_started=0
+start_server futures-tracked "$future_server_image" futures-tracked true
+run_live futures-tracked "$live_families" "${future_families[0]}"
+
+docker stop --time 3 "$server" >/dev/null
+server_started=0
+start_server futures-untracked "$future_server_image" futures-untracked false
+run_live futures-untracked "$live_families" "${future_families[1]}"
+
 docker run --rm --init --name "$prefix-offline" --network none --cpus 1 --memory 512m --pids-limit 120 \
     --user "$(id -u):$(id -g)" -v "$out:/work:ro" -w /work \
     --entrypoint /bin/bash "$go_image" -euc '
@@ -213,11 +225,13 @@ docker run --rm --init --name "$prefix-offline" --network none --cpus 1 --memory
     for family in "$@"; do
         "/work/$candidate/fixture" replay "$family" "/work/cases/$family/predecessor.history.json"
         "/work/$predecessor/fixture" replay "$family" "/work/cases/$family/candidate.history.json"
+        "/work/$candidate/fixture" replay "$family" "/work/cases/$family/upgrade.history.json"
+        "/work/$predecessor/fixture" replay "$family" "/work/cases/$family/rollback.history.json"
         printf "%s offline replay passed in both directions\n" "$family"
     done
     "/work/$candidate/fixture" replay "$reorder_family" "/work/cases/$reorder_family/upgrade.history.json"
     "/work/$predecessor/fixture" replay "$reorder_family" "/work/cases/$reorder_family/rollback.history.json"
-' replay "$predecessor" "$candidate" "$reorder_family" "${families[@]}" "${extended_families[@]}"
+' replay "$predecessor" "$candidate" "$reorder_family" "${families[@]}" "${extended_families[@]}" "${future_families[@]}"
 
 docker run --rm --init --name "$prefix-offline-reordered" --network none --cpus 1 --memory 512m --pids-limit 120 \
     --user "$(id -u):$(id -g)" -v "$out:/work:ro" -w /work \
@@ -274,10 +288,12 @@ done
 
 jq -n --arg server "$server_image" --arg toolchain "$go_image" \
     --arg flag_server "$flag_server_image" --arg flag_corpus "$flag_corpus_revision" \
+    --arg future_server "$future_server_image" \
     --slurpfile predecessor "$out/$predecessor/identity.json" --slurpfile candidate "$out/$candidate/identity.json" '
-    {schema_version:4, server_image:$server, extended_server_image:$flag_server, toolchain_image:$toolchain, predecessor:$predecessor[0],
+    {schema_version:5, server_image:$server, extended_server_image:$flag_server, futures_server_image:$future_server,
+      toolchain_image:$toolchain, predecessor:$predecessor[0],
       candidate:$candidate[0], families:$ARGS.positional,
       offline_replay:"passed", live_restart:"passed", reordered_results_after_restart:"passed",
       behavior_flags:{server_image:$flag_server, corpus_revision:$flag_corpus,
         states:["ordinary","known","unknown"], live_restart:"passed", offline_replay:"passed",
-        unknown_flag_release:"passed"}}' --args "${families[@]}" "${extended_families[@]}" > "$out/receipt.json"
+        unknown_flag_release:"passed"}}' --args "${families[@]}" "${extended_families[@]}" "${future_families[@]}" > "$out/receipt.json"

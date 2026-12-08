@@ -18,9 +18,12 @@ WORKFLOW = ".github/workflows/release-replay.yml"
 ARTIFACT = "go-release-replay.tar.gz"
 BASE_FAMILIES = ["single-activity", "signal-wait", "condition-timeout", "update-wait"]
 TRACKED_FAMILIES = BASE_FAMILIES + ["version-marker", "saga-compensation"]
-FAMILIES = TRACKED_FAMILIES + ["continue-as-new"]
+CONTINUATION_FAMILIES = TRACKED_FAMILIES + ["continue-as-new"]
+FUTURE_FAMILIES = ["activity-future-join", "activity-future-join-untracked"]
+FAMILIES_BY_SCHEMA = {3: TRACKED_FAMILIES, 4: CONTINUATION_FAMILIES,
+                      5: CONTINUATION_FAMILIES + FUTURE_FAMILIES}
 DIRECTIONS = ("predecessor", "candidate", "upgrade", "rollback")
-CURRENT_RECEIPT_SCHEMA = 4
+CURRENT_RECEIPT_SCHEMA = 5
 FLAG_STATES = {"ordinary": [], "known": [1, 2], "unknown": [1]}
 FLAG_READERS = ("predecessor", "candidate")
 FLAG_EVIDENCE = {
@@ -147,16 +150,21 @@ def read_receipt(path):
     schema_version = receipt.get("schema_version", 1)
     require(type(schema_version) is int and 1 <= schema_version <= CURRENT_RECEIPT_SCHEMA,
             "unsupported replay receipt version")
-    families = {3: TRACKED_FAMILIES, 4: FAMILIES}.get(schema_version, BASE_FAMILIES)
+    families = FAMILIES_BY_SCHEMA.get(schema_version, BASE_FAMILIES)
     evidence_files = {
         f"cases/{family}/{direction}.{kind}.json"
         for family in families
         for direction in DIRECTIONS
         for kind in ("checkpoint", "history", "result")
     }
-    if schema_version == 4:
+    if schema_version >= 4:
         evidence_files.update(f"cases/continue-as-new/{direction}.{kind}.json"
                               for direction in DIRECTIONS for kind in ("original", "prefix"))
+    if schema_version >= 5:
+        evidence_files.update(f"cases/{family}/{direction}.prefix.json"
+                              for family in FUTURE_FAMILIES for direction in DIRECTIONS)
+        require(IMAGE.fullmatch(receipt.get("futures_server_image", "")),
+                "activity future cases need a pinned Native image")
     reorder = "cases/reordered-activity-results"
     evidence_files.update(f"{reorder}/{direction}.live-report.json" for direction in ("upgrade", "rollback"))
     evidence_files.add(f"{reorder}/offline-reports.jsonl")
@@ -271,6 +279,7 @@ def main():
         require(installed["predecessor"] == source["predecessor"]
                 and installed["server_image"] == source["server_image"]
                 and installed.get("extended_server_image") == source.get("extended_server_image")
+                and installed.get("futures_server_image") == source.get("futures_server_image")
                 and installed.get("behavior_flags") == source.get("behavior_flags"),
                 "source and installed replay used different predecessors or fixture inputs")
         summary.update(installed_run=args.installed_run, installed_archive=installed_digest,

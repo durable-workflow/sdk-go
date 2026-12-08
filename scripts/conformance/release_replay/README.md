@@ -1,7 +1,8 @@
 # Published Go SDK replay
 
-The fixture exercises all six shared replay families and a tracked
-continue-as-new case. The activity, signal, condition-timeout and update cases
+The fixture exercises six shared replay families, tracked continue-as-new,
+and activity future joins with turn enrollment enabled and disabled.
+The activity, signal, condition-timeout and update cases
 use the original pinned Native Server image. The version-marker,
 saga-compensation and continue-as-new cases use the newer pinned image with
 workflow turn enrollment enabled. That image also reads the retained behavior
@@ -86,7 +87,15 @@ its linked successor offline and replay the successor to completion on its
 own. The evidence includes the original export and the writer's event prefix
 for each handoff.
 
-The version 4 receipt binds all seven cases and both Native images. It includes
+On Native 3.49.0, the activity future writer calls `All(left, right, left)`,
+schedules two activities and completes the right activity. The replacement
+first checks that the workflow stays asleep, then completes the left activity
+and resumes the original run. The history must preserve both activity IDs,
+right-before-left completion, and the writer's event prefix. The result must
+remain `left,right,left`. The gate also replays the completed handoffs with
+networking disabled.
+
+The version 5 receipt binds all nine cases and their pinned Native images. It includes
 separate live and offline observations for all three behavior flag states and
 both SDK versions.
 
