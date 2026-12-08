@@ -45,8 +45,9 @@ type activityClaim struct {
 var errActivityLeaseExpiredBeforeReport = errors.New("activity lease expired before reporting")
 
 type avroEnvelope struct {
-	Codec string `json:"codec"`
-	Blob  string `json:"blob"`
+	Codec    string          `json:"codec"`
+	Blob     string          `json:"blob,omitempty"`
+	External json.RawMessage `json:"external_payload,omitempty"`
 }
 
 // RunOneActivity polls for one activity and records its result. It returns
@@ -206,9 +207,9 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 func (r *Registration) completeActivity(ctx context.Context, claim *activityClaim, result []byte) error {
 	envelope := avroEnvelope{Codec: "avro", Blob: base64.StdEncoding.EncodeToString(result)}
 	request := struct {
-		AttemptID  string `json:"activity_attempt_id"`
-		LeaseOwner string `json:"lease_owner"`
-		Result     any    `json:"result"`
+		AttemptID  string       `json:"activity_attempt_id"`
+		LeaseOwner string       `json:"lease_owner"`
+		Result     avroEnvelope `json:"result"`
 	}{
 		AttemptID: claim.AttemptID, LeaseOwner: claim.LeaseOwner,
 		Result: envelope,
@@ -238,10 +239,7 @@ func (r *Registration) completeActivity(ctx context.Context, claim *activityClai
 		if err != nil {
 			return err
 		}
-		request.Result = struct {
-			Codec     string          `json:"codec"`
-			Reference json.RawMessage `json:"external_payload"`
-		}{Codec: envelope.Codec, Reference: reference}
+		request.Result = avroEnvelope{Codec: envelope.Codec, External: reference}
 		body, err = json.Marshal(request)
 		if err != nil {
 			return err

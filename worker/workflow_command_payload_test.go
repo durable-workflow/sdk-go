@@ -2,17 +2,126 @@ package worker
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"sync/atomic"
 	"testing"
 
 	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/transport"
 	"go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/worker/internal/failure"
 )
 
 type commandPayloadProtector struct {
 	contexts []payload.Context
+}
+
+func TestWorkflowResultUploadKeepsTheCompletionFence(t *testing.T) {
+	const refID = "ep_01M6AMBC6WGHS4SECC1QCWFC39"
+	const storage = `{"name":"fixture","exists":true,"external_payload_storage":{
+		"schema":"durable-workflow.v2.runtime-external-payload-reference.v1","version":1,"configured":true,"enabled":true,
+		"threshold_bytes":0,"status":"available","transport":{
+			"schema":"durable-workflow.v2.runtime-external-payload-transport.v1","version":1,
+			"reference_schema":"durable-workflow.v2.runtime-external-payload-reference.v1",
+			"upload":{"method":"POST","path":"/api/external-payloads/v1","content_type":"application/octet-stream"},
+			"limits":{"max_payload_bytes":4096,"request_timeout_seconds":2}}}}`
+	plain := encodeHistoryValue(t, int64(42))
+	for _, tc := range []struct {
+		name                string
+		protected, draining bool
+		wantUploads         int32
+		wantReports         int32
+	}{
+		{name: "protected result", protected: true, wantUploads: 1, wantReports: 1},
+		{name: "draining holds the original claim", protected: true, draining: true, wantUploads: 1},
+		{name: "ordinary result remains inline", wantReports: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var uploads, reports atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/external-payloads/v1":
+					uploads.Add(1)
+					data, err := io.ReadAll(r.Body)
+					frame, decodeErr := base64.StdEncoding.DecodeString(string(data))
+					if err != nil || decodeErr != nil || !avro.IsProtectedValue(frame) ||
+						r.Header.Get("X-Durable-Workflow-Payload-Completion") != "" {
+						t.Error("workflow upload did not use sealed bytes and ordinary admission")
+					}
+					if tc.draining {
+						w.WriteHeader(http.StatusServiceUnavailable)
+						_, _ = io.WriteString(w, `{"reason":"storage_pressure","storage_state":"draining","request_admitted":false}`)
+						return
+					}
+					var envelope avroEnvelope
+					if err := json.Unmarshal(externalPayloadTestEnvelope(refID, string(data)), &envelope); err != nil {
+						t.Error(err)
+					}
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusCreated)
+					_, _ = fmt.Fprintf(w, `{"schema":"durable-workflow.v2.runtime-external-payload-upload.v1","transport_version":1,"reference":%s}`, envelope.External)
+				case "/task/complete":
+					reports.Add(1)
+					var body struct {
+						workflowFence
+						Commands []workflowCommand `json:"commands"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.LeaseOwner != "worker" ||
+						body.Attempt != 2 || len(body.Commands) != 1 || body.Commands[0].Result == nil {
+						t.Error("completion changed the task fence or command")
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					result := body.Commands[0].Result
+					if tc.protected {
+						ref, err := transport.ParseExternalPayloadReference(result.External)
+						if err != nil || ref.ID != refID || result.Blob != "" {
+							t.Error("completion did not retain the verified reference")
+						}
+					} else if result.Blob != plain || len(result.External) != 0 {
+						t.Error("ordinary completion payload changed")
+					}
+					_, _ = io.WriteString(w, `{"task_id":"task","run_id":"run","workflow_task_attempt":2,"outcome":"completed","recorded":true}`)
+				default:
+					t.Errorf("unexpected request %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+			httpClient, err := transport.New(transport.Config{Endpoint: server.URL, Namespace: "fixture"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := Registration{http: httpClient, namespace: "fixture"}
+			if err := json.Unmarshal([]byte(storage), &r.payloadStorage); err != nil {
+				t.Fatal(err)
+			}
+			if tc.protected {
+				r.payloadCodec.Protector = &commandPayloadProtector{}
+			}
+			claim := workflowClaim{TaskID: "task", RunID: "run", workflowFence: workflowFence{LeaseOwner: "worker", Attempt: 2}}
+			command := workflowCommand{Type: "complete_workflow", Result: &avroEnvelope{Codec: "avro", Blob: plain}}
+			err = r.completeWorkflowTask(t.Context(), "/task", &claim, replayResult{command: &command})
+			var refusal *transport.Error
+			if tc.draining {
+				if !errors.As(err, &refusal) || refusal.Code != "storage_pressure" {
+					t.Fatalf("draining upload did not retain the refusal: %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if command.Result.Blob != plain || len(command.Result.External) != 0 ||
+				uploads.Load() != tc.wantUploads || reports.Load() != tc.wantReports {
+				t.Fatalf("replay result mutated or unexpected upload/report counts: %d/%d", uploads.Load(), reports.Load())
+			}
+		})
+	}
 }
 
 func (p *commandPayloadProtector) Seal(ctx payload.Context, _ []byte) (avro.ProtectedValue, error) {
