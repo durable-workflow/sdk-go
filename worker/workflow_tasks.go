@@ -449,6 +449,9 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 	if err := r.prepareWorkflowCommands(request.Commands); err != nil {
 		return errors.Join(err, r.failWorkflowTask(ctx, path, claim, err))
 	}
+	if err := r.uploadWorkflowResults(ctx, request.Commands); err != nil {
+		return err
+	}
 	var body any = request
 	if r.payloadCodec.Protector != nil || len(replay.prefix) != 0 || claim.UpdateID != "" || (replay.command != nil && replay.command.Exception != nil) {
 		frame, err := json.Marshal(request)

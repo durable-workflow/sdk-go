@@ -128,7 +128,6 @@ func parseExportPayload(raw json.RawMessage) (replayEnvelope, error) {
 func parseReplayEnvelope(raw json.RawMessage) (replayEnvelope, error) {
 	var envelope struct {
 		avroEnvelope
-		External json.RawMessage `json:"external_payload"`
 		Provider json.RawMessage `json:"external_storage"`
 	}
 	if json.Unmarshal(raw, &envelope) != nil || envelope.Codec != "avro" {

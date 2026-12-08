@@ -1,6 +1,8 @@
 package worker
 
 import (
+	"context"
+
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/payload"
 )
@@ -23,10 +25,37 @@ func (r *Registration) prepareWorkflowCommands(commands []workflowCommand) error
 		if err != nil {
 			return err
 		}
-		command.Result, err = r.commitPayload(result, command.Result)
+		command.Result, err = r.sealPayload(result, command.Result)
 		if err != nil {
 			return err
 		}
+		if !r.offloadsWorkflowResult(command.Result) {
+			if err := r.checkInlinePayload(result, command.Result); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (r *Registration) offloadsWorkflowResult(result *avroEnvelope) bool {
+	storage := r.payloadStorage.Storage
+	return result != nil && r.payloadCodec.Protector != nil && r.payloadStorage.AvailableFor(r.namespace) &&
+		storage.ThresholdBytes != nil && *storage.ThresholdBytes >= 0 &&
+		(int64(len(result.Blob)) > *storage.ThresholdBytes || len(result.Blob) > r.payloadLimits.payload())
+}
+
+func (r *Registration) uploadWorkflowResults(ctx context.Context, commands []workflowCommand) error {
+	for i := range commands {
+		result := commands[i].Result
+		if !r.offloadsWorkflowResult(result) {
+			continue
+		}
+		_, reference, err := r.http.UploadExternalPayload(ctx, r.payloadStorage.Storage.Transport, result.Blob)
+		if err != nil {
+			return err
+		}
+		commands[i].Result = &avroEnvelope{Codec: result.Codec, External: reference}
 	}
 	return nil
 }
@@ -49,18 +78,33 @@ func workflowCommandBoundaries(kind string) (arguments, result payload.Boundary)
 }
 
 func (r *Registration) commitPayload(boundary payload.Boundary, envelope *avroEnvelope) (*avroEnvelope, error) {
+	sealed, err := r.sealPayload(boundary, envelope)
+	if err != nil {
+		return nil, err
+	}
+	if err := r.checkInlinePayload(boundary, sealed); err != nil {
+		return nil, err
+	}
+	return sealed, nil
+}
+
+func (r *Registration) sealPayload(boundary payload.Boundary, envelope *avroEnvelope) (*avroEnvelope, error) {
 	if envelope == nil {
 		return nil, nil
 	}
-	if envelope.Codec != "avro" {
+	if envelope.Codec != "avro" || len(envelope.External) != 0 {
 		return nil, &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported, Message: "protected payload requires the Avro codec"}
 	}
 	blob, err := r.payloadCodec.Commit(payload.Context{Namespace: r.namespace, Boundary: boundary}, envelope.Blob)
 	if err != nil {
 		return nil, err
 	}
-	if limit := r.payloadLimits.payload(); len(blob) > limit {
-		return nil, &workflowPayloadTooLarge{part: string(boundary), bytes: len(blob), limit: limit}
-	}
 	return &avroEnvelope{Codec: envelope.Codec, Blob: blob}, nil
+}
+
+func (r *Registration) checkInlinePayload(boundary payload.Boundary, envelope *avroEnvelope) error {
+	if limit := r.payloadLimits.payload(); envelope != nil && len(envelope.Blob) > limit {
+		return &workflowPayloadTooLarge{part: string(boundary), bytes: len(envelope.Blob), limit: limit}
+	}
+	return nil
 }

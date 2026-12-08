@@ -320,7 +320,7 @@ func TestRecordedSignalDecodeFaultIdentifiesOriginalReceipt(t *testing.T) {
 	if err := json.Unmarshal(fixture.History[5].Payload, &applied); err != nil {
 		t.Fatal(err)
 	}
-	if fixture.Expected.Event != sharedEvent || fixture.Expected.decodeRecoveryFailure != sharedFailure || applied.Value != sharedPayload {
+	if fixture.Expected.Event != sharedEvent || fixture.Expected.decodeRecoveryFailure != sharedFailure || !reflect.DeepEqual(applied.Value, sharedPayload) {
 		t.Fatal("recorded signal fixture differs from the pinned shared case")
 	}
 	type incompatibleInput struct {
