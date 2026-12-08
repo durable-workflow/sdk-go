@@ -89,7 +89,7 @@ func (step *replayStep) recordChild(ctx context.Context, event historyEvent, pay
 		return errors.New("child outcome disagrees with its terminal status")
 	}
 	if status == "completed" {
-		result, err := reader.result(ctx, payloadcodec.WorkflowResult, payload.Result)
+		result, err := reader.readEnvelope(ctx, payloadcodec.WorkflowResult, payload.Result)
 		if err != nil {
 			return &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence, reason: "payload_type_mismatch", cause: err}
 		}

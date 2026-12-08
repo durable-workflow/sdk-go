@@ -124,8 +124,12 @@ func (r *Registration) executeUpdateValidation(ctx context.Context, task *update
 	if err != nil {
 		return nil, err, false
 	}
-	args, err := r.payloadReader().handlerArgument(payload.UpdateInput, task.Codec, task.Arguments, false)
+	args, err := r.payloadReader().handlerArgument(ctx, payload.UpdateInput, task.Codec, task.Arguments, false)
 	if err != nil {
+		var referenceFailure *payloadReferenceReadError
+		if errors.As(err, &referenceFailure) {
+			return nil, err, false
+		}
 		return &updateValidationFailure{Message: "Go update arguments could not be decoded"}, nil, false
 	}
 	view, err, abandoned := r.replayObservation(ctx, &task.workflowObservation, workflowHandler)

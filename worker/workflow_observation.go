@@ -35,7 +35,7 @@ func (r *Registration) observedWorkflow(task *workflowObservation) (registeredHa
 
 func (r *Registration) replayObservation(ctx context.Context, task *workflowObservation, workflowHandler registeredHandler[workflow.Context]) (workflow.ReadOnlyContext, error, bool) {
 	reader := r.payloadReader()
-	workflowArgs, err := reader.handlerArgument(payload.WorkflowInput, task.Codec, task.WorkflowArguments, workflowHandler.unitInput)
+	workflowArgs, err := reader.handlerArgument(ctx, payload.WorkflowInput, task.Codec, task.WorkflowArguments, workflowHandler.unitInput)
 	if err != nil {
 		return workflow.ReadOnlyContext{}, err, false
 	}

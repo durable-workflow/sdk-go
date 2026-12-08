@@ -67,8 +67,8 @@ const defaultReplayTimeout = 30 * time.Second
 // the default maximum of 64 MiB per export.
 type ReplayOptions struct {
 	MaxBundleBytes int64
-	// ExternalPayloads supplies the exact stored bytes of referenced activity
-	// results, keyed by runtime reference ID. Keep the map and its slices
+	// ExternalPayloads supplies the exact stored bytes of referenced payloads
+	// used for replay, keyed by runtime reference ID. Keep the map and its slices
 	// unchanged while replay runs. Replay does not make network requests.
 	ExternalPayloads map[string][]byte
 	// ConditionBindings associate recorded predicates with equivalent Go
@@ -303,7 +303,21 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 	if !found {
 		return errors.New("exported workflow type is not registered")
 	}
-	input, err := reader.handlerArgument(payload.WorkflowInput, bundle.Payloads.Codec, bundle.Payloads.Arguments.Data, handler.unitInput)
+	execution, cancel := replayExecutionContext(ctx)
+	defer cancel()
+	if len(options) == 1 && options[0].ExternalPayloads != nil {
+		reader.fetchExternal = func(ctx context.Context, ref transport.ExternalPayloadReference) ([]byte, error) {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			body, found := options[0].ExternalPayloads[ref.ID]
+			if !found {
+				return nil, errors.New("external_payload_not_found")
+			}
+			return body, ref.Verify(body)
+		}
+	}
+	input, err := reader.handlerArgument(execution, payload.WorkflowInput, bundle.Payloads.Codec, bundle.Payloads.Arguments.Data, handler.unitInput)
 	if err != nil {
 		return err
 	}
@@ -335,17 +349,6 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 	}
 	if err := ctx.Err(); err != nil {
 		return err
-	}
-	execution, cancel := replayExecutionContext(ctx)
-	defer cancel()
-	if len(options) == 1 && options[0].ExternalPayloads != nil {
-		reader.fetchExternal = func(_ context.Context, ref transport.ExternalPayloadReference) ([]byte, error) {
-			body, found := options[0].ExternalPayloads[ref.ID]
-			if !found {
-				return nil, errors.New("external_payload_not_found")
-			}
-			return body, ref.Verify(body)
-		}
 	}
 	var conditionBindings []ReplayConditionBinding
 	var runID string

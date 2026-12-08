@@ -58,7 +58,7 @@ func (r *workflowReplay) applyWorkflowUpdate(update acceptedWorkflowUpdate, limi
 		failed.ExceptionClass, failed.Message = "GoUnknownUpdate", "Go update handler is not registered"
 		return failed, nil
 	}
-	input, err := r.reader.handlerArgument(payload.UpdateInput, "avro", update.Arguments, r.embeddedHistory && !live && handler.unitInput)
+	input, err := r.reader.handlerArgument(r.taskContext, payload.UpdateInput, "avro", update.Arguments, r.embeddedHistory && !live && handler.unitInput)
 	if err != nil {
 		return failedUpdateArguments(failed, update, err)
 	}

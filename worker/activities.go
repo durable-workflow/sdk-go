@@ -182,6 +182,10 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	if errors.As(context.Cause(activityContext), &timeout) {
 		return true, timeout
 	}
+	var referenceFailure *payloadReferenceReadError
+	if errors.As(failed, &referenceFailure) {
+		return true, failed
+	}
 
 	reportDeadline := leaseExpires
 	if budget := time.Now().Add(5 * time.Second); budget.Before(reportDeadline) {
@@ -268,7 +272,7 @@ func invokeActivity(ctx context.Context, handler registeredHandler[context.Conte
 			}
 		}
 	}()
-	argument, err := reader.handlerArgument(payload.ActivityInput, claim.PayloadCodec, claim.Arguments, false)
+	argument, err := reader.handlerArgument(ctx, payload.ActivityInput, claim.PayloadCodec, claim.Arguments, false)
 	if err != nil {
 		return nil, &handlerInputError{cause: err}
 	}

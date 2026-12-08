@@ -3,9 +3,11 @@ package worker
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -200,6 +202,64 @@ func TestProtectedActivityRefusesUnsupportedDetailsBeforeReporting(t *testing.T)
 	ctx := context.WithValue(t.Context(), activityHeartbeatKey{}, activityHeartbeats{protected: true})
 	if err := RecordActivityHeartbeat(ctx, ActivityProgress{Details: json.RawMessage(`{"secret":"value"}`)}); !errors.Is(err, unsupported) {
 		t.Fatalf("activity heartbeat details returned %v", err)
+	}
+}
+
+func TestReferencedActivityInputIsVerifiedBeforeCallback(t *testing.T) {
+	t.Parallel()
+
+	const referenceID = "ep_01M6AMBC6WGHS4SECC1QCWFC39"
+	blob := encodeHistoryValue(t, []any{input{Value: "activity input"}})
+	arguments := externalPayloadTestEnvelope(referenceID, blob)
+	var corrupt atomic.Bool
+	var callbacks, completions atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case "/api/worker/activity-tasks/poll":
+			_ = json.NewEncoder(w).Encode(map[string]any{"task": map[string]any{
+				"task_id": "task-1", "activity_attempt_id": "attempt-1", "lease_owner": "owner",
+				"lease_expires_at": time.Now().Add(time.Minute), "activity_type": "example.echo",
+				"payload_codec": "avro", "arguments": arguments,
+			}})
+		case "/api/external-payloads/v1/" + referenceID:
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Header().Set("X-Durable-Workflow-Payload-Codec", "avro")
+			w.Header().Set("X-Durable-Workflow-Payload-Size", fmt.Sprint(len(blob)))
+			w.Header().Set("X-Durable-Workflow-Payload-SHA256", fmt.Sprintf("%x", sha256.Sum256([]byte(blob))))
+			body := []byte(blob)
+			if corrupt.Load() {
+				body[0] ^= 1
+			}
+			_, _ = w.Write(body)
+		case "/api/worker/activity-tasks/task-1/complete":
+			completions.Add(1)
+			_, _ = io.WriteString(w, `{"task_id":"task-1","activity_attempt_id":"attempt-1","recorded":true,"outcome":"completed"}`)
+		default:
+			t.Errorf("unexpected request %s", req.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	r := activityTestRegistration(t, server, bindHandler(RegistrationSite{}, func(_ context.Context, value input) (string, error) {
+		callbacks.Add(1)
+		if value.Value != "activity input" {
+			t.Errorf("callback received %q", value.Value)
+		}
+		return value.Value, nil
+	}))
+	if err := json.Unmarshal([]byte(referenceTransportFixture), &r.externalPayload); err != nil {
+		t.Fatal(err)
+	}
+	corrupt.Store(true)
+	var failure *payloadReferenceReadError
+	if worked, err := r.RunOneActivity(t.Context()); !worked || !errors.As(err, &failure) ||
+		callbacks.Load() != 0 || completions.Load() != 0 {
+		t.Fatalf("invalid reference was processed: worked=%v, err=%v", worked, err)
+	}
+	corrupt.Store(false)
+	if worked, err := r.RunOneActivity(t.Context()); !worked || err != nil || callbacks.Load() != 1 || completions.Load() != 1 {
+		t.Fatalf("verified reference did not complete: worked=%v, err=%v", worked, err)
 	}
 }
 
