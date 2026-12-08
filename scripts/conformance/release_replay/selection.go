@@ -58,24 +58,10 @@ func writeSelection(ctx context.Context, registration *worker.Registration, endp
 		}
 	}
 	// Observe the winner without consuming the workflow claim that will apply it.
-	var wire []byte
-	var export history
-	if err := advance(ctx, func(ctx context.Context) (bool, error) {
-		var err error
-		wire, export, err = fetchHistory(ctx, endpoint, token, selected, fixture.tracked)
-		if err != nil {
-			return false, err
-		}
-		for _, event := range export.Events {
-			if event.Kind == "SelectionResolved" {
-				return true, nil
-			}
-		}
-		return false, nil
-	}); err != nil {
+	wire, export, err := waitForHistoryEvent(ctx, endpoint, token, selected, fixture.tracked, "SelectionResolved")
+	if err != nil {
 		return err
 	}
-	var err error
 	selected.Sequence, err = checkSelectionHistory(export, fixture, false)
 	if err != nil {
 		return err

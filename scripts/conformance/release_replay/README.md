@@ -118,7 +118,13 @@ approval signal and stops. The replacement applies that receipt once, settles
 both reopened waits in authored order, and returns `left,right`. The
 tracked case also verifies the recorded turn for each shared application.
 
-The version 8 receipt binds all nineteen cases and their pinned Native images. It includes
+In the parallel timer cases, the second authored timer fires first. The
+writer confirms that the workflow is still waiting, saves the history through
+that firing, and stops. The replacement completes after the original first
+timer fires and returns `slow,fast`. The tracked case also verifies that the
+last firing is applied on the turn that completes the workflow.
+
+The version 9 receipt binds all twenty-one cases and their pinned Native images. It includes
 separate live and offline observations for all three behavior flag states and
 both SDK versions.
 
