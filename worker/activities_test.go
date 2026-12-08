@@ -1,7 +1,9 @@
 package worker
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -17,6 +19,7 @@ import (
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/transport"
 	"go.durable-workflow.com/sdk/metrics"
+	"go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/worker/internal/failure"
 )
 
@@ -115,6 +118,88 @@ func TestActivityReportRetryDoesNotOutliveTheLease(t *testing.T) {
 	defer cancel()
 	if waitForActivityReportRetry(ctx, 6) {
 		t.Fatal("retried after the lease would have expired")
+	}
+}
+
+func TestProtectedActivityCompletionReusesItsSealedReport(t *testing.T) {
+	t.Parallel()
+
+	argument, err := avro.EncodeBlob(avro.Array(avro.Map(nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reports := make(chan []byte, 2)
+	var count atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/api/worker/activity-tasks/poll":
+			_ = json.NewEncoder(w).Encode(map[string]any{"task": map[string]any{
+				"task_id": "task-1", "activity_attempt_id": "attempt-1", "lease_owner": "owner",
+				"lease_expires_at": time.Now().Add(time.Minute), "activity_type": "example.echo", "payload_codec": "avro",
+				"arguments": avroEnvelope{Codec: "avro", Blob: argument},
+			}})
+		case "/api/worker/activity-tasks/task-1/complete":
+			body, err := io.ReadAll(request.Body)
+			if err != nil {
+				t.Error(err)
+			}
+			switch count.Add(1) {
+			case 1:
+				reports <- body
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = io.WriteString(w, `{"reason":"backend_unavailable"}`)
+			case 2:
+				reports <- body
+				_, _ = io.WriteString(w, `{"task_id":"task-1","activity_attempt_id":"attempt-1","recorded":true,"outcome":"completed"}`)
+			default:
+				t.Error("unexpected third activity completion")
+			}
+		default:
+			t.Errorf("unexpected worker request %s", request.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	protector := &commandPayloadProtector{}
+	r := activityTestRegistration(t, server, bindHandler(RegistrationSite{},
+		func(context.Context, input) (string, error) { return "private result", nil }))
+	r.namespace = "Registered.Namespace"
+	r.payloadCodec = payload.Codec{Protector: protector, AllowPlainRead: true}
+	if worked, err := r.RunOneActivity(t.Context()); !worked || err != nil || count.Load() != 2 {
+		t.Fatalf("worked=%v reports=%d err=%v", worked, count.Load(), err)
+	}
+	want := payload.Context{Namespace: r.namespace, Boundary: payload.ActivityResult}
+	if !slices.Equal(protector.contexts, []payload.Context{want}) {
+		t.Fatalf("seal contexts = %v, want only %v", protector.contexts, want)
+	}
+	first, second := <-reports, <-reports
+	var receipt struct {
+		AttemptID  string       `json:"activity_attempt_id"`
+		LeaseOwner string       `json:"lease_owner"`
+		Result     avroEnvelope `json:"result"`
+	}
+	if err := json.Unmarshal(first, &receipt); err != nil || receipt.AttemptID != "attempt-1" || receipt.LeaseOwner != "owner" {
+		t.Fatalf("invalid fenced report: %v", err)
+	}
+	frame, err := base64.StdEncoding.DecodeString(receipt.Result.Blob)
+	if err != nil || receipt.Result.Codec != "avro" || !avro.IsProtectedValue(frame) || !bytes.Equal(first, second) {
+		t.Fatal("retry did not reuse the exact protected wire body")
+	}
+}
+
+func TestProtectedActivityRefusesUnsupportedDetailsBeforeReporting(t *testing.T) {
+	t.Parallel()
+
+	unsupported := &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported}
+	r := Registration{payloadCodec: payload.Codec{Protector: &commandPayloadProtector{}}}
+	failed := &durableworkflow.ApplicationError{Type: "class", Message: "failed", Details: map[string]string{"secret": "value"}}
+	if err := r.failActivity(t.Context(), &activityClaim{}, failed, false); !errors.Is(err, unsupported) {
+		t.Fatalf("activity failure details returned %v", err)
+	}
+	ctx := context.WithValue(t.Context(), activityHeartbeatKey{}, activityHeartbeats{protected: true})
+	if err := RecordActivityHeartbeat(ctx, ActivityProgress{Details: json.RawMessage(`{"secret":"value"}`)}); !errors.Is(err, unsupported) {
+		t.Fatalf("activity heartbeat details returned %v", err)
 	}
 }
 

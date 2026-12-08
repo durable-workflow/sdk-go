@@ -53,7 +53,7 @@ func (r *Registration) commitPayload(boundary payload.Boundary, envelope *avroEn
 		return nil, nil
 	}
 	if envelope.Codec != "avro" {
-		return nil, &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported, Message: "workflow command payload requires the Avro codec"}
+		return nil, &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported, Message: "protected payload requires the Avro codec"}
 	}
 	blob, err := r.payloadCodec.Commit(payload.Context{Namespace: r.namespace, Boundary: boundary}, envelope.Blob)
 	if err != nil {

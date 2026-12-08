@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"time"
 
+	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/transport"
 )
 
@@ -35,10 +36,11 @@ var ErrActivityHeartbeatTooLarge = errors.New("activity heartbeat exceeds the pa
 type activityHeartbeatKey struct{}
 
 type activityHeartbeats struct {
-	activity context.Context
-	fence    activityFence
-	requests chan<- activityHeartbeatRequest
-	maxBytes int
+	activity  context.Context
+	fence     activityFence
+	requests  chan<- activityHeartbeatRequest
+	maxBytes  int
+	protected bool
 }
 
 type activityHeartbeatRequest struct {
@@ -57,6 +59,9 @@ func RecordActivityHeartbeat(ctx context.Context, progress ActivityProgress) err
 	heartbeats, ok := ctx.Value(activityHeartbeatKey{}).(activityHeartbeats)
 	if !ok {
 		return ErrActivityHeartbeatUnavailable
+	}
+	if heartbeats.protected && len(progress.Details) != 0 {
+		return &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported, Message: "protected activity heartbeat does not support details"}
 	}
 	body, err := encodeActivityHeartbeat(heartbeats.fence, progress, heartbeats.maxBytes)
 	if err != nil {

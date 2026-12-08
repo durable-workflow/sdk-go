@@ -161,7 +161,7 @@ func (r *Registration) executeQuery(ctx context.Context, task *queryClaim) ([]by
 			done <- answer
 		}()
 		frame, err := handler.call(view, queryArgs)
-		answer = result{frame: frame, fault: queryCallbackFailure(err)}
+		answer = result{frame: frame, fault: queryCallbackFailure(err, r.payloadCodec.Protector != nil)}
 	}()
 	select {
 	case answer := <-done:
@@ -179,7 +179,7 @@ func queryInputFailure(err error) *queryFailure {
 	return newQueryFailure("query_payload_decode_failed", "Go query arguments could not be decoded", err)
 }
 
-func queryCallbackFailure(err error) *queryFailure {
+func queryCallbackFailure(err error, protected bool) *queryFailure {
 	if err == nil {
 		return nil
 	}
@@ -190,6 +190,8 @@ func queryCallbackFailure(err error) *queryFailure {
 		return queryInputFailure(err)
 	case errors.As(err, &output):
 		return newQueryFailure("query_rejected", "Go query result could not be encoded", err)
+	case protected:
+		return newQueryFailure("query_rejected", "Go query handler failed", err)
 	}
 	message := boundedHandlerText(err.Error(), 4096)
 	if message == "" {
@@ -239,17 +241,30 @@ func (r *Registration) reportQuery(ctx context.Context, task *queryClaim, result
 
 func (r *Registration) completeQuery(ctx context.Context, task *queryClaim, request queryReport, result []byte) error {
 	limit := r.payloadLimits.payload()
-	if base64.StdEncoding.EncodedLen(len(result)) <= limit {
-		request.Result = &avroEnvelope{Codec: "avro", Blob: base64.StdEncoding.EncodeToString(result)}
-		body, err := json.Marshal(request)
+	protected := r.payloadCodec.Protector != nil
+	if !protected && base64.StdEncoding.EncodedLen(len(result)) > limit {
+		return errQueryResultTooLarge
+	}
+	request.Result = &avroEnvelope{Codec: "avro", Blob: base64.StdEncoding.EncodeToString(result)}
+	if protected {
+		envelope, err := r.commitPayload(payload.QueryResult, request.Result)
+		var oversized *workflowPayloadTooLarge
+		if errors.As(err, &oversized) {
+			return errQueryResultTooLarge
+		}
 		if err != nil {
 			return err
 		}
-		if len(body) <= limit {
-			return r.sendQueryReport(ctx, task, "complete", "completed", json.RawMessage(body))
-		}
+		request.Result = envelope
 	}
-	return errQueryResultTooLarge
+	body, err := json.Marshal(request)
+	if err != nil {
+		return err
+	}
+	if len(body) > limit {
+		return errQueryResultTooLarge
+	}
+	return r.sendQueryReport(ctx, task, "complete", "completed", json.RawMessage(body))
 }
 
 func (r *Registration) sendQueryReport(ctx context.Context, task *queryClaim, action, outcome string, request any) error {
