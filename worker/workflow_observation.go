@@ -74,8 +74,8 @@ func (r *Registration) replayObservation(ctx context.Context, task *workflowObse
 		offline: true, updateHandlers: r.updates[task.Workflow], runID: task.Run,
 		signalHandlers: r.signals[task.Workflow],
 		fetchExternal:  r.fetchExternalPayload, turnPlan: turns, behaviorFlags: flags,
-		observeContext:       true,
-		selectionClosingTask: selectionClosingTask(tail.Kind, tail.TaskID),
+		observeContext: true,
+		closingTask:    workflowClosingTask(tail.Kind, tail.TaskID),
 	})
 	return replay.observation, replay.err, abandoned
 }

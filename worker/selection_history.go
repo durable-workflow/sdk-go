@@ -224,7 +224,7 @@ func recordSelectionStop(event historyEvent, payload stepEvent, steps []replaySt
 	return nil
 }
 
-func selectionClosingTask(kind string, task json.RawMessage) string {
+func workflowClosingTask(kind string, task json.RawMessage) string {
 	switch kind {
 	case "WorkflowCompleted", "WorkflowFailed", "WorkflowContinuedAsNew":
 		return selectionTaskID(task)
@@ -243,7 +243,7 @@ func selectionTaskID(task json.RawMessage) string {
 // A run's own terminal command settles its remaining open work. Only a
 // trailing timer stop on the closing task or a run-close activity stop can
 // belong to that cleanup.
-func selectionCleanupStart(history []historyEvent, task string) int {
+func runCloseCleanupStart(history []historyEvent, task string) int {
 	end := len(history)
 	if task == "" {
 		return end

@@ -85,12 +85,15 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 	var conditionGroup *conditionGroupHistory
 	var groupInputRequired bool
 	var embeddedUpdateAdmissions map[string]int
-	closeCleanup := len(history)
-	selectionCleanup := selectionCleanupStart(history, options.selectionClosingTask)
+	closeCleanup := runCloseCleanupStart(history, options.closingTask)
+	barrierCleanup := closeCleanup
 	if options.closedFailure {
-		for closeCleanup > start && history[closeCleanup-1].Kind == "ActivityCancelled" {
-			closeCleanup--
+		// Older failed exports can lack a terminal task identity.
+		legacyCleanup := len(history)
+		for legacyCleanup > start && history[legacyCleanup-1].Kind == "ActivityCancelled" {
+			legacyCleanup--
 		}
+		barrierCleanup = min(barrierCleanup, legacyCleanup)
 	}
 	flagPositions := make(map[int]struct{})
 	if flags := options.behaviorFlags; flags != nil {
@@ -282,7 +285,7 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 			steps = append(steps, step)
 		case "ActivityCancelled", "TimerCancelled":
 			if payload.Index >= 1 && payload.Index <= len(steps) && steps[payload.Index-1].selectionHistory != nil {
-				if err := recordSelectionStop(event, payload, steps, i >= selectionCleanup); err != nil {
+				if err := recordSelectionStop(event, payload, steps, i >= closeCleanup); err != nil {
 					return nil, err
 				}
 				continue
@@ -292,7 +295,7 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 			}
 			fallthrough
 		case "ActivityCancellationAcknowledged":
-			if i >= closeCleanup && payload.CancellationReason == "run_closed" {
+			if i >= barrierCleanup && payload.CancellationReason == "run_closed" {
 				if err := recordBarrierCloseCleanup(event, payload, steps); err != nil {
 					return nil, err
 				}
