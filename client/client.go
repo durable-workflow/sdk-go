@@ -27,6 +27,10 @@ type Config struct {
 	// Metrics receives shared SDK instruments. Leave the interface nil to disable observations.
 	// A typed nil still implements the recorder interface.
 	Metrics metrics.Recorder
+	// PayloadCodec protects new business payloads and opens recorded values.
+	// Its zero value uses ordinary Avro. With a Protector, Namespace must
+	// use the exact spelling registered on the Server.
+	PayloadCodec payload.Codec
 }
 
 // Client sends control-plane requests for one namespace.
@@ -45,7 +49,7 @@ func New(config Config) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{http: http}, nil
+	return &Client{http: http, payloadCodec: config.PayloadCodec}, nil
 }
 
 // Error reports a failed control-plane request.

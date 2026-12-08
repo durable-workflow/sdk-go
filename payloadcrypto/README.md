@@ -32,6 +32,18 @@ return worker.ReplayExport(ctx, registry, history, worker.ReplayOptions{
 options. For histories that mix ordinary and protected frames during a
 migration, set `AllowPlainRead` on the payload codec.
 
-The public Go client and live worker use ordinary Avro. The keyring also works
-directly with the standalone codec. Strict FIPS-only mode refuses
-XChaCha20-Poly1305 when the keyring is constructed.
+To protect live payloads, set `PayloadCodec` on both `client.Config` and
+`worker.RegistrationConfig` with the namespace spelling registered on the
+Server. Use a keyring with an active writer and retain the read keys needed by
+existing runs. A zero codec keeps ordinary Avro.
+
+Prepare keyed signals with `client.PrepareSignal` and protected updates with
+`client.PrepareUpdate`. Save the preparation before submitting so you can
+retry the same request with its original ciphertext. Use `Offload` before the
+first submission when the namespace has external payload storage and you want
+to retain a reference.
+
+Protected activity heartbeats and protected failure reports do not accept
+details. Workflow and command identifiers, search fields, memo, labels, and
+error text remain metadata. Strict FIPS-only mode refuses XChaCha20-Poly1305
+when the keyring is constructed.

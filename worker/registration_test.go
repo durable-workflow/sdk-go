@@ -15,6 +15,7 @@ import (
 
 	"go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/internal/transport"
+	"go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/worker/internal/registrationtest/alpha"
 	"go.durable-workflow.com/sdk/workflow"
 )
@@ -660,6 +661,62 @@ func TestWorkerRejectsMismatchedRegistrationReceipts(t *testing.T) {
 				OnRegistered: func(HandlerTypes) { t.Error("invalid receipt reported successful registration") },
 			})
 			expectTransportCode(t, err, "invalid_registration_receipt", 0)
+		})
+	}
+}
+
+func TestProtectedRegistrationRequiresTheExactNamespace(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		codec     payload.Codec
+		namespace string
+		wantError bool
+	}{
+		{name: "ordinary accepts server spelling", namespace: "default"},
+		{name: "protection uses exact spelling", namespace: "Default", codec: payload.Codec{Protector: &commandPayloadProtector{}}},
+		{name: "protection refuses a spelling change", namespace: "default", codec: payload.Codec{Protector: &commandPayloadProtector{}}, wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var cleanup, notified atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/cluster/info":
+					serveProtocolDiscovery(w, "1.20", true)
+				case "/api/worker/register":
+					receipt := workerReceipt()
+					receipt["namespace"] = "Default"
+					_ = json.NewEncoder(w).Encode(receipt)
+				case "/api/worker/registrations/fixture-worker/deregister":
+					var body struct {
+						Token string `json:"registration_token"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Token != fixtureFence ||
+						r.Header.Get("X-Namespace") != tc.namespace {
+						t.Error("cleanup did not use its original registration fence")
+					}
+					cleanup.Add(1)
+					_, _ = io.WriteString(w, `{"worker_id":"fixture-worker","registration_token":"`+fixtureFence+`","outcome":"deregistered","recovered_workflow_task_count":0}`)
+				default:
+					t.Errorf("unexpected route %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+			registration, err := Register(t.Context(), &Registry{}, RegistrationConfig{
+				Endpoint: server.URL, WorkerID: "fixture-worker", TaskQueue: "queue", Namespace: tc.namespace,
+				PayloadCodec: tc.codec, OnRegistered: func(HandlerTypes) { notified.Add(1) },
+			})
+			if tc.wantError {
+				expectTransportCode(t, err, "protected_payload_namespace_mismatch", 0)
+				if registration != nil || cleanup.Load() != 1 || notified.Load() != 0 {
+					t.Fatal("a mismatched registration skipped cleanup or entered the callback")
+				}
+				return
+			}
+			if err != nil || registration == nil || cleanup.Load() != 0 || notified.Load() != 1 ||
+				registration.payloadCodec.Protector != tc.codec.Protector || registration.namespace != "Default" {
+				t.Fatalf("unexpected registration for namespace %q: %v", tc.namespace, err)
+			}
 		})
 	}
 }
