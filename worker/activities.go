@@ -13,9 +13,9 @@ import (
 	"time"
 
 	"go.durable-workflow.com/sdk"
-	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/tracewire"
 	"go.durable-workflow.com/sdk/internal/transport"
+	"go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/worker/internal/failure"
 )
 
@@ -150,7 +150,7 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 			stopObservation = r.watchActivity(activityContext, claim, cancelActivity, heartbeats)
 		}
 		var stopped bool
-		result, failed, stopped = waitForActivityCallback(activityContext, handler, claim, abandon)
+		result, failed, stopped = waitForActivityCallback(activityContext, handler, claim, r.payloadReader(), abandon)
 		var observed activityStop
 		if stopObservation != nil {
 			watch := stopObservation()
@@ -206,9 +206,9 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	return true, r.recordActivity(reportContext, claim, "complete", "completed", request)
 }
 
-func waitForActivityCallback(ctx context.Context, handler registeredHandler[context.Context], claim *activityClaim, abandon <-chan struct{}) ([]byte, error, bool) {
+func waitForActivityCallback(ctx context.Context, handler registeredHandler[context.Context], claim *activityClaim, reader replayPayloadReader, abandon <-chan struct{}) ([]byte, error, bool) {
 	if abandon == nil {
-		result, err := invokeActivity(ctx, handler, claim)
+		result, err := invokeActivity(ctx, handler, claim, reader)
 		return result, err, true
 	}
 	type outcome struct {
@@ -217,7 +217,7 @@ func waitForActivityCallback(ctx context.Context, handler registeredHandler[cont
 	}
 	done := make(chan outcome, 1)
 	go func() {
-		result, err := invokeActivity(ctx, handler, claim)
+		result, err := invokeActivity(ctx, handler, claim, reader)
 		done <- outcome{result: result, err: err}
 	}()
 	select {
@@ -233,7 +233,7 @@ func waitForActivityCallback(ctx context.Context, handler registeredHandler[cont
 	}
 }
 
-func invokeActivity(ctx context.Context, handler registeredHandler[context.Context], claim *activityClaim) (result []byte, err error) {
+func invokeActivity(ctx context.Context, handler registeredHandler[context.Context], claim *activityClaim, reader replayPayloadReader) (result []byte, err error) {
 	defer func() {
 		if value := recover(); value != nil {
 			message := fmt.Sprint(value)
@@ -246,45 +246,11 @@ func invokeActivity(ctx context.Context, handler registeredHandler[context.Conte
 			}
 		}
 	}()
-	argument, err := decodeSingleArgument(claim.PayloadCodec, claim.Arguments)
+	argument, err := reader.handlerArgument(payload.ActivityInput, claim.PayloadCodec, claim.Arguments, false)
 	if err != nil {
 		return nil, &handlerInputError{cause: err}
 	}
 	return handler.call(ctx, argument)
-}
-
-func decodeSingleArgument(codec string, arguments json.RawMessage) ([]byte, error) {
-	return decodeHandlerArgument(codec, arguments, false)
-}
-
-func decodeHandlerArgument(codec string, arguments json.RawMessage, allowEmptyUnit bool) ([]byte, error) {
-	if codec != "avro" {
-		return nil, errors.New("Go handlers require Avro arguments")
-	}
-	var blob string
-	if err := json.Unmarshal(arguments, &blob); err != nil {
-		var envelope avroEnvelope
-		if err := json.Unmarshal(arguments, &envelope); err != nil || envelope.Codec != "avro" {
-			return nil, errors.New("invalid Avro argument envelope")
-		}
-		blob = envelope.Blob
-	}
-	return decodeArgumentBlob(blob, allowEmptyUnit)
-}
-
-func decodeArgumentBlob(blob string, allowEmptyUnit bool) ([]byte, error) {
-	value, err := avro.DecodeBlob(blob)
-	if err != nil {
-		return nil, err
-	}
-	items, ok := value.Items()
-	if ok && len(items) == 0 && allowEmptyUnit {
-		return avro.Marshal(durableworkflow.Unit{})
-	}
-	if !ok || len(items) != 1 {
-		return nil, errors.New("Go handlers require exactly one input argument")
-	}
-	return avro.EncodeValue(items[0])
 }
 
 func classifyActivityFailure(failed error) (failure.Application, bool) {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.durable-workflow.com/sdk/internal/transport"
+	"go.durable-workflow.com/sdk/payload"
 )
 
 const updateValidationPath = "/api/worker/update-validation-tasks"
@@ -123,7 +124,7 @@ func (r *Registration) executeUpdateValidation(ctx context.Context, task *update
 	if err != nil {
 		return nil, err, false
 	}
-	args, err := decodeSingleArgument(task.Codec, task.Arguments)
+	args, err := r.payloadReader().handlerArgument(payload.UpdateInput, task.Codec, task.Arguments, false)
 	if err != nil {
 		return &updateValidationFailure{Message: "Go update arguments could not be decoded"}, nil, false
 	}

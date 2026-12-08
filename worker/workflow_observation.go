@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 
+	"go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/workflow"
 )
 
@@ -33,7 +34,8 @@ func (r *Registration) observedWorkflow(task *workflowObservation) (registeredHa
 }
 
 func (r *Registration) replayObservation(ctx context.Context, task *workflowObservation, workflowHandler registeredHandler[workflow.Context]) (workflow.ReadOnlyContext, error, bool) {
-	workflowArgs, err := decodeHandlerArgument(task.Codec, task.WorkflowArguments, workflowHandler.unitInput)
+	reader := r.payloadReader()
+	workflowArgs, err := reader.handlerArgument(payload.WorkflowInput, task.Codec, task.WorkflowArguments, workflowHandler.unitInput)
 	if err != nil {
 		return workflow.ReadOnlyContext{}, err, false
 	}
@@ -73,7 +75,7 @@ func (r *Registration) replayObservation(ctx context.Context, task *workflowObse
 	replay, abandoned := runWorkflowReplay(ctx, prefix, task.Clock.Start, workflowArgs, workflowHandler, replayOptions{
 		offline: true, updateHandlers: r.updates[task.Workflow], runID: task.Run,
 		signalHandlers: r.signals[task.Workflow],
-		fetchExternal:  r.fetchExternalPayload, turnPlan: turns, behaviorFlags: flags,
+		reader:         reader, turnPlan: turns, behaviorFlags: flags,
 		observeContext: true,
 		closingTask:    workflowClosingTask(tail.Kind, tail.TaskID),
 	})

@@ -169,15 +169,15 @@ type replayStep struct {
 }
 
 type activityStep struct {
-	name            string
-	args            string
-	schedule        activitySchedule
-	attempt         string
-	previousAttempt string
-	result          avro.Value
-	resultSequence  int
-	failure         *durableworkflow.ActivityError
-	stop            *activityStopHistory
+	name              string
+	recordedArguments *avro.Value
+	schedule          activitySchedule
+	attempt           string
+	previousAttempt   string
+	result            avro.Value
+	resultSequence    int
+	failure           *durableworkflow.ActivityError
+	stop              *activityStopHistory
 }
 
 type replayResult struct {
@@ -203,6 +203,7 @@ type workflowReplay struct {
 	offline             bool
 	embeddedHistory     bool
 	payloadLimits       workerPayloadLimits
+	reader              replayPayloadReader
 	sideEffectBytes     int
 	patchDecisions      map[string]bool
 	versionDecisions    map[string]int
@@ -251,7 +252,7 @@ type replayOptions struct {
 	readConditionClock  bool
 	updateID            string
 	runID               string
-	fetchExternal       externalPayloadFetch
+	reader              replayPayloadReader
 	turnPlan            *replayTurnPlan
 	cancellation        *cancellationReplay
 	continuation        *recordedContinuation
@@ -313,7 +314,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 	r := workflowReplay{
 		steps: steps, now: start, historySize: len(commands),
 		yielded: make(chan *workflowCommand), unwind: make(chan struct{}),
-		watch: options.watch, offline: options.offline, payloadLimits: options.payloadLimits,
+		watch: options.watch, offline: options.offline, payloadLimits: options.payloadLimits, reader: options.reader,
 		behaviorFlags:   options.behaviorFlags,
 		embeddedHistory: options.embeddedHistory,
 		updateHandlers:  options.updateHandlers, claimedUpdate: update,
@@ -553,7 +554,14 @@ func activityCommand(name, arguments string, options workflowcontext.ActivityOpt
 }
 
 func (activity *activityStep) matches(name, arguments string, options workflowcontext.ActivityOptions) bool {
-	return activity.name == name && activity.args == arguments && activity.schedule.matches(options)
+	if activity.name != name || !activity.schedule.matches(options) {
+		return false
+	}
+	if activity.recordedArguments == nil {
+		return activity.schedule.Arguments.Blob == arguments
+	}
+	actual, err := avro.DecodeBlob(arguments)
+	return err == nil && activity.recordedArguments.Equal(actual)
 }
 
 func (r *workflowReplay) decodeActivityResult(activity *activityStep, destination any) error {

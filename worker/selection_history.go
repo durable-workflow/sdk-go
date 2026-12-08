@@ -177,7 +177,7 @@ func recordSelectionWinner(history []historyEvent, event historyEvent, steps []r
 	return nil
 }
 
-func recordSelectionOutcome(ctx context.Context, event historyEvent, payload stepEvent, steps []replayStep, fetch externalPayloadFetch, kind string) error {
+func recordSelectionOutcome(ctx context.Context, event historyEvent, payload stepEvent, steps []replayStep, reader replayPayloadReader, kind string) error {
 	step := &steps[payload.Index-1]
 	_, complete := selectionSteps(steps, step.selection.base)
 	member, err := payload.parallelGroup.selection(payload.Index, kind)
@@ -185,7 +185,7 @@ func recordSelectionOutcome(ctx context.Context, event historyEvent, payload ste
 	if err != nil || !complete || member != step.selection || (group.stopAt != 0 && group.winner != member.index) {
 		return errors.New("selection outcome has no matching open member")
 	}
-	if err := step.record(ctx, event, payload, fetch); err != nil {
+	if err := step.record(ctx, event, payload, reader); err != nil {
 		return err
 	}
 	if !step.resolved.IsZero() {

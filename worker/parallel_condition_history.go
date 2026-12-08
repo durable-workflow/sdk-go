@@ -109,19 +109,19 @@ func (group *conditionGroupHistory) match(steps []replayStep, payload stepEvent)
 	return step, nil
 }
 
-func (group *conditionGroupHistory) recordSignal(steps []replayStep, event historyEvent, payload stepEvent, pending map[string]*conditionSignal) error {
+func (group *conditionGroupHistory) recordSignal(steps []replayStep, event historyEvent, payload stepEvent, pending map[string]*conditionSignal, reader replayPayloadReader) error {
 	step := group.openStep(steps)
 	if step == nil || group.initial != len(group.latest) {
 		return errors.New("grouped condition input has no open sibling")
 	}
 	switch event.Kind {
 	case "SignalReceived":
-		return step.recordConditionSignal(event, payload, pending)
+		return step.recordConditionSignal(event, payload, pending, reader)
 	case "MessageCursorAdvanced":
 		if group.stream != "" {
 			return errors.New("grouped condition signal has an unfinished cursor advance")
 		}
-		if err := step.recordConditionSignal(event, payload, pending); err != nil {
+		if err := step.recordConditionSignal(event, payload, pending, reader); err != nil {
 			return err
 		}
 		group.stream = step.condition.stream
@@ -130,7 +130,7 @@ func (group *conditionGroupHistory) recordSignal(steps []replayStep, event histo
 		if group.stream == "" || group.signal != nil {
 			return errors.New("grouped condition signal application has no unique cursor advance")
 		}
-		if err := step.recordConditionSignal(event, payload, pending); err != nil {
+		if err := step.recordConditionSignal(event, payload, pending, reader); err != nil {
 			return err
 		}
 		group.signal = step.condition.signal
@@ -144,7 +144,7 @@ func (group *conditionGroupHistory) recordSignal(steps []replayStep, event histo
 			return errors.New("grouped condition satisfaction has no shared signal cursor")
 		}
 		step.condition.stream, step.condition.signal = group.stream, group.signal
-		if err := step.recordConditionSignal(event, payload, pending); err != nil {
+		if err := step.recordConditionSignal(event, payload, pending, reader); err != nil {
 			return err
 		}
 		group.signal = step.condition.signal

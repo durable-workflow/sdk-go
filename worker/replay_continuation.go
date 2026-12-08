@@ -8,6 +8,7 @@ import (
 
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
+	"go.durable-workflow.com/sdk/payload"
 )
 
 type recordedContinuation struct {
@@ -43,11 +44,12 @@ func ReplayContinuation(ctx context.Context, registry *Registry, original, succe
 	if err != nil {
 		return fmt.Errorf("successor continuation export: %w", err)
 	}
-	continuation, err := readContinuation(first, next)
+	reader := replayPayloadReader{}
+	continuation, err := readContinuation(first, next, reader)
 	if err != nil {
 		return err
 	}
-	return replayDecodedExport(ctx, registry, original, options, first, false, &continuation)
+	return replayDecodedExport(ctx, registry, original, options, first, false, reader, &continuation)
 }
 
 func decodeNativeContinuationExport(wire []byte, signingKey string) (*exportedHistoryBundle, error) {
@@ -72,7 +74,7 @@ func decodeNativeContinuationExport(wire []byte, signingKey string) (*exportedHi
 	return &bundle, nil
 }
 
-func readContinuation(first, next *exportedHistoryBundle) (recordedContinuation, error) {
+func readContinuation(first, next *exportedHistoryBundle, reader replayPayloadReader) (recordedContinuation, error) {
 	terminal, start := first.Events[len(first.Events)-1], next.Events[0]
 	var closed struct {
 		Sequence int    `json:"sequence"`
@@ -111,7 +113,7 @@ func readContinuation(first, next *exportedHistoryBundle) (recordedContinuation,
 		json.Unmarshal(next.Payloads.Arguments.Data, &blob) != nil || blob == "" {
 		return recordedContinuation{}, errors.New("workflow continuation is missing its recorded successor input")
 	}
-	input, err := avro.DecodeBlob(blob)
+	input, err := reader.read(payload.WorkflowInput, blob)
 	if err != nil {
 		return recordedContinuation{}, fmt.Errorf("decode recorded successor input: %w", err)
 	}

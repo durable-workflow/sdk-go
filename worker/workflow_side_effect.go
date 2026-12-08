@@ -7,6 +7,7 @@ import (
 
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
+	"go.durable-workflow.com/sdk/payload"
 )
 
 type sideEffectStep struct {
@@ -14,7 +15,7 @@ type sideEffectStep struct {
 	sequence int
 }
 
-func recordedSideEffect(event historyEvent, result avroEnvelope) (replayStep, error) {
+func recordedSideEffect(event historyEvent, result avroEnvelope, reader replayPayloadReader) (replayStep, error) {
 	if event.Recorded.IsZero() {
 		return replayStep{}, errors.New("side-effect history has no recording time")
 	}
@@ -23,7 +24,7 @@ func recordedSideEffect(event historyEvent, result avroEnvelope) (replayStep, er
 			event: event.Kind, sequence: event.Sequence, cause: errors.New("side-effect result requires the Avro codec"),
 		}
 	}
-	value, err := avro.DecodeBlob(result.Blob)
+	value, err := reader.read(payload.SideEffectResult, result.Blob)
 	if err != nil {
 		return replayStep{}, &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence, cause: err}
 	}

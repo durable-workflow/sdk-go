@@ -143,7 +143,7 @@ func (step *replayStep) validateCancelledConditionTimeout(payload stepEvent) err
 	return nil
 }
 
-func (step *replayStep) recordConditionSignal(event historyEvent, payload stepEvent, pending map[string]*conditionSignal) error {
+func (step *replayStep) recordConditionSignal(event historyEvent, payload stepEvent, pending map[string]*conditionSignal, reader replayPayloadReader) error {
 	wait := step.condition
 	if !step.resolved.IsZero() {
 		return errors.New("signal event follows a resolved condition wait")
@@ -166,7 +166,7 @@ func (step *replayStep) recordConditionSignal(event historyEvent, payload stepEv
 			payload.CommandID != input.receipt.CommandID || payload.Value.Codec != "avro" {
 			return errors.New("applied condition signal does not match its receipt")
 		}
-		arguments, err := signalArguments(input.receipt.Arguments)
+		arguments, err := reader.signalArguments(input.receipt.Arguments)
 		if err != nil {
 			return &workflowHistoryDecodeError{event: "SignalReceived", sequence: input.sequence, reason: "payload_type_mismatch", cause: err}
 		}
@@ -180,11 +180,11 @@ func (step *replayStep) recordConditionSignal(event historyEvent, payload stepEv
 		default:
 			return errors.New("Go condition signals support at most one input argument")
 		}
-		applied, err := avro.DecodeBlob(payload.Value.Blob)
+		matches, err := reader.matchesSignalApplication(input.receipt.Arguments, payload.Value, received)
 		if err != nil {
 			return &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence, reason: "payload_type_mismatch", cause: err}
 		}
-		if !applied.Equal(received) {
+		if !matches {
 			return errors.New("applied condition signal differs from its receipt")
 		}
 		wait.signal = input
