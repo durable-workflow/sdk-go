@@ -110,6 +110,7 @@ type Registration struct {
 	payloadCodec    payload.Codec
 	namespace       string
 	externalPayload transport.ExternalPayloadTransport
+	payloadStorage  transport.ExternalPayloadNamespace
 	observeActivity bool
 	renewActivity   bool
 	activitySlot    chan struct{}
@@ -223,7 +224,8 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		return nil, err
 	}
 	var discovery struct {
-		Limits         workerPayloadLimits `json:"limits"`
+		Limits         workerPayloadLimits                `json:"limits"`
+		Namespace      transport.ExternalPayloadNamespace `json:"namespace"`
 		WorkerProtocol struct {
 			Version            string `json:"version"`
 			ServerCapabilities struct {
@@ -409,6 +411,7 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		payloadLimits:        discovery.Limits,
 		namespace:            response.Namespace,
 		externalPayload:      ad.ServerCapabilities.ExternalPayload,
+		payloadStorage:       discovery.Namespace,
 		observeActivity:      activitySlots > 0 && (cooperativeActivity || cooperativeWorkflow),
 		workflowCancellation: cooperativeWorkflow,
 		renewActivity:        activitySlots > 0 && ad.ServerCapabilities.ActivityLeaseRenewal,

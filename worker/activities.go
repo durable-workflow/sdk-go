@@ -204,28 +204,52 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 }
 
 func (r *Registration) completeActivity(ctx context.Context, claim *activityClaim, result []byte) error {
+	envelope := avroEnvelope{Codec: "avro", Blob: base64.StdEncoding.EncodeToString(result)}
 	request := struct {
-		AttemptID  string       `json:"activity_attempt_id"`
-		LeaseOwner string       `json:"lease_owner"`
-		Result     avroEnvelope `json:"result"`
+		AttemptID  string `json:"activity_attempt_id"`
+		LeaseOwner string `json:"lease_owner"`
+		Result     any    `json:"result"`
 	}{
 		AttemptID: claim.AttemptID, LeaseOwner: claim.LeaseOwner,
-		Result: avroEnvelope{Codec: "avro", Blob: base64.StdEncoding.EncodeToString(result)},
+		Result: envelope,
 	}
 	if r.payloadCodec.Protector == nil {
 		return r.recordActivity(ctx, claim, "complete", "completed", request)
 	}
 
-	protected, err := r.commitPayload(payload.ActivityResult, &request.Result)
+	sealed, err := r.payloadCodec.Commit(payload.Context{Namespace: r.namespace, Boundary: payload.ActivityResult}, envelope.Blob)
 	if err != nil {
 		return err
 	}
-	request.Result = *protected
+	request.Result = avroEnvelope{Codec: envelope.Codec, Blob: sealed}
 	body, err := json.Marshal(request)
 	if err != nil {
 		return err
 	}
-	if limit := r.payloadLimits.payload(); len(body) > limit {
+	limit := r.payloadLimits.payload()
+	storage := r.payloadStorage.Storage
+	if r.payloadStorage.AvailableFor(r.namespace) && storage.ThresholdBytes != nil && *storage.ThresholdBytes >= 0 &&
+		(int64(len(sealed)) > *storage.ThresholdBytes || len(body) > limit) {
+		if claim.Namespace == "" || !strings.EqualFold(claim.Namespace, r.namespace) {
+			return r.http.WrapError("upload activity result", "invalid_activity_claim", nil)
+		}
+		reference, err := r.http.UploadExternalActivityResult(ctx, storage.Transport, sealed,
+			transport.ActivityUploadFence{TaskID: claim.TaskID, AttemptID: claim.AttemptID, Owner: claim.LeaseOwner})
+		if err != nil {
+			return err
+		}
+		request.Result = struct {
+			Codec     string          `json:"codec"`
+			Reference json.RawMessage `json:"external_payload"`
+		}{Codec: envelope.Codec, Reference: reference}
+		body, err = json.Marshal(request)
+		if err != nil {
+			return err
+		}
+	} else if len(sealed) > limit {
+		return &workflowPayloadTooLarge{part: string(payload.ActivityResult), bytes: len(sealed), limit: limit}
+	}
+	if len(body) > limit {
 		return &workflowPayloadTooLarge{part: "activity completion", bytes: len(body), limit: limit}
 	}
 	// The report may be retried. Reuse the sealed frame and exact body.

@@ -17,16 +17,18 @@ import (
 )
 
 const (
-	externalReferenceSchema = "durable-workflow.v2.runtime-external-payload-reference.v1"
-	externalTransportSchema = "durable-workflow.v2.runtime-external-payload-transport.v1"
-	externalUploadSchema    = "durable-workflow.v2.runtime-external-payload-upload.v1"
-	externalUploadPath      = "/api/external-payloads/v1"
-	externalFetchBase       = externalUploadPath + "/"
-	externalContentType     = "application/octet-stream"
-	externalCodecHeader     = "X-Durable-Workflow-Payload-Codec"
-	externalSizeHeader      = "X-Durable-Workflow-Payload-Size"
-	externalDigestHeader    = "X-Durable-Workflow-Payload-SHA256"
-	externalIntegrityCode   = "external_payload_integrity_mismatch"
+	externalReferenceSchema  = "durable-workflow.v2.runtime-external-payload-reference.v1"
+	externalTransportSchema  = "durable-workflow.v2.runtime-external-payload-transport.v1"
+	externalUploadSchema     = "durable-workflow.v2.runtime-external-payload-upload.v1"
+	externalUploadPath       = "/api/external-payloads/v1"
+	externalFetchBase        = externalUploadPath + "/"
+	externalContentType      = "application/octet-stream"
+	externalCodecHeader      = "X-Durable-Workflow-Payload-Codec"
+	externalSizeHeader       = "X-Durable-Workflow-Payload-Size"
+	externalDigestHeader     = "X-Durable-Workflow-Payload-SHA256"
+	externalCompletionHeader = "X-Durable-Workflow-Payload-Completion"
+	externalCompletionSchema = "durable-workflow.v2.payload-completion-context.v1"
+	externalIntegrityCode    = "external_payload_integrity_mismatch"
 )
 
 var externalReferenceID = regexp.MustCompile(`^ep_[0123456789ABCDEFGHJKMNPQRSTVWXYZ]{26}$`)
@@ -98,6 +100,13 @@ type ExternalPayloadTransport struct {
 		Method      string `json:"method"`
 		Path        string `json:"path"`
 		ContentType string `json:"content_type"`
+		Completion  struct {
+			Schema           string `json:"schema"`
+			Header           string `json:"header"`
+			Use              string `json:"use"`
+			MaxBytesPerLease int64  `json:"max_bytes_per_lease"`
+			MaxSlotsPerLease int    `json:"max_slots_per_lease"`
+		} `json:"completion_context"`
 	} `json:"upload"`
 	Fetch struct {
 		Method       string `json:"method"`
@@ -110,6 +119,28 @@ type ExternalPayloadTransport struct {
 	} `json:"limits"`
 }
 
+// ExternalPayloadNamespace is the request namespace and its storage admission.
+type ExternalPayloadNamespace struct {
+	Name    string `json:"name"`
+	Exists  bool   `json:"exists"`
+	Storage struct {
+		Schema         string                   `json:"schema"`
+		Version        int                      `json:"version"`
+		Configured     bool                     `json:"configured"`
+		Enabled        bool                     `json:"enabled"`
+		Status         string                   `json:"status"`
+		ThresholdBytes *int64                   `json:"threshold_bytes"`
+		Transport      ExternalPayloadTransport `json:"transport"`
+	} `json:"external_payload_storage"`
+}
+
+func (namespace ExternalPayloadNamespace) AvailableFor(name string) bool {
+	storage := namespace.Storage
+	return namespace.Exists && strings.EqualFold(namespace.Name, name) && storage.Configured &&
+		storage.Enabled && storage.Status == "available" && storage.Version == 1 &&
+		storage.Schema == externalReferenceSchema
+}
+
 func (capability ExternalPayloadTransport) validLimits() bool {
 	return capability.Limits.MaxBytes > 0 && capability.Limits.TimeoutSeconds > 0 &&
 		capability.Limits.TimeoutSeconds <= int64(math.MaxInt64/time.Second)
@@ -118,6 +149,67 @@ func (capability ExternalPayloadTransport) validLimits() bool {
 // UploadExternalPayload sends one previously encoded Avro blob. The returned
 // wire reference is bound to the exact bytes sent in the request.
 func (c *HTTP) UploadExternalPayload(ctx context.Context, capability ExternalPayloadTransport, blob string) (ref ExternalPayloadReference, wire json.RawMessage, err error) {
+	receipt := externalUploadReceipt{}
+	return c.uploadExternalPayload(ctx, capability, blob, "", &receipt)
+}
+
+// ActivityUploadFence identifies the live activity claim whose result may
+// use the completion allowance during storage drain.
+type ActivityUploadFence struct {
+	TaskID    string
+	AttemptID string
+	Owner     string
+}
+
+func (c *HTTP) UploadExternalActivityResult(ctx context.Context, capability ExternalPayloadTransport, blob string, fence ActivityUploadFence) (json.RawMessage, error) {
+	receipt := externalUploadReceipt{}
+	_, wire, err := c.uploadExternalPayload(ctx, capability, blob, "", &receipt)
+	completion := capability.Upload.Completion
+	if !receipt.draining || completion.Schema != externalCompletionSchema ||
+		completion.Header != externalCompletionHeader || completion.Use != "retry_draining_refusal_for_current_worker_completion_only" ||
+		completion.MaxSlotsPerLease < 1 || completion.MaxBytesPerLease < int64(len(blob)) {
+		return wire, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if fence.TaskID == "" || fence.AttemptID == "" || fence.Owner == "" {
+		return nil, c.WrapError("upload activity result", "invalid_activity_claim", nil)
+	}
+	header, err := json.Marshal(struct {
+		Schema    string    `json:"schema"`
+		Kind      string    `json:"kind"`
+		Task      string    `json:"task_id"`
+		Attempt   string    `json:"attempt"`
+		Owner     string    `json:"lease_owner"`
+		Operation string    `json:"operation"`
+		Slot      [1]string `json:"slot"`
+	}{externalCompletionSchema, "activity", fence.TaskID, fence.AttemptID, fence.Owner, "complete", [1]string{"result"}})
+	if err != nil || len(header) > 4096 {
+		return nil, c.WrapError("upload activity result", "invalid_activity_claim", err)
+	}
+	_, wire, err = c.uploadExternalPayload(ctx, capability, blob, string(header), &externalUploadReceipt{})
+	return wire, err
+}
+
+type externalUploadReceipt struct {
+	Schema    string          `json:"schema"`
+	Version   int             `json:"transport_version"`
+	Reference json.RawMessage `json:"reference"`
+	draining  bool
+}
+
+func (receipt *externalUploadReceipt) DecodeRefusal(status int, body []byte) {
+	var refusal struct {
+		Reason   string `json:"reason"`
+		State    string `json:"storage_state"`
+		Admitted bool   `json:"request_admitted"`
+	}
+	receipt.draining = status == http.StatusServiceUnavailable && json.Unmarshal(body, &refusal) == nil &&
+		refusal.Reason == "storage_pressure" && refusal.State == "draining" && !refusal.Admitted
+}
+
+func (c *HTTP) uploadExternalPayload(ctx context.Context, capability ExternalPayloadTransport, blob, completionHeader string, receipt *externalUploadReceipt) (ref ExternalPayloadReference, wire json.RawMessage, err error) {
 	const operation = "upload external payload"
 	if capability.Schema != externalTransportSchema || capability.Version != 1 || capability.ReferenceSchema != externalReferenceSchema ||
 		capability.Upload.Method != http.MethodPost || capability.Upload.Path != externalUploadPath ||
@@ -145,6 +237,9 @@ func (c *HTTP) UploadExternalPayload(ctx context.Context, capability ExternalPay
 	request.Header.Set(externalCodecHeader, "avro")
 	request.Header.Set(externalSizeHeader, strconv.Itoa(len(blob)))
 	request.Header.Set(externalDigestHeader, checksum)
+	if completionHeader != "" {
+		request.Header.Set(externalCompletionHeader, completionHeader)
+	}
 
 	client := *c.http
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -155,19 +250,14 @@ func (c *HTTP) UploadExternalPayload(ctx context.Context, capability ExternalPay
 	defer response.Body.Close()
 	status = response.StatusCode
 	if status < 200 || status >= 300 {
-		return ref, nil, c.decodeResponse(operation, response, nil)
+		return ref, nil, c.decodeResponse(operation, response, receipt)
 	}
 	invalid := &Error{Operation: operation, Endpoint: c.endpoint, StatusCode: status, Code: "invalid_external_payload_receipt"}
 	contentType, _, err := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	if status != http.StatusCreated || err != nil || contentType != "application/json" {
 		return ref, nil, invalid
 	}
-	var receipt struct {
-		Schema    string          `json:"schema"`
-		Version   int             `json:"transport_version"`
-		Reference json.RawMessage `json:"reference"`
-	}
-	if err := c.decodeResponse(operation, response, &receipt); err != nil {
+	if err := c.decodeResponse(operation, response, receipt); err != nil {
 		return ref, nil, err
 	}
 	if receipt.Schema != externalUploadSchema || receipt.Version != 1 {
