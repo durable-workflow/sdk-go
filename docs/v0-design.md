@@ -151,6 +151,9 @@ issue](https://github.com/durable-workflow/sdk-go/issues/6)
 Transport application failures as data. Give `*ApplicationError` a stable wire type, message,
 non-retryable flag, and details. The cause stays local to the Go process and remains available
 through `errors.Is` and `errors.As`. Report the innermost classified error's type, message, and details.
+Use `durableworkflow.IsApplicationErrorType` to match the type of the application error exposed by
+`errors.As`, including through an activity or child-workflow error. Matching is case-sensitive
+and uses the full recorded type. Read `ActivityError.TimeoutKind` for a recorded activity timeout.
 Honor non-retryable if any classified layer sets it. Use `context.Cause` to distinguish user cancellation, attempt timeout,
 heartbeat timeout, shutdown, and `worker_lost`. A workflow panic becomes a recoverable task failure.
 An activity panic becomes an activity failure with stack details. Stop polling when shutdown begins,
