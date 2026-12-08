@@ -45,7 +45,9 @@ environment="$out/runtime.env"
 databases="$out/.replay-storage"
 families=(single-activity signal-wait condition-timeout update-wait)
 extended_families=(version-marker saga-compensation continue-as-new)
-future_families=(activity-future-join activity-future-join-untracked)
+future_tracked=(activity-future-join activity-future-retry activity-future-failure)
+future_untracked=(activity-future-join-untracked activity-future-retry-untracked activity-future-failure-untracked)
+future_families=("${future_tracked[@]}" "${future_untracked[@]}")
 reorder_family=reordered-activity-results
 fixture_dir="$source_dir/../../../testdata/replay-regressions"
 report="$source_dir/../../../worker/testdata/reordered-activity-results-after-checkpoint-report.json"
@@ -208,12 +210,12 @@ run_live extended "$live_families" "${extended_families[@]}"
 docker stop --time 3 "$server" >/dev/null
 server_started=0
 start_server futures-tracked "$future_server_image" futures-tracked true
-run_live futures-tracked "$live_families" "${future_families[0]}"
+run_live futures-tracked "$live_families" "${future_tracked[@]}"
 
 docker stop --time 3 "$server" >/dev/null
 server_started=0
 start_server futures-untracked "$future_server_image" futures-untracked false
-run_live futures-untracked "$live_families" "${future_families[1]}"
+run_live futures-untracked "$live_families" "${future_untracked[@]}"
 
 docker run --rm --init --name "$prefix-offline" --network none --cpus 1 --memory 512m --pids-limit 120 \
     --user "$(id -u):$(id -g)" -v "$out:/work:ro" -w /work \
@@ -290,7 +292,7 @@ jq -n --arg server "$server_image" --arg toolchain "$go_image" \
     --arg flag_server "$flag_server_image" --arg flag_corpus "$flag_corpus_revision" \
     --arg future_server "$future_server_image" \
     --slurpfile predecessor "$out/$predecessor/identity.json" --slurpfile candidate "$out/$candidate/identity.json" '
-    {schema_version:5, server_image:$server, extended_server_image:$flag_server, futures_server_image:$future_server,
+    {schema_version:6, server_image:$server, extended_server_image:$flag_server, futures_server_image:$future_server,
       toolchain_image:$toolchain, predecessor:$predecessor[0],
       candidate:$candidate[0], families:$ARGS.positional,
       offline_replay:"passed", live_restart:"passed", reordered_results_after_restart:"passed",

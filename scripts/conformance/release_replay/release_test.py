@@ -26,7 +26,10 @@ class ReleaseReceiptTest(unittest.TestCase):
         if schema_version >= 4:
             receipt["families"].append("continue-as-new")
         if schema_version >= 5:
-            receipt["families"] += ["activity-future-join", "activity-future-join-untracked"]
+            future_families = ["activity-future-join"]
+            if schema_version >= 6:
+                future_families += ["activity-future-retry", "activity-future-failure"]
+            receipt["families"] += future_families + [f"{family}-untracked" for family in future_families]
             receipt["futures_server_image"] = "ghcr.io/durable-workflow/server@sha256:" + "c" * 64
         entries = {"receipt.json": json.dumps(receipt).encode()}
         for family in receipt["families"]:
@@ -36,7 +39,7 @@ class ReleaseReceiptTest(unittest.TestCase):
                 if family == "continue-as-new":
                     for suffix in ("original.json", "prefix.json"):
                         entries[f"cases/{family}/{direction}.{suffix}"] = b"{}\n"
-                if family.startswith("activity-future-join"):
+                if family.startswith("activity-future-"):
                     entries[f"cases/{family}/{direction}.prefix.json"] = b"[]\n"
         for name in ("upgrade.live-report.json", "rollback.live-report.json", "offline-reports.jsonl"):
             entries[f"cases/reordered-activity-results/{name}"] = b"{}\n"
@@ -127,6 +130,21 @@ class ReleaseReceiptTest(unittest.TestCase):
                 path = self.write_archive(schema_version=5, omit=f"cases/{family}/rollback.prefix.json")
                 with self.assertRaisesRegex(ValueError, "missing required case evidence"):
                     read_receipt(path)
+
+    def test_activity_outcome_archive_passes(self):
+        receipt = read_receipt(self.write_archive(schema_version=6))
+        self.assertEqual(len(receipt["families"]), 13)
+        self.assertIn("activity-future-retry", receipt["families"])
+        self.assertIn("activity-future-failure-untracked", receipt["families"])
+
+    def test_activity_outcome_archive_requires_retry_and_failure_prefixes(self):
+        for outcome in ("retry", "failure"):
+            for suffix in ("", "-untracked"):
+                family = f"activity-future-{outcome}{suffix}"
+                with self.subTest(family=family):
+                    path = self.write_archive(schema_version=6, omit=f"cases/{family}/upgrade.prefix.json")
+                    with self.assertRaisesRegex(ValueError, "missing required case evidence"):
+                        read_receipt(path)
 
     def test_divergent_replay_refuses_complete_archive(self):
         path = self.write_archive(offline_result="failed")

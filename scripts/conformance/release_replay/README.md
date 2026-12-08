@@ -95,7 +95,16 @@ right-before-left completion, and the writer's event prefix. The result must
 remain `left,right,left`. The gate also replays the completed handoffs with
 networking disabled.
 
-The version 5 receipt binds all nine cases and their pinned Native images. It includes
+The retry case stops after the right activity records a retry. The replacement
+resumes the same activity on the recorded second attempt. Both the retry and
+the second attempt's success leave the join waiting for the left activity. The
+terminal failure case stops after the right activity records a non-retryable
+failure. The replacement catches that error, obtains the same error from both
+futures, and completes the workflow. The pending left activity is cancelled
+without an attempt. Both cases verify the writer's history prefix and replay
+offline with turn enrollment enabled and disabled.
+
+The version 6 receipt binds all thirteen cases and their pinned Native images. It includes
 separate live and offline observations for all three behavior flag states and
 both SDK versions.
 

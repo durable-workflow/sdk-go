@@ -46,7 +46,7 @@ type scenario struct {
 	patchID         string
 	compensates     bool
 	continuation    *atomic.Int32
-	activityJoin    bool
+	activityJoin    joinOutcome
 	tracked         bool
 }
 
@@ -190,12 +190,21 @@ func loadScenario(name string) (scenario, error) {
 		fixture.result = continuationResult
 		fixture.continuation = new(atomic.Int32)
 		handler = continuationHandler(fixture.continuation)
-	case activityJoinTracked, activityJoinUntracked:
-		fixture.tracked = name == activityJoinTracked
-		fixture.activityJoin = true
-		fixture.checkpointEvent = "ActivityCompleted"
+	case "activity-future-join", "activity-future-join-untracked",
+		"activity-future-retry", "activity-future-retry-untracked",
+		"activity-future-failure", "activity-future-failure-untracked":
+		route, untracked := strings.CutSuffix(name, "-untracked")
+		fixture.tracked = !untracked
+		fixture.activityJoin = joinSuccess
 		fixture.result = activityJoinResult
-		handler = activityJoinHandler
+		switch route {
+		case "activity-future-retry":
+			fixture.activityJoin = joinRetry
+		case "activity-future-failure":
+			fixture.activityJoin = joinFailure
+			fixture.result = activityJoinFailureResult
+		}
+		handler = activityJoinHandler(fixture.activityJoin)
 	default:
 		return scenario{}, fmt.Errorf("unknown replay family %q", name)
 	}
@@ -250,6 +259,15 @@ type event struct {
 		GroupKind       string `json:"parallel_group_kind"`
 		GroupIndex      *int   `json:"parallel_group_index"`
 		GroupSize       int    `json:"parallel_group_size"`
+		AttemptID       string `json:"activity_attempt_id"`
+		AttemptNumber   int    `json:"attempt_number"`
+		RetryTaskID     string `json:"retry_task_id"`
+		RetryAfter      int    `json:"retry_after_attempt"`
+		NonRetryable    bool   `json:"non_retryable"`
+		CancelReason    string `json:"cancellation_reason"`
+		Task            struct {
+			ID string `json:"id"`
+		} `json:"task"`
 	} `json:"payload"`
 }
 
@@ -386,7 +404,7 @@ func live(ctx context.Context, mode, key, path string, fixture scenario) (err er
 	if fixture.patchID != "" {
 		config.SupportedPatchIDs = []string{fixture.patchID}
 	}
-	if fixture.activityJoin {
+	if fixture.activityJoin != "" {
 		noWait := 0
 		config.PollTimeoutSeconds = &noWait
 	}
@@ -443,7 +461,7 @@ func activateFixturePatch(ctx context.Context, endpoint, token, queue, patchID s
 
 func writeCheckpoint(ctx context.Context, sdk *client.Client, registration *worker.Registration, endpoint, token, key, path string, fixture scenario) error {
 	arg := input{Value: "replay"}
-	if fixture.activityJoin {
+	if fixture.activityJoin != "" {
 		arg.Value = key
 	}
 	handle, err := client.Start(ctx, sdk, fixture.ref, client.StartOptions{WorkflowID: key, TaskQueue: key}, arg)
@@ -457,8 +475,8 @@ func writeCheckpoint(ctx context.Context, sdk *client.Client, registration *work
 	if fixture.continuation != nil {
 		return writeContinuation(ctx, registration, endpoint, token, path, fixture, selected)
 	}
-	if fixture.activityJoin {
-		return writeActivityJoin(ctx, endpoint, token, path, selected, fixture.tracked)
+	if fixture.activityJoin != "" {
+		return writeActivityJoin(ctx, endpoint, token, path, selected, fixture)
 	}
 	if fixture.compensates {
 		childErr := advance(ctx, registration.RunOneWorkflow)
@@ -547,8 +565,8 @@ func resumeCheckpoint(ctx context.Context, sdk *client.Client, registration *wor
 	if err != nil {
 		return err
 	}
-	if fixture.activityJoin {
-		if err := resumeActivityJoin(ctx, registration, endpoint, token, key); err != nil {
+	if fixture.activityJoin != "" {
+		if err := resumeActivityJoin(ctx, registration, endpoint, token, key, fixture.activityJoin); err != nil {
 			return err
 		}
 	}
@@ -597,16 +615,15 @@ func resumeCheckpoint(ctx context.Context, sdk *client.Client, registration *wor
 	if err != nil {
 		return err
 	}
-	if err := validateResumedHistory(export, selected, fixture); err != nil {
+	if fixture.activityJoin != "" {
+		if err := verifyActivityJoin(path, selected, data, export, fixture); err != nil {
+			return err
+		}
+	} else if err := validateResumedHistory(export, selected, fixture); err != nil {
 		return err
 	}
 	if fixture.continuation != nil {
 		if err := verifyContinuation(path, selected, data, export, fixture); err != nil {
-			return err
-		}
-	}
-	if fixture.activityJoin {
-		if err := verifyActivityJoin(path, selected, data, export, fixture.tracked); err != nil {
 			return err
 		}
 	}
@@ -636,9 +653,6 @@ func validateResumedHistory(export history, selected checkpoint, fixture scenari
 	checkpointCount := 1
 	if fixture.activityTurns > 0 {
 		checkpointCount = fixture.activityTurns
-	}
-	if fixture.activityJoin {
-		checkpointCount = 2
 	}
 	if !sameCheckpoint || counts["WorkflowCompleted"] != 1 || counts[fixture.checkpointEvent] != checkpointCount {
 		return errors.New("resumed history changed its checkpoint or terminal outcome")
