@@ -31,6 +31,7 @@ func TestParallelConditionFalseWakePreservesEachSibling(t *testing.T) {
 				projection.Turns[len(projection.Turns)-1].HistoryEnd = &end
 			}
 			var calls int
+			var evaluations []string
 			handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ dw.Unit) ([]string, error) {
 				approvals := new(int)
 				ctx = workflow.WithValue(ctx, scopeKey{}, approvals)
@@ -38,7 +39,10 @@ func TestParallelConditionFalseWakePreservesEachSibling(t *testing.T) {
 					return func(branch workflow.Context) (string, error) {
 						ready, err := workflow.AwaitCondition(branch, workflow.ConditionOptions{
 							Key: "same-label", Revision: "fixture", Timeout: 10 * time.Second,
-						}, func() bool { return *approvals >= required })
+						}, func() bool {
+							evaluations = append(evaluations, name)
+							return *approvals >= required
+						})
 						if err == nil && !ready {
 							err = errors.New("condition timed out before approval")
 						}
@@ -57,6 +61,7 @@ func TestParallelConditionFalseWakePreservesEachSibling(t *testing.T) {
 			replay := func(claim *claimedSignal, wantCalls int, completed bool) replayResult {
 				t.Helper()
 				calls = 0
+				evaluations = nil
 				options := replayOptions{
 					offline: completed, signal: claim, anchorConditions: true,
 					signalHandlers: map[string]registeredHandler[workflow.Context]{"adjust": signal},
@@ -74,6 +79,12 @@ func TestParallelConditionFalseWakePreservesEachSibling(t *testing.T) {
 				result, abandoned := runWorkflowReplay(t.Context(), history, start, input, handler, options)
 				if abandoned || result.err != nil || calls != wantCalls {
 					t.Fatalf("condition replay = %+v, abandoned = %t, signal calls = %d, want %d", result, abandoned, calls, wantCalls)
+				}
+				if completed {
+					want := []string{"left", "right", "left", "right", "left", "right", "right"}
+					if !slices.Equal(evaluations, want) {
+						t.Fatalf("predicate evaluation order = %v, want %v", evaluations, want)
+					}
 				}
 				return result
 			}

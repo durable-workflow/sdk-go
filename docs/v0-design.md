@@ -21,39 +21,73 @@ and the coroutines for SDK-controlled combinators. Expose typed futures with `Ge
 and `Parallel` in v0. Defer a general workflow goroutine API. The dispatcher controls when each
 branch runs and gives each branch an identity based on its authored order. History determines
 recorded winners and cancellations. At a task boundary, suspended coroutines unwind at SDK yield
-points and the dispatcher joins them. The prototype fixtures define ordering for simultaneous
-readiness, child cancellation, and condition reevaluation. Defer caching until measurements on
-representative long histories justify it. [Dispatcher and
+points and the dispatcher joins them. The event sequence orders recorded events within a run.
+Tracked histories also retain the turn that applied an input. [Dispatcher and
 replay](https://github.com/durable-workflow/sdk-go/issues/4)
 
-`workflow.Parallel` groups sibling activities, sibling timers, or sibling condition waits. It returns
-branch results in authored order. Tracked timer groups resume on the turn that applies the final firing.
-An activity group resumes on its final success or first terminal failure. A retry leaves the
-barrier pending. Failed groups stop their parked callbacks and return the recorded activity error.
-On Native's legacy tracked activity path, the first later turn whose history cut includes
-the qualifying outcome can resume the group. Offline replay also requires evidence of the
-next authored command on that turn. A marked history requires its recorded input application.
+### Activity and timer selection
+
+`workflow.Select` submits an activity and a timer together. Native records the winner when it
+records the activity's terminal outcome or the timer firing, whichever comes first in history.
+The history sequence breaks a tie when both outcomes have the same timestamp. An activity retry
+leaves the selection pending. The worker resumes on the recorded winner and advances the workflow
+clock to that event. `CancelLoser` targets the exact recorded operation and repeated calls emit at
+most one cancellation. Replay preserves the winner and its applying turn.
+[Selection fixture](../worker/selection_test.go)
+
+### Parallel completion
+
+`workflow.Parallel` groups sibling activities, sibling timers, or sibling condition waits. The
+dispatcher starts and resumes successful branches in authored order, and the result slice follows
+that order even when work finishes in reverse. Timer groups wait for every firing. Tracked timer
+groups resume on the turn that applies the final firing.
+
+An activity group wakes on the first terminal failure in history or the final success. A retry
+leaves the barrier pending. On failure the dispatcher unwinds its parked branches and returns the
+recorded activity error. On Native's legacy tracked activity path, the first later turn whose
+history cut includes the qualifying outcome can resume the group. Offline replay also requires
+evidence of the next authored command on that turn. A marked history requires its recorded input
+application. [Activity barrier fixture](../worker/parallel_activity_test.go) ·
+[Timer barrier fixture](../worker/parallel_test.go)
 
 `workflow.PrepareActivity` snapshots arguments and options for a typed future.
 Its first `Get` schedules one activity. `workflow.All` schedules pending futures
-as one activity barrier using the same recorded ordering as `Parallel`.
+as one activity barrier and returns results in the order of its arguments.
 Repeating a future in `All` repeats its output in that position and schedules
 one activity. A terminal group failure is returned by each future scheduled by
 that `All` call. A workflow can catch the group failure and complete. Offline
 replay preserves that failure and treats the terminal cleanup of pending siblings
 as part of closing the run. Create futures inside the workflow and return
-suspension errors to the worker.
+suspension errors to the worker. [Activity future fixture](../worker/parallel_activity_test.go)
 
-Tracked condition groups apply the shared signal once, then evaluate the affected predicates in
-authored order. A false wake can reopen a physical wait with the same occurrence and deadline.
+### Child cancellation
+
+By default, `abandon` lets the parent enter cancellation cleanup while the child continues.
+`try_cancel` requests cancellation of an active child and lets the parent resume cleanup once
+the request is recorded. `wait_cancellation_completed` waits for the recorded child resolution
+before delivering cancellation at the parent's call. Replay binds the resolution to the child run
+and the parent cancellation request. If the child finishes while the parent cancellation request
+is pending, the child's result stays recorded and the parent still enters cancellation cleanup.
+A cancellation delivered at the call before scheduling leaves the child unstarted.
+[Child cancellation fixtures](../worker/workflow_child_cancellation_test.go) ·
+[Installed cancellation evidence](https://github.com/durable-workflow/sdk-go/issues/7#issuecomment-7471981871)
+
+### Condition waits
+
+`workflow.AwaitCondition` checks the predicate before opening a wait. A signal wake runs the
+matching signal handler before reevaluating the predicate. An update wake applies the committed
+updates first. On a Native timeout, the dispatcher advances the workflow clock to the recorded
+timeout and evaluates the predicate once more. A false signal wake can reopen a physical wait
+under the same logical occurrence. With the occurrence deadline policy, it uses the remaining
+budget from the original deadline. [Condition fixtures](../worker/condition_wait_test.go)
+
+Condition groups take the next recorded wake in history order. They apply a shared signal once
+and reevaluate its affected predicates in authored order. Reopened waits retain their sibling
+identities. [Condition group fixture](../worker/parallel_condition_test.go)
+
 On Native 3.46.0, a worker with a different authored revision can still claim a task from the
 same queue. Use separate task queues while incompatible revisions coexist, and keep compatible
 workers available for runs already on the old queue.
-
-An activity and timer `workflow.Select` resumes at the first terminal event that
-Native records as the winner. The workflow can explicitly cancel the losing
-operation using its recorded identity. Replay preserves the physical event
-reference that chose the winner and the turn that applied it.
 
 ## 3. Context
 
