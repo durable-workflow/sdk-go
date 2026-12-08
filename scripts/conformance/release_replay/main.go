@@ -47,6 +47,7 @@ type scenario struct {
 	compensates     bool
 	continuation    *atomic.Int32
 	activityJoin    joinOutcome
+	selection       selectionWinner
 	tracked         bool
 }
 
@@ -205,6 +206,17 @@ func loadScenario(name string) (scenario, error) {
 			fixture.result = activityJoinFailureResult
 		}
 		handler = activityJoinHandler(fixture.activityJoin)
+	case "select-activity", "select-activity-untracked", "select-timer", "select-timer-untracked":
+		route, untracked := strings.CutSuffix(name, "-untracked")
+		fixture.tracked = !untracked
+		fixture.selection = selectionWinner(strings.TrimPrefix(route, "select-"))
+		fixture.result = string(fixture.selection)
+		handler = selectionHandler(fixture.selection)
+		if err := worker.RegisterActivity(fixture.registry, selectionActivity, func(context.Context, input) (string, error) {
+			return string(activityWins), nil
+		}); err != nil {
+			return scenario{}, err
+		}
 	default:
 		return scenario{}, fmt.Errorf("unknown replay family %q", name)
 	}
@@ -240,6 +252,7 @@ type checkpoint struct {
 }
 
 type event struct {
+	ID       string `json:"id"`
 	Kind     string `json:"type"`
 	Sequence int64  `json:"sequence"`
 	Payload  struct {
@@ -265,6 +278,14 @@ type event struct {
 		RetryAfter      int    `json:"retry_after_attempt"`
 		NonRetryable    bool   `json:"non_retryable"`
 		CancelReason    string `json:"cancellation_reason"`
+		GroupMode       string `json:"parallel_group_mode"`
+		SelectionGroup  string `json:"selection_group_id"`
+		MemberKey       string `json:"member_key"`
+		OperationKind   string `json:"operation_kind"`
+		OperationID     string `json:"operation_identity"`
+		ResolutionID    string `json:"resolution_event_id"`
+		ResolutionType  string `json:"resolution_event_type"`
+		Outcome         string `json:"outcome"`
 		Task            struct {
 			ID string `json:"id"`
 		} `json:"task"`
@@ -404,7 +425,7 @@ func live(ctx context.Context, mode, key, path string, fixture scenario) (err er
 	if fixture.patchID != "" {
 		config.SupportedPatchIDs = []string{fixture.patchID}
 	}
-	if fixture.activityJoin != "" {
+	if fixture.activityJoin != "" || fixture.selection != "" {
 		noWait := 0
 		config.PollTimeoutSeconds = &noWait
 	}
@@ -477,6 +498,9 @@ func writeCheckpoint(ctx context.Context, sdk *client.Client, registration *work
 	}
 	if fixture.activityJoin != "" {
 		return writeActivityJoin(ctx, endpoint, token, path, selected, fixture)
+	}
+	if fixture.selection != "" {
+		return writeSelection(ctx, registration, endpoint, token, path, selected, fixture)
 	}
 	if fixture.compensates {
 		childErr := advance(ctx, registration.RunOneWorkflow)
@@ -617,6 +641,10 @@ func resumeCheckpoint(ctx context.Context, sdk *client.Client, registration *wor
 	}
 	if fixture.activityJoin != "" {
 		if err := verifyActivityJoin(path, selected, data, export, fixture); err != nil {
+			return err
+		}
+	} else if fixture.selection != "" {
+		if err := verifySelection(ctx, registration, path, selected, data, export, fixture); err != nil {
 			return err
 		}
 	} else if err := validateResumedHistory(export, selected, fixture); err != nil {

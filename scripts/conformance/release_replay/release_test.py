@@ -31,6 +31,8 @@ class ReleaseReceiptTest(unittest.TestCase):
                 future_families += ["activity-future-retry", "activity-future-failure"]
             receipt["families"] += future_families + [f"{family}-untracked" for family in future_families]
             receipt["futures_server_image"] = "ghcr.io/durable-workflow/server@sha256:" + "c" * 64
+        if schema_version >= 7:
+            receipt["families"] += ["select-activity", "select-timer", "select-activity-untracked", "select-timer-untracked"]
         entries = {"receipt.json": json.dumps(receipt).encode()}
         for family in receipt["families"]:
             for direction in ("predecessor", "candidate", "upgrade", "rollback"):
@@ -39,7 +41,7 @@ class ReleaseReceiptTest(unittest.TestCase):
                 if family == "continue-as-new":
                     for suffix in ("original.json", "prefix.json"):
                         entries[f"cases/{family}/{direction}.{suffix}"] = b"{}\n"
-                if family.startswith("activity-future-"):
+                if family.startswith(("activity-future-", "select-")):
                     entries[f"cases/{family}/{direction}.prefix.json"] = b"[]\n"
         for name in ("upgrade.live-report.json", "rollback.live-report.json", "offline-reports.jsonl"):
             entries[f"cases/reordered-activity-results/{name}"] = b"{}\n"
@@ -143,6 +145,21 @@ class ReleaseReceiptTest(unittest.TestCase):
                 family = f"activity-future-{outcome}{suffix}"
                 with self.subTest(family=family):
                     path = self.write_archive(schema_version=6, omit=f"cases/{family}/upgrade.prefix.json")
+                    with self.assertRaisesRegex(ValueError, "missing required case evidence"):
+                        read_receipt(path)
+
+    def test_selection_archive_passes(self):
+        receipt = read_receipt(self.write_archive(schema_version=7))
+        self.assertEqual(len(receipt["families"]), 17)
+        self.assertEqual(receipt["families"][-4:],
+                         ["select-activity", "select-timer", "select-activity-untracked", "select-timer-untracked"])
+
+    def test_selection_archive_requires_each_winner_prefix(self):
+        for winner in ("activity", "timer"):
+            for suffix in ("", "-untracked"):
+                family = f"select-{winner}{suffix}"
+                with self.subTest(family=family):
+                    path = self.write_archive(schema_version=7, omit=f"cases/{family}/rollback.prefix.json")
                     with self.assertRaisesRegex(ValueError, "missing required case evidence"):
                         read_receipt(path)
 
