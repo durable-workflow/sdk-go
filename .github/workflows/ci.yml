@@ -137,7 +137,7 @@ jobs:
         run: |
           go mod verify
           go vet ./...
-          go build -o /dev/null .
+          go build -buildvcs=false -o /dev/null .
       - name: Verify the OpenTelemetry recorder
         working-directory: otel
         run: |
