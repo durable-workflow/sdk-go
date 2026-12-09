@@ -127,6 +127,17 @@ jobs:
           go mod verify
           go vet ./...
           go test -race -count=1 ./...
+      - name: Build the payload decode-recovery harness
+        if: matrix.go == '1.26'
+        working-directory: scripts/conformance/decode_recovery
+        env:
+          GOWORK: "off"
+          GOPROXY: https://proxy.golang.org
+          GOSUMDB: sum.golang.org
+        run: |
+          go mod verify
+          go vet ./...
+          go build -buildvcs=false -o /dev/null .
       - name: Verify the OpenTelemetry recorder
         working-directory: otel
         run: |
