@@ -106,7 +106,9 @@ func (holder *pollHolder) RoundTrip(req *http.Request) (*http.Response, error) {
 	return response, nil
 }
 
-func runOriginal(endpoint, token, queue string, releaseWorker bool) error {
+func runOriginal(endpoint, token, queue, mode string) error {
+	releaseWorker := mode == "release-worker"
+	staleWorker := mode == "stale-worker"
 	signalCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 	defer stop()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -124,7 +126,7 @@ func runOriginal(endpoint, token, queue string, releaseWorker bool) error {
 		cancel()
 	}()
 	var release chan error
-	if !releaseWorker {
+	if !releaseWorker && !staleWorker {
 		release = make(chan error, 1)
 		go func() {
 			var input [1]byte
@@ -142,6 +144,9 @@ func runOriginal(endpoint, token, queue string, releaseWorker bool) error {
 		if releaseWorker {
 			<-activityCtx.Done()
 			return "", activityCtx.Err()
+		}
+		if staleWorker {
+			return "original stale result", nil
 		}
 		return "original callback should not run", nil
 	}); err != nil {
