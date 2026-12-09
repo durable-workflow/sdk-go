@@ -28,6 +28,7 @@ const (
 	deregCase   = "shutdown_deregistration"
 	expiryCase  = "shutdown_expiry"
 	releaseCase = "fenced_worker_release"
+	staleCase   = "stale_report"
 )
 
 func main() {
@@ -37,12 +38,14 @@ func main() {
 	}
 	var err error
 	switch {
-	case len(os.Args) == 3 && (os.Args[1] == "worker" || os.Args[1] == "release-worker"):
-		err = runOriginal(endpoint, token, os.Args[2], os.Args[1] == "release-worker")
-	case len(os.Args) == 2 && (os.Args[1] == deregCase || os.Args[1] == expiryCase || os.Args[1] == releaseCase):
+	case len(os.Args) == 3 && (os.Args[1] == "worker" || os.Args[1] == "release-worker" || os.Args[1] == "stale-worker"):
+		err = runOriginal(endpoint, token, os.Args[2], os.Args[1])
+	case len(os.Args) == 2 && (os.Args[1] == deregCase || os.Args[1] == expiryCase || os.Args[1] == releaseCase || os.Args[1] == staleCase):
 		err = qualify(endpoint, token, os.Args[1])
+	case len(os.Args) == 2 && os.Args[1] == cancellationCase:
+		err = qualifyCancellation(endpoint, token)
 	default:
-		err = errors.New("expected shutdown_deregistration, shutdown_expiry, or fenced_worker_release")
+		err = errors.New("expected shutdown_deregistration, shutdown_expiry, fenced_worker_release, stale_report or cancellation_latency")
 	}
 	if err != nil {
 		log.Fatal(err)
@@ -82,9 +85,38 @@ func qualify(endpoint, token, mode string) (err error) {
 	if err := runOne(ctx, driver.RunOneWorkflow); err != nil {
 		return fmt.Errorf("schedule recovery activity: %w", err)
 	}
-	claim, timeline, err := observeShutdown(ctx, queue, mode, elapsed)
-	if err != nil {
-		return err
+	var (
+		claim    heldClaim
+		timeline map[string]int64
+		proxy    *staleProxy
+	)
+	if mode == staleCase {
+		var proxyURL string
+		var closeProxy func()
+		proxy, proxyURL, closeProxy, err = newStaleProxy(endpoint)
+		if err != nil {
+			return err
+		}
+		defer closeProxy()
+		var stop func() error
+		claim, stop, err = observeStale(ctx, queue, proxyURL)
+		if err != nil {
+			return err
+		}
+		if err := proxy.awaitSelected(ctx, claim); err != nil {
+			_ = stop()
+			return err
+		}
+		// The original worker selected its outcome; stop it before the report
+		// reaches the Server so it can neither renew nor deregister.
+		if err := stop(); err != nil {
+			return err
+		}
+	} else {
+		claim, timeline, err = observeShutdown(ctx, queue, mode, elapsed)
+		if err != nil {
+			return err
+		}
 	}
 	if claim.Owner != queue+"-original" || claim.RunID != handle.RunID || claim.AttemptID == "" || claim.ActivityID == "" {
 		return errors.New("original poll did not identify the workflow and attempt")
@@ -93,6 +125,8 @@ func qualify(endpoint, token, mode string) (err error) {
 	switch mode {
 	case releaseCase:
 		expected = "worker_lost"
+	case staleCase:
+		expected = "lease_expired"
 	case expiryCase:
 		expected = "lease_expired"
 		remaining := time.Until(claim.Expires)
@@ -111,7 +145,23 @@ func qualify(endpoint, token, mode string) (err error) {
 	if err := waitForRetry(ctx, httpClient, endpoint, token, handle.WorkflowID, handle.RunID, claim, expected); err != nil {
 		return err
 	}
-	timeline["retry"] = elapsed()
+	var stale staleResult
+	if mode == staleCase {
+		// The Server has retried the attempt. Now deliver the late report.
+		if stale, err = proxy.deliverStale(ctx); err != nil {
+			return err
+		}
+		if stale.AttemptID != claim.AttemptID || stale.Status != http.StatusConflict {
+			return fmt.Errorf("the stale report was not refused (HTTP %d)", stale.Status)
+		}
+		if stale.Recorded != nil && *stale.Recorded {
+			return errors.New("the Server recorded the stale report")
+		}
+		fmt.Fprintf(os.Stderr, "stale report refused: HTTP %d reason=%q recorded_field_present=%t\n",
+			stale.Status, stale.Reason, stale.Recorded != nil)
+	} else {
+		timeline["retry"] = elapsed()
+	}
 
 	var activities worker.Registry
 	var replacementCalls atomic.Int64
@@ -143,6 +193,10 @@ func qualify(endpoint, token, mode string) (err error) {
 	receipt, err := readHistory(ctx, httpClient, endpoint, token, handle.WorkflowID, handle.RunID, claim, replacementOwner, expected)
 	if err != nil {
 		return err
+	}
+	if mode == staleCase {
+		receipt.Original.Callbacks = 1
+		receipt.StaleReport = &staleReport{AttemptID: stale.AttemptID, Recorded: false}
 	}
 	if mode == releaseCase {
 		receipt.Original.Callbacks = 1

@@ -31,25 +31,37 @@ Either mode can print the module identity before a receipt exists. Validation
 of a finished published receipt always requires all seven cells. The worker
 scenarios and the first published repeat are tracked in Go #7 and #1.
 
-The [installed drain workflow](../../../.github/workflows/worker-drain.yml)
-runs the SIGTERM drain and terminal report cases on each core version tag.
-You can also dispatch the workflow from main with a published SDK tag. It
-retains `go-worker-drain.json` after validating both cases with the shared
-checker. The receipt identifies the public module ZIP, compiled SDK dependency,
-and Native 3.49.0 amd64 image.
+The [installed lifecycle workflow](../../../.github/workflows/worker-drain.yml)
+runs all seven cases on each core version tag and on pull requests that
+change these drivers. You can also dispatch it from main with a published SDK
+tag. It retains `go-worker-lifecycle.json` after the shared checker accepts all
+seven cases. The receipt identifies the public module ZIP, the compiled SDK
+dependency and the Native 3.50.1 index
+`sha256:4848b3cf3a9a1e9b6bef29ac8c0c2cc723c23821dd670e5761134eaa83816ec7`,
+which runs with its default lease credential setting and a 4-second activity
+lease so the recovery cases wait out one lease.
 
-To run those two cases locally, use Docker, jq, OpenSSL, and Python with the
-pinned corpus checkout above.
+| Case | Driver | What it proves |
+| --- | --- | --- |
+| `sigterm_drain` | `sigterm` | A running callback finishes, nothing new is polled after drain starts, and the worker exits within the budget. |
+| `terminal_report` | `sigterm` | A non-retryable failure selected before SIGTERM is recorded once and not retried. |
+| `shutdown_deregistration` | `recovery` | A claim held across SIGTERM never runs; deregistration retries it with `worker_deregistered`. |
+| `shutdown_expiry` | `recovery` | A claim held by a killed worker is retried after `lease_expired`. |
+| `fenced_worker_release` | `recovery` | A bounded drain releases a running callback as `worker_lost` under its own fence. |
+| `stale_report` | `recovery` | A completion delayed past lease expiry and the retry is refused (`409 stale_attempt`, `recorded: false`); the replacement's outcome stands. |
+| `cancellation_latency` | `recovery` | After canonical cancellation delivery, the callback stops within the SDK's observation interval, status request timeout and stop grace. |
+
+To run them locally, use Docker, jq, OpenSSL and Python with the pinned corpus
+checkout above.
 
 ```sh
-bash scripts/conformance/worker_lifecycle/run-drain.sh \
-  go-worker-drain.json "$CORPUS_CHECKOUT" "$GO_RELEASE_TAG"
+bash scripts/conformance/worker_lifecycle/run-lifecycle.sh \
+  go-worker-lifecycle.json "$CORPUS_CHECKOUT" "$GO_RELEASE_TAG"
 ```
 
-For the Go SIGTERM driver's single observation, put the emitted object at
-`cases.sigterm_drain` in the shared receipt, copy the module identity into
-`sdk`, and supply the observed Native artifact identity in `runtime`.
-The supported runtime for this receipt is published Native 3.35.0 at index
-`sha256:c23dd7b7e288fab2c69d04e6e837998d3f4684e4140a02247d8db16aa5097ec0`.
-Validate the focused receipt with `source-preflight --case sigterm_drain`
-and the same corpus and receipt arguments shown above.
+Then check the published receipt and module identity together:
+
+```sh
+python3 scripts/conformance/worker_lifecycle/verify.py published "$GO_RELEASE_TAG" \
+  --corpus "$CORPUS_CHECKOUT" --receipt go-worker-lifecycle.json
+```

@@ -25,6 +25,11 @@ type retry struct {
 	Recorded   *bool  `json:"recorded,omitempty"`
 }
 
+type staleReport struct {
+	AttemptID string `json:"attempt_id"`
+	Recorded  bool   `json:"recorded"`
+}
+
 type outcome struct {
 	ID         string `json:"attempt_id"`
 	RunID      string `json:"run_id"`
@@ -38,8 +43,9 @@ type recoveryReceipt struct {
 	Original    attempt          `json:"original_attempt"`
 	Replacement attempt          `json:"replacement_attempt"`
 	Retry       retry            `json:"retry"`
+	StaleReport *staleReport     `json:"stale_report,omitempty"`
 	Outcomes    []outcome        `json:"terminal_outcomes"`
-	Timeline    map[string]int64 `json:"timeline_ms"`
+	Timeline    map[string]int64 `json:"timeline_ms,omitempty"`
 }
 
 type activityEventPayload struct {
