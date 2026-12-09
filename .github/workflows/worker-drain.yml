@@ -1,12 +1,13 @@
-name: Installed Go worker drain
+name: Installed Go worker lifecycle
 
 on:
   pull_request:
     branches: [main]
     paths:
       - .github/workflows/worker-drain.yml
-      - scripts/conformance/worker_lifecycle/run-drain.sh
+      - scripts/conformance/worker_lifecycle/run-lifecycle.sh
       - scripts/conformance/worker_lifecycle/sigterm/**
+      - scripts/conformance/worker_lifecycle/recovery/**
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
   workflow_dispatch:
@@ -21,10 +22,10 @@ permissions:
 
 jobs:
   drain:
-    name: Qualify installed SIGTERM drain and terminal reporting
+    name: Qualify every installed worker lifecycle case
     if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -38,16 +39,16 @@ jobs:
             conformance/lifecycle
             conformance/failures
           persist-credentials: false
-      - name: Run both cases against the published module
+      - name: Run all seven cases against the published module
         env:
-          SDK_TAG: ${{ inputs.sdk_tag || (github.ref_type == 'tag' && github.ref_name) || 'v0.31.0' }}
+          SDK_TAG: ${{ inputs.sdk_tag || (github.ref_type == 'tag' && github.ref_name) || 'v0.32.0' }}
         run: |
           test "$(git -C .lifecycle-corpus rev-parse HEAD)" = fe82fd46f1c8b10652d28a1e067d2f2a67995631
-          bash scripts/conformance/worker_lifecycle/run-drain.sh \
-            "$RUNNER_TEMP/go-worker-drain.json" .lifecycle-corpus "$SDK_TAG"
+          bash scripts/conformance/worker_lifecycle/run-lifecycle.sh \
+            "$RUNNER_TEMP/go-worker-lifecycle.json" .lifecycle-corpus "$SDK_TAG"
       - name: Retain the checked receipt
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           archive: false
           if-no-files-found: error
-          path: ${{ runner.temp }}/go-worker-drain.json
+          path: ${{ runner.temp }}/go-worker-lifecycle.json
