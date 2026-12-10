@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `client.SelectWorkflow` resolves a workflow's current run by its workflow ID
+  with one request, so an application can signal, query, update or read the
+  result of a workflow by the ID it chose at start, without storing the run ID.
+  An unknown workflow returns `*client.Error` with `Code` `instance_not_found`.
+- `Handle.Describe` reads a run's status, close reason, workflow type and task
+  queue without waiting for the run to close.
+
 ## [0.32.0] - 2026-12-08
 
 ### Security

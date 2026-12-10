@@ -50,9 +50,12 @@ In a request or a Laravel command, `dwlaravel.Client(ctx)` returns the scoped
 control-plane client.
 
 Use `dwlaravel.Start(ctx, ref, input)` to start on the package's configured
-queue. It returns both workflow and run IDs. Save those IDs if a later
-request will send a signal or update. Bind them to that request's client
-with `client.SelectRun[Result](sdk, workflowID, runID)` to address the same run.
+queue. It returns both workflow and run IDs. With Go SDK v0.33.0 or later, a
+later request can address the workflow's current run by its ID alone with
+`client.SelectWorkflow[Result](ctx, sdk, workflowID)`, and `handle.Describe(ctx)`
+reports the run's status without waiting for it to close. To keep addressing
+one exact run, save both IDs and bind them with
+`client.SelectRun[Result](sdk, workflowID, runID)`.
 See the [approval example](examples/approval) for the full request flow.
 The [PHP activity example](examples/php-activity) runs a Laravel Go workflow
 and a Laravel PHP activity worker together on the default queue.
