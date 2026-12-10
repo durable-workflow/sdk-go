@@ -341,7 +341,7 @@ func sdk(codec ...payload.Codec) (*client.Client, error) {
 }
 
 // protectedCodec returns a payload codec whose activity results Go stores
-// externally once the namespace threshold is exceeded. Go v0.32.0 only
+// externally once the namespace threshold is exceeded. The Go SDK only
 // externalizes activity results through a payload protector.
 func protectedCodec() (payload.Codec, error) {
 	var key payloadcrypto.Key
