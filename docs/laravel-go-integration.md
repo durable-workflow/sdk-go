@@ -49,7 +49,7 @@ integration should meet, and it measures the PHP and Rust integrations against t
 
 - **Installation** follows the Laravel Go way: `go get`, then one entry in
   `laravel.Options.Packages`. An optional installer makes both edits and wires local development.
-- **Same mental model in PHP, Rust and Go.** All three integrations use the same
+- **Same mental model in Go, PHP and Rust.** All three integrations use the same
   `DURABLE_WORKFLOW_*` variables and defaults, the shared task queue `default`, unbounded workflow
   timeouts, the `durable-workflow:work` worker command and the same startup line. They have the
   same verbs (start, start once, signal, query, update, cancel), signed signal links, and a test
@@ -72,17 +72,17 @@ integration should meet, and it measures the PHP and Rust integrations against t
 
 Each item is a statement that a person or a test can check. Each language expresses it in its
 own framework's style. It is the same promise in all three. The language columns show the
-target for each integration. [§4](#4-gap-table-php-rust-and-go) shows where each one stands
+target for each integration. [§4](#4-gap-table-go-php-and-rust) shows where each one stands
 today.
 
-| # | The bar | PHP (Laravel) | Rust (Laravel for Rust) | Go (Laravel Go) |
+| # | The bar | Go (Laravel Go) | PHP (Laravel) | Rust (Laravel for Rust) |
 | --- | --- | --- | --- | --- |
-| 1 | **One-step install.** One package-manager command, plus the framework's own registration step. Nothing is copied by hand. | `composer require durable-workflow/sdk`; the provider is auto-discovered | `cargo add durable-workflow-laravel`, plus the provider line | `go get …`, plus one `Packages` entry, which Laravel Go always requires ([packages.md](https://laravel.com/go/docs/packages#installing-a-package)) |
-| 2 | **Zero-config local development.** With `dw server:start-dev` running, a new application starts workflows and runs a worker without `.env` edits. | Defaults match the dev server, including its local token | Same | Same |
-| 3 | **The development loop includes the worker** and restarts it when the code changes. | `composer run dev` | Its development runner | `laravel dev` |
-| 4 | **Definitions are registered the framework's way**, and a forgotten registration is reported, not silent. | Directory discovery, as for listeners and commands | Provider callback | A `durable.Register` function and a `make` generator that appends to it, as `make:job` appends to `All` |
-| 5 | **Explicit, typed names.** Wire names are written down and never derived from class or function names. Mistakes fail at compile time or at startup. | `#[Workflow('orders.checkout')]` | `register_typed_workflow("orders.checkout", …)` | `dw.Workflow[CheckoutInput, Receipt]("orders.checkout")`, a typed reference, with the handler bound by `worker.RegisterWorkflow` |
-| 6 | **One call from a controller** to start, start once, signal, query, update or cancel a workflow, including one implemented in another language. | facade | `Inject<DurableWorkflow>` | `dwlaravel.Start(r, …)` |
+| 1 | **One-step install.** One package-manager command, plus the framework's own registration step. Nothing is copied by hand. | `go get …`, plus one `Packages` entry, which Laravel Go always requires ([packages.md](https://laravel.com/go/docs/packages#installing-a-package)) | `composer require durable-workflow/sdk`; the provider is auto-discovered | `cargo add durable-workflow-laravel`, plus the provider line |
+| 2 | **Zero-config local development.** With `dw server:start-dev` running, a new application starts workflows and runs a worker without `.env` edits. | Same as PHP | Defaults match the dev server, including its local token | Same |
+| 3 | **The development loop includes the worker** and restarts it when the code changes. | `laravel dev` | `composer run dev` | Its development runner |
+| 4 | **Definitions are registered the framework's way**, and a forgotten registration is reported, not silent. | A `durable.Register` function and a `make` generator that appends to it, as `make:job` appends to `All` | Directory discovery, as for listeners and commands | Provider callback |
+| 5 | **Explicit, typed names.** Wire names are written down and never derived from class or function names. Mistakes fail at compile time or at startup. | `dw.Workflow[CheckoutInput, Receipt]("orders.checkout")`, a typed reference, with the handler bound by `worker.RegisterWorkflow` | `#[Workflow('orders.checkout')]` | `register_typed_workflow("orders.checkout", …)` |
+| 6 | **One call from a controller** to start, start once, signal, query, update or cancel a workflow, including one implemented in another language. | `dwlaravel.Start(r, …)` | facade | `Inject<DurableWorkflow>` |
 
 The other six items describe one experience that each language delivers in its own syntax:
 
@@ -99,7 +99,7 @@ The other six items describe one experience that each language delivers in its o
     failure semantics in every language.
 12. **Honest positioning** beside the framework's own workflow feature.
 
-The gap table in [§4](#4-gap-table-php-rust-and-go) measures each integration against all twelve.
+The gap table in [§4](#4-gap-table-go-php-and-rust) measures each integration against all twelve.
 
 ## 2. Laravel Go: what the integration plugs into
 
@@ -247,37 +247,37 @@ nothing else: no extra process, no extra service, and transactional starts.
 - **Long-step heartbeats and checkpoints.** A step has a timeout and tries, but no heartbeat or
   progress-checkpoint API.
 
-## 4. Gap table: PHP, Rust and Go
+## 4. Gap table: Go, PHP and Rust
 
 The published baselines are [PHP SDK 3.45.1](https://github.com/durable-workflow/sdk-php/releases/tag/3.45.1)
 and [Laravel for Rust 0.4.0](https://github.com/durable-workflow/sdk-rust/releases/tag/durable-workflow-laravel-0.4.0).
 The Go column describes the planned integration.
 
-| Element | PHP Laravel bridge today | Rust Laravel integration today | Go (this design) | Gap and issue |
+| Element | Go (this design) | PHP Laravel bridge today | Rust Laravel integration today | Gap and issue |
 | --- | --- | --- | --- | --- |
-| Install | `composer require durable-workflow/sdk`. The provider and facade are auto-discovered, and `vendor:publish` publishes the config | `cargo add durable-workflow-laravel` adds the adapter and its re-exported core SDK | `go get` and one `Packages` entry. An optional installer makes both edits | Rust re-export shipped in 0.4.0 (sdk-rust#405) |
-| Defaults for `dw server:start-dev` | The local Laravel environment supplies `dev-token` for a loopback runtime. Authentication errors name the credential variable | The local Laravel environment does the same. The default queue is `default` | Same defaults and credential rule (§5.3) | Shipped in PHP 3.42.0 (sdk-php#575) and Laravel for Rust 0.4.0 (sdk-rust#396, #406) |
-| Worker in the dev loop | The guide starts the Artisan worker as its own process | The guide starts `laravel durable-workflow:work` as its own process | `laravel dev` runs and restarts it (§5.8) | Qualified on a fresh CLI 0.5.1 scaffold in [SDK Go #94](https://github.com/durable-workflow/sdk-go/pull/94) |
-| Env and config names | `DURABLE_WORKFLOW_*`, including `POLL_TIMEOUT_SECONDS` and `WORKER_ID` | `DURABLE_WORKFLOW_*`, with `SERVER_URL` and `RUNTIME_NAMESPACE` fallbacks | Same keys as Rust (§5.3) | PHP environment and worker flags shipped in 3.42.0 (sdk-php#573) |
-| Registration | Opt-in discovery of attributed handlers, explicit `handlers`, and optional warnings for omitted attributed classes | `.worker(\|worker, app\| …)` callback. Duplicates are refused | `durable.Register` with `make` generators. Duplicates and non-struct inputs are refused | PHP discovery shipped in 3.42.0 (sdk-php#574, #556) |
-| Explicit, typed names | Attribute names. Untyped arrays in, `array` out | Explicit names. Typed registration, positional inputs (sdk-rust#386) | Typed `Ref[In, Out]` with explicit names, one input struct | Covered by sdk-rust#386 |
-| Start from a controller | Starts a registered PHP class or a workflow by type name in another language | `start("type", input)` with any type | `dwlaravel.Start(r, ref, in)`, with the same refs for workflows in other languages | PHP starts by type from 3.42.0 (sdk-php#572) |
-| Start once (double submit) | `WorkflowStartOptions(duplicatePolicy: 'use-existing')` | `start_once` returns the active run for a duplicate ID of the same type | `dwlaravel.StartOnce` | Rust support shipped in 0.4.0 (sdk-rust#407) |
-| Signal, query, update, cancel | The Laravel client and facade also address workflows by ID | `signal`, `query`, `update` and `cancel` on the facade | Package functions (§5.6) | PHP ID-based operations shipped in 3.42.0 (sdk-php#572) |
-| Signed signal URLs | `signalUrl` generates a signed confirmation link with a deduplicated form submission | `signal_url` and `signal_url::routes`: `GET` confirms, `POST` sends once, `501` without request-key deduplication | Parity with Rust, with routes registered automatically (§5.9) | PHP support is in the published guide (sdk-php#571) |
-| Worker command | `durable-workflow:work` with `--queue`, `--poll-timeout` and `--worker-id`. `durable-workflow:worker` is an alias | `durable-workflow:work` with the same flags | `durable-workflow:work`, same flags | The PHP command and alias shipped in 3.42.0 (sdk-php#573) |
-| Startup line | "Registered and polling: runtime=… namespace=… queue=… workflows=[…] activities=[…] credential_role=…" | Namespace, queue, and sorted workflow and activity names | Same line as PHP | Rust startup detail shipped in 0.4.0 (sdk-rust#390) |
-| Worker resilience | Keeps polling after a rejected workflow command | Not checked here | One bad task fails, and polling continues | PHP fix tracked in sdk-php#569 |
-| Graceful shutdown | `ext-pcntl` signals. A held activity delivery is left unstarted on shutdown as of PHP 3.45.1 (sdk-php#611) | Ctrl+C or `SIGTERM` drains current tasks | Drains within `SERVER_SHUTDOWN_TIMEOUT`. A second signal stops at once | Go integration drain still needs acceptance proof |
-| Activities using framework services | The container builds handler classes, with constructor injection | `LaravelWorkerExt` gives registered activities a Laravel service scope on each attempt | The activity `ctx` carries the application, as a job's does (§5.7) | Rust support shipped in 0.4.0 (sdk-rust#408) |
-| Test fake | `DurableWorkflow::fake()` with `assertWorkflowStarted`, `assertSignalSent` and more | `DurableWorkflow::fake(&app)` with `assert_workflow_started` and more | `dwlaraveltest.New(t, client)` with Laravel Go's `AssertStarted` vocabulary | None |
-| Workflow code in tests | `WorkerTestHarness` (core) | `WorkflowEnvironment` (core) | `dwlaraveltest.Run`, with stubs for activities this worker doesn't register | None, but the guides should point to it |
-| Accidental runtime calls in tests | Possible, if `.env` points at a runtime | Possible | Refused under `APP_ENV=testing` unless a test opts in | Follow-up after the Go integration proves the rule |
+| Install | `go get` and one `Packages` entry. An optional installer makes both edits | `composer require durable-workflow/sdk`. The provider and facade are auto-discovered, and `vendor:publish` publishes the config | `cargo add durable-workflow-laravel` adds the adapter and its re-exported core SDK | Rust re-export shipped in 0.4.0 (sdk-rust#405) |
+| Defaults for `dw server:start-dev` | Same defaults and credential rule as PHP and Rust (§5.3) | The local Laravel environment supplies `dev-token` for a loopback runtime. Authentication errors name the credential variable | The local Laravel environment does the same. The default queue is `default` | Shipped in PHP 3.42.0 (sdk-php#575) and Laravel for Rust 0.4.0 (sdk-rust#396, #406) |
+| Worker in the dev loop | `laravel dev` runs and restarts it (§5.8) | The guide starts the Artisan worker as its own process | The guide starts `laravel durable-workflow:work` as its own process | Qualified on a fresh CLI 0.5.1 scaffold in [SDK Go #94](https://github.com/durable-workflow/sdk-go/pull/94) |
+| Env and config names | Same keys as Rust (§5.3) | `DURABLE_WORKFLOW_*`, including `POLL_TIMEOUT_SECONDS` and `WORKER_ID` | `DURABLE_WORKFLOW_*`, with `SERVER_URL` and `RUNTIME_NAMESPACE` fallbacks | PHP environment and worker flags shipped in 3.42.0 (sdk-php#573) |
+| Registration | `durable.Register` with `make` generators. Duplicates and non-struct inputs are refused | Opt-in discovery of attributed handlers, explicit `handlers`, and optional warnings for omitted attributed classes | `.worker(\|worker, app\| …)` callback. Duplicates are refused | PHP discovery shipped in 3.42.0 (sdk-php#574, #556) |
+| Explicit, typed names | Typed `Ref[In, Out]` with explicit names, one input struct | Attribute names. Untyped arrays in, `array` out | Explicit names. Typed registration, positional inputs (sdk-rust#386) | Covered by sdk-rust#386 |
+| Start from a controller | `dwlaravel.Start(r, ref, in)`, with the same refs for workflows in other languages | Starts a registered PHP class or a workflow by type name in another language | `start("type", input)` with any type | PHP starts by type from 3.42.0 (sdk-php#572) |
+| Start once (double submit) | `dwlaravel.StartOnce` | `WorkflowStartOptions(duplicatePolicy: 'use-existing')` | `start_once` returns the active run for a duplicate ID of the same type | Rust support shipped in 0.4.0 (sdk-rust#407) |
+| Signal, query, update, cancel | Package functions (§5.6) | The Laravel client and facade also address workflows by ID | `signal`, `query`, `update` and `cancel` on the facade | PHP ID-based operations shipped in 3.42.0 (sdk-php#572) |
+| Signed signal URLs | Parity with Rust, with routes registered automatically (§5.9) | `signalUrl` generates a signed confirmation link with a deduplicated form submission | `signal_url` and `signal_url::routes`: `GET` confirms, `POST` sends once, `501` without request-key deduplication | PHP support is in the published guide (sdk-php#571) |
+| Worker command | `durable-workflow:work`, same flags | `durable-workflow:work` with `--queue`, `--poll-timeout` and `--worker-id`. `durable-workflow:worker` is an alias | `durable-workflow:work` with the same flags | The PHP command and alias shipped in 3.42.0 (sdk-php#573) |
+| Startup line | Same line as PHP | "Registered and polling: runtime=… namespace=… queue=… workflows=[…] activities=[…] credential_role=…" | Namespace, queue, and sorted workflow and activity names | Rust startup detail shipped in 0.4.0 (sdk-rust#390) |
+| Worker resilience | One bad task fails, and polling continues | Keeps polling after a rejected workflow command | Not checked here | PHP fix tracked in sdk-php#569 |
+| Graceful shutdown | Drains within `SERVER_SHUTDOWN_TIMEOUT`. A second signal stops at once | `ext-pcntl` signals. A held activity delivery is left unstarted on shutdown as of PHP 3.45.1 (sdk-php#611) | Ctrl+C or `SIGTERM` drains current tasks | Go integration drain still needs acceptance proof |
+| Activities using framework services | The activity `ctx` carries the application, as a job's does (§5.7) | The container builds handler classes, with constructor injection | `LaravelWorkerExt` gives registered activities a Laravel service scope on each attempt | Rust support shipped in 0.4.0 (sdk-rust#408) |
+| Test fake | `dwlaraveltest.New(t, client)` with Laravel Go's `AssertStarted` vocabulary | `DurableWorkflow::fake()` with `assertWorkflowStarted`, `assertSignalSent` and more | `DurableWorkflow::fake(&app)` with `assert_workflow_started` and more | None |
+| Workflow code in tests | `dwlaraveltest.Run`, with stubs for activities this worker doesn't register | `WorkerTestHarness` (core) | `WorkflowEnvironment` (core) | None, but the guides should point to it |
+| Accidental runtime calls in tests | Refused under `APP_ENV=testing` unless a test opts in | Possible, if `.env` points at a runtime | Possible | Follow-up after the Go integration proves the rule |
 | Default workflow timeouts | Unset so Server policy applies | Unset so Server policy applies | Unset so Server policy applies | PHP sdk-php#576 and Rust sdk-rust#404 |
-| Default task queue | `default` | `default` from Laravel for Rust 0.4.0 | `default` | Tracked in .github#527 |
-| Startup errors | Unsupported Laravel or PHP refused; bad URL type refused; empty handlers refused | Config validated at boot; empty or duplicate registrations refused | All of these, plus unreachable runtime, credential and namespace messages (§5.11) | Unreachable and `401` messages: #575 and #406 |
-| Option names | `workflowId:`, `taskQueue:`, `executionTimeoutSeconds:` | `.id()`, `.queue()`, `.execution_timeout_seconds()` | `dwlaravel.ID`, `Queue`, `ExecutionTimeout` | The concepts and defaults match, and the spelling follows each language. Mapping table in §5.6 |
-| Coexistence docs | [Laravel adoption](https://durable-workflow.com/docs/laravel-adoption/) covers embedded v2 and service mode | [Coming from Laravel workflows](https://github.com/durable-workflow/sdk-rust/blob/main/docs/coming-from-laravel-workflows.md) | §5.13, to become a "Coming from Laravel Go workflows" guide | Go docs page, with this integration |
+| Default task queue | `default` | `default` | `default` from Laravel for Rust 0.4.0 | Tracked in .github#527 |
+| Startup errors | All of these, plus unreachable runtime, credential and namespace messages (§5.11) | Unsupported Laravel or PHP refused; bad URL type refused; empty handlers refused | Config validated at boot; empty or duplicate registrations refused | Unreachable and `401` messages: #575 and #406 |
+| Option names | `dwlaravel.ID`, `Queue`, `ExecutionTimeout` | `workflowId:`, `taskQueue:`, `executionTimeoutSeconds:` | `.id()`, `.queue()`, `.execution_timeout_seconds()` | The concepts and defaults match, and the spelling follows each language. Mapping table in §5.6 |
+| Coexistence docs | §5.13, to become a "Coming from Laravel Go workflows" guide | [Laravel adoption](https://durable-workflow.com/docs/laravel-adoption/) covers embedded v2 and service mode | [Coming from Laravel workflows](https://github.com/durable-workflow/sdk-rust/blob/main/docs/coming-from-laravel-workflows.md) | Go docs page, with this integration |
 
 <a id="tracked-gaps"></a>
 **Published parity work**
@@ -504,7 +504,7 @@ func checkout(ctx workflow.Context, in CheckoutInput) (Receipt, error) {
 }
 ```
 
-**How this lines up with PHP, Rust and Laravel Go**
+**How this lines up with Laravel Go, PHP and Rust**
 
 - **Payloads.** Struct fields use `json` tags, as Laravel Go workflow and job fields do.
 - **One input struct.** Every workflow, activity, signal, query and update takes one input
@@ -684,14 +684,14 @@ run, err := dwlaravel.Start(r, durable.CloseInvoice, input)
 
 **Start options** and their names in each language:
 
-| Meaning | PHP (`WorkflowStartOptions` / `start()`) | Rust (`StartOptions`) | Go |
+| Meaning | Go | PHP (`WorkflowStartOptions` / `start()`) | Rust (`StartOptions`) |
 | --- | --- | --- | --- |
-| Workflow ID | `workflowId:` | `.id(…)` | `dwlaravel.ID("order-42")`, or the `StartOnce` argument |
-| Task queue | `taskQueue:` | `.queue(…)` | `dwlaravel.Queue("orders")` |
-| Execution timeout | `executionTimeoutSeconds:` | `.execution_timeout_seconds(…)` | `dwlaravel.ExecutionTimeout(72 * time.Hour)` |
-| Run timeout | `runTimeoutSeconds:` | `.run_timeout_seconds(…)` | `dwlaravel.RunTimeout(time.Hour)` |
-| Reuse an open run | `duplicatePolicy: 'use-existing'` | none yet (#407) | `dwlaravel.StartOnce` |
-| Memo and search attributes | `memo:`, `searchAttributes:` | not in the Laravel layer | `dwlaravel.Memo(…)`, `dwlaravel.SearchAttributes(…)` |
+| Workflow ID | `dwlaravel.ID("order-42")`, or the `StartOnce` argument | `workflowId:` | `.id(…)` |
+| Task queue | `dwlaravel.Queue("orders")` | `taskQueue:` | `.queue(…)` |
+| Execution timeout | `dwlaravel.ExecutionTimeout(72 * time.Hour)` | `executionTimeoutSeconds:` | `.execution_timeout_seconds(…)` |
+| Run timeout | `dwlaravel.RunTimeout(time.Hour)` | `runTimeoutSeconds:` | `.run_timeout_seconds(…)` |
+| Reuse an open run | `dwlaravel.StartOnce` | `duplicatePolicy: 'use-existing'` | none yet (#407) |
+| Memo and search attributes | `dwlaravel.Memo(…)`, `dwlaravel.SearchAttributes(…)` | `memo:`, `searchAttributes:` | not in the Laravel layer |
 
 Go uses `time.Duration`. A timeout must be a whole number of seconds, at least 1. Anything else is
 refused with an error, rather than rounded. Unset timeouts are not sent (§5.12).
@@ -843,11 +843,11 @@ func TestCheckoutStartsTheWorkflow(t *testing.T) {
   `SetOpen(id)` makes `StartOnce` report `StartedExisting`.
 - **Test handle.** The fake takes `t`, because the framework's own test handle is internal (§2).
 
-| Concept | PHP fake | Rust fake | Go fake |
+| Concept | Go fake | PHP fake | Rust fake |
 | --- | --- | --- | --- |
-| Started | `assertWorkflowStarted` | `assert_workflow_started` | `AssertStarted` |
-| Signal sent | `assertSignalSent` | `assert_signal_sent` | `AssertSignalSent` |
-| Canned result | `setWorkflowResult` | `set_workflow_result` | `SetResult` |
+| Started | `AssertStarted` | `assertWorkflowStarted` | `assert_workflow_started` |
+| Signal sent | `AssertSignalSent` | `assertSignalSent` | `assert_signal_sent` |
+| Canned result | `SetResult` | `setWorkflowResult` | `set_workflow_result` |
 
 **2. Workflow code in-process.** These tests run on the core worker's own engine, not a separate
 simulator:
