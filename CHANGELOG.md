@@ -6,9 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-The core module still reads no environment variables. Entries that begin
-"Laravel Go integration" are for
-`go.durable-workflow.com/sdk/integrations/laravel`.
+## [0.33.1] - 2026-12-11
 
 ### Fixed
 
@@ -19,6 +17,12 @@ The core module still reads no environment variables. Entries that begin
   refused, as they are for a `dw.Unit` signal. A protected query keeps the
   single `input` argument its declared contract requires
   ([#238](https://github.com/durable-workflow/sdk-go/issues/238)).
+
+## [Laravel Go integration 0.10.0] - 2026-12-11
+
+These entries shipped in `go.durable-workflow.com/sdk/integrations/laravel`
+v0.10.0, tagged `integrations/laravel/v0.10.0`. The core module still reads
+no environment variables.
 
 ### Added
 
@@ -522,7 +526,9 @@ The core module still reads no environment variables. Entries that begin
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.33.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.33.1...HEAD
+[0.33.1]: https://github.com/durable-workflow/sdk-go/compare/v0.33.0...v0.33.1
+[Laravel Go integration 0.10.0]: https://github.com/durable-workflow/sdk-go/compare/integrations/laravel/v0.9.0...integrations/laravel/v0.10.0
 [0.33.0]: https://github.com/durable-workflow/sdk-go/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/durable-workflow/sdk-go/compare/v0.31.0...v0.32.0
 [0.31.0]: https://github.com/durable-workflow/sdk-go/compare/v0.30.0...v0.31.0
