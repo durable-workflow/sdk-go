@@ -68,7 +68,7 @@ func TestInstallWiresStockApplicationExactlyOnce(t *testing.T) {
 		"go.mod":           "module app\n\ngo 1.27\n\nrequire " + integration + " v0.2.0\n",
 		"bootstrap/app.go": stockBootstrap,
 		"package.json":     stockManifest(t),
-		".env":             "APP_ENV=local\nDURABLE_WORKFLOW_SERVER_URL=http://127.0.0.1:9999\nDURABLE_WORKFLOW_TASK_QUEUE=orders\n",
+		".env":             "APP_ENV=local\nDURABLE_WORKFLOW_RUNTIME_URL=http://127.0.0.1:9999\nDURABLE_WORKFLOW_TOKEN=fixture\nDURABLE_WORKFLOW_TASK_QUEUE=orders\n",
 		".env.example":     "APP_ENV=local\r\n",
 	}
 	writeFixture(t, root, files)
@@ -88,12 +88,23 @@ func TestInstallWiresStockApplicationExactlyOnce(t *testing.T) {
 		!strings.Contains(installed["bootstrap/app.go"], "\t\t// Keep the application route configuration.\n\t\tRoutes: laravel.Routes{},") {
 		t.Fatal(installed["bootstrap/app.go"])
 	}
-	if !strings.HasPrefix(installed[".env"], files[".env"]) || !strings.Contains(installed[".env"], "# DURABLE_WORKFLOW_RUNTIME_URL=") ||
+	if !strings.HasPrefix(installed[".env"], files[".env"]) || !strings.Contains(installed[".env"], "\n# DURABLE_WORKFLOW_SERVER_URL=") ||
+		!strings.Contains(installed[".env"], "\n# DURABLE_WORKFLOW_AUTH_TOKEN=\n") ||
+		!strings.Contains(installed[".env"], "\nDURABLE_WORKFLOW_CLIENT_TOKEN=\n") ||
 		strings.Count(installed[".env"], "DURABLE_WORKFLOW_TASK_QUEUE=") != 1 {
-		t.Fatal("existing settings or fallback precedence changed")
+		t.Fatalf("existing settings or alias precedence changed:\n%s", installed[".env"])
 	}
-	if !strings.Contains(installed[".env.example"], "# DURABLE_WORKFLOW_TASK_QUEUE=default\r\n") {
-		t.Fatal("missing documented default")
+	for _, line := range []string{
+		"# DURABLE_WORKFLOW_SERVER_URL=http://localhost:8080\r\n", "# DURABLE_WORKFLOW_AUTH_TOKEN=\r\n",
+		"# DURABLE_WORKFLOW_TASK_QUEUE=default\r\n",
+	} {
+		if !strings.Contains(installed[".env.example"], line) {
+			t.Fatalf("missing documented default %q", line)
+		}
+	}
+	if strings.Contains(installed[".env.example"], "DURABLE_WORKFLOW_RUNTIME_URL") ||
+		strings.Contains(installed[".env.example"], "DURABLE_WORKFLOW_TOKEN=") {
+		t.Fatal("the installer documented an alias instead of the canonical name")
 	}
 	var manifest struct{ Scripts map[string]string }
 	if err := json.Unmarshal([]byte(installed["package.json"]), &manifest); err != nil {

@@ -57,9 +57,12 @@ func TestLocalDefaultsAndCredentialRoles(t *testing.T) {
 
 func TestInvalidConfigurationStopsLaravelStartup(t *testing.T) {
 	for name, value := range map[string]string{
-		runtimeVariable:        "http://localhost:8080/api",
-		pollTimeoutVariable:    "61",
-		requestTimeoutVariable: "9999999999999999",
+		runtimeVariable:                      "http://localhost:8080/api",
+		"DURABLE_WORKFLOW_RUNTIME_URL":       "ftp://localhost:8080",
+		namespaceVariable:                    strings.Repeat("n", 256),
+		"DURABLE_WORKFLOW_RUNTIME_NAMESPACE": strings.Repeat("n", 256),
+		pollTimeoutVariable:                  "61",
+		requestTimeoutVariable:               "9999999999999999",
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := laravel.New(laravel.Options{
@@ -105,8 +108,8 @@ func TestWorkerExplainsStartupRefusalsWithoutAnnouncingReadiness(t *testing.T) {
 		stop bool
 		hint string
 	}{
-		{"refused credential", false, "Check DURABLE_WORKFLOW_WORKER_TOKEN or DURABLE_WORKFLOW_TOKEN"},
-		{"stopped runtime", true, "Start dw server:start-dev or set DURABLE_WORKFLOW_RUNTIME_URL"},
+		{"refused credential", false, "Check DURABLE_WORKFLOW_WORKER_TOKEN or DURABLE_WORKFLOW_AUTH_TOKEN"},
+		{"stopped runtime", true, "Start dw server:start-dev or set DURABLE_WORKFLOW_SERVER_URL"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

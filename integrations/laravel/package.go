@@ -33,18 +33,19 @@ type runtimeClient struct {
 
 // New creates a Laravel package. Register binds workflows and activities to a
 // fresh SDK registry. Optional configuration functions run after environment
-// defaults have been read.
+// defaults have been read, so values they set take precedence. They can read
+// other variables, including those in .env, through [Config.Env].
 func New(register func(*worker.Registry) error, configure ...func(*Config)) laravel.Package {
 	return &integration{register: register, configure: configure}
 }
 
 func (p *integration) Register(app *laravel.Registrar) error {
 	cfg := readConfig(app.Env())
-	if err := app.Env().Err(); err != nil {
-		return err
-	}
 	for _, configure := range p.configure {
 		configure(&cfg)
+	}
+	if err := app.Env().Err(); err != nil {
+		return err
 	}
 	if err := cfg.validate(); err != nil {
 		return err

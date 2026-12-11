@@ -1,7 +1,7 @@
 # Durable Workflow for Laravel Go
 
 This module connects a Laravel Go application to the service-mode Go SDK. It
-uses Laravel Go `v0.1.2` and the published Durable Workflow Go SDK pinned in
+uses Laravel Go `v0.3.0` and the published Durable Workflow Go SDK pinned in
 [`go.mod`](go.mod).
 The integration requires Go 1.27.
 
@@ -98,20 +98,42 @@ Laravel cancels the command context, the Go SDK stops polling and gives accepted
 work up to `SERVER_SHUTDOWN_TIMEOUT` to finish before deregistering. Wait for the
 old command to exit before starting a replacement.
 
-| Setting | Default |
-| --- | --- |
-| `DURABLE_WORKFLOW_RUNTIME_URL` | `http://localhost:8080` |
-| `DURABLE_WORKFLOW_NAMESPACE` | `default` |
-| `DURABLE_WORKFLOW_TASK_QUEUE` | `default` |
-| `DURABLE_WORKFLOW_TOKEN` | Shared credential |
-| `DURABLE_WORKFLOW_CLIENT_TOKEN` | Overrides the shared credential for the application client |
-| `DURABLE_WORKFLOW_WORKER_TOKEN` | Overrides the shared credential for the worker |
-| `DURABLE_WORKFLOW_REQUEST_TIMEOUT_SECONDS` | `60` |
-| `DURABLE_WORKFLOW_POLL_TIMEOUT_SECONDS` | `5`, from `0` (immediate poll) to `60` |
-| `DURABLE_WORKFLOW_WORKER_ID` | Generated per worker process |
+### Configuration
 
+The integration reads these variables from the process environment and the
+application's `.env` file, with the process environment taking precedence.
+The canonical names are shared by every Durable Workflow SDK. Aliases are
+read in the order listed, and a canonical name wins over its aliases. An
+empty value counts as unset.
+
+| Setting | Aliases, in order | Default |
+| --- | --- | --- |
+| `DURABLE_WORKFLOW_SERVER_URL` | `DURABLE_WORKFLOW_RUNTIME_URL` | `http://localhost:8080` |
+| `DURABLE_WORKFLOW_NAMESPACE` | `DURABLE_WORKFLOW_RUNTIME_NAMESPACE` | `default` |
+| `DURABLE_WORKFLOW_TASK_QUEUE` | | `default` |
+| `DURABLE_WORKFLOW_AUTH_TOKEN` | `DURABLE_WORKFLOW_TOKEN` | Credential shared by the client and the worker |
+| `DURABLE_WORKFLOW_CLIENT_TOKEN` | | Overrides the shared credential for the application client |
+| `DURABLE_WORKFLOW_WORKER_TOKEN` | | Overrides the shared credential for the worker |
+| `DURABLE_WORKFLOW_REQUEST_TIMEOUT_SECONDS` | | `60` |
+| `DURABLE_WORKFLOW_POLL_TIMEOUT_SECONDS` | | `5`, from `0` (immediate poll) to `60` |
+| `DURABLE_WORKFLOW_WORKER_ID` | | Generated per worker process |
+
+The client therefore uses `DURABLE_WORKFLOW_CLIENT_TOKEN`, then
+`DURABLE_WORKFLOW_AUTH_TOKEN`, then `DURABLE_WORKFLOW_TOKEN`, and the worker
+uses `DURABLE_WORKFLOW_WORKER_TOKEN` in place of the first.
 The worker requests the configured poll timeout within Server limits and keeps
 at least five extra seconds to receive the response.
+
+Functions passed to `dwlaravel.New` run after the environment is read, so a
+value set in code takes precedence. They run before Laravel copies `.env` into
+the process environment, so read your own variables through `cfg.Env()`
+rather than `os.Getenv`:
+
+```go
+dwlaravel.New(durable.Register, func(cfg *dwlaravel.Config) {
+    cfg.TaskQueue = cfg.Env().String("ORDERS_TASK_QUEUE", cfg.TaskQueue)
+})
+```
 
 ### Test workflow starts in Laravel requests
 
