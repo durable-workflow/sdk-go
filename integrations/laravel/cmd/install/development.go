@@ -9,11 +9,14 @@ import (
 	"strings"
 )
 
+// settings lists the canonical names the installer documents. When an alias
+// is already set, the canonical line is written commented out, because a
+// canonical name in .env would take precedence over the alias.
 var settings = []struct{ key, value, fallback string }{
-	{"DURABLE_WORKFLOW_RUNTIME_URL", "http://localhost:8080", "DURABLE_WORKFLOW_SERVER_URL"},
+	{"DURABLE_WORKFLOW_SERVER_URL", "http://localhost:8080", "DURABLE_WORKFLOW_RUNTIME_URL"},
 	{"DURABLE_WORKFLOW_NAMESPACE", "default", "DURABLE_WORKFLOW_RUNTIME_NAMESPACE"},
 	{"DURABLE_WORKFLOW_TASK_QUEUE", "default", ""},
-	{"DURABLE_WORKFLOW_TOKEN", "", ""},
+	{"DURABLE_WORKFLOW_AUTH_TOKEN", "", "DURABLE_WORKFLOW_TOKEN"},
 	{"DURABLE_WORKFLOW_CLIENT_TOKEN", "", ""},
 	{"DURABLE_WORKFLOW_WORKER_TOKEN", "", ""},
 	{"DURABLE_WORKFLOW_POLL_TIMEOUT_SECONDS", "5", ""},

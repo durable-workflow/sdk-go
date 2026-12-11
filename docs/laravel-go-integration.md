@@ -382,14 +382,16 @@ dwlaravel.New(durable.Register, func(cfg *dwlaravel.Config) {
 })
 ```
 
-The variables and defaults are the same as in PHP and Rust:
+The variables and defaults are the same as in PHP and Rust. The first name in each row is
+canonical and wins over the aliases after it, and an empty value counts as unset
+([durable-workflow/.github#621](https://github.com/durable-workflow/.github/issues/621)):
 
 | Variable | Default | `Config` field | PHP | Rust |
 | --- | --- | --- | --- | --- |
-| `DURABLE_WORKFLOW_RUNTIME_URL`, then `DURABLE_WORKFLOW_SERVER_URL` | `http://localhost:8080` | `RuntimeURL` | ✓ (no fallback) | ✓ |
+| `DURABLE_WORKFLOW_SERVER_URL`, then `DURABLE_WORKFLOW_RUNTIME_URL` | `http://localhost:8080` | `RuntimeURL` | ✓ (no fallback) | ✓ |
 | `DURABLE_WORKFLOW_NAMESPACE`, then `DURABLE_WORKFLOW_RUNTIME_NAMESPACE` | `default` | `Namespace` | ✓ (no fallback) | ✓ |
 | `DURABLE_WORKFLOW_TASK_QUEUE` | `default` | `TaskQueue` | ✓ | ✓ after #396 |
-| `DURABLE_WORKFLOW_TOKEN` | none, but see the `dev-token` rule | `Token` | ✓ | ✓ |
+| `DURABLE_WORKFLOW_AUTH_TOKEN`, then `DURABLE_WORKFLOW_TOKEN` | none, but see the `dev-token` rule | `Token` | ✓ | ✓ |
 | `DURABLE_WORKFLOW_CLIENT_TOKEN` | none | `ClientToken` | ✓ | ✓ |
 | `DURABLE_WORKFLOW_WORKER_TOKEN` | none | `WorkerToken` | ✓ | ✓ |
 | `DURABLE_WORKFLOW_POLL_TIMEOUT_SECONDS` | `5`, from 0 to 60 | `PollTimeout` | config only (#573) | ✓ |
@@ -410,7 +412,7 @@ The variables and defaults are the same as in PHP and Rust:
   only when all of these hold:
   - `APP_ENV` is `local`. Laravel Go defaults it to `production`.
   - The runtime URL's host is `localhost`, `127.0.0.1` or `::1`.
-  - None of the three token variables is set.
+  - None of the token variables is set.
 
   The integration then uses `dev-token`, which is `dw server:start-dev`'s default token, and logs
   this once at info level. The value is public, and loopback only reaches a server on the same
@@ -903,8 +905,8 @@ the developer's local runtime. Laravel Go tests otherwise read the same `.env`.
 | Duplicate wire name | `Register` | The core's `workflow registration "orders.checkout" at durable/durable.go:12 collides with durable/legacy.go:8` |
 | Non-struct input | `Register` | The core's `signal registration "decide" at durable/durable.go:15: input type must be a struct` |
 | `durable.Register` registers nothing | `durable-workflow:work` | `no workflows or activities are registered: add them to durable.Register (laravel durable-workflow:make-workflow)` |
-| Runtime unreachable | First client call, worker registration | `can't reach the Durable Workflow runtime at http://localhost:8080 (connection refused): start one with "dw server:start-dev", or set DURABLE_WORKFLOW_RUNTIME_URL` |
-| Credential refused | First client call, worker registration | `the runtime at http://localhost:8080 refused the worker credential (401): set DURABLE_WORKFLOW_WORKER_TOKEN or DURABLE_WORKFLOW_TOKEN ("dw server:start-dev" uses dev-token)` |
+| Runtime unreachable | First client call, worker registration | `can't reach the Durable Workflow runtime at http://localhost:8080 (connection refused): start one with "dw server:start-dev", or set DURABLE_WORKFLOW_SERVER_URL` |
+| Credential refused | First client call, worker registration | `the runtime at http://localhost:8080 refused the worker credential (401): set DURABLE_WORKFLOW_WORKER_TOKEN or DURABLE_WORKFLOW_AUTH_TOKEN ("dw server:start-dev" uses dev-token)` |
 | Namespace missing | Same | `namespace "billing" doesn't exist on http://localhost:8080: create it with "dw namespace:create billing", or set DURABLE_WORKFLOW_NAMESPACE` |
 | Signal URLs unsupported | `POST` to a signal URL, or `SignalURLsSupported` | `501`, and a log line naming `command_request_keys` |
 

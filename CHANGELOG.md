@@ -6,6 +6,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+The core module still reads no environment variables. These entries are for
+the Laravel Go integration, `go.durable-workflow.com/sdk/integrations/laravel`.
+
+### Added
+
+- Laravel Go integration: `DURABLE_WORKFLOW_SERVER_URL` and
+  `DURABLE_WORKFLOW_AUTH_TOKEN` are read as the canonical server URL and shared
+  token names that every Durable Workflow SDK uses
+  ([durable-workflow/.github#621](https://github.com/durable-workflow/.github/issues/621)).
+  `DURABLE_WORKFLOW_RUNTIME_URL`, `DURABLE_WORKFLOW_RUNTIME_NAMESPACE` and
+  `DURABLE_WORKFLOW_TOKEN` keep working as aliases.
+- Laravel Go integration: `Config.Env` returns the Laravel environment,
+  including `.env`, so configuration functions passed to `dwlaravel.New` can
+  read application variables. They run before Laravel exports `.env` into the
+  process environment, so `os.Getenv` there doesn't see `.env` values.
+
+### Changed
+
+- Laravel Go integration: `DURABLE_WORKFLOW_SERVER_URL` now takes precedence
+  over `DURABLE_WORKFLOW_RUNTIME_URL`. Before, `DURABLE_WORKFLOW_RUNTIME_URL`
+  won. This only matters when both are set to different values. The client
+  token resolves `DURABLE_WORKFLOW_CLIENT_TOKEN`, then
+  `DURABLE_WORKFLOW_AUTH_TOKEN`, then `DURABLE_WORKFLOW_TOKEN`; the worker
+  token does the same starting from `DURABLE_WORKFLOW_WORKER_TOKEN`.
+- Laravel Go integration: the installer writes `DURABLE_WORKFLOW_SERVER_URL`
+  and `DURABLE_WORKFLOW_AUTH_TOKEN` to `.env` and `.env.example`, commented out
+  when an alias is already set. Error messages name the canonical variables.
+- Laravel Go integration: the module requires Go SDK v0.33.0, `workflowtest`
+  v0.1.1 and Laravel Go v0.3.0 or later
+  ([#232](https://github.com/durable-workflow/sdk-go/issues/232)).
+
 ## [0.33.0] - 2026-12-10
 
 ### Added

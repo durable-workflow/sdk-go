@@ -259,6 +259,25 @@ Configure the worker's recorder on its own registration. Omit the recorder
 to disable recording. An interface holding a typed nil still counts as configured.
 [Shared metric names and labels](https://github.com/durable-workflow/.github/blob/3b27830994a501fff53439436ab40c8affdce6e4/sdk-metrics/contract.json)
 
+## Environment variables
+
+The core module never reads the environment: pass the endpoint, namespace and
+token in `client.Config` and `worker.RegistrationConfig`. The
+[Laravel Go integration](integrations/laravel) reads the names that every
+Durable Workflow SDK shares. An empty value counts as unset, a canonical name
+wins over its aliases, and configuration set in code wins over both.
+
+| Setting | Canonical name | Aliases, in order | Default |
+| --- | --- | --- | --- |
+| Server URL | `DURABLE_WORKFLOW_SERVER_URL` | `DURABLE_WORKFLOW_RUNTIME_URL` | `http://localhost:8080` |
+| Worker token | `DURABLE_WORKFLOW_WORKER_TOKEN` | `DURABLE_WORKFLOW_AUTH_TOKEN`, then `DURABLE_WORKFLOW_TOKEN` | none |
+| Client token | `DURABLE_WORKFLOW_CLIENT_TOKEN` | `DURABLE_WORKFLOW_AUTH_TOKEN`, then `DURABLE_WORKFLOW_TOKEN` | none |
+| Namespace | `DURABLE_WORKFLOW_NAMESPACE` | `DURABLE_WORKFLOW_RUNTIME_NAMESPACE` | `default` |
+| Task queue | `DURABLE_WORKFLOW_TASK_QUEUE` | none | `default` |
+
+`DURABLE_WORKFLOW_AUTH_TOKEN` is the token shared by both roles. The examples
+and conformance scripts in this repository read their own `DW_*` variables.
+
 ## Supported Go versions
 
 The SDK supports the two most recent major Go releases, matching the Go

@@ -129,7 +129,7 @@ func workerError(err error) error {
 	}
 	switch {
 	case refusal.StatusCode == http.StatusUnauthorized || refusal.StatusCode == http.StatusForbidden:
-		return fmt.Errorf("%w. Check DURABLE_WORKFLOW_WORKER_TOKEN or DURABLE_WORKFLOW_TOKEN", err)
+		return fmt.Errorf("%w. Check %s or %s", err, workerTokenVariable, sharedTokenVariables[0])
 	case refusal.Code == "request_failed":
 		return fmt.Errorf("%w. Start dw server:start-dev or set %s", err, runtimeVariable)
 	default:
