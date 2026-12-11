@@ -36,11 +36,11 @@ printf '%s\n' "$workdir"
 ```
 
 From this checkout in a second terminal, run the sample. Substitute the path
-printed in the first terminal for `/path/to/workdir`. Set `DW_ENDPOINT` to
-the listening address shown by the server.
+printed in the first terminal for `/path/to/workdir`. Set
+`DURABLE_WORKFLOW_SERVER_URL` to the listening address shown by the server.
 
 ```sh
-DW_ENDPOINT="http://127.0.0.1:PORT" DW_AUTH_TOKEN="$(cat /path/to/workdir/token)" go run ./examples/firstworkflow
+DURABLE_WORKFLOW_SERVER_URL="http://127.0.0.1:PORT" DURABLE_WORKFLOW_AUTH_TOKEN="$(cat /path/to/workdir/token)" go run ./examples/firstworkflow
 ```
 
 The program registers a Go worker, starts a selected run, completes its
@@ -54,8 +54,8 @@ into an empty directory to run the sample with the installed Go SDK.
 
 ```sh
 go mod init hello-workflow
-go get go.durable-workflow.com/sdk@v0.18.0
-DW_ENDPOINT="http://127.0.0.1:PORT" DW_AUTH_TOKEN="$(cat /path/to/workdir/token)" go run .
+go get go.durable-workflow.com/sdk@v0.33.0
+DURABLE_WORKFLOW_SERVER_URL="http://127.0.0.1:PORT" DURABLE_WORKFLOW_AUTH_TOKEN="$(cat /path/to/workdir/token)" go run .
 ```
 
 ## Documentation
