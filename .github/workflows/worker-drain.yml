@@ -41,7 +41,7 @@ jobs:
           persist-credentials: false
       - name: Run all seven cases against the published module
         env:
-          SDK_TAG: ${{ inputs.sdk_tag || (github.ref_type == 'tag' && github.ref_name) || 'v0.33.0' }}
+          SDK_TAG: ${{ inputs.sdk_tag || (github.ref_type == 'tag' && github.ref_name) || 'v0.33.1' }}
         run: |
           test "$(git -C .lifecycle-corpus rev-parse HEAD)" = fe82fd46f1c8b10652d28a1e067d2f2a67995631
           bash scripts/conformance/worker_lifecycle/run-lifecycle.sh \
