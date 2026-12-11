@@ -44,23 +44,35 @@ func printFailure(err error) {
 	}
 	switch {
 	case request.StatusCode == 0 && request.Code == "request_failed":
-		log.Printf("Connection error. Check that dw server:start-dev is running at %s, or set DW_ENDPOINT to its listening address.",
+		log.Printf("Connection error. Check that dw server:start-dev is running at %s, or set DURABLE_WORKFLOW_SERVER_URL to its listening address.",
 			request.Endpoint)
 	case request.StatusCode == http.StatusUnauthorized:
-		log.Print("Set DW_AUTH_TOKEN to the contents of the dev server's token file.")
+		log.Print("Set DURABLE_WORKFLOW_AUTH_TOKEN to the contents of the dev server's token file.")
 	}
+}
+
+// firstEnv returns the first non-empty variable. The canonical names are shared
+// by every Durable Workflow SDK (durable-workflow/.github#621); DW_ENDPOINT and
+// DW_AUTH_TOKEN are the names earlier versions of this sample read.
+func firstEnv(names ...string) string {
+	for _, name := range names {
+		if value := os.Getenv(name); value != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 func run(parent context.Context) (err error) {
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 	defer cancel()
-	endpoint := os.Getenv("DW_ENDPOINT")
+	endpoint := firstEnv("DURABLE_WORKFLOW_SERVER_URL", "DW_ENDPOINT")
 	if endpoint == "" {
 		endpoint = "http://127.0.0.1:8080"
 	}
-	token := os.Getenv("DW_AUTH_TOKEN")
+	token := firstEnv("DURABLE_WORKFLOW_AUTH_TOKEN", "DW_AUTH_TOKEN")
 	if token == "" {
-		log.Print("DW_AUTH_TOKEN is empty. The dev server expects the token from its token file.")
+		log.Print("DURABLE_WORKFLOW_AUTH_TOKEN is empty. The dev server expects the token from its token file.")
 	}
 	queue := "first-workflow-" + rand.Text()
 
