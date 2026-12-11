@@ -3,7 +3,7 @@ module go.durable-workflow.com/sdk/scripts/conformance/decode_recovery
 go 1.26.0
 
 require (
-	go.durable-workflow.com/sdk v0.32.0
+	go.durable-workflow.com/sdk v0.33.0
 	go.durable-workflow.com/sdk/payloadcrypto v0.1.0
 )
 
