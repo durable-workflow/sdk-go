@@ -6,8 +6,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-The core module still reads no environment variables. These entries are for
-the Laravel Go integration, `go.durable-workflow.com/sdk/integrations/laravel`.
+The core module still reads no environment variables. Entries that begin
+"Laravel Go integration" are for
+`go.durable-workflow.com/sdk/integrations/laravel`.
+
+### Fixed
+
+- A query registered with `dw.Unit` input accepts an empty argument list, as
+  workflow input and signals already did. Before, the worker refused it with
+  `query_payload_decode_failed`, so a query sent with `{"input": []}` or with
+  no input failed. A single `null` and more than one argument are still
+  refused, as they are for a `dw.Unit` signal. A protected query keeps the
+  single `input` argument its declared contract requires
+  ([#238](https://github.com/durable-workflow/sdk-go/issues/238)).
 
 ### Added
 

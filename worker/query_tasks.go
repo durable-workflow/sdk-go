@@ -156,7 +156,9 @@ func (r *Registration) executeQuery(ctx context.Context, task *queryClaim) ([]by
 	} else {
 		reader := r.payloadReader()
 		reader.codec = payload.Codec{}
-		queryArgs, err = reader.handlerArgument(ctx, payload.QueryInput, task.Codec, task.QueryArguments, false)
+		// A query is not recorded in history, so accepting an empty
+		// list for a dw.Unit input cannot change a replay decision.
+		queryArgs, err = reader.handlerArgument(ctx, payload.QueryInput, task.Codec, task.QueryArguments, handler.unitInput)
 		if err != nil {
 			return nil, queryInputFailure(err), false
 		}

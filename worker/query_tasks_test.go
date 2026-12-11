@@ -517,3 +517,117 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 		})
 	}
 }
+
+// A dw.Unit query takes the same argument lists as a dw.Unit signal. The
+// Server sends an empty list for both an empty and an absent request input.
+func TestUnitQueryAcceptsTheArgumentListsAUnitSignalAccepts(t *testing.T) {
+	type order struct{ Separator string }
+	ref := durableworkflow.Workflow[durableworkflow.Unit, durableworkflow.Unit]("fixture.unit-query")
+	unitQuery := durableworkflow.Query[durableworkflow.Unit, string]("items")
+	structQuery := durableworkflow.Query[order, string]("joined")
+	unitSignal := durableworkflow.Signal[durableworkflow.Unit]("poke")
+	var registry Registry
+	if err := RegisterWorkflow(&registry, ref, func(ctx workflow.Context, _ durableworkflow.Unit) (durableworkflow.Unit, error) {
+		return durableworkflow.Unit{}, workflow.Sleep(ctx, time.Hour)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := RegisterQuery(&registry, ref, unitQuery, func(workflow.ReadOnlyContext, durableworkflow.Unit) (string, error) {
+		return "widget", nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := RegisterQuery(&registry, ref, structQuery, func(_ workflow.ReadOnlyContext, in order) (string, error) {
+		return "widget" + in.Separator, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := RegisterSignal(&registry, ref, unitSignal, func(workflow.Context, durableworkflow.Unit) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	decl, err := registry.declaration()
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := Registration{queries: decl.QueryHandlers, workflows: decl.WorkflowHandlers}
+	signal := decl.SignalHandlers[ref.Name()][unitSignal.Name()]
+	envelope := func(t *testing.T, arguments []any) json.RawMessage {
+		t.Helper()
+		wire, err := json.Marshal(avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, arguments)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return wire
+	}
+	start := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	claim := func(t *testing.T, name string, arguments json.RawMessage) *queryClaim {
+		return &queryClaim{
+			Name: name, QueryArguments: arguments,
+			workflowObservation: workflowObservation{
+				Run: "run-1", Workflow: ref.Name(), Codec: "avro",
+				Clock: replayClock{
+					Schema: "durable-workflow.worker-replay-clock/v1", Source: "run_started_at", RunID: "run-1", Start: start,
+				},
+				WorkflowArguments: envelope(t, []any{}), LastSequence: 2,
+				History: []historyEvent{{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"}},
+			},
+		}
+	}
+	for _, shape := range []struct {
+		name      string
+		arguments []any
+		accepted  bool
+	}{
+		// {"input": []} and an absent input both reach the worker as no arguments.
+		{name: "no arguments", arguments: []any{}, accepted: true},
+		{name: "one encoded unit", arguments: []any{durableworkflow.Unit{}}, accepted: true},
+		{name: "one empty map", arguments: []any{map[string]any{}}, accepted: true},
+		// The Server encodes {"input": [{}]} as PHP does: {} becomes an empty list.
+		{name: "one empty list", arguments: []any{[]any{}}, accepted: false},
+		{name: "one null", arguments: []any{nil}, accepted: false},
+		{name: "two arguments", arguments: []any{map[string]any{}, map[string]any{}}, accepted: false},
+	} {
+		t.Run(shape.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			arguments := envelope(t, shape.arguments)
+			frame, err := worker.payloadReader().handlerArgument(ctx, payload.SignalInput, "avro", arguments, signal.unitInput)
+			if err == nil {
+				err = signal.validateArgument(frame)
+			}
+			if signalAccepted := err == nil; signalAccepted != shape.accepted {
+				t.Fatalf("dw.Unit signal accepted = %t (%v), want %t", signalAccepted, err, shape.accepted)
+			}
+			result, fault, abandoned := worker.executeQuery(ctx, claim(t, unitQuery.Name(), arguments))
+			if abandoned {
+				t.Fatal("query abandoned its slot")
+			}
+			if !shape.accepted {
+				if fault == nil || fault.Reason != "query_payload_decode_failed" {
+					t.Fatalf("dw.Unit query fault = %v, want query_payload_decode_failed", fault)
+				}
+				return
+			}
+			if fault != nil {
+				t.Fatalf("dw.Unit query failed: %v", fault)
+			}
+			var got string
+			if err := avro.Unmarshal(result, &got); err != nil || got != "widget" {
+				t.Fatalf("dw.Unit query result = %q, %v", got, err)
+			}
+		})
+	}
+	t.Run("struct input still requires its argument", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		_, fault, _ := worker.executeQuery(ctx, claim(t, structQuery.Name(), envelope(t, []any{})))
+		if fault == nil || fault.Reason != "query_payload_decode_failed" {
+			t.Fatalf("struct query with no arguments: %v, want query_payload_decode_failed", fault)
+		}
+		result, fault, _ := worker.executeQuery(ctx, claim(t, structQuery.Name(), envelope(t, []any{order{Separator: "!"}})))
+		var got string
+		if fault != nil || avro.Unmarshal(result, &got) != nil || got != "widget!" {
+			t.Fatalf("struct query result = %q, %v", got, fault)
+		}
+	})
+}
