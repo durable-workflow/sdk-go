@@ -53,7 +53,7 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	runner := worker.New(&registry, worker.RegistrationConfig{
+	runner := worker.New(&registry, worker.Config{
 		Endpoint: endpoint, Token: token, TaskQueue: args[2], WorkerID: "go-failure-" + rand.Text(),
 	})
 	err = runner.Run(ctx)

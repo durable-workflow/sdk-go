@@ -83,7 +83,7 @@ func TestPublishedWorkerReportsFailureDetails(t *testing.T) {
 			if err := worker.RegisterActivity(&registry, activity, failWithClassifiedError); err != nil {
 				t.Fatal(err)
 			}
-			registration, err := worker.Register(t.Context(), &registry, worker.RegistrationConfig{
+			registration, err := worker.Register(t.Context(), &registry, worker.Config{
 				Endpoint: server.URL, WorkerID: "producer", TaskQueue: "fixture",
 			})
 			if err != nil {
