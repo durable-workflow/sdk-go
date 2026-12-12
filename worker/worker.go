@@ -20,10 +20,12 @@ const (
 	defaultShutdownTimeout = 20 * time.Second
 	activityStopGrace      = 500 * time.Millisecond
 	workerDeregisterBudget = 4 * time.Second
+	defaultTaskSlots       = 10
 )
 
-// Worker runs one slot per registered workflow, activity, query, and update
-// validation task family.
+// Worker runs Config.MaxConcurrentWorkflowTasks workflow slots and
+// Config.MaxConcurrentActivityTasks activity slots, and one slot each for
+// queries and update validation.
 type Worker struct {
 	registry *Registry
 	config   Config
@@ -72,7 +74,7 @@ func (w *Worker) Run(ctx context.Context) error {
 		shutdownTimeout = defaultShutdownTimeout
 	}
 	pollFailure := serve(pollContext, stop, registration, shutdownTimeout)
-	if registration.activityRetired {
+	if registration.activityRetired.Load() {
 		// The original callback may still have side effects. Leave the
 		// claim until lease expiry, which fences any replacement attempt.
 		drainError = errActivitySlotRetired
@@ -162,27 +164,8 @@ func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, s
 		}()
 	}
 
-	results := make(chan error, 4)
-	pollers := 0
-	if len(r.workflows) > 0 {
-		pollers++
-		go func() { results <- r.poll(ctx, taskContext, r.runOneWorkflow) }()
-	}
-	if len(r.activities) > 0 {
-		pollers++
-		runActivity := func(pollContext, taskContext context.Context, task *claimedTask) (bool, error) {
-			return r.runOneActivity(pollContext, taskContext, abandonActivity, task)
-		}
-		go func() { results <- r.poll(ctx, taskContext, runActivity) }()
-	}
-	if len(r.queries) > 0 {
-		pollers++
-		go func() { results <- r.poll(ctx, taskContext, r.runOneQuery) }()
-	}
-	if r.protectedSignals || r.protectedUpdates || len(r.validators) > 0 {
-		pollers++
-		go func() { results <- r.poll(ctx, taskContext, r.runOneUpdateValidation) }()
-	}
+	results := make(chan error, cap(r.workflowSlot)+cap(r.activitySlot)+2)
+	pollers := r.startPollers(ctx, taskContext, abandonActivity, results)
 	if pollers == 0 {
 		return errors.New("worker has no workflow or activity handlers")
 	}
@@ -198,6 +181,35 @@ func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, s
 		return errors.New("worker has no remaining task slots")
 	}
 	return failure
+}
+
+// startPollers starts one poller per workflow and activity slot and one each
+// for queries and update validation, and returns how many it started.
+func (r *Registration) startPollers(ctx, taskContext context.Context, abandonActivity <-chan struct{}, results chan<- error) int {
+	var families []func(context.Context, context.Context, *claimedTask) (bool, error)
+	if len(r.workflows) > 0 {
+		for range cap(r.workflowSlot) {
+			families = append(families, r.runOneWorkflow)
+		}
+	}
+	if len(r.activities) > 0 {
+		runActivity := func(pollContext, taskContext context.Context, task *claimedTask) (bool, error) {
+			return r.runOneActivity(pollContext, taskContext, abandonActivity, task)
+		}
+		for range cap(r.activitySlot) {
+			families = append(families, runActivity)
+		}
+	}
+	if len(r.queries) > 0 {
+		families = append(families, r.runOneQuery)
+	}
+	if r.protectedSignals || r.protectedUpdates || len(r.validators) > 0 {
+		families = append(families, r.runOneUpdateValidation)
+	}
+	for _, runOne := range families {
+		go func() { results <- r.poll(ctx, taskContext, runOne) }()
+	}
+	return len(families)
 }
 
 func advanceWorkerDrain(finished <-chan struct{}, grace time.Duration, cancelTasks context.CancelCauseFunc, abandonActivity chan<- struct{}) {
@@ -221,6 +233,10 @@ func (r *Registration) poll(pollContext, taskContext context.Context, runOne fun
 	for pollContext.Err() == nil {
 		var task claimedTask
 		worked, err := runOne(pollContext, taskContext, &task)
+		if task.retired {
+			// This slot's callback may still be running. The other slots continue.
+			return nil
+		}
 		if err == nil {
 			if !worked && r.pollTimeoutSeconds() == 0 {
 				waitBeforeNextPoll(pollContext)

@@ -6,7 +6,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `worker.Config.MaxConcurrentWorkflowTasks` and `MaxConcurrentActivityTasks`
+  run several workflow and activity tasks at once. The worker registers the
+  limits with the Server, keeps one long poll open per task family, and
+  reports free slots in its heartbeat. Shutdown waits for every running task
+  within `ShutdownTimeout`, and a slot whose callback outlives shutdown is
+  retired without stopping the others ([#245](https://github.com/durable-workflow/sdk-go/issues/245)).
+
 ### Changed
+
+- **Breaking:** a worker now runs up to 10 workflow tasks and 10 activity
+  tasks at once by default, matching the PHP, Python and Rust SDKs. Earlier
+  releases ran one of each. **Upgrading:** handlers, metrics recorders,
+  loggers and payload protectors must be safe for concurrent use. Set both
+  limits to 1 to keep serial execution.
 
 - **Breaking:** an error returned from a workflow now fails the run, as in the
   Python and Rust SDKs. Before, only a returned `*dw.ApplicationError` failed

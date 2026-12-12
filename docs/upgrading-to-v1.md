@@ -89,3 +89,23 @@ release still selects one activity future followed by one timer future; later
 releases accept more members without changing the signature. Identifiers whose
 documentation has an `Experimental:` paragraph can still change in a v1 minor
 release. Everything else keeps its meaning throughout v1.
+
+## Workers run tasks concurrently
+
+*Changed in v0.34.0.*
+
+A worker now runs up to 10 workflow tasks and 10 activity tasks at once, as
+the PHP, Python and Rust SDKs do. v0.33 and earlier ran one task of each kind.
+Workflow code is unaffected because each run replays in its own coroutine.
+Activity handlers, and any metrics recorder, logger or payload protector you
+configure, must be safe for concurrent use.
+
+To keep serial execution, set both limits to 1:
+
+```go
+worker.Config{
+    // ...
+    MaxConcurrentWorkflowTasks: 1,
+    MaxConcurrentActivityTasks: 1,
+}
+```

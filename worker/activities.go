@@ -87,8 +87,12 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	var response struct {
 		Task *activityClaim `json:"task"`
 	}
+	if err := enterSlot(pollContext, r.activityPoll); err != nil {
+		return false, err
+	}
 	pollStart := time.Now()
 	err = r.pollTransport().Request(pollContext, "poll activity", http.MethodPost, "/api/worker/activity-tasks/poll", protocolHeader, protocolVersion, poll, &response, headers...)
+	<-r.activityPoll
 	r.recordPoll(pollContext, "activity", pollStart, response.Task != nil, err)
 	if err != nil {
 		return false, err
@@ -113,8 +117,13 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 		claim.traceParent = r.traceCapability.Origin(claim.TraceOrigin)
 	}
 
-	r.activityBusy.Store(true)
-	defer func() { r.activityBusy.Store(r.activityRetired) }()
+	r.activityBusy.Add(1)
+	retired := false
+	defer func() {
+		if !retired {
+			r.activityBusy.Add(-1)
+		}
+	}()
 
 	handler, registered := r.activities[claim.Type]
 	executionContext, endExecution := claim.executionContext(taskContext, r.renewActivity)
@@ -160,7 +169,11 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 			observed = watch.stop
 		}
 		if !stopped {
-			r.activityRetired = true
+			retired = true
+			r.activityRetired.Store(true)
+			if task != nil {
+				task.retired = true
+			}
 			attrs := []any{"activity_type", claim.Type, "task_id", claim.TaskID, "worker_id", r.workerID,
 				"retired_activity_slots", 1}
 			r.logger.WarnContext(taskContext, "Retired Go activity execution slot",

@@ -54,6 +54,9 @@ type claimedTask struct {
 	workflow   *workflowClaim
 	query      *queryClaim
 	validation *updateValidationClaim
+	// retired reports that the task's callback outlived it and its slot
+	// stopped taking work.
+	retired bool
 }
 
 func (task *claimedTask) attrs() []any {

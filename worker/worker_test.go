@@ -352,7 +352,7 @@ func TestManagedShutdownBoundsAnUncooperativeWorkflow(t *testing.T) {
 	defer stop()
 	w := New(&registry, Config{
 		Endpoint: server.URL, WorkerID: "owner", TaskQueue: "queue", ShutdownTimeout: 40 * time.Millisecond,
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), MaxConcurrentWorkflowTasks: 1,
 	})
 	running := make(chan error, 1)
 	go func() { running <- w.Run(ctx) }()
