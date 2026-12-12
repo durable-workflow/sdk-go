@@ -12,7 +12,6 @@ import (
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/names"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
-	"go.durable-workflow.com/sdk/worker/internal/failure"
 )
 
 // InProcessRun contains a typed workflow result and a synthetic history. Complete
@@ -27,8 +26,8 @@ type InProcessRun[Out any] struct {
 // RunWorkflowInProcess runs the worker's replay engine with a virtual clock
 // and the caller's activity fakes. Give each parallel test its own Registry.
 // Successful activities with default options and sequential timers are
-// supported. A classified error returned by the workflow includes its failed
-// history. Errors after the workflow starts also return the history recorded so far.
+// supported. An error returned by the workflow fails the run, and the run's
+// History records that failure. Errors after the workflow starts also return the history recorded so far.
 func RunWorkflowInProcess[In, Out any](
 	ctx context.Context, registry *Registry, ref dw.WorkflowRef[In, Out], input In, startTime time.Time,
 ) (run InProcessRun[Out], runErr error) {
@@ -91,13 +90,7 @@ func RunWorkflowInProcess[In, Out any](
 			if !replayed.workflowReturnedError || len(replayed.prefix) != 0 {
 				return run, replayed.err
 			}
-			report, classified, err := failure.ReportApplication(replayed.err)
-			if err != nil {
-				return run, errors.Join(replayed.err, err)
-			}
-			if !classified {
-				return run, replayed.err
-			}
+			report := workflowRunFailure(replayed.err)
 			run.History, err = history.export(workflowType, startTime, argumentBlob, "", &report)
 			if err != nil {
 				return run, errors.Join(replayed.err, err)

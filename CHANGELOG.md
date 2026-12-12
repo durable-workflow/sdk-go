@@ -6,6 +6,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** an error returned from a workflow now fails the run, as in the
+  Python and Rust SDKs. Before, only a returned `*dw.ApplicationError` failed
+  the run, and any other error failed the workflow task, which the Server
+  retried. The innermost `ApplicationError` in the wrap chain still supplies
+  the failure's type, message and Avro details, and a `NonRetryable` decision
+  anywhere in the chain is kept. Any other error fails the run with type
+  `GoWorkflowFailure` and the error text as its message. An unclassified
+  activity timeout reports `ActivityTimedOut`, and a child workflow that closed
+  without an application failure reports `ChildWorkflowFailed`,
+  `ChildWorkflowCancelled`, `ChildWorkflowTerminated` or
+  `ChildWorkflowTimedOut`. An `ApplicationError` with an empty type or
+  message, or with details that can't be encoded, also fails the run as
+  `GoWorkflowFailure` and keeps its retry decision. Panics, payload decode
+  failures and replay drift (`ShapeMismatch`, `payload_type_mismatch`) are
+  still recoverable task failures. `RunWorkflowInProcess` and the offline
+  replayer use the same mapping
+  ([#245](https://github.com/durable-workflow/sdk-go/issues/245)).
+
+  **Upgrading:** histories recorded by earlier releases still replay. A run
+  whose workflow returned a plain error stayed open with a failing workflow
+  task. When a worker on this release claims that task, it fails the run with
+  `GoWorkflowFailure`. To keep the old retry-until-fixed behaviour for an
+  error, panic instead of returning it, or fix the workflow before upgrading.
+  See [Upgrading to v1](docs/upgrading-to-v1.md).
+
 ## [0.33.1] - 2026-12-11
 
 ### Fixed

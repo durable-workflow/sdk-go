@@ -149,10 +149,12 @@ records the test evidence and the conditions for leaving preview.
 - `Patched` and `DeprecatePatch` handle code changes. The live worker and the
   offline replayer share one matcher and one registry.
 - Payload decode failures, replay drift and workflow panics are recoverable
-  task failures.
-- A workflow handler that returns an `ApplicationError` records a workflow
-  failure with its type, message, retry decision and Avro details.
-  `RunOneWorkflow` also returns the original Go error.
+  task failures. A fixed worker can resume the run.
+- An error returned from a workflow fails the run. An `ApplicationError`
+  anywhere in the wrap chain supplies the failure's type, message, retry
+  decision and Avro details. Any other error fails the run with type
+  `GoWorkflowFailure` and its error text. `RunOneWorkflow` also returns the
+  original Go error. See [Upgrading to v1](docs/upgrading-to-v1.md).
 
 **Go-native and light.**
 

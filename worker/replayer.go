@@ -467,14 +467,11 @@ func matchExportFailure(replayed replayResult, recorded *failure.Application, se
 	if replayed.err != nil && !replayed.workflowReturnedError {
 		return replayed.err
 	}
-	actual, classified, err := reportWorkflowApplicationFailure(replayed.err)
-	if err != nil {
-		return err
-	}
-	if !classified || len(replayed.prefix) != 0 {
+	if replayed.err == nil || len(replayed.prefix) != 0 {
 		return shapeMismatch(sequence, "workflow failure", "different workflow outcome", "recorded_command_mismatch",
-			"workflow did not return a classified failure at its recorded outcome", source)
+			"workflow did not return an error at its recorded outcome", source)
 	}
+	actual := workflowRunFailure(replayed.err)
 	if actual.Type != recorded.Type || actual.Message != recorded.Message || actual.NonRetryable != recorded.NonRetryable ||
 		!sameFailureDetails(actual.Details, recorded.Details) {
 		return shapeMismatch(sequence, "workflow failure", "workflow failure", "recorded_command_detail_mismatch",

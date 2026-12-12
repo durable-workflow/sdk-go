@@ -189,7 +189,14 @@ Use `durableworkflow.IsApplicationErrorType` to match the type of the applicatio
 `errors.As`, including through an activity or child-workflow error. Matching is case-sensitive
 and uses the full recorded type. Read `ActivityError.TimeoutKind` for a recorded activity timeout.
 Honor non-retryable if any classified layer sets it. Use `context.Cause` to distinguish user cancellation, attempt timeout,
-heartbeat timeout, shutdown, and `worker_lost`. A workflow panic becomes a recoverable task failure.
+heartbeat timeout, shutdown, and `worker_lost`. An error returned from workflow code fails the run,
+as in the Python and Rust SDKs. Its innermost `*ApplicationError` supplies the run failure's type,
+message, and details, and a non-retryable decision anywhere in the chain is kept. Any other error
+fails the run as `GoWorkflowFailure` with its error text. An unclassified activity timeout reports
+`ActivityTimedOut`, and a child that closed without an application failure reports
+`ChildWorkflowFailed`, `ChildWorkflowCancelled`, `ChildWorkflowTerminated` or
+`ChildWorkflowTimedOut`. A workflow panic, a payload decode failure, and replay drift
+(`ShapeMismatch`, `payload_type_mismatch`) stay recoverable task failures.
 An activity panic becomes an activity failure with stack details. Stop polling when shutdown begins,
 drain using `Stop(ctx)`, and report known outcomes on a separate budget while the worker still owns
 the lease. This lets the caller distinguish local interruption from the remote result and protects
