@@ -127,8 +127,10 @@ that replay another SDK's positional calls and version markers.
 
 ## Goals
 
-These rules guide the SDK. The [qualification plan](https://github.com/durable-workflow/sdk-go/issues/1)
-records the original qualification evidence.
+These rules guide the SDK. The [v0 qualification plan](https://github.com/durable-workflow/sdk-go/issues/1)
+records the original qualification evidence, and the
+[v1.0.0 plan](https://github.com/durable-workflow/sdk-go/issues/245) records
+the API freeze and the v1 release gates.
 
 **Names and types are the contract.**
 
