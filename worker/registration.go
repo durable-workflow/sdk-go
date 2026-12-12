@@ -398,20 +398,23 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 	if protectedSignals {
 		request.Capabilities = append(request.Capabilities, protectedSignalCapability)
 	}
-	if protectedSignals || protectedQueries {
-		for workflow, declaration := range request.WorkflowCommands {
-			if protectedSignals {
-				for _, name := range declaration.Signals {
-					declaration.SignalContracts = append(declaration.SignalContracts, goSignalContract(name))
-				}
+	for workflow, declaration := range request.WorkflowCommands {
+		if protectedSignals {
+			for _, name := range declaration.Signals {
+				declaration.SignalContracts = append(declaration.SignalContracts, goSignalContract(name))
 			}
-			if protectedQueries {
-				for _, name := range declaration.Queries {
-					declaration.QueryContracts = append(declaration.QueryContracts, goQueryContract(name))
-				}
-			}
-			request.WorkflowCommands[workflow] = declaration
 		}
+		// Every query gets a contract. The Server treats a workflow whose
+		// declared queries lack contracts as having no durable contract, and
+		// then admits its updates without running their validators.
+		for _, name := range declaration.Queries {
+			if protectedQueries {
+				declaration.QueryContracts = append(declaration.QueryContracts, goQueryContract(name))
+			} else {
+				declaration.QueryContracts = append(declaration.QueryContracts, goOpenQueryContract(name))
+			}
+		}
+		request.WorkflowCommands[workflow] = declaration
 	}
 	settleOnUpdate := serveUpdates && ad.ServerCapabilities.UpdateConditionSettlement
 	if settleOnUpdate {

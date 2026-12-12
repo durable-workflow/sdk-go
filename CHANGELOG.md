@@ -6,6 +6,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.2] - 2026-12-12
+
+Second release candidate for v1.0.0, and the commit the v1.0.0 gates
+qualify. Since rc.1 it adds portable activity failure causes and fixes update
+validators on workflows that also declare a query. It replays against v0.35.0
+and runs the decode-recovery and installed worker lifecycle gates before
+v1.0.0 is tagged. rc.1 was tagged but not published.
+
+### Fixed
+
+- Update validators now run on a workflow that also declares a query. Workers
+  sent query contracts only when a payload protector was configured, and
+  Native Server admits updates without their validators when a declared query
+  has no contract, so a refused input reached the update handler. Workers now
+  send a contract for every query. An unprotected query's contract passes the
+  caller's arguments through unchanged, so queries behave as before
+  ([#245](https://github.com/durable-workflow/sdk-go/issues/245)).
+
 ### Added
 
 - Portable activity failure causes
@@ -796,7 +814,8 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.0.0-rc.1...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.0.0-rc.2...HEAD
+[1.0.0-rc.2]: https://github.com/durable-workflow/sdk-go/compare/v1.0.0-rc.1...v1.0.0-rc.2
 [1.0.0-rc.1]: https://github.com/durable-workflow/sdk-go/compare/v0.35.0...v1.0.0-rc.1
 [Laravel Go integration 0.12.0]: https://github.com/durable-workflow/sdk-go/compare/integrations/laravel/v0.11.0...integrations/laravel/v0.12.0
 [workflowtest 0.3.1]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v0.3.0...workflowtest/v0.3.1

@@ -22,6 +22,16 @@ func goQueryContract(name string) protectedCommandContract {
 	}}
 }
 
+// goOpenQueryContract declares an unprotected query without constraining its
+// arguments: one optional, nullable, untyped variadic parameter passes the
+// caller's positional arguments to the worker as they are, as a query with no
+// contract does. The worker still requires one input, or none for dw.Unit.
+func goOpenQueryContract(name string) protectedCommandContract {
+	return protectedCommandContract{Name: name, Parameters: []protectedCommandParameter{
+		{Name: "input", Variadic: true, AllowsNull: true},
+	}}
+}
+
 func (r *Registration) bindProtectedQuery(ctx context.Context, task *queryClaim, handler registeredHandler[workflow.ReadOnlyContext]) ([]byte, *queryFailure) {
 	spec := task.Protected
 	// Go registrations have no build ID, so they can only match an unset build.
