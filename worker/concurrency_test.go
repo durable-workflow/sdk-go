@@ -19,56 +19,77 @@ import (
 	"go.durable-workflow.com/sdk/workflow"
 )
 
+// concurrentActivityServer hands out one activity claim per slot, holds
+// later polls open, and records completions and the most polls open at once.
+type concurrentActivityServer struct {
+	t                                *testing.T
+	slots                            int32
+	argument                         string
+	claimed, openPolls, maxOpenPolls atomic.Int32
+	completed                        sync.Map
+	mu                               sync.Mutex
+}
+
+func (s *concurrentActivityServer) ServeHTTP(w http.ResponseWriter, request *http.Request) {
+	switch path := request.URL.Path; {
+	case path == "/api/cluster/info":
+		_, _ = io.WriteString(w, `{"worker_protocol":{"version":"1.20","server_capabilities":{"worker_deregistration_fencing":{"supported":true}}}}`)
+	case path == "/api/worker/register":
+		var declaration struct {
+			Slots int32 `json:"max_concurrent_activity_tasks"`
+		}
+		if err := json.NewDecoder(request.Body).Decode(&declaration); err != nil || declaration.Slots != s.slots {
+			s.t.Errorf("registration declared %d activity slots (%v), want %d", declaration.Slots, err, s.slots)
+		}
+		_, _ = io.WriteString(w, `{"registered":true,"worker_id":"owner","task_queue":"queue","namespace":"default","runtime":"go","registration_token":"`+fixtureFence+`"}`)
+	case path == "/api/worker/activity-tasks/poll":
+		s.poll(w, request)
+	case strings.HasPrefix(path, "/api/worker/activity-tasks/") && strings.HasSuffix(path, "/complete"):
+		id := strings.TrimSuffix(strings.TrimPrefix(path, "/api/worker/activity-tasks/"), "/complete")
+		s.completed.Store(id, true)
+		_, _ = fmt.Fprintf(w, `{"task_id":%q,"activity_attempt_id":%q,"recorded":true,"outcome":"completed"}`,
+			id, strings.Replace(id, "task", "attempt", 1))
+	case path == "/api/worker/registrations/owner/deregister":
+		_, _ = io.WriteString(w, `{"worker_id":"owner","outcome":"deregistered","registration_token":"`+fixtureFence+`","recovered_workflow_task_count":0}`)
+	default:
+		s.t.Errorf("unexpected worker request %s", path)
+		w.WriteHeader(http.StatusNotFound)
+	}
+}
+
+func (s *concurrentActivityServer) poll(w http.ResponseWriter, request *http.Request) {
+	_, _ = io.Copy(io.Discard, request.Body)
+	open := s.openPolls.Add(1)
+	defer s.openPolls.Add(-1)
+	s.mu.Lock()
+	if open > s.maxOpenPolls.Load() {
+		s.maxOpenPolls.Store(open)
+	}
+	s.mu.Unlock()
+	n := s.claimed.Add(1)
+	if n > s.slots {
+		<-request.Context().Done()
+		return
+	}
+	claim := activityClaimFixture(s.t, time.Now().Add(time.Minute))
+	claim["task_id"], claim["activity_attempt_id"] = fmt.Sprintf("task-%d", n), fmt.Sprintf("attempt-%d", n)
+	claim["activity_type"] = "fixture.activity"
+	claim["arguments"] = avroEnvelope{Codec: "avro", Blob: s.argument}
+	_ = json.NewEncoder(w).Encode(map[string]any{"task": claim})
+}
+
+func (s *concurrentActivityServer) reported() int {
+	count := 0
+	s.completed.Range(func(any, any) bool { count++; return true })
+	return count
+}
+
 func TestActivitySlotsRunConcurrentlyBehindOnePoll(t *testing.T) {
 	const slots = 3
 	ctx, cancel := context.WithTimeout(t.Context(), 9*time.Second)
 	defer cancel()
-	argument := encodeHistoryValue(t, []any{dw.Unit{}})
-	var claimed, openPolls, maxOpenPolls atomic.Int32
-	var completed sync.Map
-	var mu sync.Mutex
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-		switch path := request.URL.Path; {
-		case path == "/api/cluster/info":
-			_, _ = io.WriteString(w, `{"worker_protocol":{"version":"1.20","server_capabilities":{"worker_deregistration_fencing":{"supported":true}}}}`)
-		case path == "/api/worker/register":
-			var declaration struct {
-				Slots int `json:"max_concurrent_activity_tasks"`
-			}
-			if err := json.NewDecoder(request.Body).Decode(&declaration); err != nil || declaration.Slots != slots {
-				t.Errorf("registration declared %d activity slots (%v), want %d", declaration.Slots, err, slots)
-			}
-			_, _ = io.WriteString(w, `{"registered":true,"worker_id":"owner","task_queue":"queue","namespace":"default","runtime":"go","registration_token":"`+fixtureFence+`"}`)
-		case path == "/api/worker/activity-tasks/poll":
-			_, _ = io.Copy(io.Discard, request.Body)
-			open := openPolls.Add(1)
-			defer openPolls.Add(-1)
-			mu.Lock()
-			if open > maxOpenPolls.Load() {
-				maxOpenPolls.Store(open)
-			}
-			mu.Unlock()
-			if n := claimed.Add(1); n <= slots {
-				claim := activityClaimFixture(t, time.Now().Add(time.Minute))
-				claim["task_id"], claim["activity_attempt_id"] = fmt.Sprintf("task-%d", n), fmt.Sprintf("attempt-%d", n)
-				claim["activity_type"] = "fixture.activity"
-				claim["arguments"] = avroEnvelope{Codec: "avro", Blob: argument}
-				_ = json.NewEncoder(w).Encode(map[string]any{"task": claim})
-				return
-			}
-			<-request.Context().Done()
-		case strings.HasPrefix(path, "/api/worker/activity-tasks/") && strings.HasSuffix(path, "/complete"):
-			id := strings.TrimSuffix(strings.TrimPrefix(path, "/api/worker/activity-tasks/"), "/complete")
-			completed.Store(id, true)
-			_, _ = fmt.Fprintf(w, `{"task_id":%q,"activity_attempt_id":%q,"recorded":true,"outcome":"completed"}`,
-				id, strings.Replace(id, "task", "attempt", 1))
-		case path == "/api/worker/registrations/owner/deregister":
-			_, _ = io.WriteString(w, `{"worker_id":"owner","outcome":"deregistered","registration_token":"`+fixtureFence+`","recovered_workflow_task_count":0}`)
-		default:
-			t.Errorf("unexpected worker request %s", path)
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
+	fixture := &concurrentActivityServer{t: t, slots: slots, argument: encodeHistoryValue(t, []any{dw.Unit{}})}
+	server := httptest.NewServer(fixture)
 	defer server.Close()
 
 	// Each callback waits until every slot holds a task, which only
@@ -102,24 +123,17 @@ func TestActivitySlotsRunConcurrentlyBehindOnePoll(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("activity slots did not run their tasks concurrently")
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for count := 0; count < slots && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		count = 0
-		completed.Range(func(any, any) bool { count++; return true })
+	for deadline := time.Now().Add(5 * time.Second); fixture.reported() < slots && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
 	}
 	if err := managed.Stop(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-done; err != nil {
-		t.Fatal(err)
+	if err := <-done; err != nil || fixture.reported() != slots {
+		t.Fatalf("worker exit = %v with %d of %d tasks reported", err, fixture.reported(), slots)
 	}
-	for n := 1; n <= slots; n++ {
-		if _, ok := completed.Load(fmt.Sprintf("task-%d", n)); !ok {
-			t.Errorf("task-%d was not reported", n)
-		}
-	}
-	if maxOpenPolls.Load() != 1 {
-		t.Fatalf("activity family kept %d polls open at once, want 1", maxOpenPolls.Load())
+	if fixture.maxOpenPolls.Load() != 1 {
+		t.Fatalf("activity family kept %d polls open at once, want 1", fixture.maxOpenPolls.Load())
 	}
 }
 
