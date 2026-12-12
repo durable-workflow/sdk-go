@@ -1,6 +1,6 @@
 # Go failure envelope adapter
 
-Build this standalone module against published Go SDK v0.2.0 using the public
+Build this standalone module against published Go SDK v0.33.1 using the public
 proxy and checksum database:
 
 ```sh
