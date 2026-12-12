@@ -43,7 +43,7 @@
   <main>
     <div class="hero">
       <section class="shell hero-inner" aria-labelledby="go-title">
-        <p class="category">Go SDK preview</p>
+        <p class="category">Go SDK</p>
         <h1 id="go-title">Durable workflows in Go.</h1>
         <p class="intro">Write typed workflows and activities, run workers against Durable Workflow Server, and replay recorded histories with the same Go workflow code.</p>
         <div class="actions">
@@ -54,14 +54,14 @@
     </div>
     <div class="shell details">
       <section aria-labelledby="start-title">
-        <h2 id="start-title">Install the preview</h2>
-        <p>Add the published preview to your Go module. The quickstart also runs from a checkout.</p>
+        <h2 id="start-title">Install</h2>
+        <p>Add the published module to your Go module. The quickstart also runs from a checkout.</p>
         <pre><code>go get go.durable-workflow.com/sdk@latest</code></pre>
       </section>
       <section aria-labelledby="module-title">
-        <h2 id="module-title">Preview scope</h2>
-        <p>Use the SDK for development and evaluation. The API may change before v1.</p>
-        <p>Cross-release replay, decode recovery and the installed worker lifecycle matrix, the qualification gates for leaving preview, are met. <a href="https://github.com/durable-workflow/sdk-go/issues/1#issuecomment-7640612456">Read the qualification record</a> or <a href="https://github.com/durable-workflow/sdk-go/issues/245">the remaining work for v1</a>.</p>
+        <h2 id="module-title">Stability</h2>
+        <p>From v1.0.0 the API follows semantic versioning. Identifiers marked Experimental can still change in a minor release.</p>
+        <p>Every release passes cross-release replay in both directions, decode recovery and the installed worker lifecycle matrix. <a href="https://github.com/durable-workflow/sdk-go/issues/245">Read the v1.0.0 qualification record</a>.</p>
       </section>
     </div>
   </main>

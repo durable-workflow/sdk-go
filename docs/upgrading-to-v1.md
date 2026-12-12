@@ -1,6 +1,6 @@
 # Upgrading to v1
 
-This guide collects the changes between the v0.33 preview and v1.0.0 that
+This guide collects the changes between v0.33 and v1.0.0 that
 need action in application code or operations. Each entry links to its
 [CHANGELOG](../CHANGELOG.md) entry. The core module path stays
 `go.durable-workflow.com/sdk`.

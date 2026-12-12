@@ -1,7 +1,7 @@
 # Durable Workflow OpenTelemetry adapter
 
 Create a recorder from your application's OpenTelemetry `MeterProvider`.
-Pass it to `client.Config.Metrics` and `worker.RegistrationConfig.Metrics`.
+Pass it to `client.Config.Metrics` and `worker.Config.Metrics`.
 
 ```go
 recorder, err := dwotel.NewRecorder(provider.Meter("durable-workflow"))

@@ -10,7 +10,7 @@ of `"$SCENARIO_BINARY" --sdk-build-info` in `sdk_build`. The verifier checks
 the build's dependency path, version and authenticated sum, and rejects a
 local module replacement or workspace build.
 
-For a published preview or stable tag, check the final seven-cell receipt
+For a published tag, check the final seven-cell receipt
 against the shared corpus checkout at
 `fe82fd46f1c8b10652d28a1e067d2f2a67995631`.
 

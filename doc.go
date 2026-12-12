@@ -6,7 +6,7 @@
 // uses package workflow, workers use package worker, and applications start
 // and address runs with package client.
 //
-// The SDK is a preview on the way to v1.0.0. Within v1, exported identifiers
+// The module follows semantic versioning. Within v1, exported identifiers
 // keep their meaning. An identifier documented as Experimental can still
 // change in a minor release.
 package durableworkflow

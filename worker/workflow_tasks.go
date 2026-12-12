@@ -98,8 +98,8 @@ type workflowClaim struct {
 }
 
 // RunOneWorkflow polls for one workflow task and cold-replays its history.
-// This prototype supports durable timers, remote activities, side effects,
-// signal and condition waits, continuation, and parallel wait groups.
+// It supports durable timers, remote activities, side effects, signal and
+// condition waits, continuation, and parallel wait groups.
 func (r *Registration) RunOneWorkflow(ctx context.Context) (bool, error) {
 	return r.runOneWorkflow(ctx, ctx, nil)
 }

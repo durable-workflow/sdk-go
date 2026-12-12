@@ -1,7 +1,8 @@
 # Contributing
 
-This repository is a pre-release prototype. Open an issue before a large change
-so the design can be agreed first.
+Open an issue before a large change so the design can be agreed first. Within
+v1, a change must not break an exported identifier unless its documentation
+marks it `Experimental:`.
 
 Run `gofmt -l .` (it must print nothing), `go vet ./...`, focused tests, and
 `go test -race ./...` for changed code. Check the dependency budget:
@@ -31,7 +32,7 @@ Before tagging a core release, move its changelog entries from `[Unreleased]`
 to a heading with the version and date. Update the release links and the
 `[Unreleased]` comparison in [CHANGELOG.md](CHANGELOG.md).
 Use the [release replay procedure](scripts/conformance/release_replay/README.md)
-to verify the source and installed-module runs and publish the preview.
+to verify the source and installed-module runs and publish the release.
 Create the tag with `release.py --create-tag`, which refuses unless the
 cross-release replay passed on the exact commit. The tag gate workflow fails
 for any core tag pushed without that evidence. Release candidates use
