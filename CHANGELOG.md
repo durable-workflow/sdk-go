@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `client.Handle.Terminate` closes the selected run immediately with status
+  `terminated` and an optional reason of up to 1000 characters, through the
+  Server's run-targeted terminate command. It returns the command ID. A closed
+  or historical run is refused with a `*client.Error` whose `Code` is
+  `run_not_active` or `historical_run_command_rejected`
+  ([#245](https://github.com/durable-workflow/sdk-go/issues/245)).
+
 ## [Laravel Go integration 0.11.0] - 2026-12-12
 
 These entries ship in `go.durable-workflow.com/sdk/integrations/laravel`

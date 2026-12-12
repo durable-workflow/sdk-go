@@ -54,7 +54,7 @@ into an empty directory to run the sample with the installed Go SDK.
 
 ```sh
 go mod init hello-workflow
-go get go.durable-workflow.com/sdk@v0.33.1
+go get go.durable-workflow.com/sdk@v0.34.0
 DURABLE_WORKFLOW_SERVER_URL="http://127.0.0.1:PORT" DURABLE_WORKFLOW_AUTH_TOKEN="$(cat /path/to/workdir/token)" go run .
 ```
 
@@ -223,6 +223,12 @@ workflow wait returns a `*workflow.CancellationError`. Return that error after
 cleanup. `workflow.CallActivityWithOptions` and
 `workflow.CallChildWorkflowWithOptions` let the parent choose whether to wait
 for the activity or child to stop.
+
+Use `handle.Terminate(ctx, client.TerminationOptions{Reason: "..."})` to
+close the selected run at once with status `terminated`. No workflow cleanup
+runs, and `Result` returns a `*client.Error` with `Code` `terminated`. A run
+that already closed is refused with `run_not_active`, and a run that is no
+longer current with `historical_run_command_rejected`.
 
 Go workflow workers opt in when the Server advertises and confirms
 `workflow_cancellation_turn_release`. Workers that also run activities require
