@@ -248,3 +248,65 @@ func TestInProcessExecutionExportsClassifiedWorkflowFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestInProcessExecutionExportsUnclassifiedWorkflowFailure(t *testing.T) {
+	ref := dw.Workflow[dw.Unit, string]("test.unclassified-failure")
+	register := func(result error) *worker.Registry {
+		t.Helper()
+		var registry worker.Registry
+		if err := worker.RegisterWorkflow(&registry, ref, func(ctx workflow.Context, _ dw.Unit) (string, error) {
+			if err := workflow.Sleep(ctx, time.Hour); err != nil {
+				return "", err
+			}
+			return "", result
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return &registry
+	}
+	returned := errors.New("fixture inventory unavailable")
+	registry := register(returned)
+	run, err := worker.RunWorkflowInProcess(t.Context(), registry, ref, dw.Unit{}, time.Unix(0, 0))
+	if !errors.Is(err, returned) || len(run.History) == 0 {
+		t.Fatalf("failed workflow returned history=%d bytes err=%v", len(run.History), err)
+	}
+	var bundle struct {
+		Workflow struct {
+			Status string `json:"status"`
+		} `json:"workflow"`
+		Events []struct {
+			Type    string `json:"type"`
+			Payload struct {
+				ExceptionType string `json:"exception_type"`
+				Message       string `json:"message"`
+				NonRetryable  *bool  `json:"non_retryable"`
+			} `json:"payload"`
+		} `json:"history_events"`
+	}
+	if err := json.Unmarshal(run.History, &bundle); err != nil {
+		t.Fatal(err)
+	}
+	terminal := bundle.Events[len(bundle.Events)-1]
+	if bundle.Workflow.Status != "failed" || terminal.Type != "WorkflowFailed" ||
+		terminal.Payload.ExceptionType != "GoWorkflowFailure" || terminal.Payload.Message != returned.Error() ||
+		terminal.Payload.NonRetryable == nil || *terminal.Payload.NonRetryable {
+		t.Fatalf("unexpected failed run: %s %+v", bundle.Workflow.Status, terminal)
+	}
+	if err := worker.ReplayExport(t.Context(), registry, run.History); err != nil {
+		t.Fatalf("replay unclassified failure: %v", err)
+	}
+	for _, control := range []struct {
+		name string
+		err  error
+	}{
+		{"changed text", errors.New("fixture inventory moved")},
+		{"classified instead", &dw.ApplicationError{Type: "GoWorkflowFailure", Message: returned.Error(), NonRetryable: true}},
+		{"completed instead", nil},
+	} {
+		t.Run(control.name, func(t *testing.T) {
+			if err := worker.ReplayExport(t.Context(), register(control.err), run.History); err == nil {
+				t.Fatal("replay accepted a different failure")
+			}
+		})
+	}
+}

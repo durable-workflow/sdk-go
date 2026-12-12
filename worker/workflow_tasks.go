@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/internal/tracewire"
 	"go.durable-workflow.com/sdk/internal/transport"
 	"go.durable-workflow.com/sdk/payload"
@@ -208,18 +209,16 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 			return true, r.releaseUnsupportedBehaviorFlag(reportContext, path, claim, unsupportedFlag)
 		}
 		if replay.workflowReturnedError {
-			report, classified, err := reportWorkflowApplicationFailure(replay.err)
-			if err == nil && classified {
-				replay.command = &workflowCommand{
-					Type:          "fail_workflow",
-					Exception:     &report,
-					updateCommand: updateCommand{NonRetryable: &report.NonRetryable},
-				}
-				return true, errors.Join(replay.err, r.completeWorkflowTask(reportContext, path, claim, replay))
+			// An error returned by workflow code is the run's outcome.
+			// Panics, decode failures and replay drift never reach here:
+			// they stay task failures that a fixed worker can resume.
+			report := workflowRunFailure(replay.err)
+			replay.command = &workflowCommand{
+				Type:          "fail_workflow",
+				Exception:     &report,
+				updateCommand: updateCommand{NonRetryable: &report.NonRetryable},
 			}
-			if err != nil {
-				replay.err = errors.Join(replay.err, err)
-			}
+			return true, errors.Join(replay.err, r.completeWorkflowTask(reportContext, path, claim, replay))
 		}
 		return true, errors.Join(replay.err, r.failWorkflowTask(reportContext, path, claim, replay.err))
 	}
@@ -423,19 +422,56 @@ func (history *workflowHistoryPage) appendPage(page workflowHistoryPage, claim *
 	return nil
 }
 
-func reportWorkflowApplicationFailure(err error) (failure.Application, bool, error) {
-	report, classified, err := failure.ReportApplication(err)
-	if err != nil || !classified {
-		return report, classified, err
-	}
-	// The Server trims these fields when it commits the failure.
+// Failure types for a run whose workflow returned an error without a
+// usable ApplicationError classification.
+const (
+	workflowFailureType     = "GoWorkflowFailure"
+	workflowFailureFallback = "Go workflow failed"
+)
+
+// workflowRunFailure maps an error returned by workflow code to the portable
+// failure that closes the run. The innermost ApplicationError supplies the
+// type, message and details, and a non-retryable decision anywhere in the
+// wrap chain is kept. Any other error closes the run as GoWorkflowFailure
+// with its error text, or with the SDK's name for an activity timeout or a
+// child workflow that closed without an application failure.
+func workflowRunFailure(err error) failure.Application {
+	// The Server trims these characters when it commits the failure.
 	const serverWhitespace = " \t\n\r\v\x00"
+	report, classified, reportErr := failure.ReportApplication(err)
 	report.Type = strings.Trim(report.Type, serverWhitespace)
 	report.Message = strings.Trim(report.Message, serverWhitespace)
-	if report.Type == "" || report.Message == "" {
-		return report, true, errors.New("workflow application failure requires a type and message")
+	if classified && reportErr == nil && report.Type != "" && report.Message != "" {
+		return report
 	}
-	return report, true, nil
+	report.Kind, report.Details = "", nil
+	report.Type = unclassifiedWorkflowFailureType(err)
+	report.Message = strings.Trim(err.Error(), serverWhitespace)
+	if report.Message == "" {
+		report.Message = workflowFailureFallback
+	}
+	return report
+}
+
+func unclassifiedWorkflowFailureType(err error) string {
+	var activity *durableworkflow.ActivityError
+	if errors.As(err, &activity) && activity != nil && activity.Cause == nil && activity.TimeoutKind != "" {
+		return "ActivityTimedOut"
+	}
+	var child *durableworkflow.ChildWorkflowError
+	if errors.As(err, &child) && child != nil && child.Cause == nil {
+		switch child.ClosedReason {
+		case "cancelled":
+			return "ChildWorkflowCancelled"
+		case "terminated":
+			return "ChildWorkflowTerminated"
+		case "timed_out":
+			return "ChildWorkflowTimedOut"
+		default:
+			return "ChildWorkflowFailed"
+		}
+	}
+	return workflowFailureType
 }
 
 func (r *Registration) completeWorkflowTask(ctx context.Context, path string, claim *workflowClaim, replay replayResult) error {

@@ -429,7 +429,12 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 		return replayResult{err: errors.New("workflow returned without replaying a recorded selection cancellation")}
 	}
 	if err != nil {
-		return replayResult{err: err, workflowReturnedError: r.cursor == len(r.steps) && r.claimedUpdate == nil}
+		// Entry-argument decoding and result encoding are payload faults,
+		// not workflow outcomes. They stay task failures.
+		var inputError *handlerInputError
+		var outputError *handlerOutputError
+		returned := !errors.As(err, &inputError) && !errors.As(err, &outputError)
+		return replayResult{err: err, workflowReturnedError: returned && r.cursor == len(r.steps) && r.claimedUpdate == nil}
 	}
 	if r.cursor != len(r.steps) {
 		site := workflowcontext.Source{File: handler.site.File, Line: handler.site.Line}

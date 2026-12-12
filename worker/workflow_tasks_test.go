@@ -389,26 +389,123 @@ func TestRunOneWorkflowRetiresBlockedClaims(t *testing.T) {
 	}
 }
 
-func TestRunOneWorkflowKeepsAuthoredDiagnosticOutOfFailureMessage(t *testing.T) {
+func TestRunOneWorkflowFailsRunForReturnedError(t *testing.T) {
 	claim := newWorkflowClaimFixture(t)
-	authoredFailure := errors.New("FixtureAuthoredDiagnostic")
+	authoredFailure := errors.New(" fixture declined\n")
+	var completed atomic.Bool
 	worker := newWorkflowTaskHTTPWorker(t, func(workflow.Context, durableworkflow.Unit) (string, error) {
-		return "", authoredFailure
+		return "", fmt.Errorf("charge: %w", authoredFailure)
 	}, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case workflowTaskPath + "/poll":
 			writeWorkflowClaimFixture(w, claim)
-		case workflowFixturePath + "/fail":
-			checkWorkflowFailureFixture(t, r.Body, claim.workflowFence, authoredFailure.Error(), false)
-			_, _ = io.WriteString(w, `{"recorded":true}`)
+		case workflowFixturePath + "/complete":
+			var request struct {
+				workflowFence
+				Commands []workflowCommand `json:"commands"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil || len(request.Commands) != 1 {
+				t.Errorf("unexpected completion: %+v, %v", request, err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			command := request.Commands[0]
+			if command.Type != "fail_workflow" || command.NonRetryable == nil || *command.NonRetryable ||
+				command.Exception == nil || command.Exception.Type != "GoWorkflowFailure" ||
+				command.Exception.Message != "charge:  fixture declined" || command.Exception.Details != nil {
+				t.Errorf("unexpected terminal command: %+v %+v", command, command.Exception)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			completed.Store(true)
+			_, _ = io.WriteString(w, `{"task_id":"task-1","run_id":"run-1","workflow_task_attempt":2,"outcome":"completed","recorded":true}`)
 		default:
 			t.Errorf("unexpected workflow request %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
 		}
 	})
 	worked, err := worker.RunOneWorkflow(t.Context())
-	if !worked || !errors.Is(err, authoredFailure) {
-		t.Fatalf("unexpected worker result, worked=%v fault=%v", worked, err)
+	if !worked || !completed.Load() || !errors.Is(err, authoredFailure) {
+		t.Fatalf("unexpected worker result, worked=%v completed=%v fault=%v", worked, completed.Load(), err)
+	}
+}
+
+func TestWorkflowRunFailureMapsReturnedErrors(t *testing.T) {
+	declined := &durableworkflow.ApplicationError{Type: "fixture.declined", Message: "declined", Details: int64(7)}
+	for _, tc := range []struct {
+		name         string
+		err          error
+		kind         string
+		message      string
+		nonRetryable bool
+		details      bool
+	}{
+		{name: "plain", err: errors.New("plain"), kind: "GoWorkflowFailure", message: "plain"},
+		{name: "blank text", err: errors.New(" \n"), kind: "GoWorkflowFailure", message: "Go workflow failed"},
+		{name: "application", err: fmt.Errorf("wrapped: %w", declined), kind: "fixture.declined", message: "declined", details: true},
+		{
+			name: "non-retryable wrapper", nonRetryable: true, kind: "fixture.declined", message: "declined", details: true,
+			err: &durableworkflow.ApplicationError{Type: "outer", Message: "outer", NonRetryable: true, Cause: declined},
+		},
+		{
+			name: "untyped application", nonRetryable: true, kind: "GoWorkflowFailure", message: "missing type",
+			err: &durableworkflow.ApplicationError{Message: "missing type", NonRetryable: true},
+		},
+		{
+			name: "unencodable details", kind: "GoWorkflowFailure", message: "details",
+			err: &durableworkflow.ApplicationError{Type: "fixture", Message: "details", Details: make(chan int)},
+		},
+		{
+			name: "activity timeout", kind: "ActivityTimedOut", message: "workflow activity failed",
+			err: &durableworkflow.ActivityError{TimeoutKind: "start_to_close"},
+		},
+		{
+			name: "activity application", kind: "fixture.declined", message: "declined", details: true,
+			err: &durableworkflow.ActivityError{Cause: declined},
+		},
+		{
+			name: "child terminated", kind: "ChildWorkflowTerminated", message: "step: child workflow failed",
+			err: fmt.Errorf("step: %w", &durableworkflow.ChildWorkflowError{ClosedReason: "terminated"}),
+		},
+		{name: "child cancelled", kind: "ChildWorkflowCancelled", message: "child workflow failed", err: &durableworkflow.ChildWorkflowError{ClosedReason: "cancelled"}},
+		{name: "child timed out", kind: "ChildWorkflowTimedOut", message: "child workflow failed", err: &durableworkflow.ChildWorkflowError{ClosedReason: "timed_out"}},
+		{name: "child failed", kind: "ChildWorkflowFailed", message: "child workflow failed", err: &durableworkflow.ChildWorkflowError{ClosedReason: "failed"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report := workflowRunFailure(tc.err)
+			if report.Type != tc.kind || report.Message != tc.message || report.NonRetryable != tc.nonRetryable ||
+				(report.Details != nil) != tc.details || report.Kind != "" {
+				t.Fatalf("unexpected run failure %+v", report)
+			}
+		})
+	}
+}
+
+func TestReturnedPayloadFaultsStayTaskFailures(t *testing.T) {
+	history := []historyEvent{{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"}}
+	unit, err := avro.Marshal(durableworkflow.Unit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	encodeFailure := bindHandler(RegistrationSite{}, func(workflow.Context, durableworkflow.Unit) (chan int, error) {
+		return make(chan int), nil
+	})
+	replayed, _ := runWorkflowReplay(t.Context(), history, time.Unix(0, 0), unit, encodeFailure, replayOptions{})
+	var output *handlerOutputError
+	if replayed.workflowReturnedError || !errors.As(replayed.err, &output) {
+		t.Fatalf("result encoding failure became a run outcome: %+v", replayed)
+	}
+	decodeFailure := bindHandler(RegistrationSite{}, func(workflow.Context, struct{ Value int64 }) (string, error) {
+		return "", nil
+	})
+	text, err := avro.Marshal("not a struct")
+	if err != nil {
+		t.Fatal(err)
+	}
+	replayed, _ = runWorkflowReplay(t.Context(), history, time.Unix(0, 0), text, decodeFailure, replayOptions{})
+	var input *handlerInputError
+	if replayed.workflowReturnedError || !errors.As(replayed.err, &input) {
+		t.Fatalf("entry decoding failure became a run outcome: %+v", replayed)
 	}
 }
 
