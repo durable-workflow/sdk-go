@@ -364,7 +364,7 @@ func TestPollLogsAFailedDecodeWithoutPayloadValues(t *testing.T) {
 	var logs capturedRecords
 	registration := &Registration{
 		http: client, workerID: "owner", taskQueue: "queue", token: fixtureFence,
-		activitySlot: make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1),
+		activitySlot: make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1), activityPoll: make(chan struct{}, 1), workflowPoll: make(chan struct{}, 1),
 		logger: slog.New(captureHandler{store: &logs}),
 		workflows: map[string]registeredHandler[workflow.Context]{"fixture.workflow": bindHandler(RegistrationSite{},
 			func(workflow.Context, narrow) (string, error) { return "unreachable", nil })},

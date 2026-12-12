@@ -57,6 +57,16 @@ type Config struct {
 	// least five additional seconds to receive the response. The request
 	// context can still cancel a poll.
 	PollTimeout time.Duration
+	// MaxConcurrentWorkflowTasks is the number of workflow tasks the worker
+	// runs at once. MaxConcurrentActivityTasks is the same limit for
+	// activity tasks. Zero uses the default of 10, as in the other Durable
+	// Workflow SDKs. Use 1 for serial execution within a task family. Each
+	// family keeps one long poll open and claims another task while earlier
+	// tasks run, so handlers, the metrics recorder, the logger and the
+	// payload protector must be safe for concurrent use. Queries and update
+	// validation run one at a time.
+	MaxConcurrentWorkflowTasks int
+	MaxConcurrentActivityTasks int
 	// OnRegistered is called synchronously after the Server confirms registration.
 	// The callback receives the sorted workflow and activity names sent to the
 	// Server. If it panics, Register attempts to deregister and returns an error.
@@ -124,14 +134,16 @@ type Registration struct {
 	renewActivity   bool
 	activitySlot    chan struct{}
 	workflowSlot    chan struct{}
+	activityPoll    chan struct{}
+	workflowPoll    chan struct{}
 	querySlot       chan struct{}
 	sendQuerySlots  bool
 	closing         atomic.Bool
-	activityBusy    atomic.Bool
-	workflowBusy    atomic.Bool
+	activityBusy    atomic.Int32
+	workflowBusy    atomic.Int32
 	queryBusy       atomic.Bool
-	activityRetired bool
-	workflowRetired bool
+	activityRetired atomic.Bool
+	workflowRetired atomic.Int32
 	queryRetired    bool
 	warningAfter    time.Duration
 	logger          *slog.Logger
@@ -201,6 +213,9 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 			return nil, errors.New("supported patch IDs must be unique nonempty IDs without surrounding whitespace or NUL characters")
 		}
 		patchIDs[id] = struct{}{}
+	}
+	if config.MaxConcurrentWorkflowTasks < 0 || config.MaxConcurrentActivityTasks < 0 {
+		return nil, errors.New("worker task concurrency cannot be negative")
 	}
 	var pollTimeout *int
 	if timeout := config.PollTimeout; timeout != 0 {
@@ -299,13 +314,20 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 	protectedQueries := protected && len(declaration.QueryHandlers) != 0
 
 	querySlot := make(chan struct{}, 1)
+	workflowCapacity, activityCapacity := config.MaxConcurrentWorkflowTasks, config.MaxConcurrentActivityTasks
+	if workflowCapacity == 0 {
+		workflowCapacity = defaultTaskSlots
+	}
+	if activityCapacity == 0 {
+		activityCapacity = defaultTaskSlots
+	}
 	activitySlots := 0
 	if len(declaration.Activities) != 0 {
-		activitySlots = 1
+		activitySlots = activityCapacity
 	}
 	workflowSlots := 0
 	if len(declaration.Workflows) != 0 {
-		workflowSlots = 1
+		workflowSlots = workflowCapacity
 	}
 	// The capability covers the entire registration. Advertise it only when
 	// every served task family can handle cancellation.
@@ -487,7 +509,8 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		observeActivity:      activitySlots > 0 && (cooperativeActivity || cooperativeWorkflow),
 		workflowCancellation: cooperativeWorkflow,
 		renewActivity:        activitySlots > 0 && ad.ServerCapabilities.ActivityLeaseRenewal,
-		activitySlot:         make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1),
+		activitySlot:         make(chan struct{}, activityCapacity), workflowSlot: make(chan struct{}, workflowCapacity),
+		activityPoll: make(chan struct{}, 1), workflowPoll: make(chan struct{}, 1),
 		querySlot:      querySlot,
 		validationSlot: make(chan struct{}, 1),
 		sendQuerySlots: request.QuerySlots > 0 && response.ServerCapabilities.QueryTaskSlots,
@@ -592,14 +615,14 @@ func (r *Registration) Deregister(ctx context.Context) error {
 		return errors.New("worker is not registered")
 	}
 	r.closing.Store(true)
-	if err := enterSlot(ctx, r.workflowSlot); err != nil {
-		return err
+	for _, slots := range []chan struct{}{r.workflowSlot, r.activitySlot} {
+		for range cap(slots) {
+			if err := enterSlot(ctx, slots); err != nil {
+				return err
+			}
+			defer func() { <-slots }()
+		}
 	}
-	defer func() { <-r.workflowSlot }()
-	if err := enterSlot(ctx, r.activitySlot); err != nil {
-		return err
-	}
-	defer func() { <-r.activitySlot }()
 	if err := enterSlot(ctx, r.querySlot); err != nil {
 		return err
 	}

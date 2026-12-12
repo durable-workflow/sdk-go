@@ -181,8 +181,8 @@ func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 			if !slices.Equal(declaration.Features, []string{"query_tasks"}) {
 				t.Errorf("unexpected worker capabilities %v", declaration.Features)
 			}
-			if declaration.WorkSlots == nil || *declaration.WorkSlots != 1 || declaration.ActSlots == nil || *declaration.ActSlots != 1 {
-				t.Error("registration did not declare one slot for each supported task family")
+			if declaration.WorkSlots == nil || *declaration.WorkSlots != 10 || declaration.ActSlots == nil || *declaration.ActSlots != 10 {
+				t.Error("registration did not declare the default ten slots for each supported task family")
 			}
 			if slices.Contains(declaration.Features, "cooperative_cancellation") {
 				t.Error("mixed registration advertised cancellation before workflow-side support")
@@ -757,7 +757,7 @@ func TestDeregisterRejectsMismatchedReceiptsAndPreservesRefusals(t *testing.T) {
 			}
 			registration := &Registration{
 				http: httpClient, workerID: "fixture-worker", token: fixtureFence,
-				activitySlot: make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1), querySlot: make(chan struct{}, 1),
+				activitySlot: make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1), activityPoll: make(chan struct{}, 1), workflowPoll: make(chan struct{}, 1), querySlot: make(chan struct{}, 1),
 			}
 			expectTransportCode(t, registration.Deregister(t.Context()), tc.code, tc.status)
 		})

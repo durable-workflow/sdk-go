@@ -271,6 +271,17 @@ members without changing these signatures.
 
 ## Worker slots
 
+`worker.Config.MaxConcurrentWorkflowTasks` and `MaxConcurrentActivityTasks`
+set how many workflow and activity tasks a worker runs at once. Each defaults
+to 10, as in the PHP, Python and Rust SDKs. Set 1 for serial execution within
+a task family. Each family keeps one long poll open. After a claim, the poll
+reopens for the next free slot while earlier tasks run and report. Handlers,
+the metrics recorder, the logger and the payload protector must be safe for
+concurrent use. Queries and update validation run one at a time.
+
+On `Stop`, the worker stops polling, waits up to `ShutdownTimeout` for every
+running task, then cancels the rest and deregisters after their reports.
+
 A managed worker running through `Worker.Run` reports free workflow and
 activity slots at the heartbeat interval returned by Server. Query workers
 also report their free query slot when Server advertises and confirms

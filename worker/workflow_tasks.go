@@ -110,15 +110,15 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 	if r == nil || r.http == nil {
 		return false, errors.New("worker is not registered")
 	}
+	if r.workflowSlot != nil && int(r.workflowRetired.Load()) >= cap(r.workflowSlot) {
+		return false, errWorkflowSlotRetired
+	}
 	if err := enterSlot(pollContext, r.workflowSlot); err != nil {
 		return false, err
 	}
 	defer func() { <-r.workflowSlot }()
 	if r.closing.Load() {
 		return false, errors.New("worker registration is closing")
-	}
-	if r.workflowRetired {
-		return false, errWorkflowSlotRetired
 	}
 	if len(r.workflows) == 0 {
 		return false, errors.New("worker has no registered workflows")
@@ -138,8 +138,14 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 	var response struct {
 		Task *workflowClaim `json:"task"`
 	}
+	// Each family keeps one poll open. A claimed task frees the poll for
+	// the next free slot while it runs.
+	if err := enterSlot(pollContext, r.workflowPoll); err != nil {
+		return false, err
+	}
 	pollStart := time.Now()
 	err = r.pollTransport().Request(pollContext, "poll workflow", http.MethodPost, workflowTaskPath+"/poll", protocolHeader, r.workflowProtocol(), poll, &response, headers...)
+	<-r.workflowPoll
 	r.recordPoll(pollContext, "workflow", pollStart, response.Task != nil, err)
 	if err != nil {
 		return false, err
@@ -159,8 +165,13 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 		return true, err
 	}
 
-	r.workflowBusy.Store(true)
-	defer func() { r.workflowBusy.Store(r.workflowRetired) }()
+	r.workflowBusy.Add(1)
+	retired := false
+	defer func() {
+		if !retired {
+			r.workflowBusy.Add(-1)
+		}
+	}()
 
 	taskContext, cancel := context.WithDeadline(taskParent, claim.LeaseExpires)
 	defer cancel()
@@ -178,7 +189,11 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 	if abandoned {
 		// The user callback may still be running. No further workflow tasks
 		// can use this slot while activity polling and deregistration continue.
-		r.workflowRetired = true
+		retired = true
+		r.workflowRetired.Add(1)
+		if task != nil {
+			task.retired = true
+		}
 		attrs := []any{"workflow_type", claim.Type, "run_id", claim.RunID, "worker_id", r.workerID,
 			"retired_workflow_slots", 1}
 		r.logger.WarnContext(taskParent, "Retired Go workflow execution slot",

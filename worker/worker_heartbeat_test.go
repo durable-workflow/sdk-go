@@ -104,7 +104,10 @@ func TestManagedWorkerReportsIdleAndOccupiedSlots(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	managed := New(&registry, Config{Endpoint: server.URL, TaskQueue: "queue", WorkerID: "owner", ShutdownTimeout: time.Second})
+	managed := New(&registry, Config{
+		Endpoint: server.URL, TaskQueue: "queue", WorkerID: "owner", ShutdownTimeout: time.Second,
+		MaxConcurrentWorkflowTasks: 1, MaxConcurrentActivityTasks: 2,
+	})
 	done := make(chan error, 1)
 	go func() { done <- managed.Run(ctx) }()
 
@@ -130,12 +133,15 @@ func TestManagedWorkerReportsIdleAndOccupiedSlots(t *testing.T) {
 
 	await(activityPoll, "activity long poll did not start")
 	await(workflowPoll, "workflow long poll did not start")
-	expect(workerTaskSlots{WorkflowAvailable: 1, ActivityAvailable: 1})
+	expect(workerTaskSlots{WorkflowAvailable: 1, ActivityAvailable: 2})
 	close(allowClaim)
 	await(activityStarted, "activity did not start")
-	expect(workerTaskSlots{WorkflowAvailable: 1})
-	close(releaseCallback)
 	expect(workerTaskSlots{WorkflowAvailable: 1, ActivityAvailable: 1})
+	if activityPolls.Load() < 2 {
+		t.Fatal("the free activity slot did not poll while the claimed task ran")
+	}
+	close(releaseCallback)
+	expect(workerTaskSlots{WorkflowAvailable: 1, ActivityAvailable: 2})
 
 	if err := managed.Stop(ctx); err != nil {
 		t.Fatal(err)

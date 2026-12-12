@@ -18,11 +18,11 @@ type workerTaskSlots struct {
 
 func (r *Registration) availableTaskSlots() workerTaskSlots {
 	var slots workerTaskSlots
-	if len(r.workflows) > 0 && !r.workflowBusy.Load() {
-		slots.WorkflowAvailable = cap(r.workflowSlot)
+	if len(r.workflows) > 0 {
+		slots.WorkflowAvailable = max(0, cap(r.workflowSlot)-int(r.workflowBusy.Load()))
 	}
-	if len(r.activities) > 0 && !r.activityBusy.Load() {
-		slots.ActivityAvailable = cap(r.activitySlot)
+	if len(r.activities) > 0 {
+		slots.ActivityAvailable = max(0, cap(r.activitySlot)-int(r.activityBusy.Load()))
 	}
 	if r.sendQuerySlots {
 		available := 0

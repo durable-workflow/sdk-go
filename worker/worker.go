@@ -20,10 +20,12 @@ const (
 	defaultShutdownTimeout = 20 * time.Second
 	activityStopGrace      = 500 * time.Millisecond
 	workerDeregisterBudget = 4 * time.Second
+	defaultTaskSlots       = 10
 )
 
-// Worker runs one slot per registered workflow, activity, query, and update
-// validation task family.
+// Worker runs Config.MaxConcurrentWorkflowTasks workflow slots and
+// Config.MaxConcurrentActivityTasks activity slots, and one slot each for
+// queries and update validation.
 type Worker struct {
 	registry *Registry
 	config   Config
@@ -72,7 +74,7 @@ func (w *Worker) Run(ctx context.Context) error {
 		shutdownTimeout = defaultShutdownTimeout
 	}
 	pollFailure := serve(pollContext, stop, registration, shutdownTimeout)
-	if registration.activityRetired {
+	if registration.activityRetired.Load() {
 		// The original callback may still have side effects. Leave the
 		// claim until lease expiry, which fences any replacement attempt.
 		drainError = errActivitySlotRetired
@@ -162,18 +164,22 @@ func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, s
 		}()
 	}
 
-	results := make(chan error, 4)
+	results := make(chan error, cap(r.workflowSlot)+cap(r.activitySlot)+2)
 	pollers := 0
 	if len(r.workflows) > 0 {
-		pollers++
-		go func() { results <- r.poll(ctx, taskContext, r.runOneWorkflow) }()
+		for range cap(r.workflowSlot) {
+			pollers++
+			go func() { results <- r.poll(ctx, taskContext, r.runOneWorkflow) }()
+		}
 	}
 	if len(r.activities) > 0 {
-		pollers++
 		runActivity := func(pollContext, taskContext context.Context, task *claimedTask) (bool, error) {
 			return r.runOneActivity(pollContext, taskContext, abandonActivity, task)
 		}
-		go func() { results <- r.poll(ctx, taskContext, runActivity) }()
+		for range cap(r.activitySlot) {
+			pollers++
+			go func() { results <- r.poll(ctx, taskContext, runActivity) }()
+		}
 	}
 	if len(r.queries) > 0 {
 		pollers++
@@ -221,6 +227,10 @@ func (r *Registration) poll(pollContext, taskContext context.Context, runOne fun
 	for pollContext.Err() == nil {
 		var task claimedTask
 		worked, err := runOne(pollContext, taskContext, &task)
+		if task.retired {
+			// This slot's callback may still be running. The other slots continue.
+			return nil
+		}
 		if err == nil {
 			if !worked && r.pollTimeoutSeconds() == 0 {
 				waitBeforeNextPoll(pollContext)
