@@ -162,7 +162,7 @@ both SDK versions.
 Both SDK versions build from the same harness source. v0.34.0 froze the v1
 API, so `run.sh` builds v0.34.0 and later, and the `--source` candidate, with
 `-tags dwapi_v1` and earlier tags with `-tags dwapi_v0`. Without a tag the
-harness builds the v1 API against the v0.35.0 pin in `go.mod`. `api_v0.go` and
+harness builds the v1 API against the v1.0.0 pin in `go.mod`. `api_v0.go` and
 `api_v1.go` adapt the worker configuration, activity futures and selection
 calls to each API. Add new harness calls to both files when the API they use
 differs between the two versions.
