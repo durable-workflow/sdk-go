@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc.1] - 2026-12-12
+
+Release candidate for v1.0.0. Its API is the one frozen in v0.34.0 and
+extended in v0.35.0, with no code changes to the core module since v0.35.0.
+It replays against v0.35.0 and runs the decode-recovery and installed worker
+lifecycle gates before v1.0.0 is tagged.
+
 ### Changed
 
 - Release process: `release.py`, the tag gate and the installed lifecycle
@@ -748,7 +755,8 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.35.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.0.0-rc.1...HEAD
+[1.0.0-rc.1]: https://github.com/durable-workflow/sdk-go/compare/v0.35.0...v1.0.0-rc.1
 [Laravel Go integration 0.12.0]: https://github.com/durable-workflow/sdk-go/compare/integrations/laravel/v0.11.0...integrations/laravel/v0.12.0
 [workflowtest 0.3.0]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v0.2.0...workflowtest/v0.3.0
 [payloadcrypto 0.2.0]: https://github.com/durable-workflow/sdk-go/compare/payloadcrypto/v0.1.0...payloadcrypto/v0.2.0
