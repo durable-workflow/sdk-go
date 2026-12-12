@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Laravel Go integration: the module requires `workflowtest` v0.2.0, so its
+  dev-server tests run on CLI 2.17.0 and Native Server 3.53.0
+  ([#245](https://github.com/durable-workflow/sdk-go/issues/245)).
+
 ## [0.35.0] - 2026-12-12
 
 ### Added
