@@ -66,6 +66,11 @@ jobs:
         run: go vet ./...
       - name: Test with the race detector
         run: go test -race -count=1 ./...
+      - name: Test the core under strict FIPS mode
+        env:
+          GOFIPS140: v1.0.0
+          GODEBUG: fips140=only
+        run: go test -count=1 ./...
       - name: Verify the workflow vet analyzer
         working-directory: analyzer
         run: |
