@@ -323,7 +323,7 @@ func TestPublishedDevServerSuppliesQueryReplayClock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	registration, err := worker.Register(ctx, &registry, worker.RegistrationConfig{
+	registration, err := worker.Register(ctx, &registry, worker.Config{
 		Endpoint: endpoint, Token: token, TaskQueue: queue, WorkerID: queue,
 	})
 	if err != nil {

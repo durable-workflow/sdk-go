@@ -6,12 +6,21 @@ the `conformance/cross-release-replay/sets`
 directory at the [signed corpus revision](https://github.com/durable-workflow/.github/tree/0bab6b9e35e0af2fc9b24abdd34ff824091b3f32/conformance/cross-release-replay/sets).
 The driver checks each history's SHA-256 before replaying it.
 
+Against the published SDK pinned in `go.mod`:
+
+```sh
+cd scripts/conformance/embedded_replay
+go run -buildvcs=false ./cmd/standalone_replay /path/to/conformance/cross-release-replay/sets
+```
+
+Against a checkout of the SDK source:
+
 ```sh
 cd scripts/conformance/embedded_replay
 candidate_mod=$(mktemp --suffix=.mod)
 cp go.mod "$candidate_mod"
 go mod edit -modfile="$candidate_mod" -replace="go.durable-workflow.com/sdk=$(git rev-parse --show-toplevel)"
-GOWORK=off GOPROXY=off go run -modfile="$candidate_mod" -tags replay_candidate \
+GOWORK=off GOPROXY=off go run -modfile="$candidate_mod" \
   -buildvcs=false ./cmd/standalone_replay /path/to/conformance/cross-release-replay/sets
 ```
 

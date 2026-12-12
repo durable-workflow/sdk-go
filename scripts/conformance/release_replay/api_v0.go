@@ -1,4 +1,4 @@
-//go:build !dwapi_v1
+//go:build dwapi_v0
 
 package main
 

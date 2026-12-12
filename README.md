@@ -360,6 +360,29 @@ Today that is Go 1.26 and Go 1.27.
   change is recorded in the changelog.
 - The Go version floor follows this policy, never a dependency: the core
   module has no third-party dependencies.
+- Raising the `go` directive when a Go release leaves the upstream support
+  window happens in a minor release and is not a breaking change. The next
+  one follows Go 1.28 (expected February 2027), after which the SDK supports
+  Go 1.27 and 1.28.
+
+## Modules and versions
+
+The repository publishes one core module and several companion modules. Each
+module has its own tag sequence, `<directory>/vX.Y.Z` for companions and
+`vX.Y.Z` for the core. All of them support the same Go versions as the core,
+except the Laravel Go integration, which needs Go 1.27.
+
+| Module | Path | Version plan |
+| --- | --- | --- |
+| Core | `go.durable-workflow.com/sdk` | v1 from v1.0.0. The module path stays without a `/v2` suffix throughout v1. |
+| Test helpers | `go.durable-workflow.com/sdk/workflowtest` | v1.0.0 with the core, requiring core v1.0.0. A new pinned CLI is a minor release. |
+| Payload keyring | `go.durable-workflow.com/sdk/payloadcrypto` | Stays v0 and cuts a minor release requiring core v1.0.0. The protected payload format it writes is fixed by the shared fixture, whatever the module version. It moves to v1 once its API has seen production use. |
+| OpenTelemetry metrics | `go.durable-workflow.com/sdk/otel` | Stays v0 and cuts a minor release requiring core v1.0.0. Its instrument names and labels already follow the core's metric contract. |
+| Workflow vet analyzer | `go.durable-workflow.com/sdk/analyzer` | Stays v0. It doesn't import the core, and it reads the v1 API's workflow operations. |
+| Laravel Go integration | `go.durable-workflow.com/sdk/integrations/laravel` | Stays v0 while Laravel Go itself is before v1.0. |
+
+The harnesses under `scripts/conformance` are separate modules too. They pin
+the exact SDK release they qualify and are never tagged.
 
 ## Development
 

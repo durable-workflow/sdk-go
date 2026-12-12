@@ -11,6 +11,62 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Laravel Go integration: the module requires `workflowtest` v0.2.0, so its
   dev-server tests run on CLI 2.17.0 and Native Server 3.53.0
   ([#245](https://github.com/durable-workflow/sdk-go/issues/245)).
+- Laravel Go integration: the module requires Go SDK v0.35.0 (was v0.34.0)
+  ([#245](https://github.com/durable-workflow/sdk-go/issues/245)).
+- The embedded and standalone replay harnesses pin published v0.35.0 and
+  replay all their retained families against it, without the
+  `replay_candidate` build tag. The release replay harness builds the v1 API
+  by default ([#245](https://github.com/durable-workflow/sdk-go/issues/245)).
+- The README documents each module's version plan for v1 and states that
+  raising the `go` directive when a Go release leaves upstream support is a
+  minor release ([#245](https://github.com/durable-workflow/sdk-go/issues/245)).
+
+## [workflowtest 0.3.0] - 2026-12-12
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v0.3.0,
+tagged `workflowtest/v0.3.0`.
+
+### Changed
+
+- The module requires Go SDK v0.35.0 (was v0.33.1), the frozen v1 API. Its
+  live dev-server tests use `worker.Config`, `PrepareActivityWithOptions`,
+  `PrepareTimer` and `Select` with `CancelLosers`. The helper API and the
+  pinned CLI 2.17.0 are unchanged ([#245](https://github.com/durable-workflow/sdk-go/issues/245)).
+
+## [payloadcrypto 0.2.0] - 2026-12-12
+
+These entries ship in `go.durable-workflow.com/sdk/payloadcrypto` v0.2.0,
+tagged `payloadcrypto/v0.2.0`.
+
+### Changed
+
+- The module requires Go SDK v0.35.0 (was v0.26.0), whose `payload.Protector`
+  interface is frozen for v1. The keyring API and the protected payload format
+  are unchanged ([#245](https://github.com/durable-workflow/sdk-go/issues/245)).
+
+## [otel 0.2.0] - 2026-12-12
+
+These entries ship in `go.durable-workflow.com/sdk/otel` v0.2.0, tagged
+`otel/v0.2.0`.
+
+### Changed
+
+- The module requires Go SDK v0.35.0 (was v0.1.0), whose `metrics.Recorder`
+  interface is frozen for v1. Instruments and labels are unchanged
+  ([#245](https://github.com/durable-workflow/sdk-go/issues/245)).
+
+## [analyzer 0.2.0] - 2026-12-12
+
+These entries ship in `go.durable-workflow.com/sdk/analyzer` v0.2.0, tagged
+`analyzer/v0.2.0`.
+
+### Changed
+
+- `workflowcheck` reports `Select`, `Parallel` and
+  `CallChildWorkflowWithOptions` in read-only handlers, condition predicates
+  and `SideEffect` callbacks, like the other durable operations. Its fixture
+  now uses the v1 API's defined `workflow.Context` and `ReadOnlyContext` types
+  ([#245](https://github.com/durable-workflow/sdk-go/issues/245)).
 
 ## [0.35.0] - 2026-12-12
 
@@ -678,6 +734,10 @@ no environment variables.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
 [Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.35.0...HEAD
+[workflowtest 0.3.0]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v0.2.0...workflowtest/v0.3.0
+[payloadcrypto 0.2.0]: https://github.com/durable-workflow/sdk-go/compare/payloadcrypto/v0.1.0...payloadcrypto/v0.2.0
+[otel 0.2.0]: https://github.com/durable-workflow/sdk-go/compare/otel/v0.1.0...otel/v0.2.0
+[analyzer 0.2.0]: https://github.com/durable-workflow/sdk-go/compare/analyzer/v0.1.0...analyzer/v0.2.0
 [0.35.0]: https://github.com/durable-workflow/sdk-go/compare/v0.34.0...v0.35.0
 [Laravel Go integration 0.11.0]: https://github.com/durable-workflow/sdk-go/compare/integrations/laravel/v0.10.0...integrations/laravel/v0.11.0
 [0.34.0]: https://github.com/durable-workflow/sdk-go/compare/v0.33.1...v0.34.0
