@@ -9,3 +9,10 @@ report mapping. The SDK worker's runtime and shutdown cases are tracked in
 for the portable activity failure cause chain
 ([Server #1477](https://github.com/durable-workflow/server/issues/1477)). Its
 two causes encode to 173 bytes of compact JSON.
+
+`native-activity-causes-envelope.json` is the unsigned portable history
+envelope that Native, built from server main `1fe9cad81` with
+`DW_ACTIVITY_FAILURE_CAUSES_ENABLED=true`, exported for the shared two-cause
+fixture with the Go adapter in `scripts/conformance/activity_failure_causes`
+as both producer and reader. The worker test replays it and refuses it once a
+cause string changes.
