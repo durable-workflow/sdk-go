@@ -63,6 +63,7 @@ func loadScenario(name, mode string) (scenario, error) {
 	var handler func(workflow.Context, input) (string, error)
 	switch name {
 	case "single-activity":
+		fixture.tracked = true
 		fixture.checkpointEvent = "ActivityCompleted"
 		fixture.result = "Hello, replay!"
 		fixture.requiredEvents = []string{"ActivityScheduled"}
@@ -76,6 +77,7 @@ func loadScenario(name, mode string) (scenario, error) {
 			return scenario{}, err
 		}
 	case "reordered-activity-results":
+		fixture.tracked = true
 		// This is the workflow behind the shared reorder-after-checkpoint case.
 		// The untouched control records both activities before its timer.
 		fixture.ref = dw.Workflow[input, string]("fixture.ordered")
@@ -111,6 +113,7 @@ func loadScenario(name, mode string) (scenario, error) {
 			return scenario{}, err
 		}
 	case "signal-wait":
+		fixture.tracked = true
 		fixture.checkpointEvent = "SignalWaitOpened"
 		fixture.result = "replay signal"
 		fixture.requiredEvents = []string{"SignalReceived", "SignalApplied"}
@@ -119,6 +122,7 @@ func loadScenario(name, mode string) (scenario, error) {
 			return value.Value, err
 		}
 	case "condition-timeout":
+		fixture.tracked = true
 		fixture.checkpointEvent = "ConditionWaitOpened"
 		fixture.result = "timed out"
 		fixture.requiredEvents = []string{"TimerScheduled", "TimerFired"}
@@ -131,6 +135,7 @@ func loadScenario(name, mode string) (scenario, error) {
 			return "timed out", err
 		}
 	case "update-wait":
+		fixture.tracked = true
 		fixture.checkpointEvent = "UpdateAccepted"
 		fixture.result = "replay update"
 		fixture.requiredEvents = []string{"SignalWaitOpened", "SignalApplied", "UpdateApplied", "UpdateCompleted"}
@@ -282,6 +287,8 @@ type event struct {
 		Version         int    `json:"version"`
 		StagedPatch     bool   `json:"staged_workflow_patch"`
 		ChildCallID     string `json:"child_call_id"`
+		ChildWorkflowID string `json:"child_workflow_instance_id"`
+		ChildRunID      string `json:"child_workflow_run_id"`
 		ExceptionType   string `json:"exception_type"`
 		ActivityID      string `json:"activity_execution_id"`
 		ContinuedFrom   string `json:"continued_from_run_id"`
@@ -506,7 +513,7 @@ func live(ctx context.Context, mode, key, path string, fixture scenario) (err er
 		return writeCheckpoint(ctx, sdk, registration, endpoint, token, key, path, fixture)
 	}
 	if mode == "mismatch-live" {
-		return mismatchCheckpoint(ctx, registration, endpoint, token, key, path)
+		return mismatchCheckpoint(ctx, registration, endpoint, token, key, path, fixture.tracked)
 	}
 	return resumeCheckpoint(ctx, sdk, registration, endpoint, token, key, path, fixture)
 }
@@ -748,6 +755,11 @@ func resumeCheckpoint(ctx context.Context, sdk *client.Client, registration *wor
 			return err
 		}
 	}
+	if fixture.compensates {
+		if err := writeChildHistory(ctx, endpoint, token, path, export, fixture.tracked); err != nil {
+			return err
+		}
+	}
 	if err := os.WriteFile(path+".history.json", data, 0600); err != nil {
 		return err
 	}
@@ -755,6 +767,26 @@ func resumeCheckpoint(ctx context.Context, sdk *client.Client, registration *wor
 		Result string `json:"result"`
 		Events int    `json:"events"`
 	}{result, len(export.Events)})
+}
+
+// writeChildHistory keeps the child's export so the corpus set can record the
+// arguments the parent authored for it.
+func writeChildHistory(ctx context.Context, endpoint, token, path string, export history, tracked bool) error {
+	for _, recorded := range export.Events {
+		if recorded.Kind != "ChildWorkflowScheduled" {
+			continue
+		}
+		child := checkpoint{WorkflowID: recorded.Payload.ChildWorkflowID, RunID: recorded.Payload.ChildRunID}
+		if child.WorkflowID == "" || child.RunID == "" {
+			return errors.New("the scheduled child has no workflow or run ID")
+		}
+		data, _, err := fetchHistory(ctx, endpoint, token, child, tracked)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(path+".child.history.json", data, 0600)
+	}
+	return errors.New("the compensating fixture scheduled no child workflow")
 }
 
 func validateResumedHistory(export history, selected checkpoint, fixture scenario) error {
@@ -810,7 +842,7 @@ func validateResumedHistory(export history, selected checkpoint, fixture scenari
 	return nil
 }
 
-func mismatchCheckpoint(ctx context.Context, registration *worker.Registration, endpoint, token, key, path string) error {
+func mismatchCheckpoint(ctx context.Context, registration *worker.Registration, endpoint, token, key, path string, tracked bool) error {
 	selected, err := readCheckpoint(key, path)
 	if err != nil {
 		return err
@@ -827,7 +859,7 @@ func mismatchCheckpoint(ctx context.Context, registration *worker.Registration, 
 	if err != nil {
 		return err
 	}
-	data, export, err := fetchHistory(ctx, endpoint, token, selected, false)
+	data, export, err := fetchHistory(ctx, endpoint, token, selected, tracked)
 	if err != nil {
 		return err
 	}

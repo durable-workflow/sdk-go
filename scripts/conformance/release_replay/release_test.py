@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -12,7 +13,8 @@ from release import read_receipt
 
 
 class ReleaseReceiptTest(unittest.TestCase):
-    def write_archive(self, *, omit=None, offline_result="passed", schema_version=1, unknown_callbacks=0):
+    def write_archive(self, *, omit=None, offline_result="passed", schema_version=1, unknown_callbacks=0,
+                      with_set=False, retained=False, set_version="v1.0.0", extra=()):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         path = Path(directory.name) / "replay.tar.gz"
@@ -45,6 +47,30 @@ class ReleaseReceiptTest(unittest.TestCase):
         if schema_version >= 11:
             receipt["families"].append("deprecated-patch")
         entries = {"receipt.json": json.dumps(receipt).encode()}
+        if schema_version >= 12:
+            image = "ghcr.io/durable-workflow/server@sha256:" + "b" * 64
+            receipt.update(server_image=image, extended_server_image=image, server_version="3.46.0",
+                           predecessor={"version": "v0.35.0"},
+                           candidate={"path": release.MODULE, "version": set_version, "source_revision": "e" * 40,
+                                      "module_zip_sha256": "f" * 64})
+            predecessor_set = {"predecessor": "v0.35.0", "retained": retained}
+            if retained:
+                predecessor_set["manifest_sha256"] = "1" * 64
+                entries["cases/reordered-activity-results/retained-reports.jsonl"] = b"{}\n"
+            receipt["corpus"] = {"revision": "a" * 40, "predecessor_set": predecessor_set}
+            if with_set:
+                manifest = json.dumps({
+                    "sdk": "go", "cases": {case: {} for case in release.SET_CASES},
+                    "artifact": {"registry": "go-module-proxy", "package": release.MODULE,
+                                 "version": "v1.0.0", "artifact_sha256": "f" * 64},
+                    "source_revision": "e" * 40, "predecessor": {"version": "v0.35.0"} if retained else None,
+                    "runtime": {"kind": "native", "backend": "sqlite", "version": "3.46.0",
+                                "image_index": "sha256:" + "b" * 64},
+                }).encode()
+                for name in release.SET_FILES:
+                    entries[name] = b"{}\n"
+                entries["set/manifest.json"] = manifest
+                receipt["corpus"]["set_manifest_sha256"] = hashlib.sha256(manifest).hexdigest()
         for family in receipt["families"]:
             for direction in ("predecessor", "candidate", "upgrade", "rollback"):
                 for suffix in ("checkpoint.json", "history.json", "result.json"):
@@ -86,6 +112,7 @@ class ReleaseReceiptTest(unittest.TestCase):
                 for role in ("predecessor", "candidate"):
                     for name, data in (("live", live), ("offline", cold)):
                         entries[f"cases/behavior-flags/{role}/{state}.{name}.json"] = json.dumps(data).encode()
+        entries.update(dict.fromkeys(extra, b"{}\n"))
         with tarfile.open(path, "w:gz") as archive:
             for name, content in entries.items():
                 if name == omit:
@@ -224,6 +251,38 @@ class ReleaseReceiptTest(unittest.TestCase):
                 path = self.write_archive(schema_version=11, omit=f"cases/{family}/rollback.prefix.json")
                 with self.assertRaisesRegex(ValueError, "missing required case evidence"):
                     read_receipt(path)
+
+    def test_corpus_archive_without_a_set_passes(self):
+        receipt = read_receipt(self.write_archive(schema_version=12))
+        self.assertFalse(receipt["corpus"]["predecessor_set"]["retained"])
+
+    def test_corpus_archive_with_a_rebaseline_set_passes(self):
+        receipt = read_receipt(self.write_archive(schema_version=12, with_set=True))
+        self.assertIn("set_manifest_sha256", receipt["corpus"])
+
+    def test_corpus_archive_with_a_retained_predecessor_passes(self):
+        read_receipt(self.write_archive(schema_version=12, with_set=True, retained=True))
+
+    def test_corpus_archive_requires_the_retained_check(self):
+        path = self.write_archive(schema_version=12, retained=True,
+                                  omit="cases/reordered-activity-results/retained-reports.jsonl")
+        with self.assertRaisesRegex(ValueError, "retained predecessor check"):
+            read_receipt(path)
+
+    def test_corpus_set_requires_every_case(self):
+        path = self.write_archive(schema_version=12, with_set=True, omit="set/saga-compensation.json")
+        with self.assertRaisesRegex(ValueError, "incomplete or unrecorded corpus set"):
+            read_receipt(path)
+
+    def test_corpus_set_must_describe_the_candidate(self):
+        path = self.write_archive(schema_version=12, with_set=True, set_version="v1.0.1")
+        with self.assertRaisesRegex(ValueError, "does not describe the replayed candidate"):
+            read_receipt(path)
+
+    def test_earlier_receipts_refuse_a_set(self):
+        path = self.write_archive(schema_version=11, extra=["set/manifest.json"])
+        with self.assertRaisesRegex(ValueError, "requires receipt version 12"):
+            read_receipt(path)
 
     def test_divergent_replay_refuses_complete_archive(self):
         path = self.write_archive(offline_result="failed")
