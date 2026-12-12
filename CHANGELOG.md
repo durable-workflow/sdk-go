@@ -6,6 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [workflowtest 0.4.0] - 2026-12-12
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v0.4.0,
+tagged `workflowtest/v0.4.0`.
+
+### Changed
+
+- `StartDevServer` runs [CLI 2.18.0](https://github.com/durable-workflow/cli/releases/tag/2.18.0),
+  whose development server is Native Server 3.54.0 (was 3.53.0). The first
+  use downloads and verifies the new executable, and the 2.17.1 cache is not
+  reused. Native 3.54.0 has the same schema as 3.53.0; its activity failure
+  causes stay off by default
+  ([server#1477](https://github.com/durable-workflow/server/issues/1477),
+  [#245](https://github.com/durable-workflow/sdk-go/issues/245)).
+
 ## [1.0.0] - 2026-12-12
 
 The first stable release. The API frozen in v0.34.0 and extended in v0.35.0
