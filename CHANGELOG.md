@@ -32,6 +32,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     envelope, verifies its members, revision, integrity, optional signature
     and run identity, and returns it for `worker.ReplayExport`.
 
+## [workflowtest 0.3.1] - 2026-12-12
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v0.3.1,
+tagged `workflowtest/v0.3.1`.
+
+### Changed
+
+- `StartDevServer` runs [CLI 2.17.1](https://github.com/durable-workflow/cli/releases/tag/2.17.1).
+  Its development server is still Native Server 3.53.0. CLI 2.17.1 fixes its
+  `workflow-task`, `activity` and `query-task` commands, which in 2.17.0 could
+  not send the worker registration token that Native 3.50.0 and later require
+  ([cli#194](https://github.com/durable-workflow/cli/issues/194)). The first
+  use downloads and verifies the new executable, and the 2.17.0 cache is not
+  reused ([#245](https://github.com/durable-workflow/sdk-go/issues/245)).
+
 ## [1.0.0-rc.1] - 2026-12-12
 
 Release candidate for v1.0.0. Its API is the one frozen in v0.34.0 and
@@ -784,6 +799,7 @@ no environment variables.
 [Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.0.0-rc.1...HEAD
 [1.0.0-rc.1]: https://github.com/durable-workflow/sdk-go/compare/v0.35.0...v1.0.0-rc.1
 [Laravel Go integration 0.12.0]: https://github.com/durable-workflow/sdk-go/compare/integrations/laravel/v0.11.0...integrations/laravel/v0.12.0
+[workflowtest 0.3.1]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v0.3.0...workflowtest/v0.3.1
 [workflowtest 0.3.0]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v0.2.0...workflowtest/v0.3.0
 [payloadcrypto 0.2.0]: https://github.com/durable-workflow/sdk-go/compare/payloadcrypto/v0.1.0...payloadcrypto/v0.2.0
 [otel 0.2.0]: https://github.com/durable-workflow/sdk-go/compare/otel/v0.1.0...otel/v0.2.0
