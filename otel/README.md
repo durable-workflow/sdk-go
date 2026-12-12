@@ -39,4 +39,4 @@ Run `go test -race ./...` in this module to verify instrument registration
 and context propagation. See the
 [OpenTelemetry Go instrumentation guide](https://opentelemetry.io/docs/languages/go/instrumentation/).
 
-The adapter depends on the published Go SDK preview `v0.1.0`.
+The adapter depends on the published Go SDK `v0.35.0`.

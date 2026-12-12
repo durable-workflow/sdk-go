@@ -19,7 +19,7 @@ import (
 func runWorker(t *testing.T, server *DevServer, registry *worker.Registry, queue string) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	running := worker.New(registry, worker.RegistrationConfig{
+	running := worker.New(registry, worker.Config{
 		Endpoint: server.Endpoint(), Token: server.Token(), TaskQueue: queue, WorkerID: queue,
 	})
 	stopped := make(chan error, 1)
@@ -61,17 +61,25 @@ func TestPublishedDevServerSelectsActivityOrTimer(t *testing.T) {
 		if in.DelaySeconds == 1 {
 			options.TaskQueue = queue + ".unserved"
 		}
-		selected, err := workflow.Select(ctx, greet, in, time.Duration(in.DelaySeconds)*time.Second, options)
+		activity, err := workflow.PrepareActivityWithOptions(greet, in, options)
 		if err != nil {
 			return "", err
 		}
-		if err := selected.CancelLoser(); err != nil {
+		timer := workflow.PrepareTimer(time.Duration(in.DelaySeconds) * time.Second)
+		selected, err := workflow.Select(ctx, activity, timer)
+		if err != nil {
 			return "", err
 		}
-		result, err := selected.Get()
-		if !selected.ActivityWon() {
-			if !errors.Is(err, workflow.ErrSelectionTimerWon) {
-				return "", fmt.Errorf("timer won but Get returned %q, %v", result, err)
+		if err := selected.CancelLosers(); err != nil {
+			return "", err
+		}
+		result, err := activity.Get(ctx)
+		if selected.Index() == 1 {
+			if !errors.Is(err, workflow.ErrSelectionLost) {
+				return "", fmt.Errorf("timer won but the activity returned %q, %v", result, err)
+			}
+			if _, err := timer.Get(ctx); err != nil {
+				return "", err
 			}
 			return "timer", nil
 		}
@@ -154,7 +162,7 @@ func TestPublishedDevServerDeliversWorkflowCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitForStatus(ctx, t, handle, "waiting")
+	waitForStatus(ctx, t, handle, dw.RunStatusWaiting)
 	receipt, err := handle.RequestCancellation(ctx, client.CancellationOptions{Reason: "test cleanup"})
 	if err != nil {
 		t.Fatal(err)
@@ -173,7 +181,7 @@ func TestPublishedDevServerDeliversWorkflowCancellation(t *testing.T) {
 	}
 }
 
-func waitForStatus(ctx context.Context, t *testing.T, handle *client.Handle[string], status string) {
+func waitForStatus(ctx context.Context, t *testing.T, handle *client.Handle[string], status dw.RunStatus) {
 	t.Helper()
 	for {
 		description, err := handle.Describe(ctx)

@@ -26,5 +26,5 @@ Run `go test -race ./...` from this directory. The tests use local fixtures.
 CLI 2.17.0's development server embeds Native Server 3.53.0, so tests can use
 `workflow.Select` (Native 3.49.0) and workflow cancellation (Native 3.42.0).
 Run `DW_TEST_DEV_SERVER=1 go test -race ./...` to include a live check of the
-pinned binary with the published Go SDK preview `v0.33.1`, including a
+pinned binary with the published Go SDK `v0.35.0`, including a
 selection and a workflow cancellation.

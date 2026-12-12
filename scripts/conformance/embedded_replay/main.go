@@ -27,9 +27,8 @@ type approvalKey struct{}
 
 func main() {
 	log.SetFlags(0)
-	candidate := flag.Bool("candidate", false, "include the cases supported by the candidate SDK")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: embedded-replay [-candidate] RETAINED_SQLITE_SET")
+		fmt.Fprintln(os.Stderr, "usage: embedded-replay RETAINED_SQLITE_SET")
 	}
 	flag.Parse()
 	if flag.NArg() != 1 {
@@ -37,10 +36,7 @@ func main() {
 		os.Exit(2)
 	}
 
-	families := []string{"single-activity", "signal-wait"}
-	if *candidate {
-		families = append(families, "saga-compensation", "condition-timeout", "update-wait", "version-marker")
-	}
+	families := []string{"single-activity", "signal-wait", "saga-compensation", "condition-timeout", "update-wait", "version-marker"}
 	if err := replaySet(flag.Arg(0), families); err != nil {
 		log.Fatal(err)
 	}

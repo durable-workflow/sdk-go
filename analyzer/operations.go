@@ -82,8 +82,9 @@ func clockOperation(name string, mode executionMode) string {
 
 func workflowOperation(callee *types.Func, mode executionMode) string {
 	switch callee.Name() {
-	case "All", "AwaitCondition", "AwaitSignal", "CallActivity", "CallActivityWithOptions", "CallChildWorkflow", "ContinueAsNew",
-		"DeprecatePatch", "Patched", "RandomInt64", "RandomUUID", "SideEffect", "Sleep":
+	case "All", "AwaitCondition", "AwaitSignal", "CallActivity", "CallActivityWithOptions", "CallChildWorkflow",
+		"CallChildWorkflowWithOptions", "ContinueAsNew", "DeprecatePatch", "Parallel", "Patched", "RandomInt64", "RandomUUID",
+		"Select", "SideEffect", "Sleep":
 	case "Get":
 		receiver := callee.Origin().Signature().Recv()
 		if receiver == nil {

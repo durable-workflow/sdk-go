@@ -24,14 +24,18 @@ go version -m /tmp/embedded-replay
 /tmp/embedded-replay /path/to/retained/2.49.0/sqlite
 ```
 
-Go CI builds the driver with `-tags replay_candidate` against the SDK source
-under test and runs it with `-candidate`. This adds `saga-compensation.json`,
-`condition-timeout.json`, `update-wait.json`, and `version-marker.json`.
+The driver replays six families: `single-activity`, `signal-wait`,
+`saga-compensation`, `condition-timeout`, `update-wait` and `version-marker`.
 The saga uses the recorded child failure and compensation activity. The
-timeout and update bind their Go predicates to the retained PHP fingerprints.
-The update invokes the registered handler and compares its recorded result.
-The marker uses the recorded integer to reproduce the PHP workflow's decision.
-The published module pinned here covers activity and signal.
+timeout and update bind their Go predicates to the retained PHP fingerprints
+through the experimental `worker/interop` package. The update invokes the
+registered handler and compares its recorded result. The marker uses the
+recorded integer to reproduce the PHP workflow's decision.
+
+The module pins published Go SDK v0.35.0, the first release with the frozen v1
+API. Go CI also builds the driver and `cmd/standalone_replay` against the SDK
+source under test with a temporary `-modfile` that replaces the module with
+the checkout.
 
 The other retained families and live mixed-runtime restart are tracked in
 [Server #1476](https://github.com/durable-workflow/server/issues/1476).

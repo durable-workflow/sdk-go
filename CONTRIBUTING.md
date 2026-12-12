@@ -35,3 +35,13 @@ to verify the source and installed-module runs and publish the preview.
 Create the tag with `release.py --create-tag`, which refuses unless the
 cross-release replay passed on the exact commit. The tag gate workflow fails
 for any core tag pushed without that evidence.
+
+Companion modules (`workflowtest`, `payloadcrypto`, `otel`, `analyzer` and
+`integrations/laravel`) follow the version plan in the README's
+[Modules and versions](README.md#modules-and-versions). Each requires a
+published core release, never a `replace`, so move its `require` after the
+core release is on the module proxy. Record the release under its own
+changelog heading, such as `[workflowtest 0.3.0]`, and create an annotated
+`<directory>/vX.Y.Z` tag on the merged commit. A companion release that only
+follows a new core keeps its own version sequence; it doesn't copy the core's
+version.

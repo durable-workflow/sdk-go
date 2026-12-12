@@ -184,10 +184,10 @@ jobs:
           cp go.mod "$RUNNER_TEMP/embedded-replay.mod"
           go mod edit -modfile="$RUNNER_TEMP/embedded-replay.mod" \
             -replace="go.durable-workflow.com/sdk=$GITHUB_WORKSPACE"
-          go build -buildvcs=false -tags replay_candidate -modfile="$RUNNER_TEMP/embedded-replay.mod" \
+          go build -buildvcs=false -modfile="$RUNNER_TEMP/embedded-replay.mod" \
             -trimpath -o "$RUNNER_TEMP/embedded-replay" .
           go version -m "$RUNNER_TEMP/embedded-replay"
-          "$RUNNER_TEMP/embedded-replay" -candidate \
+          "$RUNNER_TEMP/embedded-replay" \
             "$GITHUB_WORKSPACE/.retained-replay-corpus/conformance/cross-release-replay/sets/embedded-php/workflow/2.49.0/sqlite"
       - name: Replay retained standalone version markers and Python saga
         if: matrix.go == '1.27'
@@ -196,8 +196,8 @@ jobs:
           GOWORK: "off"
           GOPROXY: "off"
         run: |
-          go vet -tags replay_candidate -modfile="$RUNNER_TEMP/embedded-replay.mod" ./cmd/standalone_replay
-          go run -buildvcs=false -tags replay_candidate -modfile="$RUNNER_TEMP/embedded-replay.mod" ./cmd/standalone_replay \
+          go vet -modfile="$RUNNER_TEMP/embedded-replay.mod" ./...
+          go run -buildvcs=false -modfile="$RUNNER_TEMP/embedded-replay.mod" ./cmd/standalone_replay \
             "$GITHUB_WORKSPACE/.retained-replay-corpus/conformance/cross-release-replay/sets"
 
   target-branch-qualification:
