@@ -120,7 +120,7 @@ func TestReportApplicationRefusesInvalidFailureMetadata(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			report, classified, err := ReportApplication(test.app)
-			if !classified || err == nil || report != (Application{}) {
+			if !classified || err == nil || !reflect.DeepEqual(report, Application{}) {
 				t.Fatalf("invalid application failure yielded report=%#v classified=%v err=%v", report, classified, err)
 			}
 		})
@@ -131,7 +131,7 @@ func TestReportApplicationLeavesUnclassifiedErrorsToCaller(t *testing.T) {
 	var typedNil *durableworkflow.ApplicationError
 	for _, failure := range []error{nil, typedNil, errors.New("plain error")} {
 		report, classified, err := ReportApplication(failure)
-		if classified || err != nil || report != (Application{}) {
+		if classified || err != nil || !reflect.DeepEqual(report, Application{}) {
 			t.Fatalf("unclassified error yielded report=%#v classified=%v err=%v", report, classified, err)
 		}
 	}

@@ -2,9 +2,22 @@ package worker
 
 import (
 	"errors"
+	"net/http"
 
 	dw "go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/internal/transport"
+	"go.durable-workflow.com/sdk/worker/internal/failure"
 )
+
+// causeReaderRequiredReason is the Server's refusal of a history page that
+// retains activity failure causes to a worker whose current registration
+// does not read them. The page is not retried: the workflow task fails.
+const causeReaderRequiredReason = failure.ReasonReaderRequired
+
+func causeReaderRequired(err error) bool {
+	var refused *transport.Error
+	return errors.As(err, &refused) && refused.StatusCode == http.StatusConflict && refused.Code == causeReaderRequiredReason
+}
 
 func recordedActivityCauses(event historyEvent, raw []byte) ([]dw.ActivityFailureCause, error) {
 	if len(raw) == 0 {

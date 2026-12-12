@@ -178,7 +178,7 @@ func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 			if !slices.Equal(declaration.Workflows, []string{"billing.invoice", "billing.invoice.legacy"}) {
 				t.Errorf("unexpected workflow types: %v", declaration.Workflows)
 			}
-			if !slices.Equal(declaration.Features, []string{"query_tasks"}) {
+			if !slices.Equal(declaration.Features, []string{"query_tasks", "activity_failure_cause_chain_reader"}) {
 				t.Errorf("unexpected worker capabilities %v", declaration.Features)
 			}
 			if declaration.WorkSlots == nil || *declaration.WorkSlots != 10 || declaration.ActSlots == nil || *declaration.ActSlots != 10 {

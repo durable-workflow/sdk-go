@@ -625,6 +625,11 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 		failure.Sequence = signalFault.sequence
 		failure.StackTrace = boundedHandlerText(fault.Error(), 4096)
 	}
+	if causeReaderRequired(fault) {
+		failure.Type = "GoWorkflowCauseReaderRequired"
+		failure.Message = "The Server refused this worker a workflow history page that retains activity failure causes"
+		failure.Reason = causeReaderRequiredReason
+	}
 	var conditionClock *UnsupportedConditionClockError
 	if errors.As(fault, &conditionClock) {
 		failure.Type = "GoWorkflowConditionClockUnsupported"

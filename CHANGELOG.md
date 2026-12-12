@@ -6,6 +6,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Portable activity failure causes
+  ([Server #1477](https://github.com/durable-workflow/server/issues/1477)).
+  - `durableworkflow.FailureCause` is a portable cause to chain below the
+    `ApplicationError` an activity returns, immediate cause first. Activity
+    workers send the consecutive `*FailureCause` links as `failure.causes` only
+    when the registration response advertises the v1
+    `activity_failure_cause_chain` descriptor, and never with a payload
+    protector. The list stops at the first other link, including any
+    multiple unwrap such as `errors.Join`, after the advertised count, at the
+    first blank, invalid UTF-8, U+0000 or over-long type or message, and
+    before the cause that would exceed the advertised encoded size. Causes
+    never change the reported type, message, details or retry decision.
+  - A 409 `activity_failure_causes_reader_unavailable` or 422
+    `invalid_activity_failure_causes` refusal is logged without cause text,
+    and the same failure is reported again without causes.
+  - Workflow workers register `activity_failure_cause_chain_reader`. Live
+    workers, like offline replay, present recorded causes in
+    `ActivityError.Causes`. A history page refused with 409
+    `activity_failure_causes_reader_required` fails the workflow task with
+    that reason.
+  - `client.Handle.ExportPortableHistory` requests the portable history
+    envelope, verifies its members, revision, integrity, optional signature
+    and run identity, and returns it for `worker.ReplayExport`.
+
 ## [1.0.0-rc.1] - 2026-12-12
 
 Release candidate for v1.0.0. Its API is the one frozen in v0.34.0 and

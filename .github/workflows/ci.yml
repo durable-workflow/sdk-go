@@ -132,6 +132,14 @@ jobs:
           go mod verify
           go vet ./...
           go test -race -count=1 ./...
+      - name: Verify the Go activity failure cause adapter
+        if: matrix.go == '1.26'
+        working-directory: scripts/conformance/activity_failure_causes
+        env:
+          GOWORK: "off"
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
       - name: Build the payload decode-recovery harness
         if: matrix.go == '1.26'
         working-directory: scripts/conformance/decode_recovery
