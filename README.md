@@ -4,16 +4,16 @@
 [![CI](https://github.com/durable-workflow/sdk-go/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/durable-workflow/sdk-go/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-> **Go SDK preview.** `v0.1.0` is the first installable preview of the Go SDK
-> for [Durable Workflow](https://durable-workflow.com/). Use it for development
-> and evaluation. The API may change before v1.
+> **Go SDK preview.** The Go SDK for [Durable Workflow](https://durable-workflow.com/)
+> is in preview. Use it for development and evaluation. The API may change
+> before v1.
 
 The module path is `go.durable-workflow.com/sdk`.
 
-Source qualification covers the Native quickstart, typed Avro payloads, and
-live and offline replay of selected workflow histories. Cross-release replay,
-the full decode-recovery matrix, and the installed worker lifecycle matrix
-remain gates for leaving preview. [Preview qualification](https://github.com/durable-workflow/sdk-go/issues/1#issuecomment-7388055739)
+The three qualification gates for leaving preview are met: cross-release
+replay, the decode-recovery matrix and the installed worker lifecycle
+matrix. [Preview qualification](https://github.com/durable-workflow/sdk-go/issues/1#issuecomment-7640612456)
+· [Remaining work for v1](https://github.com/durable-workflow/sdk-go/issues/245)
 
 ## Run your first workflow
 
