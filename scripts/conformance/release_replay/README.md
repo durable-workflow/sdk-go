@@ -26,16 +26,27 @@ with the published predecessor before tagging. The workflow tests the
 dispatched commit and retains the histories and receipt. After tagging, run the
 same workflow with the candidate module tag to verify the public downloads.
 
-Before creating the Git tag, verify the source run for the current protected
-main commit. After the tag is pushed and the installed-module run passes,
-publish the preview with the replay evidence.
+Create a core tag only with `release.py --create-tag`. It verifies that the
+source run passed on the exact protected-main head, then creates the annotated
+tag on that commit through the GitHub API. Without a passing source replay of
+that commit against the published predecessor, it refuses and creates
+nothing. Don't push core tags by hand. The
+[Go release tag gate](../../../.github/workflows/release-tag-gate.yml) runs
+`release.py --check-tag` on every pushed `vX.Y.Z` tag and fails when the
+tagged commit has no passing source replay. A red gate means the tag
+skipped qualification: don't publish it, and release a new patch from a
+qualified commit instead. After the tag exists and the installed-module run
+passes, publish the preview with the replay evidence.
 
 ```sh
-python3 scripts/conformance/release_replay/release.py "$tag" --source-run "$source_run"
-# Tag the verified commit, then dispatch Go release replay with that tag.
+# Dispatch Go release replay on main with the predecessor and no candidate tag.
+python3 scripts/conformance/release_replay/release.py "$tag" --source-run "$source_run" --create-tag
+# Dispatch Go release replay again with candidate_tag set to the new tag.
 python3 scripts/conformance/release_replay/release.py "$tag" --source-run "$source_run" \
   --installed-run "$installed_run" --publish-notes "$notes_file"
 ```
+
+The release commands call `gh`, so run them with an authenticated GitHub CLI.
 
 The release command derives the predecessor from published core previews and
 verifies the exact commits, successful replay jobs, retained archive digests,

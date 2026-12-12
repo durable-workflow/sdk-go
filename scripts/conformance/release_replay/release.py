@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Verify exact hosted replay evidence and optionally publish a Go preview."""
+"""Verify exact hosted replay evidence, then tag or publish a Go preview.
+
+A core tag is created only by --create-tag, after the cross-release source
+replay passed on the exact protected-main commit. The tag gate workflow runs
+--check-tag on every pushed core tag and fails when that evidence is missing.
+"""
 
 import argparse
 import hashlib
@@ -251,6 +256,41 @@ def verify_run(run_id, workflow_id, path):
     return run, receipt, artifact["digest"]
 
 
+def source_runs(workflow_id, commit):
+    """Successful dispatched replay runs of commit, newest first."""
+    page = api(f"actions/workflows/{workflow_id}/runs?head_sha={commit}&event=workflow_dispatch"
+               "&status=success&per_page=100")
+    return sorted((run["id"] for run in page["workflow_runs"] if run["head_sha"] == commit), reverse=True)
+
+
+def verify_source(run_id, workflow_id, commit, predecessor, prior_commit, path):
+    run, source, digest = verify_run(run_id, workflow_id, path)
+    require(run["head_sha"] == commit and source["candidate"] == {"path": MODULE, "source_revision": commit},
+            "the source replay is not built from the exact candidate commit")
+    module_identity(source["predecessor"], predecessor, prior_commit)
+    return run, source, digest
+
+
+def tag_exists(tag):
+    try:
+        subprocess.run(["gh", "api", f"{API}/git/ref/tags/{tag}"], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except subprocess.CalledProcessError:
+        return False
+    return True
+
+
+def create_tag(tag, commit):
+    require(not tag_exists(tag), f"{tag} already exists")
+    tag_object = json.loads(subprocess.check_output([
+        "gh", "api", "--method", "POST", f"{API}/git/tags", "-f", f"tag={tag}",
+        "-f", f"message=Go SDK {tag}", "-f", f"object={commit}", "-f", "type=commit"]))
+    require(tag_object["object"]["sha"] == commit, "the Server created the tag for another commit")
+    subprocess.run(["gh", "api", "--method", "POST", f"{API}/git/refs", "-f", f"ref=refs/tags/{tag}",
+                    "-f", f"sha={tag_object['sha']}"], check=True, stdout=subprocess.DEVNULL)
+    require(tag_commit(tag) == commit, f"{tag} does not resolve to the verified commit")
+
+
 def module_identity(identity, tag, commit):
     require(isinstance(identity, dict) and identity.get("path") == MODULE and identity.get("version") == tag
             and identity.get("source_revision") == commit
@@ -261,17 +301,29 @@ def module_identity(identity, tag, commit):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("tag", help="core Go preview tag, for example v0.4.0")
-    parser.add_argument("--source-run", required=True, type=int)
+    parser.add_argument("--source-run", type=int, help="the source replay run of the candidate commit")
+    parser.add_argument("--create-tag", action="store_true",
+                        help="create the tag on protected main's head after verifying its source replay")
+    parser.add_argument("--check-tag", action="store_true",
+                        help="find and verify a source replay of an existing tag's commit")
     parser.add_argument("--installed-run", type=int, help="omit for a read-only check before tagging")
     parser.add_argument("--publish-notes", type=Path, help="publish the verified pair with these release notes")
     parser.add_argument("--asset", action="append", type=Path, default=[], help="additional release evidence")
     args = parser.parse_args()
     match = VERSION.fullmatch(args.tag)
-    if not match or args.source_run < 1 or (args.installed_run is not None and args.installed_run < 1):
+    if args.check_tag:
+        if args.source_run or args.create_tag or args.installed_run or args.publish_notes or args.asset:
+            parser.error("--check-tag takes only the tag")
+    elif args.source_run is None:
+        parser.error("--source-run is required")
+    if args.create_tag and (args.installed_run or args.publish_notes or args.asset):
+        parser.error("--create-tag runs before the installed-module replay")
+    if not match or (args.source_run is not None and args.source_run < 1) or (
+            args.installed_run is not None and args.installed_run < 1):
         parser.error("use a core vX.Y.Z tag and positive run IDs")
     if (args.publish_notes or args.asset) and not (args.installed_run and args.publish_notes):
         parser.error("publication requires both runs and --publish-notes")
-    if args.installed_run == args.source_run:
+    if args.installed_run is not None and args.installed_run == args.source_run:
         parser.error("source and installed-module runs must be distinct")
 
     version = tuple(map(int, match.groups()))
@@ -283,20 +335,35 @@ def main():
     branch = api("branches/main")
     require(branch["protected"], "main is not protected")
     main_commit = branch["commit"]["sha"]
-    commit = tag_commit(args.tag) if args.installed_run else main_commit
+    commit = tag_commit(args.tag) if args.installed_run or args.check_tag else main_commit
     require(COMMIT.fullmatch(commit) and is_ancestor(commit, main_commit),
             "the candidate commit is outside protected main")
     workflow_id = api(f"actions/workflows/{WORKFLOW.rsplit('/', 1)[1]}")["id"]
 
     with tempfile.TemporaryDirectory(prefix="go-release-replay-") as directory:
         destination = Path(directory)
-        source_run, source, source_digest = verify_run(args.source_run, workflow_id, destination / "source.tar.gz")
-        require(source_run["head_sha"] == commit and source["candidate"] == {"path": MODULE, "source_revision": commit},
-                "the source replay is not built from the exact candidate commit")
-        module_identity(source["predecessor"], predecessor, prior_commit)
+        if args.check_tag:
+            refusals = []
+            for run_id in source_runs(workflow_id, commit):
+                try:
+                    _, source, source_digest = verify_source(run_id, workflow_id, commit, predecessor, prior_commit,
+                                                             destination / f"source-{run_id}.tar.gz")
+                except (ValueError, KeyError, TypeError, tarfile.TarError, OSError) as error:
+                    refusals.append(f"run {run_id}: {error}")
+                    continue
+                print(json.dumps({"tag": args.tag, "candidate": commit, "predecessor": source["predecessor"],
+                                  "source_run": run_id, "source_archive": source_digest}))
+                return
+            raise ValueError(f"{args.tag} points at {commit}, which has no passing cross-release replay against "
+                             f"{predecessor}" + ("" if not refusals else ": " + "; ".join(refusals)))
+        source_run, source, source_digest = verify_source(args.source_run, workflow_id, commit, predecessor,
+                                                          prior_commit, destination / "source.tar.gz")
         summary = {"tag": args.tag, "candidate": commit, "predecessor": source["predecessor"],
                    "source_run": args.source_run, "source_archive": source_digest}
         if not args.installed_run:
+            if args.create_tag:
+                create_tag(args.tag, commit)
+                summary["tagged"] = True
             print(json.dumps(summary))
             return
 
