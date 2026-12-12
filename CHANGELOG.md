@@ -6,6 +6,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Laravel Go integration 0.11.0] - 2026-12-12
+
+These entries ship in `go.durable-workflow.com/sdk/integrations/laravel`
+v0.11.0, tagged `integrations/laravel/v0.11.0`.
+
+### Changed
+
+- Laravel Go integration: requires Go SDK v0.34.0 and builds its worker with
+  `worker.Config`. `durable-workflow:work --poll-timeout=0` still requests an
+  immediate poll. Applications that use the integration can now upgrade the
+  core module to v0.34.0, which v0.10.0 couldn't compile against
+  ([#245](https://github.com/durable-workflow/sdk-go/issues/245)).
+
 ## [0.34.0] - 2026-12-12
 
 This release freezes the API for v1. See
@@ -631,6 +644,7 @@ no environment variables.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
 [Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.34.0...HEAD
+[Laravel Go integration 0.11.0]: https://github.com/durable-workflow/sdk-go/compare/integrations/laravel/v0.10.0...integrations/laravel/v0.11.0
 [0.34.0]: https://github.com/durable-workflow/sdk-go/compare/v0.33.1...v0.34.0
 [0.33.1]: https://github.com/durable-workflow/sdk-go/compare/v0.33.0...v0.33.1
 [Laravel Go integration 0.10.0]: https://github.com/durable-workflow/sdk-go/compare/integrations/laravel/v0.9.0...integrations/laravel/v0.10.0
