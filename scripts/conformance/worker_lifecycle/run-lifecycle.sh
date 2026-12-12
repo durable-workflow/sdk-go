@@ -16,9 +16,9 @@ tag=$3
 here=$(cd -- "$(dirname -- "$0")" && pwd -P)
 module=go.durable-workflow.com/sdk
 go_image=golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5
-native_index=sha256:4848b3cf3a9a1e9b6bef29ac8c0c2cc723c23821dd670e5761134eaa83816ec7
+native_index=sha256:99ade010fea78b0d7110270597c0546fd6b257d8e315f0aa684114c27c1925c8
 native=ghcr.io/durable-workflow/server@$native_index
-native_version=3.50.1
+native_version=3.53.0
 fixture=/corpus/conformance/lifecycle/worker-lifecycle-v1.json
 test ! -e "$receipt"
 
