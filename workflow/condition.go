@@ -25,5 +25,5 @@ type ConditionOptions struct {
 // Native history shows a false wake as ConditionWaitSatisfied followed by a
 // physical reopen of the same logical occurrence.
 func AwaitCondition(ctx Context, options ConditionOptions, predicate func() bool) (bool, error) {
-	return workflowcontext.AwaitCondition(ctx, workflowcontext.Condition(options), predicate, workflowcontext.Caller())
+	return workflowcontext.AwaitCondition(ctx.state(), workflowcontext.Condition(options), predicate, workflowcontext.Caller())
 }

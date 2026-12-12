@@ -88,7 +88,7 @@ func TestReplayExportVerifiesReferencedResultsBeforeWorkflowCode(t *testing.T) {
 				}); err != nil {
 				t.Fatal(err)
 			}
-			err := ReplayExport(t.Context(), &registry, wire, ReplayOptions{ExternalPayloads: objects})
+			err := ReplayExportWithOptions(t.Context(), &registry, wire, ReplayOptions{ExternalPayloads: objects})
 			if tc.wantError != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantError) || workflows.Load() != 0 {
 					t.Fatalf("invalid export was used: workflows=%d err=%v", workflows.Load(), err)
@@ -268,14 +268,14 @@ func testActivityHistoryFetchAndOfflineReplay(t *testing.T, protected bool) {
 	replay := func(reader replayPayloadReader) error {
 		options := supplied
 		options.PayloadCodec, options.PayloadNamespace = reader.codec, reader.namespace
-		return ReplayExport(t.Context(), &registry, bundle, options)
+		return ReplayExportWithOptions(t.Context(), &registry, bundle, options)
 	}
 	if err := replay(reader); err != nil {
 		t.Fatal(err)
 	}
 	if protected {
 		called := callbacks.Load()
-		if err := ReplayExport(t.Context(), &registry, bundle, supplied); !errors.Is(err, &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported}) {
+		if err := ReplayExportWithOptions(t.Context(), &registry, bundle, supplied); !errors.Is(err, &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported}) {
 			t.Fatalf("ordinary replayer accepted a protected workflow: %v", err)
 		}
 		withoutNamespace := reader
@@ -291,7 +291,7 @@ func testActivityHistoryFetchAndOfflineReplay(t *testing.T, protected bool) {
 		directory := fstest.MapFS{"fixture.json": &fstest.MapFile{Data: bundle}}
 		options := supplied
 		options.PayloadCodec, options.PayloadNamespace = reader.codec, reader.namespace
-		if err := ReplayDirectory(t.Context(), &registry, directory, options); err != nil || callbacks.Load() != called+1 {
+		if err := ReplayDirectoryWithOptions(t.Context(), &registry, directory, options); err != nil || callbacks.Load() != called+1 {
 			t.Fatalf("directory replay failed to open protected history: %v", err)
 		}
 		changeInput.Store(true)

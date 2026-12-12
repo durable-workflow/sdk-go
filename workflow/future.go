@@ -3,18 +3,21 @@ package workflow
 import (
 	"errors"
 	"sync"
+	"time"
 
 	"go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
-// Future is one remote activity prepared in the current workflow execution.
-// Keep the pointer returned by PrepareActivity within that workflow execution.
+// Future is a durable operation prepared in the current workflow execution.
+// PrepareActivity and PrepareTimer create futures. Get, All and Select start
+// the operation at that point in workflow history. Keep a future within the
+// workflow execution that prepared it.
+//
+// More operation kinds may return a *Future in later releases. Their Get,
+// All and Select behavior follows the rules documented here.
 type Future[T any] struct {
-	name      string
-	arguments string
-	options   workflowcontext.ActivityOptions
-
+	operation preparedOperation
 	mu        sync.Mutex
 	resolving bool
 	resolved  bool
@@ -22,28 +25,61 @@ type Future[T any] struct {
 	err       error
 }
 
-// PrepareActivity snapshots the activity arguments and options. The first Get
-// or All call schedules the activity at that point in workflow history.
-func PrepareActivity[In, Out any](ref durableworkflow.ActivityRef[In, Out], input In, options ...ActivityOptions) (*Future[Out], error) {
-	if len(options) > 1 {
-		return nil, errors.New("workflow activity future accepts at most one activity options value")
-	}
-	var prepared workflowcontext.ActivityOptions
-	if len(options) == 1 {
-		var err error
-		prepared, err = options[0].prepare()
-		if err != nil {
-			return nil, err
-		}
+type operationKind int
+
+const (
+	activityOperation operationKind = iota + 1
+	timerOperation
+)
+
+type preparedOperation struct {
+	kind      operationKind
+	name      string
+	arguments string
+	options   workflowcontext.ActivityOptions
+	delay     time.Duration
+}
+
+// Awaitable is a future of any result type. Select takes Awaitable values so
+// one call can wait on futures with different results. Only *Future
+// implements it.
+type Awaitable interface {
+	prepared() preparedOperation
+	claimSelection() error
+	settle(won bool, failure error)
+	release()
+	destination() any
+}
+
+// PrepareActivity snapshots the activity arguments with default options.
+// The first Get, All or Select call schedules the activity.
+func PrepareActivity[In, Out any](ref durableworkflow.ActivityRef[In, Out], input In) (*Future[Out], error) {
+	return PrepareActivityWithOptions(ref, input, ActivityOptions{})
+}
+
+// PrepareActivityWithOptions snapshots the activity arguments and options.
+// The first Get, All or Select call schedules the activity.
+func PrepareActivityWithOptions[In, Out any](ref durableworkflow.ActivityRef[In, Out], input In, options ActivityOptions) (*Future[Out], error) {
+	prepared, err := options.prepare()
+	if err != nil {
+		return nil, err
 	}
 	name, arguments, err := activityArguments(ref, input)
 	if err != nil {
 		return nil, err
 	}
-	return &Future[Out]{name: name, arguments: arguments, options: prepared}, nil
+	return &Future[Out]{operation: preparedOperation{
+		kind: activityOperation, name: name, arguments: arguments, options: prepared,
+	}}, nil
 }
 
-// Get waits for the activity and reuses the result of any earlier successful
+// PrepareTimer prepares a durable timer with the same duration rules as
+// Sleep. The first Get, All or Select call starts the timer.
+func PrepareTimer(duration time.Duration) *Future[durableworkflow.Unit] {
+	return &Future[durableworkflow.Unit]{operation: preparedOperation{kind: timerOperation, delay: duration}}
+}
+
+// Get waits for the operation and reuses the result of any earlier successful
 // or failed resolution of this future. Return suspension errors promptly so
 // the worker can join the coroutine at the task boundary.
 func (future *Future[T]) Get(ctx Context) (T, error) {
@@ -57,11 +93,12 @@ func (future *Future[T]) Get(ctx Context) (T, error) {
 	return value, err
 }
 
-// All schedules the still-pending activities as one durable group and returns
+// All starts the still-pending futures as one durable group and returns
 // results in input order, including repeated references to the same future.
-// A terminal activity failure ends the group and is retained on each future
-// scheduled by that call. Retries leave the group pending. The same activity
-// group restrictions as Parallel apply.
+// A terminal failure ends the group and is retained on each future started
+// by that call. Activity retries leave the group pending. The futures must
+// all be activities or all be timers, with the same group restrictions as
+// Parallel.
 func All[T any](ctx Context, futures ...*Future[T]) ([]T, error) {
 	positions := make(map[*Future[T]]int, len(futures))
 	results := make([]T, len(futures))
@@ -110,16 +147,22 @@ func All[T any](ctx Context, futures ...*Future[T]) ([]T, error) {
 }
 
 func (future *Future[T]) call(ctx Context, source workflowcontext.Source) (T, error) {
-	defer workflowcontext.Pause(ctx)()
+	defer workflowcontext.Pause(ctx.state())()
 	var out T
-	err := workflowcontext.CallActivity(ctx, future.name, future.arguments, future.options, &out, source)
+	var err error
+	switch operation := future.operation; operation.kind {
+	case timerOperation:
+		err = workflowcontext.Sleep(ctx.state(), operation.delay, source)
+	default:
+		err = workflowcontext.CallActivity(ctx.state(), operation.name, operation.arguments, operation.options, &out, source)
+	}
 	return out, err
 }
 
 func (future *Future[T]) claim() (T, bool, error) {
 	var zero T
-	if future == nil || future.name == "" {
-		return zero, false, errors.New("workflow activity future is uninitialized")
+	if future == nil || future.operation.kind == 0 {
+		return zero, false, errors.New("workflow future is uninitialized")
 	}
 	future.mu.Lock()
 	defer future.mu.Unlock()
@@ -127,7 +170,7 @@ func (future *Future[T]) claim() (T, bool, error) {
 		return future.result, false, future.err
 	}
 	if future.resolving {
-		return zero, false, errors.New("workflow activity future already has a waiter")
+		return zero, false, errors.New("workflow future already has a waiter")
 	}
 	future.resolving = true
 	return zero, true, nil
@@ -144,3 +187,36 @@ func (future *Future[T]) release() {
 	defer future.mu.Unlock()
 	future.resolving = false
 }
+
+func (future *Future[T]) prepared() preparedOperation {
+	if future == nil {
+		return preparedOperation{}
+	}
+	return future.operation
+}
+
+func (future *Future[T]) claimSelection() error {
+	if future == nil || future.operation.kind == 0 {
+		return errors.New("workflow future is uninitialized")
+	}
+	future.mu.Lock()
+	defer future.mu.Unlock()
+	if future.resolved || future.resolving {
+		return errors.New("workflow selection requires futures that have not started")
+	}
+	future.resolving = true
+	return nil
+}
+
+// settle records a Select outcome. The winner's result is already decoded.
+func (future *Future[T]) settle(won bool, failure error) {
+	future.mu.Lock()
+	defer future.mu.Unlock()
+	if !won {
+		var zero T
+		future.result, failure = zero, ErrSelectionLost
+	}
+	future.err, future.resolved, future.resolving = failure, true, false
+}
+
+func (future *Future[T]) destination() any { return &future.result }

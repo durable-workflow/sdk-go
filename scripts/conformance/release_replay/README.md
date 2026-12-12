@@ -119,7 +119,7 @@ offline with turn enrollment enabled and disabled.
 
 In the selection cases, the writer stops after Native records the winner and
 before a workflow worker applies it. The replacement returns the recorded
-activity or timer outcome and calls `CancelLoser` twice. The history must
+activity or timer outcome and cancels the loser twice. The history must
 contain one cancellation of the original losing operation and preserve the
 event that resolved the selection. A cancelled activity must stay
 unclaimable. Both winners run with turn enrollment enabled and disabled.
@@ -140,6 +140,13 @@ last firing is applied on the turn that completes the workflow.
 The version 9 receipt binds all twenty-one cases and their pinned Native images. It includes
 separate live and offline observations for all three behavior flag states and
 both SDK versions.
+
+Both SDK versions build from the same harness source. v0.34.0 froze the v1
+API, so `run.sh` builds v0.34.0 and later, and the `--source` candidate, with
+`-tags dwapi_v1` and earlier tags with `-tags dwapi_v0`. `api_v0.go` and
+`api_v1.go` adapt the worker configuration, activity futures and selection
+calls to each API. Add new harness calls to both files when the API they use
+differs between the two versions.
 
 The output directory contains the Go module checksums, direct tag commits,
 build metadata, Native image digest, checkpoints, exports and results. A

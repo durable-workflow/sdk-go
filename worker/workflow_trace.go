@@ -12,6 +12,8 @@ import (
 // WorkflowTrace contains trace metadata attached to one live workflow claim.
 // TraceParent is the run origin. CommandTraceParent links the signal, update,
 // or pending cancellation when the Server supplies a link for this claim.
+//
+// Experimental: see Config.StartWorkflowTrace.
 type WorkflowTrace struct {
 	Namespace          string
 	TaskID             string

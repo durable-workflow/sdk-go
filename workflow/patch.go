@@ -7,8 +7,8 @@ import "go.durable-workflow.com/sdk/internal/workflowcontext"
 // marker controls replay, and committed turns without a marker take the
 // legacy branch.
 func Patched(ctx Context, changeID string) bool {
-	defer workflowcontext.Pause(ctx)()
-	patched, _ := workflowcontext.PatchDecision(ctx, changeID, workflowcontext.Caller())
+	defer workflowcontext.Pause(ctx.state())()
+	patched, _ := workflowcontext.PatchDecision(ctx.state(), changeID, workflowcontext.Caller())
 	return patched
 }
 
@@ -16,6 +16,6 @@ func Patched(ctx Context, changeID string) bool {
 // workflow no longer needs the legacy branch. Keep the call at the position
 // of the original Patched call until histories containing that marker retire.
 func DeprecatePatch(ctx Context, changeID string) {
-	defer workflowcontext.Pause(ctx)()
-	_, _ = workflowcontext.PatchDecision(ctx, changeID, workflowcontext.Caller())
+	defer workflowcontext.Pause(ctx.state())()
+	_, _ = workflowcontext.PatchDecision(ctx.state(), changeID, workflowcontext.Caller())
 }

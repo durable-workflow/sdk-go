@@ -99,7 +99,7 @@ func TestActivityHeartbeatRecordsProgressAndRefreshesTheLease(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
-	registration, err := Register(ctx, &registry, RegistrationConfig{Endpoint: server.URL, WorkerID: "owner", TaskQueue: "queue"})
+	registration, err := Register(ctx, &registry, Config{Endpoint: server.URL, WorkerID: "owner", TaskQueue: "queue"})
 	if err != nil {
 		t.Fatal(err)
 	}

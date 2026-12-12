@@ -45,7 +45,7 @@ func CallChildWorkflowWithOptions[In, Out any](ctx Context, ref durableworkflow.
 }
 
 func callChildWorkflow[In, Out any](ctx Context, ref durableworkflow.WorkflowRef[In, Out], input In, options ChildWorkflowOptions, source workflowcontext.Source) (Out, error) {
-	defer workflowcontext.Pause(ctx)()
+	defer workflowcontext.Pause(ctx.state())()
 	var result Out
 	switch options.CancellationPolicy {
 	case "", ChildCancellationAbandon, ChildCancellationTryCancel, ChildCancellationWaitForCompletion:
@@ -64,7 +64,7 @@ func callChildWorkflow[In, Out any](ctx Context, ref durableworkflow.WorkflowRef
 	if err != nil {
 		return result, err
 	}
-	err = workflowcontext.CallChildWorkflow(ctx, name, blob, workflowcontext.ChildWorkflowOptions{
+	err = workflowcontext.CallChildWorkflow(ctx.state(), name, blob, workflowcontext.ChildWorkflowOptions{
 		CancellationPolicy: string(options.CancellationPolicy),
 	}, &result, source)
 	return result, err

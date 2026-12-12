@@ -33,6 +33,62 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   error, panic instead of returning it, or fix the workflow before upgrading.
   See [Upgrading to v1](docs/upgrading-to-v1.md).
 
+- **Breaking:** the API is frozen for v1. Each change below is a rename or a
+  reshaped signature with the same behaviour. See
+  [Upgrading to v1](docs/upgrading-to-v1.md#api-freeze) for a migration table
+  ([#245](https://github.com/durable-workflow/sdk-go/issues/245)).
+- **Breaking:** `worker.RegistrationConfig` is now `worker.Config`.
+- **Breaking:** `worker.Config.PollTimeoutSeconds *int` is now
+  `PollTimeout time.Duration`. Zero keeps the one-second default, a negative
+  value requests an immediate poll, and other values must be whole seconds up
+  to one minute. **Migration:** replace `PollTimeoutSeconds: &n` with
+  `PollTimeout: n * time.Second`, and `&zero` with `-1`.
+- **Breaking:** options are passed as one struct, never as a variadic list.
+  `workflow.PrepareActivity(ref, input)` takes no options; use
+  `PrepareActivityWithOptions(ref, input, options)`.
+  `worker.RegisterWorkflow` and `worker.RegisterActivity` no longer take
+  variadic aliases; use `RegisterWorkflowWithOptions` with
+  `WorkflowRegistrationOptions{Aliases, Revision}` and
+  `RegisterActivityWithOptions` with `ActivityRegistrationOptions{Aliases}`.
+  `RegisterWorkflowWithRevision` is removed. `ReplayExport`,
+  `ReplayDirectory` and `ReplayContinuation` no longer take variadic options;
+  use `ReplayExportWithOptions`, `ReplayDirectoryWithOptions` and
+  `ReplayContinuationWithOptions`.
+- **Breaking:** `workflow.Select` takes prepared futures:
+  `Select(ctx, futures ...Awaitable) (Selection, error)`. Prepare the
+  activity with `PrepareActivity` and the timer with the new
+  `workflow.PrepareTimer(d)`. `Selection.Index()` replaces `ActivityWon()`,
+  `CancelLosers()` replaces `CancelLoser()`, and the winner's `Get(ctx)`
+  replaces `Selection.Get()`. `Get` on a loser returns the new
+  `ErrSelectionLost`, which replaces `ErrSelectionTimerWon`. This release
+  still accepts one activity future followed by one timer future.
+- `workflow.PrepareTimer` returns a timer future. `workflow.All` accepts a
+  group of timer futures as well as a group of activity futures.
+- **Breaking:** `workflow.Context` and `workflow.ReadOnlyContext` are defined
+  types rather than aliases of internal types, so their methods appear on
+  pkg.go.dev. `client.Error` is a defined struct with the same fields.
+  `errors.As(err, &clientErr)` keeps matching errors from the client and the
+  worker.
+- **Breaking:** run status, close reason and timeout kind are typed strings:
+  `dw.RunStatus`, `dw.ClosedReason` and `dw.TimeoutKind`, with constants such
+  as `dw.RunStatusCompleted`, `dw.ClosedReasonTimedOut` and
+  `dw.TimeoutStartToClose`. They type `client.Description.Status` and
+  `ClosedReason`, `dw.ActivityError.TimeoutKind`,
+  `dw.ChildWorkflowError.ClosedReason` and `worker.ActivityTimeoutError.Kind`.
+  Comparisons with string literals keep compiling.
+- **Breaking:** the offline replay adapters for histories from other SDKs
+  moved to the experimental package `worker/interop`:
+  `interop.ReplayActivity`, `interop.ReplayChildWorkflow`,
+  `interop.RecordedVersion` and `interop.ConditionBinding` (was
+  `worker.ReplayConditionBinding`).
+- `metrics.Recorder` and `payload.Protector` won't gain methods in v1. New
+  capabilities arrive as optional interfaces detected with a type assertion.
+- Identifiers that can still change in a v1 minor release carry an
+  `Experimental:` doc paragraph: package `worker/interop`,
+  `workflow.ErrSelectionLost`, `worker.Config.StartWorkflowTrace` and
+  `WorkflowTrace`, and `ShapeMismatch.ConformanceReport` with
+  `ShapeMismatchReport`.
+
 ## [0.33.1] - 2026-12-11
 
 ### Fixed

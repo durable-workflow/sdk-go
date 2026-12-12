@@ -8,7 +8,7 @@ type ChildWorkflowError struct {
 	RunID        string
 	CallID       string
 	FailureID    string
-	ClosedReason string
+	ClosedReason ClosedReason
 	Cause        *ApplicationError
 }
 

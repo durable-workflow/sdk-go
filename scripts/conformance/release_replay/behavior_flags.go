@@ -137,7 +137,7 @@ func flagReader(ctx context.Context, args []string) error {
 
 func flagLive(ctx context.Context, registry *worker.Registry, state string, callbacks *atomic.Int32) (err error) {
 	wire := &flagWire{}
-	reader, err := worker.Register(ctx, registry, worker.RegistrationConfig{
+	reader, err := worker.Register(ctx, registry, workerConfig{
 		Endpoint: os.Getenv("DW_ENDPOINT"), Token: os.Getenv("DW_AUTH_TOKEN"),
 		WorkerID: "release-flag-reader", TaskQueue: "test",
 		HTTPClient: &http.Client{Transport: wire, Timeout: 10 * time.Second},

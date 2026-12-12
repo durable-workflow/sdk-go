@@ -27,9 +27,9 @@ func sideEffect[T any](ctx Context, source workflowcontext.Source, callback func
 		if err != nil {
 			return avro.Value{}, err
 		}
-		defer workflowcontext.Pause(ctx)()
+		defer workflowcontext.Pause(ctx.state())()
 		return avro.ValueOf(value)
 	}
-	err := workflowcontext.SideEffect(ctx, compute, &result, source)
+	err := workflowcontext.SideEffect(ctx.state(), compute, &result, source)
 	return result, err
 }

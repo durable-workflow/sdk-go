@@ -35,7 +35,7 @@ func TestReplayPublishedNativeSagaAfterChildFailure(t *testing.T) {
 			return "", err
 		}
 		var result string
-		err = workflowcontext.CallActivity(ctx, name, blob, workflowcontext.ActivityOptions{}, &result, workflowcontext.Source{})
+		err = workflowcontext.CallActivity(workflowcontext.Context(ctx), name, blob, workflowcontext.ActivityOptions{}, &result, workflowcontext.Source{})
 		return result, err
 	}
 	err = RegisterWorkflow(registry, parent, func(ctx workflow.Context, _ durableworkflow.Unit) (map[string]string, error) {
@@ -51,7 +51,7 @@ func TestReplayPublishedNativeSagaAfterChildFailure(t *testing.T) {
 			return nil, err
 		}
 		var resume string
-		if err := workflowcontext.AwaitSignal(ctx, "resume", &resume, workflowcontext.Source{}); err != nil {
+		if err := workflowcontext.AwaitSignal(workflowcontext.Context(ctx), "resume", &resume, workflowcontext.Source{}); err != nil {
 			return nil, err
 		}
 		result, err = callActivity(ctx, "release-replay.after-checkpoint", result)

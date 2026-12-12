@@ -105,7 +105,7 @@ func testGracefulActivityDrain(t *testing.T, cancelRun bool) {
 			close(release)
 		}
 	}()
-	w := New(&registry, RegistrationConfig{
+	w := New(&registry, Config{
 		Endpoint: server.URL, WorkerID: "owner", TaskQueue: "queue", ShutdownTimeout: time.Second,
 	})
 	runContext, stopRun := context.WithCancel(ctx)
@@ -224,7 +224,7 @@ func TestManagedActivityDrainCancelsOnlyAtTheDeadline(t *testing.T) {
 			}
 			const grace = 80 * time.Millisecond
 			logs := make(watchMessages, 8)
-			w := New(&registry, RegistrationConfig{
+			w := New(&registry, Config{
 				Endpoint: server.URL, WorkerID: "owner", TaskQueue: "queue", ShutdownTimeout: grace,
 				Logger: slog.New(slog.NewTextHandler(logs, nil)),
 			})
@@ -350,7 +350,7 @@ func TestManagedShutdownBoundsAnUncooperativeWorkflow(t *testing.T) {
 	}
 	ctx, stop := context.WithTimeout(t.Context(), 3*time.Second)
 	defer stop()
-	w := New(&registry, RegistrationConfig{
+	w := New(&registry, Config{
 		Endpoint: server.URL, WorkerID: "owner", TaskQueue: "queue", ShutdownTimeout: 40 * time.Millisecond,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})

@@ -26,7 +26,7 @@ func TestReplayActivityCancellationWaitsForTheRecordedStop(t *testing.T) {
 	if err := RegisterWorkflow(&registry, dw.Workflow[dw.Unit, dw.Unit]("echo"), func(ctx workflow.Context, _ dw.Unit) (dw.Unit, error) {
 		callbacks++
 		var result dw.Unit
-		err := workflowcontext.CallActivity(ctx, "fixture.activity", arguments, workflowcontext.ActivityOptions{
+		err := workflowcontext.CallActivity(workflowcontext.Context(ctx), "fixture.activity", arguments, workflowcontext.ActivityOptions{
 			CancellationPolicy: "wait_cancellation_completed",
 		}, &result, workflowcontext.Source{})
 		var cancelled *workflow.CancellationError

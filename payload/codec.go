@@ -72,6 +72,11 @@ func (ctx Context) valid() bool {
 // Protector seals and opens complete Avro Value frames with v1
 // XChaCha20-Poly1305 and the associated data supplied by Context. Seal uses a
 // fresh nonce; Open selects the named key and may return ErrKeyUnavailable.
+//
+// Protector won't gain methods in a v1 release. A later capability, such as
+// key rotation reporting, will be a separate optional interface that a
+// Protector can also implement. The SDK detects it with a type assertion,
+// so existing implementations keep compiling.
 type Protector interface {
 	Seal(Context, []byte) (avro.ProtectedValue, error)
 	Open(Context, avro.ProtectedValue) ([]byte, error)

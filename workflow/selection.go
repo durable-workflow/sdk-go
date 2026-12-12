@@ -2,69 +2,75 @@ package workflow
 
 import (
 	"errors"
-	"time"
 
-	"go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
-// ErrSelectionTimerWon means the timer won the selection and Get has no
-// activity result to return.
-var ErrSelectionTimerWon = errors.New("workflow selection timer won")
+// ErrSelectionLost is returned by Get on a future that lost a Select.
+//
+// Experimental: a later v1 release may let Get wait for the outcome of an
+// operation that lost a selection and was not cancelled.
+var ErrSelectionLost = errors.New("workflow future lost its selection")
 
-// Selection is the recorded winner of an activity and a timer.
-type Selection[T any] struct {
-	outcome workflowcontext.Selection
-	result  T
+// Selection is the recorded winner of a Select call.
+type Selection struct {
+	index  int
+	cancel func(workflowcontext.Source) error
 }
 
-// ActivityWon reports whether the activity finished first, including failure
-// or timeout.
-func (selection Selection[T]) ActivityWon() bool {
-	return selection.outcome.ActivityWon
+// Index is the position of the winning future in the Select call.
+func (selection Selection) Index() int {
+	return selection.index
 }
 
-// Get returns the activity result or its recorded error when it won.
-// It returns ErrSelectionTimerWon when the timer won.
-func (selection Selection[T]) Get() (T, error) {
-	if !selection.ActivityWon() {
-		return selection.result, ErrSelectionTimerWon
-	}
-	return selection.result, selection.outcome.Failure
-}
-
-// CancelLoser asks the Server to cancel the original open losing operation.
-// Repeating the call has no effect. A loser that settled keeps its outcome.
-func (selection Selection[T]) CancelLoser() error {
-	if selection.outcome.Cancel == nil {
+// CancelLosers asks the Server to cancel the losing operations that are
+// still open. Repeating the call has no effect. A loser that already
+// settled keeps its outcome.
+func (selection Selection) CancelLosers() error {
+	if selection.cancel == nil {
 		return errors.New("workflow selection did not reach a recorded winner")
 	}
-	return selection.outcome.Cancel(workflowcontext.Caller())
+	return selection.cancel(workflowcontext.Caller())
 }
 
-// Select starts a remote activity and a durable timer together and waits for
-// the Server to record a winner. An activity retry keeps the selection open.
-// The caller can inspect the result and explicitly cancel the loser.
-// Return a suspension error promptly so the worker can join the workflow
-// coroutine at the task boundary.
-func Select[In, Out any](ctx Context, ref durableworkflow.ActivityRef[In, Out], input In, delay time.Duration, options ...ActivityOptions) (Selection[Out], error) {
-	defer workflowcontext.Pause(ctx)()
-	var result Selection[Out]
-	var prepared workflowcontext.ActivityOptions
-	if len(options) > 1 {
-		return result, errors.New("workflow selection accepts at most one activity options value")
+// Select starts the futures together and waits for the Server to record
+// the first one to finish. Read the winner's result or failure with its
+// Get method. Get on a losing future returns ErrSelectionLost. An activity
+// retry keeps the selection open. Return a suspension error promptly so the
+// worker can join the workflow coroutine at the task boundary.
+//
+// This release selects between one activity future followed by one timer
+// future, needs Native 3.49.0 or later, and can't be used in a workflow
+// with update handlers or cancellation delivery. Other combinations return
+// an error before any operation starts. Later releases accept more members
+// without changing this signature.
+func Select(ctx Context, futures ...Awaitable) (Selection, error) {
+	defer workflowcontext.Pause(ctx.state())()
+	if len(futures) != 2 || futures[0] == nil || futures[1] == nil ||
+		futures[0].prepared().kind != activityOperation || futures[1].prepared().kind != timerOperation {
+		return Selection{}, errors.New("workflow selection supports one activity future followed by one timer future")
 	}
-	if len(options) == 1 {
-		var err error
-		prepared, err = options[0].prepare()
-		if err != nil {
-			return result, err
-		}
+	activity, timer := futures[0], futures[1]
+	if err := activity.claimSelection(); err != nil {
+		return Selection{}, err
 	}
-	name, arguments, err := activityArguments(ref, input)
+	if err := timer.claimSelection(); err != nil {
+		activity.release()
+		return Selection{}, err
+	}
+	prepared := activity.prepared()
+	outcome, err := workflowcontext.Select(ctx.state(), prepared.name, prepared.arguments, prepared.options,
+		timer.prepared().delay, activity.destination(), workflowcontext.Caller())
 	if err != nil {
-		return result, err
+		activity.release()
+		timer.release()
+		return Selection{}, err
 	}
-	result.outcome, err = workflowcontext.Select(ctx, name, arguments, prepared, delay, &result.result, workflowcontext.Caller())
-	return result, err
+	activity.settle(outcome.ActivityWon, outcome.Failure)
+	timer.settle(!outcome.ActivityWon, nil)
+	selection := Selection{cancel: outcome.Cancel}
+	if !outcome.ActivityWon {
+		selection.index = 1
+	}
+	return selection, nil
 }

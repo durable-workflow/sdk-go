@@ -19,7 +19,7 @@ func TestActivityNamesDoNotDependOnGoSymbols(t *testing.T) {
 	t.Parallel()
 
 	var registry Registry
-	if err := RegisterActivity(&registry, durableworkflow.Activity[input, string]("billing.alpha"), alpha.Run, "billing.legacy"); err != nil {
+	if err := RegisterActivityWithOptions(&registry, durableworkflow.Activity[input, string]("billing.alpha"), alpha.Run, ActivityRegistrationOptions{Aliases: []string{"billing.legacy"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := RegisterActivity(&registry, durableworkflow.Activity[input, string]("billing.beta"), beta.Run); err != nil {
@@ -39,10 +39,10 @@ func TestActivityAliasCollisionPreservesRegistryAndRefusesStartup(t *testing.T) 
 	t.Parallel()
 
 	var registry Registry
-	if err := RegisterActivity(&registry, durableworkflow.Activity[input, string]("billing.charge"), alpha.Run, "billing.legacy"); err != nil {
+	if err := RegisterActivityWithOptions(&registry, durableworkflow.Activity[input, string]("billing.charge"), alpha.Run, ActivityRegistrationOptions{Aliases: []string{"billing.legacy"}}); err != nil {
 		t.Fatal(err)
 	}
-	err := RegisterActivity(&registry, durableworkflow.Activity[input, string]("billing.new"), beta.Run, "billing.extra", "billing.legacy")
+	err := RegisterActivityWithOptions(&registry, durableworkflow.Activity[input, string]("billing.new"), beta.Run, ActivityRegistrationOptions{Aliases: []string{"billing.extra", "billing.legacy"}})
 
 	var refused *RegistrationError
 	if !errors.As(err, &refused) || refused.Original == nil {
@@ -125,10 +125,10 @@ func TestActivityRegistrationRejectsPrimaryAndIntraRegistrationCollisions(t *tes
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			var registry Registry
-			if err := RegisterActivity(&registry, durableworkflow.Activity[input, string]("billing.primary"), alpha.Run, "billing.alias"); err != nil {
+			if err := RegisterActivityWithOptions(&registry, durableworkflow.Activity[input, string]("billing.primary"), alpha.Run, ActivityRegistrationOptions{Aliases: []string{"billing.alias"}}); err != nil {
 				t.Fatal(err)
 			}
-			err := RegisterActivity(&registry, durableworkflow.Activity[input, string](test.name), beta.Run, test.aliases...)
+			err := RegisterActivityWithOptions(&registry, durableworkflow.Activity[input, string](test.name), beta.Run, ActivityRegistrationOptions{Aliases: test.aliases})
 			var refused *RegistrationError
 			if !errors.As(err, &refused) || refused.Original == nil || len(registry.activities) != 2 {
 				t.Fatalf("expected a collision and unchanged names, got %v", err)

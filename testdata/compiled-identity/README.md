@@ -6,7 +6,7 @@ This fixture accompanies the
 and compares the real Go worker registration request for each build.
 
 Build the original workflow and an equivalent copy moved to another package.
-Both builds use `worker.RegisterWorkflowWithRevision` with the original authored revision.
+Both builds use `worker.RegisterWorkflowWithOptions` with the original authored revision.
 Compare the registration,
 start event and exported revision to the fixture. Run the deliberate definition
 change against a pinned execution with a matching live worker and then without

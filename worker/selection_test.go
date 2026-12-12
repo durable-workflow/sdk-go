@@ -33,28 +33,39 @@ func TestSelectUsesRecordedWinnerAndCancelsExactLoser(t *testing.T) {
 			waitAfterCancellation := false
 			handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ dw.Unit) (string, error) {
 				started <- string(currentGoroutineHeader())
-				selection, err := workflow.Select(ctx, ref, in, time.Second)
+				activity, err := workflow.PrepareActivity(ref, in)
+				if err != nil {
+					return "", err
+				}
+				timer := workflow.PrepareTimer(time.Second)
+				selection, err := workflow.Select(ctx, activity, timer)
 				if err != nil {
 					return "", err
 				}
 				finished = true
 				if requestCancellation {
-					if err := selection.CancelLoser(); err != nil {
+					if err := selection.CancelLosers(); err != nil {
 						return "", err
 					}
-					if err := selection.CancelLoser(); err != nil {
+					if err := selection.CancelLosers(); err != nil {
 						return "", err
 					}
 				}
 				if waitAfterCancellation {
 					return "", workflow.Sleep(ctx, time.Second)
 				}
-				value, err := selection.Get()
-				if !selection.ActivityWon() && errors.Is(err, workflow.ErrSelectionTimerWon) {
+				value, err := activity.Get(ctx)
+				if selection.Index() == 1 && errors.Is(err, workflow.ErrSelectionLost) {
+					if _, err := timer.Get(ctx); err != nil {
+						return "", err
+					}
 					return "timer", nil
 				}
+				if _, err := timer.Get(ctx); selection.Index() != 0 || !errors.Is(err, workflow.ErrSelectionLost) {
+					return "", errors.New("the losing timer did not report its lost selection")
+				}
 				var activityError *dw.ActivityError
-				if selection.ActivityWon() && errors.As(err, &activityError) && activityError.FailureID == "activity-failure" {
+				if errors.As(err, &activityError) && activityError.FailureID == "activity-failure" {
 					return "failure", nil
 				}
 				return value, err

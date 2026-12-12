@@ -29,7 +29,7 @@ var joinActivity = dw.Activity[input, string]("qualification.release-replay.futu
 
 func activityJoinHandler(outcome joinOutcome) func(workflow.Context, input) (string, error) {
 	return func(ctx workflow.Context, arg input) (string, error) {
-		left, err := workflow.PrepareActivity(joinActivity, input{Value: "left"},
+		left, err := prepareActivity(joinActivity, input{Value: "left"},
 			workflow.ActivityOptions{TaskQueue: arg.Value + "-left"})
 		if err != nil {
 			return "", err
@@ -38,7 +38,7 @@ func activityJoinHandler(outcome joinOutcome) func(workflow.Context, input) (str
 		if outcome == joinRetry {
 			options.RetryPolicy = &workflow.ActivityRetryPolicy{MaxAttempts: 2}
 		}
-		right, err := workflow.PrepareActivity(joinActivity, input{Value: "right"}, options)
+		right, err := prepareActivity(joinActivity, input{Value: "right"}, options)
 		if err != nil {
 			return "", err
 		}
@@ -84,7 +84,7 @@ func finishJoinActivity(ctx context.Context, endpoint, token, key, side string, 
 		return err
 	}
 	queue := key + "-" + side
-	registration, err := worker.Register(ctx, &registry, worker.RegistrationConfig{
+	registration, err := worker.Register(ctx, &registry, workerConfig{
 		Endpoint: endpoint, Token: token, TaskQueue: queue, WorkerID: queue,
 	})
 	if err != nil {

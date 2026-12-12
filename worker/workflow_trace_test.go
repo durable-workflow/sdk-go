@@ -83,7 +83,7 @@ func TestWorkflowTraceNegotiatesTheOrdinaryClaim(t *testing.T) {
 			defer server.Close()
 			var observed, ended int
 			var logs capturedRecords
-			config := RegistrationConfig{Endpoint: server.URL, WorkerID: "owner", TaskQueue: "queue", Logger: slog.New(captureHandler{store: &logs})}
+			config := Config{Endpoint: server.URL, WorkerID: "owner", TaskQueue: "queue", Logger: slog.New(captureHandler{store: &logs})}
 			if test.optIn {
 				config.StartWorkflowTrace = func(ctx context.Context, trace WorkflowTrace) func() {
 					observed++

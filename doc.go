@@ -1,6 +1,12 @@
 // Package durableworkflow is the Go SDK for Durable Workflow.
 //
-// This module is a pre-release design prototype written against the published
-// Durable Workflow protocol. Its API is not stable, it has no release, and it
-// must not be used in production.
+// The root package holds the typed references that name workflows,
+// activities, signals, queries and updates, the portable error types, and the
+// run status values shared by the client and worker packages. Workflow code
+// uses package workflow, workers use package worker, and applications start
+// and address runs with package client.
+//
+// The SDK is a preview on the way to v1.0.0. Within v1, exported identifiers
+// keep their meaning. An identifier documented as Experimental can still
+// change in a minor release.
 package durableworkflow

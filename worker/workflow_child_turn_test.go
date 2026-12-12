@@ -116,7 +116,7 @@ func TestReplayTrackedPlainChild(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = ReplayExport(t.Context(), &registry, raw, ReplayOptions{SigningKey: test.key})
+			err = ReplayExportWithOptions(t.Context(), &registry, raw, ReplayOptions{SigningKey: test.key})
 			if test.want == "" && err != nil || test.want != "" && (err == nil || !strings.Contains(err.Error(), test.want)) {
 				t.Fatalf("replay error = %v, want %q", err, test.want)
 			}

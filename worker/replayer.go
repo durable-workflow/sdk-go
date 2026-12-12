@@ -15,6 +15,7 @@ import (
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	"go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/worker/internal/failure"
+	"go.durable-workflow.com/sdk/worker/interop"
 )
 
 type exportedHistoryEvent struct {
@@ -80,24 +81,11 @@ type ReplayOptions struct {
 	// ConditionBindings associate recorded predicates with equivalent Go
 	// predicates for this offline replay. Each binding matches one occurrence
 	// and its recorded fingerprint.
-	ConditionBindings []ReplayConditionBinding
+	ConditionBindings []interop.ConditionBinding
 	// SigningKey requires a valid signature on portable history exports,
 	// paired continuation exports, and legacy Native exports that rely on
 	// completed child-resume task evidence.
 	SigningKey string
-}
-
-// ReplayConditionBinding identifies the same condition in two workflow
-// implementations. GoOccurrence is the zero-based ordinal of the call to
-// workflow.AwaitCondition, including calls that resolve immediately.
-// GoRevision is the revision passed to workflow.AwaitCondition.
-type ReplayConditionBinding struct {
-	WorkflowType        string
-	Key                 string
-	GoRevision          string
-	GoOccurrence        uint64
-	RecordedFingerprint string
-	RecordedOccurrence  string
 }
 
 // ExportTooLarge reports an export that exceeds the configured byte limit.
@@ -118,7 +106,17 @@ func (err *ExportTooLarge) Error() string {
 // filename order. For a local directory, open it with os.OpenRoot and pass its
 // FS to keep resolution within that directory. Each bundle has the limits
 // documented by ReplayExport. The first error includes the bundle name.
-func ReplayDirectory(ctx context.Context, registry *Registry, directory fs.FS, options ...ReplayOptions) error {
+func ReplayDirectory(ctx context.Context, registry *Registry, directory fs.FS) error {
+	return replayDirectory(ctx, registry, directory, nil)
+}
+
+// ReplayDirectoryWithOptions is ReplayDirectory with replay limits, payload
+// access and condition bindings.
+func ReplayDirectoryWithOptions(ctx context.Context, registry *Registry, directory fs.FS, options ReplayOptions) error {
+	return replayDirectory(ctx, registry, directory, []ReplayOptions{options})
+}
+
+func replayDirectory(ctx context.Context, registry *Registry, directory fs.FS, options []ReplayOptions) error {
 	if directory == nil {
 		return errors.New("workflow replay requires a directory")
 	}
@@ -204,17 +202,27 @@ func replayBundleLimit(options []ReplayOptions) (int64, error) {
 // ReplayExport cold-replays a complete, unredacted history export using the
 // same Registry and ordered command matcher as the worker. The sequential
 // runtime supports ordinary runs with remote activities and timers, including
-// classified workflow failures and completed cooperative cancellation cleanup
+// workflow failures and completed cooperative cancellation cleanup
 // at a recorded timer, signal, or remote activity wait.
 // Tracked exports require closed turns and durable evidence for each resumed
 // wait the workflow replays, including recorded cancellation deliveries.
 // A legacy Native export can prove an unrecorded plain child application with
 // its integrity-verified completed resume task and the next turn's command.
-// The default input limit is 64 MiB, configurable with ReplayOptions. Replay
+// The default input limit is 64 MiB, configurable with ReplayExportWithOptions. Replay
 // uses a 30-second execution deadline when ctx has none. Portable revision 1
 // exports are verified before replay. SigningKey requires a valid signature. For
 // legacy exports, verify integrity separately when the origin requires it.
-func ReplayExport(ctx context.Context, registry *Registry, export []byte, options ...ReplayOptions) error {
+func ReplayExport(ctx context.Context, registry *Registry, export []byte) error {
+	return replayExportBundle(ctx, registry, export, nil)
+}
+
+// ReplayExportWithOptions is ReplayExport with replay limits, payload access,
+// condition bindings and signature verification.
+func ReplayExportWithOptions(ctx context.Context, registry *Registry, export []byte, options ReplayOptions) error {
+	return replayExportBundle(ctx, registry, export, []ReplayOptions{options})
+}
+
+func replayExportBundle(ctx context.Context, registry *Registry, export []byte, options []ReplayOptions) error {
 	limit, err := replayBundleLimit(options)
 	if err != nil {
 		return err
@@ -352,7 +360,7 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	var conditionBindings []ReplayConditionBinding
+	var conditionBindings []interop.ConditionBinding
 	var runID string
 	if portable || embedded {
 		runID = bundle.Workflow.RunID

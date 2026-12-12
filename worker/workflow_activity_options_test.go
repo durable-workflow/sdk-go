@@ -173,13 +173,13 @@ func TestActivityTimeoutReplaysBeforeAndDuringAnAttempt(t *testing.T) {
 				_, err := workflow.CallActivity(ctx, ref, unit)
 				var failure *dw.ActivityError
 				var application *dw.ApplicationError
-				if !errors.As(err, &failure) || errors.As(err, &application) || failure.TimeoutKind != row.kind ||
+				if !errors.As(err, &failure) || errors.As(err, &application) || string(failure.TimeoutKind) != row.kind ||
 					failure.TimeoutMessage != row.message ||
 					failure.AttemptID != row.attempt || failure.FailureID != "failure-1" ||
 					failure.Cause != nil || !ctx.Now().Equal(timedOut) {
 					return "", errors.New("recorded timeout was not delivered to workflow")
 				}
-				return failure.TimeoutKind, nil
+				return string(failure.TimeoutKind), nil
 			})
 			got, abandoned := replayWorkflow(t.Context(), history, now, input, handler, nil)
 			if abandoned || got.err != nil || got.command == nil || got.command.Type != "complete_workflow" {

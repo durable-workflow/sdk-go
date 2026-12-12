@@ -152,12 +152,11 @@ func runOriginal(endpoint, token, queue, mode string) error {
 	}); err != nil {
 		return err
 	}
-	zero := 0
-	runner := worker.New(&activities, worker.RegistrationConfig{
+	runner := worker.New(&activities, worker.Config{
 		Endpoint: endpoint, Token: token, WorkerID: queue + "-original", TaskQueue: queue,
-		PollTimeoutSeconds: &zero,
-		HTTPClient:         &http.Client{Transport: &pollHolder{emit: emit, release: release}},
-		ShutdownTimeout:    100 * time.Millisecond,
+		PollTimeout:     -1,
+		HTTPClient:      &http.Client{Transport: &pollHolder{emit: emit, release: release}},
+		ShutdownTimeout: 100 * time.Millisecond,
 	})
 	if err := runner.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		return err

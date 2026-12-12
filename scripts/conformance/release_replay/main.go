@@ -473,15 +473,14 @@ func live(ctx context.Context, mode, key, path string, fixture scenario) (err er
 	if err != nil {
 		return err
 	}
-	config := worker.RegistrationConfig{
+	config := workerConfig{
 		Endpoint: endpoint, Token: token, TaskQueue: key, WorkerID: key + "-" + mode,
 	}
 	if fixture.patchID != "" {
 		config.SupportedPatchIDs = []string{fixture.patchID}
 	}
 	if fixture.activityJoin != "" || fixture.selection != "" || fixture.parallelTimer {
-		noWait := 0
-		config.PollTimeoutSeconds = &noWait
+		pollImmediately(&config)
 	}
 	registration, err := worker.Register(ctx, fixture.registry, config)
 	if err != nil {

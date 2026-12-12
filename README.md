@@ -116,12 +116,15 @@ see the previous workflow clock. A signal or update satisfaction without a
 resolution timestamp retains the previous clock.
 
 When replaying a history produced by another SDK with an equivalent Go
-workflow, supply a `worker.ReplayConditionBinding` in
-`ReplayOptions.ConditionBindings` for each foreign predicate identity. Match
+workflow, supply an `interop.ConditionBinding` in
+`ReplayOptions.ConditionBindings`, passed to `ReplayExportWithOptions`, for
+each foreign predicate identity. Match
 the workflow type, condition key, authored Go revision, and zero-based call
 ordinal to the recorded fingerprint and occurrence ID. Confirm that the two
 predicates are equivalent before binding them. Bindings apply only to offline
-replay.
+replay. The experimental [`worker/interop`](worker/interop) package also has
+`ReplayActivity`, `ReplayChildWorkflow` and `RecordedVersion` for workflows
+that replay another SDK's positional calls and version markers.
 
 ## Goals
 
@@ -206,7 +209,7 @@ Native 3.40.0 introduced trace context for starts, signals, and updates.
 Native 3.41.0 added cancellation. The PHP carrier profile also accepts
 cancellation. A failed discovery leaves the operation available.
 
-Set `worker.RegistrationConfig.StartWorkflowTrace` to opt into Native
+Set `worker.Config.StartWorkflowTrace` to opt into Native
 workflow claim traces. The callback receives the run's trace parent and the
 signal, update, or cancellation link for the current claim, when present.
 Return a function to end the trace when the task finishes. Live workflow logs
@@ -225,21 +228,46 @@ Go workflow workers opt in when the Server advertises and confirms
 `workflow_cancellation_turn_release`. Workers that also run activities require
 `activity_cancellation_acknowledgement`.
 
-## Activity and timer selection
+## Futures and selection
 
-`workflow.Select(ctx, activity, input, delay)` starts a remote activity and a
-durable timer together. A retry keeps the selection open. The first terminal
-outcome recorded by the Server wins, and replay consumes that same outcome.
+`workflow.PrepareActivity` and `workflow.PrepareTimer` return a typed
+`*workflow.Future`. Its `Get` starts the operation and waits for it.
+`workflow.All(ctx, futures...)` starts a group of activity futures or a group
+of timer futures together and returns their results in order.
 
-Call `selection.ActivityWon()` to identify the winner. `selection.Get()` returns
-the typed activity result or its recorded error. When the timer wins, `Get`
-returns `workflow.ErrSelectionTimerWon`. Call `selection.CancelLoser()` to
-explicitly cancel the original losing operation. A settled loser keeps its
-outcome.
+`workflow.Select(ctx, futures...)` starts its futures together and returns the
+first one the Server records as finished. A retry keeps the selection open,
+and replay consumes the same recorded winner.
 
+```go
+charge, err := workflow.PrepareActivity(chargeCard, order)
+if err != nil {
+    return "", err
+}
+deadline := workflow.PrepareTimer(30 * time.Second)
+selection, err := workflow.Select(ctx, charge, deadline)
+if err != nil {
+    return "", err
+}
+if selection.Index() == 1 { // the timer won
+    if err := selection.CancelLosers(); err != nil {
+        return "", err
+    }
+    return "timed out", nil
+}
+return charge.Get(ctx) // the activity's result or recorded failure
+```
+
+`selection.Index()` is the winner's position. Read its result with `Get`. On a
+losing future, `Get` returns `workflow.ErrSelectionLost`. Call
+`selection.CancelLosers()` to cancel the losers that are still open. A settled
+loser keeps its outcome.
+
+This release selects between one activity future followed by one timer future.
 Live workers require the Server's `activity_timer_selection` version 1
-capability. Use selection in workflows without update handlers or cooperative
-cancellation delivery.
+capability (Native 3.49.0). Use selection in workflows without update handlers
+or cooperative cancellation delivery. Later releases accept more kinds of
+members without changing these signatures.
 
 ## Worker slots
 
@@ -251,7 +279,7 @@ task occupies it through execution and reporting.
 
 ## Metrics
 
-Set `client.Config.Metrics` or `worker.RegistrationConfig.Metrics` to a
+Set `client.Config.Metrics` or `worker.Config.Metrics` to a
 `metrics.Recorder` to receive the shared client and worker counters and
 seconds histograms. The recorder receives bounded route templates such as
 `/workflows/{workflow_id}/runs/{run_id}`. Use a bounded set of worker queue
@@ -264,7 +292,7 @@ to disable recording. An interface holding a typed nil still counts as configure
 ## Environment variables
 
 The core module never reads the environment: pass the endpoint, namespace and
-token in `client.Config` and `worker.RegistrationConfig`. The
+token in `client.Config` and `worker.Config`. The
 [Laravel Go integration](integrations/laravel) reads the names that every
 Durable Workflow SDK shares. An empty value counts as unset, a canonical name
 wins over its aliases, and configuration set in code wins over both.
@@ -279,6 +307,26 @@ wins over its aliases, and configuration set in code wins over both.
 
 `DURABLE_WORKFLOW_AUTH_TOKEN` is the token shared by both roles. The examples
 and conformance scripts in this repository read their own `DW_*` variables.
+
+## API conventions
+
+- Options are a struct, never a variadic list. An operation that usually
+  needs none has a short form and a `WithOptions` form, such as
+  `CallActivity` and `CallActivityWithOptions`, `PrepareActivity` and
+  `PrepareActivityWithOptions`, `RegisterWorkflow` and
+  `RegisterWorkflowWithOptions`, or `ReplayExport` and
+  `ReplayExportWithOptions`. New settings arrive as new struct fields.
+- Durations are `time.Duration`.
+- Closed sets of Server values are typed strings with constants, such as
+  `dw.RunStatus`, `dw.ClosedReason` and `dw.TimeoutKind`. A newer Server can
+  report a value that an older SDK doesn't name.
+- `metrics.Recorder` and `payload.Protector` won't gain methods. Later
+  capabilities arrive as optional interfaces detected with a type assertion.
+- An identifier whose documentation starts a paragraph with `Experimental:`
+  can change in a v1 minor release. Everything else keeps its meaning
+  throughout v1.
+
+See [Upgrading to v1](docs/upgrading-to-v1.md) for the changes since v0.33.
 
 ## Supported Go versions
 
@@ -317,13 +365,13 @@ if err := worker.ReplayExport(t.Context(), &registry, run.History); err != nil {
 `run.Result` is the typed result. Save `run.History` to a JSON file for offline
 replay, or collect a directory of histories and pass it to `ReplayDirectory`.
 Both replayers verify portable history envelopes before running workflow code.
-Set `ReplayOptions.SigningKey` to require a valid signature on a portable
-export. A recorded activity failure exposes its ordered portable causes through
+Pass `ReplayOptions.SigningKey` to `ReplayExportWithOptions` to require a
+valid signature on a portable export. A recorded activity failure exposes its ordered portable causes through
 `ActivityError.Causes`. `ActivityError.Cause` carries the application failure
 with its original type, retry decision, and details.
-When the workflow returns an `ApplicationError`, the harness returns that
-error and a failed history. Replaying it verifies the recorded failure type,
-message, retry decision, and details.
+When the workflow returns an error, the harness returns that error and a
+failed history. Replaying it verifies the recorded failure type, message,
+retry decision, and details.
 Successful activities with default options and sequential timers are supported.
 A missing fake, a failed fake, or an unsupported command returns an error with
 the incomplete history recorded so far. Save that prefix for inspection.

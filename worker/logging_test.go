@@ -126,7 +126,7 @@ func TestActivityLoggerUsesNegotiatedOrigin(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			registration, err := Register(t.Context(), registry, RegistrationConfig{
+			registration, err := Register(t.Context(), registry, Config{
 				Endpoint: server.URL, WorkerID: "owner", TaskQueue: "queue", Logger: slog.New(slog.NewJSONHandler(&logs, nil)),
 			})
 			if err != nil {

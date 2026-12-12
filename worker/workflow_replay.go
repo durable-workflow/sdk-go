@@ -15,6 +15,7 @@ import (
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	"go.durable-workflow.com/sdk/worker/internal/failure"
+	"go.durable-workflow.com/sdk/worker/interop"
 	"go.durable-workflow.com/sdk/workflow"
 )
 
@@ -47,6 +48,9 @@ func (err *ShapeMismatch) Error() string {
 
 // ShapeMismatchReport is a command-kind divergence in the cross-release replay
 // conformance format. Recorded and Replayed use worker protocol command names.
+//
+// Experimental: the format follows the shared conformance corpus and may
+// gain or change fields in a v1 minor release.
 type ShapeMismatchReport struct {
 	Type            string `json:"type"`
 	HistorySequence int    `json:"history_sequence"`
@@ -57,6 +61,8 @@ type ShapeMismatchReport struct {
 // ConformanceReport returns a portable report for a command-kind mismatch
 // with a known history position. Both live and offline replay can produce it.
 // Other mismatches, such as a change to an existing command's arguments, return false.
+//
+// Experimental: see ShapeMismatchReport.
 func (err *ShapeMismatch) ConformanceReport() (ShapeMismatchReport, bool) {
 	if err == nil || err.HistorySequence < 1 || err.Reason != "recorded_command_mismatch" {
 		return ShapeMismatchReport{}, false
@@ -214,7 +220,7 @@ type workflowReplay struct {
 	runningParallel     bool
 	nextCondition       uint64
 	nextParallel        uint64
-	conditionBindings   []ReplayConditionBinding
+	conditionBindings   []interop.ConditionBinding
 	anchorConditions    bool
 	conditionUpdateWait string
 	prefix              []workflowCommand
@@ -250,7 +256,7 @@ type replayOptions struct {
 	signalHandlers      map[string]registeredHandler[workflow.Context]
 	anchorConditions    bool
 	conditionUpdateWait string
-	conditionBindings   []ReplayConditionBinding
+	conditionBindings   []interop.ConditionBinding
 	readConditionClock  bool
 	updateID            string
 	runID               string
@@ -368,7 +374,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 	case result := <-done:
 		close(r.unwind)
 		result.prefix = r.prefix
-		result.observation = workflowcontext.Snapshot(r.operationContext, r.now)
+		result.observation = workflow.ReadOnlyContext(workflowcontext.Snapshot(workflowcontext.ReadOnlyContext(r.operationContext), r.now))
 		return result, false
 	case command := <-r.yielded:
 		close(r.unwind)
@@ -379,7 +385,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 			}
 			return replayResult{
 				command: command, prefix: r.prefix, cancellationIntent: r.cancellationIntent,
-				observation: workflowcontext.Snapshot(r.operationContext, r.now),
+				observation: workflow.ReadOnlyContext(workflowcontext.Snapshot(workflowcontext.ReadOnlyContext(r.operationContext), r.now)),
 			}, false
 		case <-ctx.Done():
 			return replayResult{err: ctx.Err()}, true
@@ -411,14 +417,14 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 		ctx = workflowcontext.WithVersionReader(ctx, r.readRecordedVersion)
 	}
 	if observeContext || len(r.updateHandlers) != 0 || r.claimedUpdate != nil {
-		ctx = workflowcontext.ObserveOperations(ctx, func(view workflow.ReadOnlyContext) {
+		ctx = workflowcontext.ObserveOperations(ctx, func(view workflowcontext.ReadOnlyContext) {
 			// Deferred workflow code may still try to call SDK operations while unwinding.
 			if !r.suspended {
-				r.operationContext = view
+				r.operationContext = workflow.ReadOnlyContext(view)
 			}
 		})
 	}
-	result, err := handler.execute(ctx, input, r.watch.run)
+	result, err := handler.execute(workflow.Context(ctx), input, r.watch.run)
 	if r.fault != nil || r.suspended {
 		return replayResult{}
 	}

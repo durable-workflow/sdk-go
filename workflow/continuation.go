@@ -12,7 +12,7 @@ import (
 // workflow type on the same queue with input. Return the error from the
 // workflow callback so the worker can join it before recording the command.
 func ContinueAsNew[In any](ctx Context, input In) error {
-	defer workflowcontext.Pause(ctx)()
+	defer workflowcontext.Pause(ctx.state())()
 	if reflect.TypeFor[In]().Kind() != reflect.Struct {
 		return errors.New("continue-as-new requires one input struct")
 	}
@@ -24,5 +24,5 @@ func ContinueAsNew[In any](ctx Context, input In) error {
 	if err != nil {
 		return err
 	}
-	return workflowcontext.ContinueAsNew(ctx, blob, workflowcontext.Caller())
+	return workflowcontext.ContinueAsNew(ctx.state(), blob, workflowcontext.Caller())
 }

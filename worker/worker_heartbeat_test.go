@@ -104,7 +104,7 @@ func TestManagedWorkerReportsIdleAndOccupiedSlots(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	managed := New(&registry, RegistrationConfig{Endpoint: server.URL, TaskQueue: "queue", WorkerID: "owner", ShutdownTimeout: time.Second})
+	managed := New(&registry, Config{Endpoint: server.URL, TaskQueue: "queue", WorkerID: "owner", ShutdownTimeout: time.Second})
 	done := make(chan error, 1)
 	go func() { done <- managed.Run(ctx) }()
 
@@ -206,7 +206,7 @@ func TestQuerySlotReportingRequiresDiscoveryAndRegistration(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			registration, err := Register(t.Context(), &registry, RegistrationConfig{
+			registration, err := Register(t.Context(), &registry, Config{
 				Endpoint: server.URL, TaskQueue: "queue", WorkerID: "fixture-worker",
 			})
 			if err != nil {

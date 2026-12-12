@@ -21,7 +21,17 @@ type recordedContinuation struct {
 // successor's recorded input. It verifies both exports before invoking workflow
 // code. Only the original run executes. The successor supplies the input.
 // MaxBundleBytes applies to each export. SigningKey requires both signatures.
-func ReplayContinuation(ctx context.Context, registry *Registry, original, successor []byte, options ...ReplayOptions) error {
+func ReplayContinuation(ctx context.Context, registry *Registry, original, successor []byte) error {
+	return replayContinuation(ctx, registry, original, successor, nil)
+}
+
+// ReplayContinuationWithOptions is ReplayContinuation with replay limits,
+// payload access and signature verification.
+func ReplayContinuationWithOptions(ctx context.Context, registry *Registry, original, successor []byte, options ReplayOptions) error {
+	return replayContinuation(ctx, registry, original, successor, []ReplayOptions{options})
+}
+
+func replayContinuation(ctx context.Context, registry *Registry, original, successor []byte, options []ReplayOptions) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}

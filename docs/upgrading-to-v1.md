@@ -46,3 +46,46 @@ A panic remains a recoverable task failure.
 **Tests.** `worker.RunWorkflowInProcess` now returns the history of the failed
 run for any returned error, not only for an `ApplicationError`. The offline
 replayer accepts a recorded `GoWorkflowFailure` the same way.
+
+## API freeze
+
+*Changed in v0.34.0.*
+
+v0.34.0 settles the signatures that can't change after v1. Behaviour is
+unchanged; update the calls below. The compiler reports each one.
+
+| v0.33 | v0.34 and later |
+| --- | --- |
+| `worker.RegistrationConfig{...}` | `worker.Config{...}` |
+| `PollTimeoutSeconds: &n` | `PollTimeout: n * time.Second` |
+| `PollTimeoutSeconds: &zero` | `PollTimeout: -1` (immediate poll) |
+| `worker.RegisterWorkflow(r, ref, h, "alias")` | `worker.RegisterWorkflowWithOptions(r, ref, h, worker.WorkflowRegistrationOptions{Aliases: []string{"alias"}})` |
+| `worker.RegisterWorkflowWithRevision(r, ref, rev, h)` | `worker.RegisterWorkflowWithOptions(r, ref, h, worker.WorkflowRegistrationOptions{Revision: rev})` |
+| `worker.RegisterActivity(r, ref, h, "alias")` | `worker.RegisterActivityWithOptions(r, ref, h, worker.ActivityRegistrationOptions{Aliases: []string{"alias"}})` |
+| `worker.ReplayExport(ctx, r, data, opts)` | `worker.ReplayExportWithOptions(ctx, r, data, opts)` |
+| `worker.ReplayDirectory(ctx, r, dir, opts)` | `worker.ReplayDirectoryWithOptions(ctx, r, dir, opts)` |
+| `worker.ReplayContinuation(ctx, r, a, b, opts)` | `worker.ReplayContinuationWithOptions(ctx, r, a, b, opts)` |
+| `workflow.PrepareActivity(ref, in, opts)` | `workflow.PrepareActivityWithOptions(ref, in, opts)` |
+| `s, err := workflow.Select(ctx, ref, in, d)` | `a, err := workflow.PrepareActivity(ref, in)`, then `s, err := workflow.Select(ctx, a, workflow.PrepareTimer(d))` |
+| `s.ActivityWon()` | `s.Index() == 0` |
+| `s.Get()` | `a.Get(ctx)` |
+| `s.CancelLoser()` | `s.CancelLosers()` |
+| `workflow.ErrSelectionTimerWon` | `workflow.ErrSelectionLost`, returned by the losing future's `Get` |
+| `worker.ReplayActivity`, `worker.ReplayChildWorkflow`, `worker.RecordedVersion` | `interop.ReplayActivity`, `interop.ReplayChildWorkflow`, `interop.RecordedVersion` from `go.durable-workflow.com/sdk/worker/interop` |
+| `worker.ReplayConditionBinding` | `interop.ConditionBinding` |
+| `string` status, close reason and timeout kind fields | `dw.RunStatus`, `dw.ClosedReason` and `dw.TimeoutKind`; compare with the constants or convert with `string(...)` |
+
+`workflow.Context` is now a defined type. Code that converted it to or from an
+internal type doesn't exist outside the SDK, so ordinary workflow code is
+unaffected. `client.Error` is now a struct defined in package client;
+`errors.As(err, &target)` with a `*client.Error` target matches as before.
+
+The calls that took a variadic options list now have a short form with no
+options and a `WithOptions` form with one options struct. New settings in v1
+arrive as new struct fields, so this rule keeps both forms stable.
+
+`Select` accepts any `*workflow.Future` through `workflow.Awaitable`. This
+release still selects one activity future followed by one timer future; later
+releases accept more members without changing the signature. Identifiers whose
+documentation has an `Experimental:` paragraph can still change in a v1 minor
+release. Everything else keeps its meaning throughout v1.

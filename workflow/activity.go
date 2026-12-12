@@ -18,7 +18,7 @@ import (
 // application error cause. Cooperative workflow cancellation returns a
 // *CancellationError at the recorded activity wait.
 func CallActivity[In, Out any](ctx Context, ref durableworkflow.ActivityRef[In, Out], input In) (Out, error) {
-	defer workflowcontext.Pause(ctx)()
+	defer workflowcontext.Pause(ctx.state())()
 	return callActivity(ctx, ref, input, workflowcontext.ActivityOptions{}, workflowcontext.Caller())
 }
 
@@ -28,7 +28,7 @@ func CallActivity[In, Out any](ctx Context, ref durableworkflow.ActivityRef[In, 
 // with the effective schedule in history. Unset options use the recorded
 // schedule. See CallActivity for the result and suspension behavior.
 func CallActivityWithOptions[In, Out any](ctx Context, ref durableworkflow.ActivityRef[In, Out], input In, options ActivityOptions) (Out, error) {
-	defer workflowcontext.Pause(ctx)()
+	defer workflowcontext.Pause(ctx.state())()
 	prepared, err := options.prepare()
 	if err != nil {
 		var zero Out
@@ -43,7 +43,7 @@ func callActivity[In, Out any](ctx Context, ref durableworkflow.ActivityRef[In, 
 	if err != nil {
 		return out, err
 	}
-	err = workflowcontext.CallActivity(ctx, name, blob, options, &out, source)
+	err = workflowcontext.CallActivity(ctx.state(), name, blob, options, &out, source)
 	return out, err
 }
 

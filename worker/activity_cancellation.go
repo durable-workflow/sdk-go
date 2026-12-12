@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"time"
 
+	"go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/internal/transport"
 )
 
@@ -21,10 +22,10 @@ var ErrActivityWorkerLost = errors.New("activity worker lost its claim")
 
 // ActivityTimeoutError identifies the Server deadline that stopped an activity.
 type ActivityTimeoutError struct {
-	Kind string
+	Kind durableworkflow.TimeoutKind
 }
 
-func (err *ActivityTimeoutError) Error() string { return "activity " + err.Kind + " timeout" }
+func (err *ActivityTimeoutError) Error() string { return "activity " + string(err.Kind) + " timeout" }
 
 func (err *ActivityTimeoutError) Unwrap() error { return context.DeadlineExceeded }
 
@@ -92,7 +93,7 @@ func (r *Registration) observeActivityOnce(ctx context.Context, claim *activityC
 	if status.Reason == "attempt_closed" {
 		switch status.TimeoutKind {
 		case "schedule_to_start", "start_to_close", "schedule_to_close", "heartbeat":
-			return activityStop{cause: &ActivityTimeoutError{Kind: status.TimeoutKind}}
+			return activityStop{cause: &ActivityTimeoutError{Kind: durableworkflow.TimeoutKind(status.TimeoutKind)}}
 		}
 	}
 	return activityStop{cause: activityStopCause(status.Reason)}
@@ -103,17 +104,17 @@ func activityStopCause(reason string) error {
 	case "activity_cancelled", "run_cancelled", "task_cancelled", "run_terminated":
 		return ErrActivityCancelled
 	case "start_to_close_timeout":
-		return &ActivityTimeoutError{Kind: "start_to_close"}
+		return &ActivityTimeoutError{Kind: durableworkflow.TimeoutStartToClose}
 	case "schedule_to_close_timeout":
-		return &ActivityTimeoutError{Kind: "schedule_to_close"}
+		return &ActivityTimeoutError{Kind: durableworkflow.TimeoutScheduleToClose}
 	case "schedule_to_start_timeout":
-		return &ActivityTimeoutError{Kind: "schedule_to_start"}
+		return &ActivityTimeoutError{Kind: durableworkflow.TimeoutScheduleToStart}
 	case "heartbeat_timeout":
-		return &ActivityTimeoutError{Kind: "heartbeat"}
+		return &ActivityTimeoutError{Kind: durableworkflow.TimeoutHeartbeat}
 	case "run_timeout":
-		return &ActivityTimeoutError{Kind: "run"}
+		return &ActivityTimeoutError{Kind: durableworkflow.TimeoutRun}
 	case "execution_timeout":
-		return &ActivityTimeoutError{Kind: "execution"}
+		return &ActivityTimeoutError{Kind: durableworkflow.TimeoutExecution}
 	default:
 		return fmt.Errorf("%w: %s", ErrActivityWorkerLost, reason)
 	}
