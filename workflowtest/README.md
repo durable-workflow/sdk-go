@@ -14,14 +14,17 @@ cfg := client.Config{Endpoint: server.Endpoint(), Token: server.Token()}
 Use `server.ExportHistory(ctx, handle.WorkflowID, handle.RunID)` to capture the
 selected run as a Native v2 history bundle. The bundle limit is 64 MiB.
 
-The first use downloads the platform executable for [CLI 2.16.0](https://github.com/durable-workflow/cli/releases/tag/2.16.0)
+The first use downloads the platform executable for [CLI 2.17.0](https://github.com/durable-workflow/cli/releases/tag/2.17.0)
 from its GitHub release. The helper checks length and SHA-256 before caching
 the file and verifies it again on each use. The cache lives under
-`durable-workflow/sdk-go/cli/2.16.0` in the OS user cache directory. It can be
+`durable-workflow/sdk-go/cli/2.17.0` in the OS user cache directory. It can be
 populated ahead of time with the original release executable. Supported
 platforms match the published assets for Linux and macOS amd64 and arm64, and
 Windows amd64.
 
 Run `go test -race ./...` from this directory. The tests use local fixtures.
+CLI 2.17.0's development server embeds Native Server 3.53.0, so tests can use
+`workflow.Select` (Native 3.49.0) and workflow cancellation (Native 3.42.0).
 Run `DW_TEST_DEV_SERVER=1 go test -race ./...` to include a live check of the
-pinned binary with the published Go SDK preview `v0.1.0`.
+pinned binary with the published Go SDK preview `v0.33.1`, including a
+selection and a workflow cancellation.

@@ -17,6 +17,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `run_not_active` or `historical_run_command_rejected`
   ([#245](https://github.com/durable-workflow/sdk-go/issues/245)).
 
+## [workflowtest 0.2.0] - 2026-12-12
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v0.2.0,
+tagged `workflowtest/v0.2.0`.
+
+### Changed
+
+- `StartDevServer` runs [CLI 2.17.0](https://github.com/durable-workflow/cli/releases/tag/2.17.0),
+  whose development server embeds Native Server 3.53.0. CLI 2.16.0 embedded
+  Native 3.35.0, so tests could not use `workflow.Select` (Native 3.49.0) or
+  workflow cancellation (Native 3.42.0), and the dev server now requires the
+  worker registration token that Native 3.50.0 introduced. The first use
+  downloads and verifies the new executable; the 2.16.0 cache is not reused
+  ([#245](https://github.com/durable-workflow/sdk-go/issues/245)).
+- The module requires Go SDK v0.33.1 (was v0.1.0), whose workers send the
+  registration token.
+
 ## [Laravel Go integration 0.11.0] - 2026-12-12
 
 These entries ship in `go.durable-workflow.com/sdk/integrations/laravel`

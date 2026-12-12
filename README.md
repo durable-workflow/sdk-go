@@ -17,11 +17,11 @@ matrix. [Preview qualification](https://github.com/durable-workflow/sdk-go/issue
 
 ## Run your first workflow
 
-Use Go 1.26 or 1.27 and [Durable Workflow CLI 2.16.0](https://github.com/durable-workflow/cli/releases/tag/2.16.0).
+Use Go 1.26 or 1.27 and [Durable Workflow CLI 2.17.0](https://github.com/durable-workflow/cli/releases/tag/2.17.0).
 On Linux x86-64, download and verify the CLI in one command.
 
 ```sh
-curl -fsSLo dw https://github.com/durable-workflow/cli/releases/download/2.16.0/dw-linux-x86_64 && printf '%s  dw\n' fa4331c8f2801c8175b8baaf2943a09c8acb4556ce7ec40e04e2855f80125f33 | sha256sum -c - && chmod +x dw
+curl -fsSLo dw https://github.com/durable-workflow/cli/releases/download/2.17.0/dw-linux-x86_64 && printf '%s  dw\n' 885c28bd3dfed12bf5d7be2a27b104aec4efd77bdea7da29bb92236864bbe1cc | sha256sum -c - && chmod +x dw
 ```
 
 In a Bash terminal, start the development server with a private token file
