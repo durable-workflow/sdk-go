@@ -199,6 +199,14 @@ func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 					!slices.Equal(commands.UpdateContracts[0].Parameters, []updateParameter{{Name: "input", Type: "array", Required: true}}) {
 					t.Errorf("workflow %s update parameter contract = %+v", name, commands.UpdateContracts)
 				}
+				// Native treats a contract as durable, and so runs update
+				// validators, only when every declared query has a contract.
+				if len(commands.QueryContracts) != 1 || !commands.QueryContracts[0].matches(goOpenQueryContract("status")) {
+					t.Errorf("workflow %s query contract = %+v", name, commands.QueryContracts)
+				}
+				if len(commands.SignalContracts) != 0 {
+					t.Errorf("workflow %s declared protected signal contracts without a protector: %+v", name, commands.SignalContracts)
+				}
 			}
 			for _, name := range []string{"local_activities", "sticky_execution", "worker_sessions"} {
 				if got := declaration.Affinities[name]; got.Supported || got.MinimumProtocolVersion != "1.18" {
