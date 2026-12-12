@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-12
+
+This release freezes the API for v1. See
+[Upgrading to v1](docs/upgrading-to-v1.md) for every change that needs
+action.
+
 ### Added
 
 - `worker.Config.MaxConcurrentWorkflowTasks` and `MaxConcurrentActivityTasks`
@@ -624,7 +630,8 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.33.1...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.34.0...HEAD
+[0.34.0]: https://github.com/durable-workflow/sdk-go/compare/v0.33.1...v0.34.0
 [0.33.1]: https://github.com/durable-workflow/sdk-go/compare/v0.33.0...v0.33.1
 [Laravel Go integration 0.10.0]: https://github.com/durable-workflow/sdk-go/compare/integrations/laravel/v0.9.0...integrations/laravel/v0.10.0
 [0.33.0]: https://github.com/durable-workflow/sdk-go/compare/v0.32.0...v0.33.0
