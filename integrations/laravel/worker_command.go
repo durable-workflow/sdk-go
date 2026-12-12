@@ -88,10 +88,10 @@ func (c *workCommand) Run(ctx context.Context, terminal *console.Console) error 
 	}
 	ctx, stopListening := workerShutdownContext(ctx, terminal.Signals)
 	defer stopListening()
-	runner := worker.New(registry, worker.RegistrationConfig{
+	runner := worker.New(registry, worker.Config{
 		Endpoint: c.cfg.RuntimeURL, Namespace: c.cfg.Namespace, TaskQueue: c.queue, WorkerID: workerID,
 		Token: credential(c.cfg.WorkerToken, c.cfg.Token), HTTPClient: c.cfg.httpClient(),
-		PollTimeoutSeconds: &c.pollTimeout, ShutdownTimeout: c.shutdownTimeout,
+		PollTimeout: pollTimeout(c.pollTimeout), ShutdownTimeout: c.shutdownTimeout,
 		OnRegistered: func(names worker.HandlerTypes) {
 			if ctx.Err() == nil {
 				terminal.Infof("Registered and polling: runtime=%s namespace=%s queue=%s workflows=[%s] activities=[%s] credential_role=worker.",
@@ -135,4 +135,13 @@ func workerError(err error) error {
 	default:
 		return err
 	}
+}
+
+// pollTimeout converts the command's whole-second setting, where zero asks
+// for an immediate poll, to the worker's duration.
+func pollTimeout(seconds int) time.Duration {
+	if seconds == 0 {
+		return -1
+	}
+	return time.Duration(seconds) * time.Second
 }
