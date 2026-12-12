@@ -199,7 +199,10 @@ func TestBoundKeepsTheLongestAdmissiblePrefix(t *testing.T) {
 	if got := Bound(nine, Bounds{}); got != nil {
 		t.Fatalf("no descriptor kept %#v", got)
 	}
+}
 
+func TestBoundStopsAtTheFirstCauseTheServerWouldRefuse(t *testing.T) {
+	ok := func(n int) Cause { return Cause{Type: fmt.Sprintf("t%d", n), Message: fmt.Sprintf("m%d", n)} }
 	for name, bad := range map[string]Cause{
 		"empty type":                 {Type: "", Message: "m"},
 		"empty message":              {Type: "t", Message: ""},
@@ -220,7 +223,9 @@ func TestBoundKeepsTheLongestAdmissiblePrefix(t *testing.T) {
 			t.Errorf("%s alone: kept %#v, want no list", name, got)
 		}
 	}
+}
 
+func TestBoundKeepsAdmissibleStringsExactly(t *testing.T) {
 	// Whitespace outside the Server's set is content, and outer whitespace
 	// is preserved exactly at the byte limits.
 	for _, kept := range []Cause{
@@ -232,7 +237,9 @@ func TestBoundKeepsTheLongestAdmissiblePrefix(t *testing.T) {
 			t.Errorf("%q was not kept exactly: %#v", kept, got)
 		}
 	}
+}
 
+func TestBoundStopsBeforeTheEncodedSizeLimit(t *testing.T) {
 	// Eight maximal messages exceed 16 KiB, so the list stops before the
 	// cause that would cross the bound.
 	large := make([]Cause, 8)

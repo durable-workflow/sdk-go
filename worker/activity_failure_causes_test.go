@@ -193,9 +193,59 @@ func TestCauseRefusalsResendTheSameFailureWithoutTheList(t *testing.T) {
 	}
 }
 
+// causeRegistrationServer answers discovery with the v1 descriptor and
+// registration with descriptor, and checks the reader capability.
+func causeRegistrationServer(t *testing.T, descriptor string, wantReader bool) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/cluster/info":
+			// Discovery alone never enables sending.
+			_, _ = io.WriteString(w, `{"worker_protocol":{"version":"1.20","server_capabilities":{
+				"worker_deregistration_fencing":{"supported":true},
+				"activity_failure_cause_chain":`+causeDescriptor+`}}}`)
+		case "/api/worker/register":
+			var request struct {
+				Capabilities []string `json:"capabilities"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil ||
+				slices.Contains(request.Capabilities, failure.ReaderCapability) != wantReader {
+				t.Errorf("registration capabilities %v, want reader %t", request.Capabilities, wantReader)
+			}
+			receipt := workerReceipt()
+			if descriptor != "" {
+				receipt["server_capabilities"] = map[string]any{"activity_failure_cause_chain": json.RawMessage(descriptor)}
+			}
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(receipt)
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func causeRegistry(t *testing.T, withWorkflow, withActivity bool) *Registry {
+	t.Helper()
+	var registry Registry
+	if withWorkflow {
+		ref := dw.Workflow[dw.Unit, string]("causes.workflow")
+		if err := RegisterWorkflow(&registry, ref, func(workflow.Context, dw.Unit) (string, error) { return "", nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if withActivity {
+		ref := dw.Activity[dw.Unit, string]("causes.activity")
+		if err := RegisterActivity(&registry, ref, func(context.Context, dw.Unit) (string, error) { return "", nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return &registry
+}
+
 func TestRegistrationNegotiatesCauseReadingAndSending(t *testing.T) {
-	workflowRef := dw.Workflow[dw.Unit, string]("causes.workflow")
-	activityRef := dw.Activity[dw.Unit, string]("causes.activity")
 	for _, test := range []struct {
 		name                 string
 		workflow, activity   bool
@@ -210,45 +260,9 @@ func TestRegistrationNegotiatesCauseReadingAndSending(t *testing.T) {
 		{name: "mixed worker", workflow: true, activity: true, descriptor: causeDescriptor, wantReader: true, wantSend: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/api/cluster/info":
-					// Discovery alone never enables sending.
-					_, _ = io.WriteString(w, `{"worker_protocol":{"version":"1.20","server_capabilities":{
-						"worker_deregistration_fencing":{"supported":true},
-						"activity_failure_cause_chain":`+causeDescriptor+`}}}`)
-				case "/api/worker/register":
-					var request struct {
-						Capabilities []string `json:"capabilities"`
-					}
-					if err := json.NewDecoder(r.Body).Decode(&request); err != nil ||
-						slices.Contains(request.Capabilities, failure.ReaderCapability) != test.wantReader {
-						t.Errorf("registration capabilities %v, want reader %t", request.Capabilities, test.wantReader)
-					}
-					receipt := workerReceipt()
-					if test.descriptor != "" {
-						receipt["server_capabilities"] = map[string]any{"activity_failure_cause_chain": json.RawMessage(test.descriptor)}
-					}
-					w.WriteHeader(http.StatusCreated)
-					_ = json.NewEncoder(w).Encode(receipt)
-				default:
-					t.Errorf("unexpected request %s", r.URL.Path)
-					w.WriteHeader(http.StatusNotFound)
-				}
-			}))
-			t.Cleanup(server.Close)
-			var registry Registry
-			if test.workflow {
-				if err := RegisterWorkflow(&registry, workflowRef, func(workflow.Context, dw.Unit) (string, error) { return "", nil }); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if test.activity {
-				if err := RegisterActivity(&registry, activityRef, func(context.Context, dw.Unit) (string, error) { return "", nil }); err != nil {
-					t.Fatal(err)
-				}
-			}
-			registration, err := Register(t.Context(), &registry, Config{Endpoint: server.URL, WorkerID: "fixture-worker", TaskQueue: "queue"})
+			server := causeRegistrationServer(t, test.descriptor, test.wantReader)
+			registration, err := Register(t.Context(), causeRegistry(t, test.workflow, test.activity),
+				Config{Endpoint: server.URL, WorkerID: "fixture-worker", TaskQueue: "queue"})
 			if err != nil {
 				t.Fatal(err)
 			}
