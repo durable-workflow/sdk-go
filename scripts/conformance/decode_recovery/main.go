@@ -169,7 +169,11 @@ func exportRun(ctx context.Context, wid, rid string) ([]byte, error) {
 func replayOffline(ctx context.Context, rep *report, registry *worker.Registry, wid, rid string, options ...worker.ReplayOptions) {
 	export, err := exportRun(ctx, wid, rid)
 	if err == nil {
-		err = worker.ReplayExport(ctx, registry, export, options...)
+		replayOptions := worker.ReplayOptions{}
+		if len(options) > 0 {
+			replayOptions = options[0]
+		}
+		err = worker.ReplayExportWithOptions(ctx, registry, export, replayOptions)
 	}
 	if err != nil {
 		rep.OfflineReplay = "error: " + truncate(err.Error(), 300)
@@ -322,9 +326,8 @@ func codecCode(text string) string {
 // --- worker helpers ----------------------------------------------------------
 
 func register(ctx context.Context, registry *worker.Registry, queue, id string, codec ...payload.Codec) (*worker.Registration, error) {
-	poll := 1
-	config := worker.RegistrationConfig{
-		Endpoint: endpoint, Token: token, TaskQueue: queue, WorkerID: id, PollTimeoutSeconds: &poll,
+	config := worker.Config{
+		Endpoint: endpoint, Token: token, TaskQueue: queue, WorkerID: id, PollTimeout: time.Second,
 	}
 	if len(codec) > 0 {
 		config.PayloadCodec = codec[0]
