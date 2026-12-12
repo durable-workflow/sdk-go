@@ -208,10 +208,9 @@ func qualify(endpoint, token, mode string) (err error) {
 }
 
 func register(ctx context.Context, endpoint, token, queue, id string, registry *worker.Registry) (*worker.Registration, error) {
-	return worker.Register(ctx, registry, worker.Config{
+	return worker.Register(ctx, registry, pollImmediately(workerConfig{
 		Endpoint: endpoint, Token: token, TaskQueue: queue, WorkerID: id,
-		PollTimeout: -1,
-	})
+	}))
 }
 
 func deregister(ctx context.Context, worker *worker.Registration) error {

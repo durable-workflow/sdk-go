@@ -131,7 +131,7 @@ func runActivityWorker(endpoint, token, queue string, terminal *terminalCase) er
 	if terminal != nil {
 		transport.reportRelease = release
 	}
-	runner := worker.New(&registry, worker.Config{
+	runner := worker.New(&registry, workerConfig{
 		Endpoint: endpoint, Token: token, TaskQueue: queue, WorkerID: queue + "-activity",
 		HTTPClient: &http.Client{Transport: transport},
 	})
@@ -200,7 +200,7 @@ func runCase(ctx context.Context, endpoint, token string, exitLimit time.Duratio
 	}); err != nil {
 		return err
 	}
-	driver, err := worker.Register(ctx, &registry, worker.Config{
+	driver, err := worker.Register(ctx, &registry, workerConfig{
 		Endpoint: endpoint, Token: token, TaskQueue: queue, WorkerID: queue + "-workflow",
 	})
 	if err != nil {

@@ -33,8 +33,8 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir "$scratch/sigterm" "$scratch/recovery"
-cp "$here"/sigterm/{main,fixture,terminal,build_info}.go "$scratch/sigterm/"
-cp "$here"/recovery/{main,worker,history,stale,cancellation}.go "$scratch/recovery/"
+cp "$here"/sigterm/{main,fixture,terminal,build_info,api_v0,api_v1}.go "$scratch/sigterm/"
+cp "$here"/recovery/{main,worker,history,stale,cancellation,api_v0,api_v1}.go "$scratch/recovery/"
 docker run --rm --init --name "$prefix-build" --cpus 2 --memory 1536m --pids-limit 180 \
     --user "$(id -u):$(id -g)" -w /work \
     --mount "type=bind,src=$scratch,dst=/work" \
@@ -48,8 +48,13 @@ docker run --rm --init --name "$prefix-build" --cpus 2 --memory 1536m --pids-lim
     go mod edit -require="$module@$tag"
     GOPROXY=https://proxy.golang.org go mod download -json "$module@$tag" > module.json
     sha256sum "$GOMODCACHE/cache/download/$module/@v/$tag.zip" | cut -d " " -f 1 > package.sha256
-    GOPROXY=off go build -mod=readonly -trimpath -o drain ./sigterm
-    GOPROXY=off go build -mod=readonly -trimpath -o recovery-driver ./recovery
+    # v0.34.0 froze the v1 API; api_v0.go adapts the harness to earlier tags.
+    api=dwapi_v1
+    if [[ "$(printf "%s\n" v0.34.0 "$tag" | sort -V | head -n 1)" != v0.34.0 ]]; then
+        api=dwapi_v0
+    fi
+    GOPROXY=off go build -mod=readonly -trimpath -tags "$api" -o drain ./sigterm
+    GOPROXY=off go build -mod=readonly -trimpath -tags "$api" -o recovery-driver ./recovery
 ' lifecycle-build "$module" "$tag"
 
 # The recovery cases wait out one activity lease; keep it short.
