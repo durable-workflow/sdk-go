@@ -19,6 +19,7 @@ import (
 	"go.durable-workflow.com/sdk/internal/transport"
 	"go.durable-workflow.com/sdk/metrics"
 	"go.durable-workflow.com/sdk/payload"
+	"go.durable-workflow.com/sdk/worker/internal/failure"
 	"go.durable-workflow.com/sdk/workflow"
 )
 
@@ -132,6 +133,7 @@ type Registration struct {
 	payloadStorage  transport.ExternalPayloadNamespace
 	observeActivity bool
 	renewActivity   bool
+	failureCauses   failure.Bounds
 	activitySlot    chan struct{}
 	workflowSlot    chan struct{}
 	activityPoll    chan struct{}
@@ -173,6 +175,16 @@ type workerCancellationCapabilities struct {
 type workerSelectionCapabilities struct {
 	ActivityTimerSelection json.RawMessage `json:"activity_timer_selection"`
 	SupportedCommands      []string        `json:"supported_workflow_task_commands"`
+}
+
+// activityFailureCauses is the v1 cause list bound this registration's
+// activity reports use. Only the registration response's descriptor enables
+// it, and payload protection keeps cause messages out of history.
+func activityFailureCauses(activitySlots int, protected bool, descriptor json.RawMessage) failure.Bounds {
+	if activitySlots == 0 || protected {
+		return failure.Bounds{}
+	}
+	return failure.ParseBounds(descriptor)
 }
 
 func (capabilities workerSelectionCapabilities) supportsActivityTimerSelection() bool {
@@ -411,6 +423,11 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 	if cooperativeActivity || cooperativeWorkflow {
 		request.Capabilities = append(request.Capabilities, "cooperative_cancellation")
 	}
+	if workflowSlots > 0 {
+		// Workflow replay keeps exception.causes on ActivityRetryScheduled
+		// and ActivityFailed and presents it as ActivityError.Causes.
+		request.Capabilities = append(request.Capabilities, failure.ReaderCapability)
+	}
 	// Prove lease requests with the registration token when the server
 	// verifies it: a lease owner and attempt are visible to other workers.
 	leaseToken := ad.ServerCapabilities.LeaseRegistrationToken.Supported &&
@@ -457,6 +474,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 			ValidationTasks  bool                  `json:"update_validation_tasks"`
 			ProtectedSignals bool                  `json:"protected_signal_validation_v1"`
 			ProtectedUpdates bool                  `json:"protected_update_tasks_v1"`
+			FailureCauses    json.RawMessage       `json:"activity_failure_cause_chain"`
 		} `json:"server_capabilities"`
 	}
 	if err := httpClient.Request(ctx, operation, http.MethodPost, "/api/worker/register", protocolHeader, protocolVersion, request, &response); err != nil {
@@ -509,6 +527,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		observeActivity:      activitySlots > 0 && (cooperativeActivity || cooperativeWorkflow),
 		workflowCancellation: cooperativeWorkflow,
 		renewActivity:        activitySlots > 0 && ad.ServerCapabilities.ActivityLeaseRenewal,
+		failureCauses:        activityFailureCauses(activitySlots, protected, response.ServerCapabilities.FailureCauses),
 		activitySlot:         make(chan struct{}, activityCapacity), workflowSlot: make(chan struct{}, workflowCapacity),
 		activityPoll: make(chan struct{}, 1), workflowPoll: make(chan struct{}, 1),
 		querySlot:      querySlot,

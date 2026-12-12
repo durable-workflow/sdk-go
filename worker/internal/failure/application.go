@@ -22,6 +22,8 @@ type Application struct {
 	NonRetryable bool     `json:"non_retryable"`
 	Details      *Details `json:"details,omitempty"`
 	Kind         string   `json:"kind,omitempty"`
+	// Causes is the bounded v1 cause list. Nil omits the member.
+	Causes []Cause `json:"causes,omitempty"`
 }
 
 // ReportApplication uses the innermost classification and preserves every

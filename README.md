@@ -216,6 +216,54 @@ Return a function to end the trace when the task finishes. Live workflow logs
 include the origin's trace and parent span identifiers. Keep the callback short
 and use it to report telemetry through the application's tracing library.
 
+### Activity failure causes
+
+An activity can attach portable causes below the `ApplicationError` it
+returns. Chain them with `*durableworkflow.FailureCause`, immediate cause
+first:
+
+```go
+return "", &dw.ApplicationError{
+    Type: "ledger.limit_exceeded", Message: "The ledger limit was exceeded",
+    Cause: &dw.FailureCause{
+        Type: "ledger.storage_busy", Message: "Storage busy",
+        Cause: &dw.FailureCause{Type: "ledger.connection_reset", Message: "Connection reset"},
+    },
+}
+```
+
+The worker sends them as `failure.causes` only when its registration response
+advertises the v1 `activity_failure_cause_chain` descriptor, which Native
+does while `DW_ACTIVITY_FAILURE_CAUSES_ENABLED` is on. Workers with a payload
+protector never send causes. Causes are descriptive: the top-level type,
+message, details and retry decision are unchanged, and a retry policy's
+`NonRetryableErrorTypes` never match a cause.
+
+The list follows consecutive `*FailureCause` links below the reported, innermost
+`ApplicationError`. It stops at the first other link, including an `fmt.Errorf`
+wrapper and any error with `Unwrap() []error`, such as one from `errors.Join`:
+no branch of a multiple unwrap is followed. It keeps at most the advertised
+number of causes and stops at the first cause whose type or message is blank
+(by the Server's whitespace set), not valid UTF-8, contains U+0000 or exceeds
+its byte limit. It ends before a cause that would push the compact JSON past
+the advertised size. Strings are never trimmed or truncated. If the Server
+refuses the list with 409 `activity_failure_causes_reader_unavailable` or 422
+`invalid_activity_failure_causes`, the worker logs the refusal without cause
+text and reports the same failure again without causes.
+
+Workflow workers register `activity_failure_cause_chain_reader`, and workflow
+code reads the recorded causes from `ActivityError.Causes`, on live workers and
+in offline replay. If the Server refuses a history page with 409
+`activity_failure_causes_reader_required`, the worker fails the workflow task
+with that reason. Roll out readers first, then turn admission on, then deploy
+producers.
+
+The Server exports a run that retains causes only as a portable envelope.
+`handle.ExportPortableHistory` requests it, verifies its members, revision,
+integrity, optional signature and run identity, and returns the bytes for
+`worker.ReplayExport` or `worker.ReplayExportWithOptions`.
+[Server #1477](https://github.com/durable-workflow/server/issues/1477)
+
 ## Cooperative cancellation
 
 Use `handle.RequestCancellation` to request workflow cleanup. A supported

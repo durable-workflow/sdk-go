@@ -314,7 +314,9 @@ func invokeActivity(ctx context.Context, handler registeredHandler[context.Conte
 	return handler.call(ctx, argument)
 }
 
-func classifyActivityFailure(failed error) (failure.Application, bool) {
+// classifyActivityFailure also reports whether the failure's own
+// ApplicationError supplied the report, which is when causes may follow it.
+func classifyActivityFailure(failed error) (report failure.Application, classified, applicationReport bool) {
 	var codecKind string
 	switch failed.(type) {
 	case *handlerInputError:
@@ -325,7 +327,7 @@ func classifyActivityFailure(failed error) (failure.Application, bool) {
 	if codecKind != "" {
 		return failure.Application{
 			Type: "ActivityCodecError", Message: failed.Error(), NonRetryable: true, Kind: codecKind,
-		}, true
+		}, true, false
 	}
 	report, classified, err := failure.ReportApplication(failed)
 	if err != nil || !classified {
@@ -334,8 +336,9 @@ func classifyActivityFailure(failed error) (failure.Application, bool) {
 			message = "Go activity failed"
 		}
 		report.Type, report.Message = "GoActivityFailure", message
+		return report, classified, false
 	}
-	return report, classified
+	return report, classified, true
 }
 
 func (r *Registration) failActivity(ctx context.Context, claim *activityClaim, failed error, interrupted bool) error {
@@ -346,7 +349,7 @@ func (r *Registration) failActivity(ctx context.Context, claim *activityClaim, f
 			return &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported, Message: "protected activity failure does not support details"}
 		}
 	}
-	report, classified := classifyActivityFailure(failed)
+	report, classified, applicationReport := classifyActivityFailure(failed)
 	if interrupted && !classified {
 		lost := &durableworkflow.ApplicationError{
 			Type: "worker_lost", Message: "The worker stopped before the activity produced an outcome",
@@ -360,12 +363,22 @@ func (r *Registration) failActivity(ctx context.Context, claim *activityClaim, f
 		}
 		report = release
 	}
+	if applicationReport {
+		report.Causes = failure.Bound(failure.PortableChain(failed), r.failureCauses)
+	}
 	request := struct {
 		AttemptID  string              `json:"activity_attempt_id"`
 		LeaseOwner string              `json:"lease_owner"`
 		Failure    failure.Application `json:"failure"`
 	}{AttemptID: claim.AttemptID, LeaseOwner: claim.LeaseOwner, Failure: report}
-	err := r.recordActivity(ctx, claim, "fail", "failed", request)
+	var refusal activityReceiptRefusal
+	err := r.recordActivityWithRefusal(ctx, claim, "fail", "failed", request, &refusal)
+	if request.Failure.Causes != nil && r.resendWithoutCauses(ctx, claim, err, refusal) {
+		// The Server recorded nothing. Report the same failure without
+		// the list; the top-level values alone decide retry.
+		request.Failure.Causes = nil
+		err = r.recordActivity(ctx, claim, "fail", "failed", request)
+	}
 	if err == nil && !interrupted && !report.NonRetryable && r.logger != nil {
 		attrs := append((&claimedTask{activity: claim}).attrs(), "worker_id", r.workerID)
 		r.logger.DebugContext(ctx, "Go activity reported a retryable failure", attrs...)
@@ -373,15 +386,61 @@ func (r *Registration) failActivity(ctx context.Context, claim *activityClaim, f
 	return err
 }
 
+// activityReceiptRefusal keeps the rule and path of a refused report. Cause
+// text is never read from a refusal.
+type activityReceiptRefusal struct {
+	Rule string `json:"rule"`
+	Path string `json:"path"`
+}
+
+type activityReceipt struct {
+	TaskID    string `json:"task_id"`
+	AttemptID string `json:"activity_attempt_id"`
+	Outcome   string `json:"outcome"`
+	Recorded  bool   `json:"recorded"`
+	refusal   *activityReceiptRefusal
+}
+
+func (receipt *activityReceipt) DecodeRefusal(_ int, body []byte) {
+	if receipt.refusal != nil {
+		_ = json.Unmarshal(body, receipt.refusal)
+	}
+}
+
+// resendWithoutCauses reports whether a refusal of a report that carried
+// causes leaves nothing recorded, so the same failure can be sent again
+// without them: no reader on the queue (409), or a list the Server would
+// not admit (422), which is an encoding bug in this SDK.
+func (r *Registration) resendWithoutCauses(ctx context.Context, claim *activityClaim, err error, refusal activityReceiptRefusal) bool {
+	var refused *transport.Error
+	if !errors.As(err, &refused) {
+		return false
+	}
+	attrs := append((&claimedTask{activity: claim}).attrs(), "worker_id", r.workerID)
+	switch {
+	case refused.StatusCode == http.StatusConflict && refused.Code == failure.ReasonReaderUnavailable:
+		if r.logger != nil {
+			r.logger.InfoContext(ctx, "No workflow worker on the queue reads activity failure causes; reporting the failure without them", attrs...)
+		}
+		return true
+	case refused.StatusCode == http.StatusUnprocessableEntity && refused.Code == failure.ReasonInvalid:
+		if r.logger != nil {
+			r.logger.ErrorContext(ctx, "The Server refused this worker's activity failure causes; reporting the failure without them",
+				append(attrs, "rule", refusal.Rule, "path", refusal.Path)...)
+		}
+		return true
+	}
+	return false
+}
+
 func (r *Registration) recordActivity(ctx context.Context, claim *activityClaim, action, outcome string, request any) error {
+	return r.recordActivityWithRefusal(ctx, claim, action, outcome, request, nil)
+}
+
+func (r *Registration) recordActivityWithRefusal(ctx context.Context, claim *activityClaim, action, outcome string, request any, causeRefusal *activityReceiptRefusal) error {
 	operation := action + " activity"
 	path := "/api/worker/activity-tasks/" + url.PathEscape(claim.TaskID) + "/" + action
-	var receipt struct {
-		TaskID    string `json:"task_id"`
-		AttemptID string `json:"activity_attempt_id"`
-		Outcome   string `json:"outcome"`
-		Recorded  bool   `json:"recorded"`
-	}
+	receipt := activityReceipt{refusal: causeRefusal}
 	err := r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, protocolVersion, request, &receipt)
 	var refusal *transport.Error
 	if errors.As(err, &refusal) && refusal.StatusCode == http.StatusServiceUnavailable && waitForReportRetry(ctx, refusal.RetryAfterSeconds) {
