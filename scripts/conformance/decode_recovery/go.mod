@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	go.durable-workflow.com/sdk v0.35.0
-	go.durable-workflow.com/sdk/payloadcrypto v0.1.0
+	go.durable-workflow.com/sdk/payloadcrypto v0.2.0
 )
 
 require (

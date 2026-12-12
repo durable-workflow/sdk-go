@@ -14,10 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   prerelease titled "release candidate". A final v1 or later release is
   published as the latest release instead of a preview prerelease
   ([#245](https://github.com/durable-workflow/sdk-go/issues/245)).
-- Laravel Go integration: the module requires `workflowtest` v0.2.0, so its
-  dev-server tests run on CLI 2.17.0 and Native Server 3.53.0
-  ([#245](https://github.com/durable-workflow/sdk-go/issues/245)).
-- Laravel Go integration: the module requires Go SDK v0.35.0 (was v0.34.0)
+- The decode-recovery harness requires `payloadcrypto` v0.2.0
   ([#245](https://github.com/durable-workflow/sdk-go/issues/245)).
 - The embedded and standalone replay harnesses pin published v0.35.0 and
   replay all their retained families against it, without the
@@ -26,6 +23,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The README documents each module's version plan for v1 and states that
   raising the `go` directive when a Go release leaves upstream support is a
   minor release ([#245](https://github.com/durable-workflow/sdk-go/issues/245)).
+
+## [Laravel Go integration 0.12.0] - 2026-12-12
+
+These entries ship in `go.durable-workflow.com/sdk/integrations/laravel`
+v0.12.0, tagged `integrations/laravel/v0.12.0`.
+
+### Changed
+
+- The module requires Go SDK v0.35.0 (was v0.34.0) and `workflowtest` v0.3.0
+  (was v0.1.1), so its dev-server tests run on CLI 2.17.0 and Native Server
+  3.53.0 against the frozen v1 API. The integration's API is unchanged
+  ([#245](https://github.com/durable-workflow/sdk-go/issues/245)).
 
 ## [workflowtest 0.3.0] - 2026-12-12
 
@@ -740,6 +749,7 @@ no environment variables.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
 [Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v0.35.0...HEAD
+[Laravel Go integration 0.12.0]: https://github.com/durable-workflow/sdk-go/compare/integrations/laravel/v0.11.0...integrations/laravel/v0.12.0
 [workflowtest 0.3.0]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v0.2.0...workflowtest/v0.3.0
 [payloadcrypto 0.2.0]: https://github.com/durable-workflow/sdk-go/compare/payloadcrypto/v0.1.0...payloadcrypto/v0.2.0
 [otel 0.2.0]: https://github.com/durable-workflow/sdk-go/compare/otel/v0.1.0...otel/v0.2.0
