@@ -36,8 +36,8 @@ runs all seven cases on each core version tag and on pull requests that
 change these drivers. You can also dispatch it from main with a published SDK
 tag. It retains `go-worker-lifecycle.json` after the shared checker accepts all
 seven cases. The receipt identifies the public module ZIP, the compiled SDK
-dependency and the Native 3.50.1 index
-`sha256:4848b3cf3a9a1e9b6bef29ac8c0c2cc723c23821dd670e5761134eaa83816ec7`,
+dependency and the Native 3.53.0 index
+`sha256:99ade010fea78b0d7110270597c0546fd6b257d8e315f0aa684114c27c1925c8`,
 which runs with its default lease credential setting and a 4-second activity
 lease so the recovery cases wait out one lease.
 
