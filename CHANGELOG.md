@@ -6,13 +6,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.0.0-rc.2] - 2026-12-12
+## [1.0.0] - 2026-12-12
 
-Second release candidate for v1.0.0, and the commit the v1.0.0 gates
-qualify. Since rc.1 it adds portable activity failure causes and fixes update
-validators on workflows that also declare a query. It replays against v0.35.0
-and runs the decode-recovery and installed worker lifecycle gates before
-v1.0.0 is tagged. rc.1 was tagged but not published.
+The first stable release. The API frozen in v0.34.0 and extended in v0.35.0
+and here is covered by semantic versioning: within v1, exported identifiers
+keep their meaning, and only identifiers documented as `Experimental:` can
+change in a minor release. See [Upgrading to v1](docs/upgrading-to-v1.md) for
+the changes since v0.33.
+
+This commit was first tagged `v1.0.0-rc.2` and passed the release gates as
+that candidate: cross-release replay against v0.35.0 in both directions, the
+shared decode-recovery matrix and the installed worker lifecycle matrix.
+`v1.0.0-rc.1` was tagged before the portable activity failure causes merged
+and was not published.
+
+### Changed
+
+- The README, package documentation, site, SECURITY.md and contributor guide
+  describe a stable v1 module instead of a preview
+  ([#245](https://github.com/durable-workflow/sdk-go/issues/245)).
+- The `payloadcrypto` and `otel` READMEs use `worker.Config` and
+  `ReplayExportWithOptions` from the frozen API
+  ([#245](https://github.com/durable-workflow/sdk-go/issues/245)).
 
 ### Fixed
 
@@ -814,8 +829,8 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.0.0-rc.2...HEAD
-[1.0.0-rc.2]: https://github.com/durable-workflow/sdk-go/compare/v1.0.0-rc.1...v1.0.0-rc.2
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/durable-workflow/sdk-go/compare/v0.35.0...v1.0.0
 [1.0.0-rc.1]: https://github.com/durable-workflow/sdk-go/compare/v0.35.0...v1.0.0-rc.1
 [Laravel Go integration 0.12.0]: https://github.com/durable-workflow/sdk-go/compare/integrations/laravel/v0.11.0...integrations/laravel/v0.12.0
 [workflowtest 0.3.1]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v0.3.0...workflowtest/v0.3.1

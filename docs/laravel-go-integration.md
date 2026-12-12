@@ -16,7 +16,7 @@ integration should meet, and it measures the PHP and Rust integrations against t
   [`laravel/go@1810b09`](https://github.com/laravel/go/tree/1810b091ebfab8a12931ba76a30d1e18017296e9).
 - **Unverified claims** are marked **(unverified)**. They could not be checked against source or
   documentation, and [§8](#8-unverified-claims) collects them.
-- **The core Go SDK** is a pre-release prototype (see the [README](../README.md)). Examples use
+- **The core Go SDK** is the v1 module (see the [README](../README.md)). Examples use
   the core API on `main`:
   - name-only typed references from the root package: `Workflow[In, Out](name)`,
     `Activity[In, Out](name)`, `Signal[In](name)`, `Query[In, Out](name)`,

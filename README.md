@@ -4,16 +4,15 @@
 [![CI](https://github.com/durable-workflow/sdk-go/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/durable-workflow/sdk-go/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-> **Go SDK preview.** The Go SDK for [Durable Workflow](https://durable-workflow.com/)
-> is in preview. Use it for development and evaluation. The API may change
-> before v1.
+The Go SDK for [Durable Workflow](https://durable-workflow.com/). The module
+path is `go.durable-workflow.com/sdk`. From v1.0.0 the API follows semantic
+versioning: within v1, exported identifiers keep their meaning, and only
+identifiers documented as `Experimental:` can change in a minor release. See
+[API conventions](#api-conventions) and [Upgrading to v1](docs/upgrading-to-v1.md).
 
-The module path is `go.durable-workflow.com/sdk`.
-
-The three qualification gates for leaving preview are met: cross-release
-replay, the decode-recovery matrix and the installed worker lifecycle
-matrix. [Preview qualification](https://github.com/durable-workflow/sdk-go/issues/1#issuecomment-7640612456)
-· [Remaining work for v1](https://github.com/durable-workflow/sdk-go/issues/245)
+Every release passes cross-release replay against its predecessor in both
+directions, the shared decode-recovery matrix and the installed worker
+lifecycle matrix. [v1.0.0 plan and qualification](https://github.com/durable-workflow/sdk-go/issues/245)
 
 ## Run your first workflow
 
@@ -48,13 +47,13 @@ workflow task and prints `Hello, Durable Workflow!`. An unavailable server
 returns an error that includes its address. Stop the development server with
 Ctrl+C when finished.
 
-To use the published preview, copy
+To use the published module, copy
 [`examples/firstworkflow/main.go`](examples/firstworkflow/main.go)
 into an empty directory to run the sample with the installed Go SDK.
 
 ```sh
 go mod init hello-workflow
-go get go.durable-workflow.com/sdk@v0.35.0
+go get go.durable-workflow.com/sdk@v1.0.0
 DURABLE_WORKFLOW_SERVER_URL="http://127.0.0.1:PORT" DURABLE_WORKFLOW_AUTH_TOKEN="$(cat /path/to/workdir/token)" go run .
 ```
 
@@ -129,7 +128,7 @@ that replay another SDK's positional calls and version markers.
 ## Goals
 
 These rules guide the SDK. The [qualification plan](https://github.com/durable-workflow/sdk-go/issues/1)
-records the test evidence and the conditions for leaving preview.
+records the original qualification evidence.
 
 **Names and types are the contract.**
 

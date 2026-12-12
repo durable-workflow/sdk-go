@@ -21,19 +21,19 @@ keyring, err := payloadcrypto.NewKeyring("", historyKeys)
 if err != nil {
     return err
 }
-return worker.ReplayExport(ctx, registry, history, worker.ReplayOptions{
+return worker.ReplayExportWithOptions(ctx, registry, history, worker.ReplayOptions{
     PayloadCodec:     payload.Codec{Protector: keyring},
     PayloadNamespace: "payments",
     ExternalPayloads: storedObjects,
 })
 ```
 
-`worker.ReplayDirectory` and `worker.ReplayContinuation` accept the same
-options. For histories that mix ordinary and protected frames during a
+`worker.ReplayDirectoryWithOptions` and `worker.ReplayContinuationWithOptions`
+accept the same options. For histories that mix ordinary and protected frames during a
 migration, set `AllowPlainRead` on the payload codec.
 
 To protect live payloads, set `PayloadCodec` on both `client.Config` and
-`worker.RegistrationConfig` with the namespace spelling registered on the
+`worker.Config` with the namespace spelling registered on the
 Server. Use a keyring with an active writer and retain the read keys needed by
 existing runs. A zero codec keeps ordinary Avro.
 
