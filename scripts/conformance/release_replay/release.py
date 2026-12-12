@@ -43,9 +43,10 @@ FAMILIES_BY_SCHEMA = {3: TRACKED_FAMILIES, 4: CONTINUATION_FAMILIES,
                       7: CONTINUATION_FAMILIES + FUTURE_FAMILIES + SELECTION_FAMILIES,
                       8: CONTINUATION_FAMILIES + FUTURE_FAMILIES + SELECTION_FAMILIES + CONDITION_FAMILIES,
                       9: TIMER_RECEIPT_FAMILIES, 10: STAGED_PATCH_RECEIPT_FAMILIES,
-                      11: STAGED_PATCH_RECEIPT_FAMILIES + [DEPRECATED_PATCH_FAMILY]}
+                      11: STAGED_PATCH_RECEIPT_FAMILIES + [DEPRECATED_PATCH_FAMILY],
+                      12: STAGED_PATCH_RECEIPT_FAMILIES + [DEPRECATED_PATCH_FAMILY]}
 DIRECTIONS = ("predecessor", "candidate", "upgrade", "rollback")
-CURRENT_RECEIPT_SCHEMA = 11
+CURRENT_RECEIPT_SCHEMA = 12
 FLAG_STATES = {"ordinary": [], "known": [1, 2], "unknown": [1]}
 FLAG_READERS = ("predecessor", "candidate")
 FLAG_EVIDENCE = {
@@ -53,6 +54,11 @@ FLAG_EVIDENCE = {
     for reader in FLAG_READERS for state in FLAG_STATES for mode in ("live", "offline")
 }
 MAX_ARCHIVE_BYTES = 16 * 1024 * 1024
+# Receipt version 12 adds the shared corpus set for a published candidate.
+SET_SCHEMA = 12
+SET_CASES = TRACKED_FAMILIES
+SET_FILES = {f"set/{case}.json" for case in SET_CASES} | {"set/controls/reorder-after-restart.json", "set/manifest.json"}
+SHA256 = re.compile(r"[0-9a-f]{64}")
 VERSION = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-rc\.([1-9][0-9]*))?")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 CHECKSUM = re.compile(r"h1:[A-Za-z0-9+/]{43}=")
@@ -162,11 +168,12 @@ def read_receipt(path):
     size = 0
     receipt = None
     flag_evidence = {}
+    set_manifest = None
     with tarfile.open(path, "r|gz") as archive:
         for member in archive:
             name = PurePosixPath(member.name)
             require(not name.is_absolute() and ".." not in name.parts and name not in seen
-                    and (name == PurePosixPath("receipt.json") or name.parts[:1] == ("cases",))
+                    and (name == PurePosixPath("receipt.json") or name.parts[:1] in (("cases",), ("set",)))
                     and (member.isfile() or member.isdir()),
                     "the replay archive contains an unexpected entry")
             seen.add(name)
@@ -177,6 +184,10 @@ def read_receipt(path):
             if name == PurePosixPath("receipt.json"):
                 require(member.isfile() and 0 < member.size <= 16384, "the replay receipt has an invalid size")
                 receipt = json.load(archive.extractfile(member))
+            if name == PurePosixPath("set/manifest.json"):
+                require(member.isfile() and 0 < member.size <= 262144, "the set manifest has an invalid size")
+                content = archive.extractfile(member).read()
+                set_manifest = (hashlib.sha256(content).hexdigest(), json.loads(content))
             if name.as_posix() in FLAG_EVIDENCE:
                 require(member.isfile() and 0 < member.size <= 16384, "invalid size for behavior flag evidence")
                 flag_evidence[name.as_posix()] = json.load(archive.extractfile(member))
@@ -227,11 +238,53 @@ def read_receipt(path):
     if schema_version >= 3:
         require(IMAGE.fullmatch(receipt.get("extended_server_image", "")),
                 "tracked replay cases need a pinned Native image")
+    set_files = {name for name in files if name.startswith("set/")}
+    if schema_version >= SET_SCHEMA:
+        verify_corpus(receipt, files, set_files, set_manifest)
+    else:
+        require(not set_files and "corpus" not in receipt, "a corpus set requires receipt version 12 or later")
     if schema_version >= 2:
         verify_flag_evidence(receipt, flag_evidence)
     else:
         require(not flag_evidence and "behavior_flags" not in receipt, "behavior flag evidence requires receipt version 2 or later")
     return receipt
+
+
+def verify_corpus(receipt, files, set_files, set_manifest):
+    """Check the shared corpus pin, the retained predecessor and any candidate set."""
+    image = receipt.get("server_image")
+    require(receipt.get("extended_server_image") == image
+            and receipt.get("behavior_flags", {}).get("server_image") == image
+            and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", receipt.get("server_version", "")),
+            "the shared replay cases need one pinned Native image")
+    corpus = receipt.get("corpus")
+    require(isinstance(corpus, dict) and COMMIT.fullmatch(corpus.get("revision", ""))
+            and corpus["revision"] == receipt["behavior_flags"].get("corpus_revision")
+            and isinstance(corpus.get("predecessor_set"), dict)
+            and corpus["predecessor_set"].get("predecessor") == receipt.get("predecessor", {}).get("version")
+            and type(corpus["predecessor_set"].get("retained")) is bool,
+            "the replay receipt does not record its shared corpus pin")
+    if corpus["predecessor_set"]["retained"]:
+        require(SHA256.fullmatch(corpus["predecessor_set"].get("manifest_sha256", ""))
+                and "cases/reordered-activity-results/retained-reports.jsonl" in files,
+                "the replay archive is missing the retained predecessor check")
+    if not set_files:
+        require("set_manifest_sha256" not in corpus, "the replay archive is missing its corpus set")
+        return
+    require(set_files == SET_FILES and set_manifest is not None
+            and corpus.get("set_manifest_sha256") == set_manifest[0],
+            "the replay archive has an incomplete or unrecorded corpus set")
+    manifest = set_manifest[1]
+    candidate = receipt.get("candidate", {})
+    require(manifest.get("sdk") == "go" and list(manifest.get("cases", {})) == SET_CASES
+            and manifest.get("artifact") == {"registry": "go-module-proxy", "package": MODULE,
+                                             "version": candidate.get("version"),
+                                             "artifact_sha256": candidate.get("module_zip_sha256")}
+            and manifest.get("source_revision") == candidate.get("source_revision")
+            and manifest.get("runtime", {}).get("version") == receipt["server_version"]
+            and "@" + manifest.get("runtime", {}).get("image_index", "") == image[image.index("@"):]
+            and (manifest.get("predecessor") is None) != corpus["predecessor_set"]["retained"],
+            "the corpus set does not describe the replayed candidate")
 
 
 def verify_run(run_id, workflow_id, path):
@@ -392,7 +445,9 @@ def main():
                 and installed["server_image"] == source["server_image"]
                 and installed.get("extended_server_image") == source.get("extended_server_image")
                 and installed.get("futures_server_image") == source.get("futures_server_image")
-                and installed.get("behavior_flags") == source.get("behavior_flags"),
+                and installed.get("behavior_flags") == source.get("behavior_flags")
+                and installed.get("server_version") == source.get("server_version")
+                and installed.get("corpus", {}).get("revision") == source.get("corpus", {}).get("revision"),
                 "source and installed replay used different predecessors or fixture inputs")
         summary.update(installed_run=args.installed_run, installed_archive=installed_digest,
                        candidate_checksum=installed["candidate"]["checksum"], native_image=installed["server_image"])
@@ -400,6 +455,8 @@ def main():
         if args.publish_notes:
             require(source.get("schema_version") == installed.get("schema_version") == CURRENT_RECEIPT_SCHEMA,
                     "publication requires source and installed runs to verify all current replay families")
+            require("set_manifest_sha256" in installed["corpus"],
+                    "publication requires the installed run's corpus set")
             notes = args.publish_notes.resolve(strict=True)
             extra_assets = [file.resolve(strict=True) for file in args.asset]
             require(notes.is_file() and all(file.is_file() for file in extra_assets),

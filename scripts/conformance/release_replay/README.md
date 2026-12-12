@@ -2,11 +2,11 @@
 
 The fixture exercises six shared replay families, tracked continue-as-new,
 and activity future joins with turn enrollment enabled and disabled.
-The activity, signal, condition-timeout and update cases
-use the original pinned Native Server image. The version-marker,
-saga-compensation and continue-as-new cases use the newer pinned image with
-workflow turn enrollment enabled. That image also reads the retained behavior
-flag histories.
+The six shared families, the reordered-activity control and continue-as-new
+run on the pinned Native 3.46.0 image with workflow turn enrollment enabled,
+and export schema 3 histories. That image also reads the retained behavior
+flag histories. The activity future, selection and parallel cases use the
+pinned Native 3.49.0 image.
 Run it with Bash, Docker, jq, OpenSSL, and Python 3.10 or later with SQLite
 support. Use a new output directory.
 
@@ -155,9 +155,10 @@ that firing, and stops. The replacement completes after the original first
 timer fires and returns `slow,fast`. The tracked case also verifies that the
 last firing is applied on the turn that completes the workflow.
 
-The version 9 receipt binds all twenty-one cases and their pinned Native images. It includes
-separate live and offline observations for all three behavior flag states and
-both SDK versions.
+The version 12 receipt binds all twenty-three cases, their pinned Native images
+and the corpus commit. It includes separate live and offline observations for
+all three behavior flag states and both SDK versions, the retained predecessor
+check and, for a published candidate, the digest of `set/manifest.json`.
 
 Both SDK versions build from the same harness source. v0.34.0 froze the v1
 API, so `run.sh` builds v0.34.0 and later, and the `--source` candidate, with
@@ -166,6 +167,32 @@ harness builds the v1 API against the v1.0.0 pin in `go.mod`. `api_v0.go` and
 `api_v1.go` adapt the worker configuration, activity futures and selection
 calls to each API. Add new harness calls to both files when the API they use
 differs between the two versions.
+
+## Shared corpus set
+
+The [shared corpus](https://github.com/durable-workflow/.github/tree/main/conformance/cross-release-replay)
+keeps one set for each released Go version. `corpus_revision` in `run.sh` pins
+the corpus commit. The runner reads the corpus policy at that commit. When the
+predecessor is v1.0.0 or later, it also downloads the predecessor's retained
+set and checks the module ZIP SHA-256, source revision, Native image and file
+digests against the installed predecessor. Both readers then replay the
+retained exports offline and must refuse the retained reorder control with its
+recorded report. A missing or different retained set fails the run.
+
+For a published candidate, `corpus_set.py` writes `set/` from the candidate's
+own histories: the six exports, the candidate-authored reorder control and a
+`manifest.json` that follows the corpus `set-manifest.schema.json`. The
+manifest records the proxy module ZIP SHA-256, the source revision, the
+Native runtime, the authored decisions from each export and the terminal
+results. The saga case also keeps the child export, which holds the arguments
+the parent authored for the child.
+
+Go v0.8.1 to v0.35.0 have no retained sets, so the v1.0.0 set has no
+predecessor and records a `rebaseline` with the reason. Every later set names
+its predecessor. After publication, add the installed run's `set/` to the
+corpus at `sets/go/durable-workflow-sdk/<version>/sqlite/`, then move
+`corpus_revision` to the merged corpus commit so the next release finds its
+predecessor.
 
 The output directory contains the Go module checksums, direct tag commits,
 build metadata, Native image digest, checkpoints, exports and results. A

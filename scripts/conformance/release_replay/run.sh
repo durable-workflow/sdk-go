@@ -34,11 +34,15 @@ out=$(cd -- "$1" && pwd -P)
 predecessor=$2
 module=go.durable-workflow.com/sdk
 go_image=golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5
-server_image=ghcr.io/durable-workflow/server@sha256:3803f4807b3028b7d935a9155c0b1b516ada210affc09a416b2bb7f82df036b4
+# Native 3.46.0 records the six shared cases, the reorder control and the
+# behavior flag readers with workflow turn enrollment enabled.
+server_version=3.46.0
+server_image=ghcr.io/durable-workflow/server@sha256:74b2f95da8b3e6ab6a93e2d21dfe048f2d11382c80c4439f2274f61d8ffd2009
 prefix="${DW_REPLAY_RESOURCE_PREFIX:-dw-go-release-replay}-$$"
-flag_server_image=ghcr.io/durable-workflow/server@sha256:74b2f95da8b3e6ab6a93e2d21dfe048f2d11382c80c4439f2274f61d8ffd2009
 future_server_image=ghcr.io/durable-workflow/server@sha256:7d5395642d56a75c73db6bac43cd0a3a0d1ce8f0c46a5529025294cef9349ef5
-flag_corpus_revision=a356fa8795c45c8d6ea1deea699f61e603145ba2
+# The shared corpus commit that holds the retained Go sets and behavior flag histories.
+corpus_revision=7b578fadee80299d8c4ba6fd2ac55e393e3aa17b
+corpus="https://raw.githubusercontent.com/durable-workflow/.github/$corpus_revision/conformance/cross-release-replay"
 flag_cases=(ordinary known unknown)
 server=''
 environment="$out/runtime.env"
@@ -90,6 +94,8 @@ docker run --rm --init --name "$prefix-build" --cpus 2 --memory 1536m --pids-lim
                 go mod edit -require="$module@$tag"
                 GOPROXY=https://proxy.golang.org GOMODCACHE=/replay-cache/proxy go mod download -json "$module@$tag" > proxy.json
                 GOPROXY=direct GOMODCACHE=/replay-cache/direct go mod download -json "$module@$tag" > direct.json
+                zip=$(sed -n "s/^\t\"Zip\": \"\(.*\)\",\$/\1/p" proxy.json)
+                sha256sum "$zip" | cut -d " " -f 1 > zip.sha256
             fi
             # v0.34.0 froze the v1 API; api_v0.go and api_v1.go adapt the shared source.
             api=dwapi_v0
@@ -112,9 +118,14 @@ for tag in "${published_tags[@]}"; do
         $1 == "dep" && $2 == name && $3 == tag && $4 == sum { selected++ }
         END { exit(selected != 1) }
     ' "$out/$tag/build.txt"
-    jq '{path:.Path,version:.Version,checksum:.Sum,source_revision:.Origin.Hash}' \
+    jq --arg zip "$(cat "$out/$tag/zip.sha256")" \
+        '{path:.Path,version:.Version,checksum:.Sum,source_revision:.Origin.Hash,module_zip_sha256:$zip}' \
         "$out/$tag/direct.json" > "$out/$tag/identity.json"
+    jq -e '.module_zip_sha256 | test("^[a-f0-9]{64}$")' "$out/$tag/identity.json" >/dev/null
 done
+# From v1.0.0 on, the predecessor's set must be retained in the shared corpus.
+python3 "$source_dir/corpus_set.py" fetch "$corpus" "$out/.corpus" "$out/$predecessor/identity.json" \
+    "$server_version" "${server_image#*@}"
 if [[ -n "$candidate_revision" ]]; then
     awk -v name="$module" '
         $1 == "dep" && $2 == name && $3 == "v0.0.0" { dependency = 1; next }
@@ -150,7 +161,7 @@ start_server() {
     server_started=1
 }
 
-start_server original
+start_server original "$server_image" original true
 
 # The worker shares the server's loopback interface. Neither process has an external network.
 wait_for_server='
@@ -208,7 +219,7 @@ server_started=0
 reorder_cases=("$out/cases/$reorder_family/upgrade" "$out/cases/$reorder_family/rollback")
 python3 "$source_dir/reorder_fixture.py" reorder "$databases/checkpoint.sqlite" \
     "$fixture_dir/reordered-activity-results-after-checkpoint.json" "${reorder_cases[@]}"
-start_server checkpoint
+start_server checkpoint "$server_image" checkpoint true
 run_live reordered '
     "/work/$2/fixture" mismatch-live "$3" qualification-go-reorder-upgrade "/work/cases/$3/upgrade" > "/work/cases/$3/upgrade.live-report.json"
     "/work/$1/fixture" mismatch-live "$3" qualification-go-reorder-rollback "/work/cases/$3/rollback" > "/work/cases/$3/rollback.live-report.json"
@@ -217,7 +228,7 @@ python3 "$source_dir/reorder_fixture.py" confirm "${reorder_cases[@]}"
 
 docker stop --time 3 "$server" >/dev/null
 server_started=0
-start_server extended "$flag_server_image" extended true
+start_server extended "$server_image" extended true
 run_live extended "$live_families" "${extended_families[@]}"
 
 docker stop --time 3 "$server" >/dev/null
@@ -275,6 +286,28 @@ jq -e --slurpfile expected "$report" --slurpfile upgrade "${reorder_cases[0]}.li
 ' "$out/cases/$reorder_family/offline-reports.jsonl" >/dev/null
 printf '%s\n' 'Restarted and offline workers agreed on the shared mismatch in both directions'
 
+if [[ -f "$out/.corpus/predecessor/manifest.json" ]]; then
+    # Both readers replay the predecessor's retained set and refuse its control.
+    docker run --rm --init --name "$prefix-offline-retained" --network none --cpus 1 --memory 512m --pids-limit 120 \
+        --user "$(id -u):$(id -g)" -v "$out:/work:ro" -w /work \
+        --entrypoint /bin/bash "$go_image" -euc '
+        predecessor=$1
+        candidate=$2
+        reorder_family=$3
+        shift 3
+        retained=/work/.corpus/predecessor
+        for family in "$@"; do
+            "/work/$predecessor/fixture" replay "$family" "$retained/$family.json"
+            "/work/$candidate/fixture" replay "$family" "$retained/$family.json"
+        done
+        "/work/$predecessor/fixture" mismatch-offline "$reorder_family" "$retained/controls/reorder-after-restart.json"
+        "/work/$candidate/fixture" mismatch-offline "$reorder_family" "$retained/controls/reorder-after-restart.json"
+    ' replay "$predecessor" "$candidate" "$reorder_family" "${families[@]}" "${extended_families[@]:0:2}" \
+        > "$out/cases/$reorder_family/retained-reports.jsonl"
+    python3 "$source_dir/corpus_set.py" check-control "$out/.corpus" "$out/cases/$reorder_family/retained-reports.jsonl"
+    printf '%s\n' 'Both readers replayed the retained predecessor set and refused its control'
+fi
+
 # Compare marked and unmarked runs on the first published import-capable
 # Native image. Both versions start from independent copies of the same cut.
 docker stop --time 3 "$server" >/dev/null
@@ -282,11 +315,11 @@ server_started=0
 flag_fixture="$fixture_dir/behavior-flags"
 mkdir "$out/.flag-fixtures"
 cp "$source_dir/behavior_flags.py" "$out/.flag-fixtures/"
-corpus="https://raw.githubusercontent.com/durable-workflow/.github/$flag_corpus_revision/conformance/cross-release-replay/families/go/v0.18.0/sqlite/behavior-flags"
+flag_corpus="$corpus/families/go/v0.18.0/sqlite/behavior-flags"
 for state in "${flag_cases[@]}"; do
     cp "$flag_fixture/$state.checkpoint.json" "$out/.flag-fixtures/"
     curl --fail --silent --show-error --retry 2 --max-time 25 \
-        "$corpus/behavior-flags@$state.json" --output "$out/.flag-fixtures/$state.history.json"
+        "$flag_corpus/behavior-flags@$state.json" --output "$out/.flag-fixtures/$state.history.json"
 done
 (cd "$out/.flag-fixtures" && sha256sum --check "$flag_fixture/SHA256SUMS")
 mkdir -p "$out/cases/behavior-flags/"{predecessor,candidate}
@@ -296,13 +329,13 @@ for role in predecessor candidate; do
     for state in "${flag_cases[@]}"; do
         database="flag-$role-$state"
         evidence="$out/cases/behavior-flags/$role/$state"
-        start_server "$database" "$flag_server_image" "$database-import"
+        start_server "$database" "$server_image" "$database-import"
         run_live "$database-import" '
             python3 -B /work/.flag-fixtures/behavior_flags.py import "$4" /work/.flag-fixtures "/work/$5/fixture"
         ' "$state" "$reader"
         docker stop --time 3 "$server" >/dev/null
         server_started=0
-        start_server "$database" "$flag_server_image" "$database-resume"
+        start_server "$database" "$server_image" "$database-resume"
         run_live "$database-resume" '
             python3 -B /work/.flag-fixtures/behavior_flags.py resume "$4" /work/.flag-fixtures "/work/$5/fixture"
         ' "$state" "$reader" > "$evidence.live.json"
@@ -315,15 +348,24 @@ for role in predecessor candidate; do
     done
 done
 
-jq -n --arg server "$server_image" --arg toolchain "$go_image" \
-    --arg flag_server "$flag_server_image" --arg flag_corpus "$flag_corpus_revision" \
-    --arg future_server "$future_server_image" \
-    --slurpfile predecessor "$out/$predecessor/identity.json" --slurpfile candidate "$out/$candidate/identity.json" '
-    {schema_version:11, server_image:$server, extended_server_image:$flag_server, futures_server_image:$future_server,
-      toolchain_image:$toolchain, predecessor:$predecessor[0],
+if [[ -z "$candidate_revision" ]]; then
+    # A published candidate's histories become its set for the shared corpus.
+    python3 "$source_dir/corpus_set.py" build "$out" "$predecessor" "$candidate" \
+        "$server_version" "${server_image#*@}" "$report"
+fi
+
+jq -n --arg server "$server_image" --arg server_version "$server_version" --arg toolchain "$go_image" \
+    --arg corpus_revision "$corpus_revision" --arg future_server "$future_server_image" \
+    --slurpfile predecessor "$out/$predecessor/identity.json" --slurpfile candidate "$out/$candidate/identity.json" \
+    --slurpfile retained "$out/.corpus/predecessor.json" \
+    --arg set_manifest "$(if [[ -f "$out/set/manifest.json" ]]; then sha256sum "$out/set/manifest.json" | cut -d ' ' -f 1; fi)" '
+    {schema_version:12, server_image:$server, server_version:$server_version, extended_server_image:$server,
+      futures_server_image:$future_server, toolchain_image:$toolchain, predecessor:$predecessor[0],
       candidate:$candidate[0], families:$ARGS.positional,
       offline_replay:"passed", live_restart:"passed", reordered_results_after_restart:"passed",
-      behavior_flags:{server_image:$flag_server, corpus_revision:$flag_corpus,
+      corpus:({revision:$corpus_revision, predecessor_set:$retained[0]}
+        + if $set_manifest == "" then {} else {set_manifest_sha256:$set_manifest} end),
+      behavior_flags:{server_image:$server, corpus_revision:$corpus_revision,
         states:["ordinary","known","unknown"], live_restart:"passed", offline_replay:"passed",
         unknown_flag_release:"passed"}}' --args \
     "${families[@]}" "${extended_families[@]}" "${future_families[@]}" "${selection_families[@]}" \

@@ -27,7 +27,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Test release evidence verification
-        run: python3 -B -m unittest discover -s scripts/conformance/release_replay -p release_test.py
+        run: python3 -B -m unittest discover -s scripts/conformance/release_replay -p '*_test.py'
       - name: Replay both upgrade and rollback directions
         env:
           PREDECESSOR: ${{ inputs.predecessor }}
@@ -44,8 +44,14 @@ jobs:
             revision=$(jq -er '.candidate.source_revision | select(test("^[a-f0-9]{40}$"))' "$output/receipt.json")
             git merge-base --is-ancestor "$revision" "$GITHUB_SHA"
           fi
-          jq -e '.schema_version == 11 and .behavior_flags.unknown_flag_release == "passed"' "$output/receipt.json"
-          tar -C "$output" -czf "$RUNNER_TEMP/go-release-replay.tar.gz" receipt.json cases
+          jq -e '.schema_version == 12 and .behavior_flags.unknown_flag_release == "passed"' "$output/receipt.json"
+          evidence=(receipt.json cases)
+          if [[ -n "$CANDIDATE_TAG" ]]; then
+            # A published candidate's corpus set goes to durable-workflow/.github.
+            test -f "$output/set/manifest.json"
+            evidence+=(set)
+          fi
+          tar -C "$output" -czf "$RUNNER_TEMP/go-release-replay.tar.gz" "${evidence[@]}"
       - name: Keep the replay evidence
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
