@@ -3,8 +3,11 @@ import json
 from pathlib import Path
 import tarfile
 import tempfile
+import sys
 import unittest
+from unittest import mock
 
+import release
 from release import read_receipt
 
 
@@ -226,6 +229,77 @@ class ReleaseReceiptTest(unittest.TestCase):
         path = self.write_archive(offline_result="failed")
         with self.assertRaisesRegex(ValueError, "does not show every required result"):
             read_receipt(path)
+
+
+COMMIT = "a" * 40
+PRIOR = "b" * 40
+
+
+class ReleaseTagGateTest(unittest.TestCase):
+    """--create-tag and --check-tag tag only a commit with a passing source replay."""
+
+    def run_release(self, *argv, runs=(), verify=None):
+        calls = {"created": []}
+
+        def api(endpoint, *options):
+            if endpoint.startswith("releases"):
+                return [[{"tag_name": "v0.33.1", "draft": False, "published_at": "2026-12-11T00:00:00Z"}]]
+            if endpoint == "branches/main":
+                return {"protected": True, "commit": {"sha": COMMIT}}
+            if endpoint.startswith("actions/workflows/") and "/runs?" in endpoint:
+                self.assertIn(f"head_sha={COMMIT}", endpoint)
+                return {"workflow_runs": [{"id": run, "head_sha": COMMIT} for run in runs]}
+            if endpoint.startswith("actions/workflows/"):
+                return {"id": 7}
+            raise AssertionError(f"unexpected API call {endpoint}")
+
+        def tag_commit(tag):
+            return {"v0.33.1": PRIOR, "v0.34.0": COMMIT}[tag]
+
+        def verify_source(run_id, workflow_id, commit, predecessor, prior_commit, path):
+            self.assertEqual((workflow_id, commit, predecessor, prior_commit), (7, COMMIT, "v0.33.1", PRIOR))
+            if verify and not verify(run_id):
+                raise ValueError(f"run {run_id} failed")
+            return {"id": run_id}, {"predecessor": {"version": "v0.33.1"}}, "sha256:" + "c" * 64
+
+        with mock.patch.object(release, "api", api), mock.patch.object(release, "tag_commit", tag_commit), \
+                mock.patch.object(release, "is_ancestor", lambda older, newer: True), \
+                mock.patch.object(release, "verify_source", verify_source), \
+                mock.patch.object(release, "create_tag", lambda tag, commit: calls["created"].append((tag, commit))), \
+                mock.patch.object(sys, "argv", ["release.py", *argv]), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            release.main()
+        return calls, stdout.getvalue()
+
+    def test_create_tag_tags_the_verified_commit(self):
+        calls, output = self.run_release("v0.34.0", "--source-run", "41", "--create-tag")
+        self.assertEqual(calls["created"], [("v0.34.0", COMMIT)])
+        self.assertTrue(json.loads(output)["tagged"])
+
+    def test_create_tag_refuses_a_failed_source_replay(self):
+        with self.assertRaisesRegex(ValueError, "run 41 failed"):
+            self.run_release("v0.34.0", "--source-run", "41", "--create-tag", verify=lambda run: False)
+
+    def test_read_only_check_does_not_tag(self):
+        calls, _ = self.run_release("v0.34.0", "--source-run", "41")
+        self.assertEqual(calls["created"], [])
+
+    def test_check_tag_accepts_any_passing_source_run(self):
+        _, output = self.run_release("v0.34.0", "--check-tag", runs=(52, 51), verify=lambda run: run == 51)
+        self.assertEqual(json.loads(output)["source_run"], 51)
+
+    def test_check_tag_refuses_a_commit_without_a_passing_replay(self):
+        for runs in ((), (52,)):
+            with self.subTest(runs=runs), self.assertRaisesRegex(ValueError, "no passing cross-release replay"):
+                self.run_release("v0.34.0", "--check-tag", runs=runs, verify=lambda run: False)
+
+    def test_tag_modes_refuse_conflicting_arguments(self):
+        for argv in (("v0.34.0", "--check-tag", "--source-run", "41"),
+                     ("v0.34.0", "--create-tag", "--source-run", "41", "--installed-run", "42"),
+                     ("v0.34.0", "--create-tag")):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit), \
+                    mock.patch("sys.stderr", new_callable=io.StringIO):
+                self.run_release(*argv)
 
 
 if __name__ == "__main__":

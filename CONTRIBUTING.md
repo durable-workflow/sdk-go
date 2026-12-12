@@ -32,3 +32,6 @@ to a heading with the version and date. Update the release links and the
 `[Unreleased]` comparison in [CHANGELOG.md](CHANGELOG.md).
 Use the [release replay procedure](scripts/conformance/release_replay/README.md)
 to verify the source and installed-module runs and publish the preview.
+Create the tag with `release.py --create-tag`, which refuses unless the
+cross-release replay passed on the exact commit. The tag gate workflow fails
+for any core tag pushed without that evidence.
