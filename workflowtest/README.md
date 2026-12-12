@@ -27,5 +27,5 @@ CLI 2.18.0's development server embeds Native Server 3.54.0, so tests can use
 `workflow.Select` (Native 3.49.0) and workflow cancellation (Native 3.42.0).
 Activity failure causes (Native 3.54.0) stay off, as on the published Server.
 Run `DW_TEST_DEV_SERVER=1 go test -race ./...` to include a live check of the
-pinned binary with the published Go SDK `v0.35.0`, including a
+pinned binary with the published Go SDK `v1.0.0`, including a
 selection and a workflow cancellation.

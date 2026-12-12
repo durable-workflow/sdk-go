@@ -32,8 +32,7 @@ through the experimental `worker/interop` package. The update invokes the
 registered handler and compares its recorded result. The marker uses the
 recorded integer to reproduce the PHP workflow's decision.
 
-The module pins published Go SDK v0.35.0, the first release with the frozen v1
-API. Go CI also builds the driver and `cmd/standalone_replay` against the SDK
+The module pins published Go SDK v1.0.0. Go CI also builds the driver and `cmd/standalone_replay` against the SDK
 source under test with a temporary `-modfile` that replaces the module with
 the checkout.
 
