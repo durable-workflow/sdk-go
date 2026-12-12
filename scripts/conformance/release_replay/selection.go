@@ -27,22 +27,25 @@ func selectionHandler(winner selectionWinner) func(workflow.Context, input) (str
 		delay = time.Second
 	}
 	return func(ctx workflow.Context, arg input) (string, error) {
-		selected, err := workflow.Select(ctx, selectionActivity, arg, delay)
+		selected, err := selectActivityOrTimer(ctx, selectionActivity, arg, delay)
 		if err != nil {
 			return "", err
 		}
-		if selected.ActivityWon() != (winner == activityWins) {
+		if selected.activityWon() != (winner == activityWins) {
 			return "", errors.New("the workflow picked a different selection winner")
 		}
-		if err := selected.CancelLoser(); err != nil {
+		if err := selected.cancelLoser(); err != nil {
 			return "", err
 		}
-		if err := selected.CancelLoser(); err != nil {
+		if err := selected.cancelLoser(); err != nil {
 			return "", err
 		}
-		result, err := selected.Get()
+		result, timerWon, err := selected.result()
+		if timerWon != (winner == timerWins) {
+			return "", errors.New("the selection result disagrees with its winner")
+		}
 		if winner == timerWins {
-			if !errors.Is(err, workflow.ErrSelectionTimerWon) {
+			if !isLostSelection(err) {
 				return "", fmt.Errorf("timer won but Get returned %q, %v", result, err)
 			}
 			return string(timerWins), nil

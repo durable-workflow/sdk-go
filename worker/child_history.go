@@ -100,7 +100,7 @@ func (step *replayStep) recordChild(ctx context.Context, event historyEvent, pay
 		}
 		terminal := &dw.ChildWorkflowError{
 			WorkflowType: next.WorkflowType, InstanceID: next.InstanceID, RunID: next.ChildRunID,
-			CallID: next.CallID, FailureID: payload.FailureID, ClosedReason: next.ClosedReason,
+			CallID: next.CallID, FailureID: payload.FailureID, ClosedReason: dw.ClosedReason(next.ClosedReason),
 		}
 		if next.FailureCategory == "application" {
 			cause, err := recordedApplicationFailure(event, payload, "child workflow", reader)

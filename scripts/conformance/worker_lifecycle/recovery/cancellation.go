@@ -144,11 +144,11 @@ func qualifyCancellation(endpoint, token string) (err error) {
 	workflowObserver := &cancellationObserver{clock: clock}
 	activityObserver := &cancellationObserver{clock: clock}
 	owner := queue + "-activity"
-	workflowWorker := worker.New(&workflows, worker.RegistrationConfig{
+	workflowWorker := worker.New(&workflows, workerConfig{
 		Endpoint: endpoint, Token: token, TaskQueue: queue, WorkerID: queue + "-workflow",
 		HTTPClient: &http.Client{Transport: workflowObserver},
 	})
-	activityWorker := worker.New(&activities, worker.RegistrationConfig{
+	activityWorker := worker.New(&activities, workerConfig{
 		Endpoint: endpoint, Token: token, TaskQueue: queue, WorkerID: owner,
 		HTTPClient: &http.Client{Transport: activityObserver},
 	})

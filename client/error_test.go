@@ -3,6 +3,7 @@ package client_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -12,6 +13,7 @@ import (
 
 	dw "go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/client"
+	"go.durable-workflow.com/sdk/internal/transport"
 )
 
 type clientRoundTrip func(*http.Request) (*http.Response, error)
@@ -137,4 +139,21 @@ func assertClientRequestError(t *testing.T, err, raw error, operation, code stri
 		t.Fatalf("client error exposed the transport cause: %v", err)
 	}
 	return refusal
+}
+
+func TestWorkerTransportErrorsMatchThePublicError(t *testing.T) {
+	requests, err := transport.New(transport.Config{Endpoint: "http://127.0.0.1:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := requests.WrapError("poll workflow", "request_failed", context.Canceled)
+	var public *client.Error
+	if !errors.As(fmt.Errorf("worker: %w", source), &public) || public.Operation != "poll workflow" ||
+		public.Endpoint != "http://127.0.0.1:1" || public.Code != "request_failed" || !errors.Is(public, context.Canceled) {
+		t.Fatalf("worker transport error did not match *Error: %#v", public)
+	}
+	var internal *transport.Error
+	if !errors.As(source, &internal) || internal != source {
+		t.Fatal("the transport error no longer matches its own type")
+	}
 }

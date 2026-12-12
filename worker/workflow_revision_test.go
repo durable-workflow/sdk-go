@@ -49,7 +49,7 @@ func TestCompiledWorkflowRevisionsAcrossPackageMoves(t *testing.T) {
 			ref := durableworkflow.Workflow[struct{ Value string }, string](fixture.WorkflowType)
 			var registry Registry
 			const alias = "fixture.invoice.alias"
-			if err := RegisterWorkflowWithRevision(&registry, ref, revision.Revision, tc.body, alias); err != nil {
+			if err := RegisterWorkflowWithOptions(&registry, ref, tc.body, WorkflowRegistrationOptions{Revision: revision.Revision, Aliases: []string{alias}}); err != nil {
 				t.Fatal(err)
 			}
 			registerWithRevisionFixture(t, &registry, map[string]string{fixture.WorkflowType: revision.Wire, alias: revision.Wire})
@@ -60,9 +60,9 @@ func TestCompiledWorkflowRevisionsAcrossPackageMoves(t *testing.T) {
 func TestWorkflowRevisionValidationAndLegacyRegistration(t *testing.T) {
 	handler := func(workflow.Context, durableworkflow.Unit) (string, error) { return "", nil }
 	ref := durableworkflow.Workflow[durableworkflow.Unit, string]("fixture.invoice")
-	for _, revision := range []string{"", "_first", "trailing ", "unïcode", strings.Repeat("a", 129)} {
+	for _, revision := range []string{"_first", "trailing ", "unïcode", strings.Repeat("a", 129)} {
 		var registry Registry
-		err := RegisterWorkflowWithRevision(&registry, ref, revision, handler)
+		err := RegisterWorkflowWithOptions(&registry, ref, handler, WorkflowRegistrationOptions{Revision: revision})
 		var refused *RegistrationError
 		if !errors.As(err, &refused) || refused.Kind != "workflow" || refused.Name != ref.Name() {
 			t.Fatalf("invalid revision was not refused: %v", err)
@@ -100,7 +100,7 @@ func registerWithRevisionFixture(t *testing.T, registry *Registry, fingerprints 
 		}
 	}))
 	defer server.Close()
-	if _, err := Register(t.Context(), registry, RegistrationConfig{
+	if _, err := Register(t.Context(), registry, Config{
 		Endpoint: server.URL, WorkerID: "revision-worker", TaskQueue: "revision-queue",
 	}); err != nil {
 		t.Fatal(err)

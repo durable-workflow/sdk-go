@@ -9,7 +9,7 @@ type ActivityError struct {
 	AttemptID           string
 	FailureID           string
 	// TimeoutKind is the recorded deadline kind for a terminal timeout.
-	TimeoutKind string
+	TimeoutKind TimeoutKind
 	// TimeoutMessage is the diagnostic from the timeout event, when recorded.
 	TimeoutMessage string
 

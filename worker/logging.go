@@ -138,7 +138,7 @@ func classifyFailure(err error) (code, reason string, status int) {
 	case errors.Is(err, errActivityLeaseExpiredBeforeReport):
 		return "activity_lease_expired_before_report", "", 0
 	case errors.As(err, &timeout):
-		return "activity_timeout", timeout.Kind, 0
+		return "activity_timeout", string(timeout.Kind), 0
 	case errors.Is(err, ErrActivityWorkerLost):
 		return "activity_worker_lost", "", 0
 	case errors.Is(err, ErrActivityCancelled):

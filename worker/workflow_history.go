@@ -676,7 +676,7 @@ func recordedActivityFailure(event historyEvent, payload stepEvent, reader repla
 		return nil, errors.New("activity outcome is missing its recorded failure ID")
 	}
 	if event.Kind == "ActivityTimedOut" {
-		failure.TimeoutKind = payload.TimeoutKind
+		failure.TimeoutKind = dw.TimeoutKind(payload.TimeoutKind)
 		failure.TimeoutMessage = payload.Message
 		return failure, nil
 	}

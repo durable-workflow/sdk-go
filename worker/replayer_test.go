@@ -237,10 +237,10 @@ func TestReplayPublishedNativeExport(t *testing.T) {
 
 	directory := fstest.MapFS{filename: &fstest.MapFile{Data: bundle}}
 	limit := ReplayOptions{MaxBundleBytes: int64(len(bundle))}
-	if err := ReplayExport(t.Context(), &registry, bundle, limit); err != nil {
+	if err := ReplayExportWithOptions(t.Context(), &registry, bundle, limit); err != nil {
 		t.Fatal(err)
 	}
-	if err := ReplayDirectory(t.Context(), &registry, directory, limit); err != nil {
+	if err := ReplayDirectoryWithOptions(t.Context(), &registry, directory, limit); err != nil {
 		t.Fatal(err)
 	}
 
@@ -276,11 +276,11 @@ func TestReplayRejectsBundlesOverTheLimit(t *testing.T) {
 	directory := fstest.MapFS{filename: &fstest.MapFile{Data: bundle}}
 
 	var tooLarge *ExportTooLarge
-	err := ReplayExport(t.Context(), nil, bundle, limit)
+	err := ReplayExportWithOptions(t.Context(), nil, bundle, limit)
 	if !errors.As(err, &tooLarge) || tooLarge.File != "" || tooLarge.Limit != 2 {
 		t.Fatalf("direct oversized export = %v", err)
 	}
-	err = ReplayDirectory(t.Context(), nil, directory, limit)
+	err = ReplayDirectoryWithOptions(t.Context(), nil, directory, limit)
 	if !errors.As(err, &tooLarge) || tooLarge.File != filename || tooLarge.Limit != 2 {
 		t.Fatalf("directory oversized export = %v", err)
 	}

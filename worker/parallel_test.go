@@ -257,3 +257,49 @@ func TestParallelBranchCannotUseTheParentCommandContext(t *testing.T) {
 		t.Fatalf("a branch sent a command through the parent context: %+v", result)
 	}
 }
+
+func TestTimerFuturesReplayAsATimerGroup(t *testing.T) {
+	start := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	left := parallelPosition{base: 1, size: 2, index: 0}
+	right := parallelPosition{base: 1, size: 2, index: 1}
+	initial := []historyEvent{{Kind: "StartAccepted", Sequence: 1}, {Kind: "WorkflowStarted", Sequence: 2}}
+	complete := append(slices.Clone(initial),
+		parallelTimerEvent(t, 3, "TimerScheduled", "left", left, 4, start),
+		parallelTimerEvent(t, 4, "TimerScheduled", "right", right, 2, start),
+		parallelTimerEvent(t, 5, "TimerFired", "right", right, 2, start.Add(2*time.Second)),
+		parallelTimerEvent(t, 6, "TimerFired", "left", left, 4, start.Add(4*time.Second)),
+	)
+	input, err := avro.Marshal(dw.Unit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ dw.Unit) (string, error) {
+		first, second := workflow.PrepareTimer(4*time.Second), workflow.PrepareTimer(2*time.Second)
+		if _, err := workflow.All(ctx, first, second, first); err != nil {
+			return "", err
+		}
+		if _, err := first.Get(ctx); err != nil {
+			return "", err
+		}
+		if _, err := workflow.Select(ctx, second, first); err == nil {
+			return "", errors.New("selection accepted two settled timers")
+		}
+		return ctx.Now().Format(time.RFC3339), nil
+	})
+	scheduled, abandoned := runWorkflowReplay(t.Context(), initial, start, input, handler, replayOptions{})
+	if abandoned || scheduled.err != nil || len(scheduled.prefix) != 2 {
+		t.Fatalf("timer futures did not schedule one group: %+v", scheduled)
+	}
+	for position, command := range scheduled.prefix {
+		got, err := command.parallelGroup.barrier(command.Sequence, "timer")
+		if err != nil || command.Type != "start_timer" || got.parallelPosition != []parallelPosition{left, right}[position] {
+			t.Fatalf("command %d = %+v, %v", position, command, err)
+		}
+	}
+	finished, abandoned := runWorkflowReplay(t.Context(), complete, start, input, handler, replayOptions{offline: true})
+	var value string
+	if abandoned || finished.err != nil || finished.command == nil || finished.command.Type != "complete_workflow" ||
+		decodeTestResult(finished.command.Result.Blob, &value) != nil || value != start.Add(4*time.Second).Format(time.RFC3339) {
+		t.Fatalf("timer futures did not replay: %+v", finished)
+	}
+}

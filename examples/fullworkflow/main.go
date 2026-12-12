@@ -221,10 +221,9 @@ func run(ctx context.Context) (resultErr error) {
 		return err
 	}
 	id := "full-workflow-" + rand.Text()
-	timeout := 4
-	runner, err := worker.Register(ctx, &registry, worker.RegistrationConfig{
+	runner, err := worker.Register(ctx, &registry, worker.Config{
 		Endpoint: endpoint, Token: workerToken, TaskQueue: id, WorkerID: id,
-		PollTimeoutSeconds: &timeout, SupportedPatchIDs: []string{patchID},
+		PollTimeout: 4 * time.Second, SupportedPatchIDs: []string{patchID},
 	})
 	if err != nil {
 		return err

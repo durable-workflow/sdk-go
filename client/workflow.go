@@ -169,7 +169,7 @@ func (h *Handle[Out]) Result(ctx context.Context) (Out, error) {
 		}
 		select {
 		case <-ctx.Done():
-			return result, h.client.http.WrapError(operation, "request_ended", ctx.Err())
+			return result, wrapError(h.client.http, operation, "request_ended", ctx.Err())
 		case <-poll.C:
 		}
 	}
@@ -185,7 +185,7 @@ func (c *Client) decodeOutput(ctx context.Context, operation string, boundary pa
 	case output.ExternalStorage != nil:
 		failure.Code = "external_payload_unsupported"
 	case output.referenceError != nil:
-		return c.http.WrapError(operation, "external_payload_unsupported", output.referenceError)
+		return wrapError(c.http, operation, "external_payload_unsupported", output.referenceError)
 	case output.Codec != "avro":
 		failure.Code = "unsupported_payload_codec"
 	default:
@@ -214,5 +214,5 @@ func (c *Client) fetchExternalPayload(ctx context.Context, reference transport.E
 		return nil, err
 	}
 	data, err := c.http.FetchExternalPayload(ctx, discovery.WorkerProtocol.ServerCapabilities.ExternalPayload, reference)
-	return data, transport.ClientError(err)
+	return data, clientError(err)
 }

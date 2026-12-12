@@ -84,7 +84,7 @@ func run(parent context.Context) (err error) {
 	if err := worker.RegisterWorkflow(&registry, greeting, greet); err != nil {
 		return err
 	}
-	runner, err := worker.Register(ctx, &registry, worker.RegistrationConfig{
+	runner, err := worker.Register(ctx, &registry, worker.Config{
 		Endpoint: endpoint, Token: token, TaskQueue: queue, WorkerID: queue,
 	})
 	if err != nil {

@@ -10,6 +10,7 @@ import (
 	dw "go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
+	"go.durable-workflow.com/sdk/worker/interop"
 	"go.durable-workflow.com/sdk/workflow"
 )
 
@@ -23,7 +24,7 @@ func TestReplayActivityRequiresOfflineContextAndPreservesPositionalArguments(t *
 			*result.(*avro.Value) = avro.Long(7)
 			return nil
 		}, nil, nil, nil, nil)
-	if _, err := ReplayActivity(ctx, "recorded.activity"); err == nil || !strings.Contains(err.Error(), "offline workflow context") || calls != 0 {
+	if _, err := interop.ReplayActivity(workflow.Context(ctx), "recorded.activity"); err == nil || !strings.Contains(err.Error(), "offline workflow context") || calls != 0 {
 		t.Fatalf("live context returned %v and invoked the activity %d times", err, calls)
 	}
 	ctx = workflowcontext.WithOfflineReplay(ctx, true)
@@ -36,7 +37,7 @@ func TestReplayActivityRequiresOfflineContextAndPreservesPositionalArguments(t *
 		{name: "ordered arguments", args: []avro.Value{avro.String("given"), avro.Long(2)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := ReplayActivity(ctx, "recorded.activity", tc.args...)
+			result, err := interop.ReplayActivity(workflow.Context(ctx), "recorded.activity", tc.args...)
 			if err != nil || !result.Equal(avro.Long(7)) {
 				t.Fatalf("replay returned %v, %v", result, err)
 			}
@@ -93,7 +94,7 @@ func TestReplayExportPreservesAnEmptyActivityArgumentList(t *testing.T) {
 		call func(workflow.Context, dw.Unit) (avro.Value, error)
 	}{
 		{"empty positional list", func(ctx workflow.Context, _ dw.Unit) (avro.Value, error) {
-			return ReplayActivity(ctx, "fixture.no-arguments")
+			return interop.ReplayActivity(workflow.Context(ctx), "fixture.no-arguments")
 		}},
 		{"single unit argument", func(ctx workflow.Context, unit dw.Unit) (avro.Value, error) {
 			return workflow.CallActivity(ctx, dw.Activity[dw.Unit, avro.Value]("fixture.no-arguments"), unit)

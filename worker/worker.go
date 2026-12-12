@@ -26,7 +26,7 @@ const (
 // validation task family.
 type Worker struct {
 	registry *Registry
-	config   RegistrationConfig
+	config   Config
 
 	mu       sync.Mutex
 	done     chan struct{}
@@ -37,7 +37,7 @@ type Worker struct {
 }
 
 // New constructs a worker. Run takes the registry snapshot and registers it.
-func New(registry *Registry, config RegistrationConfig) *Worker {
+func New(registry *Registry, config Config) *Worker {
 	return &Worker{registry: registry, config: config, done: make(chan struct{})}
 }
 

@@ -4,17 +4,7 @@ import (
 	"encoding/json"
 
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
-	"go.durable-workflow.com/sdk/workflow"
 )
-
-// RecordedVersion returns the exact numeric version from an untracked offline
-// replay. Call it from a replay workflow at the original marker position.
-// Repeated calls reuse the recorded decision. For workflow authoring, use
-// [workflow.Patched].
-func RecordedVersion(ctx workflow.Context, changeID string) (int, error) {
-	defer workflowcontext.Pause(ctx)()
-	return workflowcontext.RecordedVersion(ctx, changeID, workflowcontext.Caller())
-}
 
 func hasNumericVersionFields(payload json.RawMessage) bool {
 	var fields struct {

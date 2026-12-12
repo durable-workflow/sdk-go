@@ -15,6 +15,7 @@ import (
 	dw "go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/worker"
+	"go.durable-workflow.com/sdk/worker/interop"
 	"go.durable-workflow.com/sdk/workflow"
 )
 
@@ -51,8 +52,8 @@ func replayPythonSaga(root string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := worker.ReplayExport(ctx, &registry, raw, worker.ReplayOptions{
-		ConditionBindings: []worker.ReplayConditionBinding{{
+	if err := worker.ReplayExportWithOptions(ctx, &registry, raw, worker.ReplayOptions{
+		ConditionBindings: []interop.ConditionBinding{{
 			WorkflowType: sagaType, Key: "resume", GoRevision: conditionRevision,
 			RecordedOccurrence:  "python:condition-wait:0",
 			RecordedFingerprint: "dwpy2:sha256:e07e2bdd13c1b9fef41c5f58b785f79bedbdb7ff0c517673c1d50a58388f5fe1",
@@ -107,7 +108,7 @@ func retainedSagaChildArguments(directory string) (string, error) {
 }
 
 func pythonSaga(ctx workflow.Context, order avro.Value, retainedArguments string) (result, error) {
-	reservation, err := worker.ReplayActivity(ctx, "golden.reserve-inventory", order)
+	reservation, err := interop.ReplayActivity(ctx, "golden.reserve-inventory", order)
 	if err != nil {
 		return result{}, err
 	}
@@ -119,10 +120,10 @@ func pythonSaga(ctx workflow.Context, order avro.Value, retainedArguments string
 	if encoded != retainedArguments {
 		return result{}, errors.New("saga child arguments differ from the retained command")
 	}
-	outcome, err := worker.ReplayChildWorkflow(ctx, sagaChildType, arguments...)
+	outcome, err := interop.ReplayChildWorkflow(ctx, sagaChildType, arguments...)
 	var childFailure *dw.ChildWorkflowError
 	if errors.As(err, &childFailure) {
-		outcome, err = worker.ReplayActivity(ctx, "golden.release-inventory", order, reservation, avro.String("charge failed"))
+		outcome, err = interop.ReplayActivity(ctx, "golden.release-inventory", order, reservation, avro.String("charge failed"))
 	}
 	if err != nil {
 		return result{}, err
@@ -134,6 +135,6 @@ func pythonSaga(ctx workflow.Context, order avro.Value, retainedArguments string
 	}, func() bool { return *ready }); err != nil {
 		return result{}, err
 	}
-	after, err := worker.ReplayActivity(ctx, "release-replay.after-checkpoint", outcome)
+	after, err := interop.ReplayActivity(ctx, "release-replay.after-checkpoint", outcome)
 	return result{Outcome: outcome, After: after}, err
 }

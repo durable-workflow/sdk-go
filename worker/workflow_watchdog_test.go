@@ -49,7 +49,7 @@ func TestWatchdogWarnsWithoutFailingHealthyTask(t *testing.T) {
 	})
 	codecStarted := make(chan struct{})
 	handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (string, error) {
-		resume := workflowcontext.Pause(ctx)
+		resume := workflowcontext.Pause(workflowcontext.Context(ctx))
 		close(codecStarted)
 		<-finishedCodec
 		resume()

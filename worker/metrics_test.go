@@ -104,7 +104,7 @@ func TestClientAndWorkerEmitTheSharedInstruments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	worker, err := Register(t.Context(), &registry, RegistrationConfig{
+	worker, err := Register(t.Context(), &registry, Config{
 		Endpoint: server.URL, WorkerID: "owner", TaskQueue: "queue", Metrics: recorder,
 	})
 	if err != nil {

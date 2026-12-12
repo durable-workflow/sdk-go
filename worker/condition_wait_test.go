@@ -19,6 +19,7 @@ import (
 
 	"go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/worker/interop"
 	"go.durable-workflow.com/sdk/workflow"
 )
 
@@ -121,7 +122,7 @@ func TestReplayPublishedNativeConditionExport(t *testing.T) {
 	if err := json.Unmarshal(bundle["history_events"], &events); err != nil {
 		t.Fatal(err)
 	}
-	binding := ReplayConditionBinding{
+	binding := interop.ConditionBinding{
 		WorkflowType: ref.Name(), Key: "fixture.ready", GoRevision: "r1",
 		RecordedFingerprint: "test:foreign:r1", RecordedOccurrence: "foreign:condition:0",
 	}
@@ -166,8 +167,8 @@ func TestReplayPublishedNativeConditionExport(t *testing.T) {
 	compatible := marshal()
 	t.Run("recorded clock and explicit identity", func(t *testing.T) {
 		reads = nil
-		if err := ReplayExport(t.Context(), &registry, compatible, ReplayOptions{
-			ConditionBindings: []ReplayConditionBinding{binding},
+		if err := ReplayExportWithOptions(t.Context(), &registry, compatible, ReplayOptions{
+			ConditionBindings: []interop.ConditionBinding{binding},
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -186,8 +187,8 @@ func TestReplayPublishedNativeConditionExport(t *testing.T) {
 	t.Run("changed predicate under the same occurrence", func(t *testing.T) {
 		changed := binding
 		changed.GoRevision = "r2"
-		if err := ReplayExport(t.Context(), &registry, compatible, ReplayOptions{
-			ConditionBindings: []ReplayConditionBinding{changed},
+		if err := ReplayExportWithOptions(t.Context(), &registry, compatible, ReplayOptions{
+			ConditionBindings: []interop.ConditionBinding{changed},
 		}); err == nil {
 			t.Fatal("replay accepted an unrelated predicate revision")
 		}
@@ -196,8 +197,8 @@ func TestReplayPublishedNativeConditionExport(t *testing.T) {
 		candidate := events[13].Fields["value"]
 		events[13].Fields["value"] = avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, false)}
 		t.Cleanup(func() { events[13].Fields["value"] = candidate })
-		err := ReplayExport(t.Context(), &registry, marshal(), ReplayOptions{
-			ConditionBindings: []ReplayConditionBinding{binding},
+		err := ReplayExportWithOptions(t.Context(), &registry, marshal(), ReplayOptions{
+			ConditionBindings: []interop.ConditionBinding{binding},
 		})
 		if err == nil || !strings.Contains(err.Error(), "applied condition signal differs from its receipt") {
 			t.Fatalf("incorrect application value error = %v", err)
@@ -208,8 +209,8 @@ func TestReplayPublishedNativeConditionExport(t *testing.T) {
 		delete(events[14].Fields, "condition_wait_resolution_clock")
 		t.Cleanup(func() { events[14].Fields["condition_wait_resolution_clock"] = clock })
 		reads = nil
-		err := ReplayExport(t.Context(), &registry, marshal(), ReplayOptions{
-			ConditionBindings: []ReplayConditionBinding{binding},
+		err := ReplayExportWithOptions(t.Context(), &registry, marshal(), ReplayOptions{
+			ConditionBindings: []interop.ConditionBinding{binding},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -222,8 +223,8 @@ func TestReplayPublishedNativeConditionExport(t *testing.T) {
 		events[14].Fields["condition_wait_resolution_clock"] = map[string]string{
 			"schema": "durable-workflow.condition-wait-resolution-clock/v2", "resolved_at": "2026-12-03T09:25:34.572000Z",
 		}
-		err := ReplayExport(t.Context(), &registry, marshal(), ReplayOptions{
-			ConditionBindings: []ReplayConditionBinding{binding},
+		err := ReplayExportWithOptions(t.Context(), &registry, marshal(), ReplayOptions{
+			ConditionBindings: []interop.ConditionBinding{binding},
 		})
 		var clock *UnsupportedConditionClockError
 		if !errors.As(err, &clock) || clock.Sequence != 15 {

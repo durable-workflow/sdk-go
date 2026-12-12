@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+
+	"go.durable-workflow.com/sdk"
 )
 
 // Description is the Server's current view of one workflow run.
@@ -18,9 +20,9 @@ type Description struct {
 	// TaskQueue is the queue that serves the run.
 	TaskQueue string
 	// Status is the run status, such as running, waiting, completed or failed.
-	Status string
+	Status durableworkflow.RunStatus
 	// ClosedReason explains how a closed run ended. It is empty while the run is open.
-	ClosedReason string
+	ClosedReason durableworkflow.ClosedReason
 	// Closed reports whether the run has reached a terminal status.
 	Closed bool
 	// CurrentRun reports whether this is the workflow's current run.
@@ -44,8 +46,8 @@ func (r describeResponse) description() Description {
 		RunID:        r.RunID,
 		WorkflowType: r.WorkflowType,
 		TaskQueue:    r.TaskQueue,
-		Status:       r.Status,
-		ClosedReason: r.ClosedReason,
+		Status:       durableworkflow.RunStatus(r.Status),
+		ClosedReason: durableworkflow.ClosedReason(r.ClosedReason),
 		Closed:       r.IsTerminal,
 		CurrentRun:   r.IsCurrentRun,
 	}

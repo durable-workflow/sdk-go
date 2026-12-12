@@ -83,18 +83,9 @@ func replaySet(directory string, families []string) error {
 		}
 
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		err = worker.ReplayExport(ctx, &registry, history, worker.ReplayOptions{
-			ConditionBindings: []worker.ReplayConditionBinding{{
-				WorkflowType:        ref.Name(),
-				Key:                 timeoutCondition,
-				GoRevision:          conditionRevision,
-				RecordedFingerprint: "sha256:4ef531b72ec4bb1821453a8394ef716f04287845681b6269b593a54941d3f0c7",
-			}, {
-				WorkflowType:        ref.Name(),
-				Key:                 approvalCondition,
-				GoRevision:          conditionRevision,
-				RecordedFingerprint: "sha256:18f1e725b7dcc7c485cfdcede54c4e83005338a92d560533379d00f9d6c0c4b5",
-			}},
+		err = replayWithBindings(ctx, &registry, history, ref.Name(), conditionRevision, map[string]string{
+			timeoutCondition:  "sha256:4ef531b72ec4bb1821453a8394ef716f04287845681b6269b593a54941d3f0c7",
+			approvalCondition: "sha256:18f1e725b7dcc7c485cfdcede54c4e83005338a92d560533379d00f9d6c0c4b5",
 		})
 		cancel()
 		if err != nil {

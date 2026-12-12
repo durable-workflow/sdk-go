@@ -35,8 +35,8 @@ const (
 
 var registrationTokenPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
-// RegistrationConfig configures a worker incarnation on one task queue.
-type RegistrationConfig struct {
+// Config configures a worker incarnation on one task queue.
+type Config struct {
 	// Endpoint is the Server base URL before /api.
 	Endpoint string
 	// Namespace defaults to "default".
@@ -50,12 +50,13 @@ type RegistrationConfig struct {
 	TaskQueue string
 	// HTTPClient overrides HTTP transport and redirect handling.
 	HTTPClient *http.Client
-	// PollTimeoutSeconds controls how long the Server may wait for a task.
-	// Nil preserves the one-second default. Set a value from 0 to 60, where
-	// zero requests an immediate poll. With an explicit setting and a finite
-	// HTTP client timeout, polls get at least five additional seconds to receive
-	// the response. The request context can still cancel a poll.
-	PollTimeoutSeconds *int
+	// PollTimeout is how long the Server may hold a poll open while it waits
+	// for a task. Zero uses the one-second default. A negative value requests
+	// an immediate poll. Other values must be whole seconds up to one minute.
+	// With an explicit setting and a finite HTTP client timeout, polls get at
+	// least five additional seconds to receive the response. The request
+	// context can still cancel a poll.
+	PollTimeout time.Duration
 	// OnRegistered is called synchronously after the Server confirms registration.
 	// The callback receives the sorted workflow and activity names sent to the
 	// Server. If it panics, Register attempts to deregister and returns an error.
@@ -77,6 +78,9 @@ type RegistrationConfig struct {
 	// StartWorkflowTrace enables trace context for ordinary workflow claims.
 	// The callback may return a function to end the trace after the task is
 	// processed. Both callbacks run synchronously and should return promptly.
+	//
+	// Experimental: built-in task spans and interceptors may replace this
+	// hook in a v1 minor release.
 	StartWorkflowTrace func(context.Context, WorkflowTrace) func()
 
 	// PayloadCodec opens protected inputs and seals new business payloads.
@@ -179,7 +183,7 @@ func (declaration capabilityDeclaration) supportsWorkflowTurns() bool {
 }
 
 // Register sends the workflow and activity registry to the Server under protocol 1.20.
-func Register(ctx context.Context, registry *Registry, config RegistrationConfig) (*Registration, error) {
+func Register(ctx context.Context, registry *Registry, config Config) (*Registration, error) {
 	const operation = "register worker"
 	declaration, err := registry.declaration()
 	if err != nil {
@@ -199,11 +203,11 @@ func Register(ctx context.Context, registry *Registry, config RegistrationConfig
 		patchIDs[id] = struct{}{}
 	}
 	var pollTimeout *int
-	if config.PollTimeoutSeconds != nil {
-		seconds := *config.PollTimeoutSeconds
-		if seconds < 0 || seconds > 60 {
-			return nil, errors.New("worker poll timeout must be between 0 and 60 seconds")
+	if timeout := config.PollTimeout; timeout != 0 {
+		if timeout > time.Minute || (timeout > 0 && timeout%time.Second != 0) {
+			return nil, errors.New("worker poll timeout must be whole seconds up to one minute")
 		}
+		seconds := max(0, int(timeout/time.Second))
 		pollTimeout = &seconds
 	}
 	if config.WorkflowWarningAfter < 0 {

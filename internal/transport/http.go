@@ -146,6 +146,16 @@ func (err *Error) Unwrap() error {
 	return err.cause
 }
 
+// Public converts an Error for an errors.As target declared in a public
+// package. The client package installs it, so a worker request failure also
+// matches *client.Error.
+var Public func(*Error, any) bool
+
+// As lets errors.As match the public client error type.
+func (err *Error) As(target any) bool {
+	return Public != nil && Public(err, target)
+}
+
 // ClientError copies the HTTP failure's SDK fields and context cause. Other
 // errors pass through unchanged.
 func ClientError(err error) error {

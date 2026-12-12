@@ -23,41 +23,47 @@ type registeredWorkflow struct {
 	validators  map[string]registeredHandler[workflow.ReadOnlyContext]
 }
 
-// RegisterWorkflow binds a workflow type and its optional aliases to a handler.
+// RegisterWorkflow binds a workflow type to a handler.
 // A workflow with a durableworkflow.Unit input also accepts an empty Avro argument list.
 func RegisterWorkflow[In, Out any](
 	registry *Registry,
 	ref durableworkflow.WorkflowRef[In, Out],
 	handler func(workflow.Context, In) (Out, error),
-	aliases ...string,
 ) error {
 	_, file, line, _ := runtime.Caller(1)
-	return registerWorkflow(registry, ref, handler, aliases, nil, RegistrationSite{File: file, Line: line})
+	return registerWorkflow(registry, ref, handler, WorkflowRegistrationOptions{}, RegistrationSite{File: file, Line: line})
 }
 
-// RegisterWorkflowWithRevision binds a workflow and its aliases to an
-// authored replay revision. Keep the revision when an equivalent build moves
-// or recompiles the workflow. Use a new revision after an intentional change
-// to the definition's replay contract.
-// A revision is 1 to 128 ASCII letters, digits, dots, underscores, or hyphens.
-// Its first character must be a letter or digit.
-func RegisterWorkflowWithRevision[In, Out any](
+// WorkflowRegistrationOptions configures RegisterWorkflowWithOptions.
+type WorkflowRegistrationOptions struct {
+	// Aliases are additional wire names served by the same handler.
+	Aliases []string
+	// Revision opts in to an authored replay revision. Keep it when an
+	// equivalent build moves or recompiles the workflow, and use a new one
+	// after an intentional change to the definition's replay contract.
+	// A revision is 1 to 128 ASCII letters, digits, dots, underscores, or
+	// hyphens. Its first character must be a letter or digit. Empty means
+	// no authored revision.
+	Revision string
+}
+
+// RegisterWorkflowWithOptions binds a workflow type to a handler with
+// aliases or an authored replay revision.
+func RegisterWorkflowWithOptions[In, Out any](
 	registry *Registry,
 	ref durableworkflow.WorkflowRef[In, Out],
-	revision string,
 	handler func(workflow.Context, In) (Out, error),
-	aliases ...string,
+	options WorkflowRegistrationOptions,
 ) error {
 	_, file, line, _ := runtime.Caller(1)
-	return registerWorkflow(registry, ref, handler, aliases, &revision, RegistrationSite{File: file, Line: line})
+	return registerWorkflow(registry, ref, handler, options, RegistrationSite{File: file, Line: line})
 }
 
 func registerWorkflow[In, Out any](
 	registry *Registry,
 	ref durableworkflow.WorkflowRef[In, Out],
 	handler func(workflow.Context, In) (Out, error),
-	aliases []string,
-	revision *string,
+	options WorkflowRegistrationOptions,
 	site RegistrationSite,
 ) error {
 	if registry == nil {
@@ -71,15 +77,15 @@ func registerWorkflow[In, Out any](
 		return registry.reject(err)
 	}
 	var fingerprint string
-	if revision != nil {
-		if !workflowRevisionPattern.MatchString(*revision) {
+	if revision := options.Revision; revision != "" {
+		if !workflowRevisionPattern.MatchString(revision) {
 			return registry.reject(&RegistrationError{
 				Kind: "workflow", Name: name, Site: site, reason: "workflow revision must start with an ASCII letter or digit and contain 1 to 128 ASCII letters, digits, dots, underscores, or hyphens",
 			})
 		}
-		fingerprint = "revision:v1:" + *revision
+		fingerprint = "revision:v1:" + revision
 	}
-	names := registrationNames(name, aliases)
+	names := registrationNames(name, options.Aliases)
 	if err := checkNames("workflow", names, site, func(candidate string) (RegistrationSite, bool) {
 		entry, ok := registry.workflows[candidate]
 		if !ok {

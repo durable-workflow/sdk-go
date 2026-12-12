@@ -101,7 +101,7 @@ func TestPortableReplayBindsIntegrityBeforeWorkflow(t *testing.T) {
 				raw = test.edit(raw)
 			}
 			runs := 0
-			err := ReplayExport(t.Context(), portableCauseRegistry(t, portableReplayCauses, &runs), raw, ReplayOptions{SigningKey: test.key})
+			err := ReplayExportWithOptions(t.Context(), portableCauseRegistry(t, portableReplayCauses, &runs), raw, ReplayOptions{SigningKey: test.key})
 			if test.want == "" {
 				if err != nil || runs != 1 {
 					t.Fatalf("replayed %d times, error = %v", runs, err)
@@ -119,7 +119,7 @@ func TestPortableReplayWithSigningKeyRequiresSignature(t *testing.T) {
 	export := signedPortableReplayFixture(t, portableCauseReplayBody(t, false), "")
 	runs := 0
 	registry := portableCauseRegistry(t, portableReplayCauses, &runs)
-	err := ReplayExport(t.Context(), registry, export, ReplayOptions{SigningKey: "test-signing-key"})
+	err := ReplayExportWithOptions(t.Context(), registry, export, ReplayOptions{SigningKey: "test-signing-key"})
 	if runs != 0 || err == nil || !strings.Contains(err.Error(), "signature is required") {
 		t.Fatalf("replayed %d times with a missing required signature, error = %v", runs, err)
 	}

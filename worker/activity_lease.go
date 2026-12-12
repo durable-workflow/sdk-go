@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"time"
 
+	"go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/internal/transport"
 )
 
@@ -18,9 +19,9 @@ type activityLifetime struct {
 }
 
 func (claim *activityClaim) executionContext(ctx context.Context, renewableLease bool) (context.Context, context.CancelFunc) {
-	deadline, kind := claim.Deadlines.StartToClose, "start_to_close"
+	deadline, kind := claim.Deadlines.StartToClose, durableworkflow.TimeoutStartToClose
 	if schedule := claim.Deadlines.ScheduleToClose; !schedule.IsZero() && (deadline.IsZero() || schedule.Before(deadline)) {
-		deadline, kind = schedule, "schedule_to_close"
+		deadline, kind = schedule, durableworkflow.TimeoutScheduleToClose
 	}
 	if !renewableLease && (deadline.IsZero() || claim.LeaseExpires.Before(deadline)) {
 		return context.WithDeadlineCause(ctx, claim.LeaseExpires, ErrActivityWorkerLost)

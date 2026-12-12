@@ -22,6 +22,11 @@ type Tag struct {
 // Recorder receives counters and seconds histograms. Implementations must
 // support concurrent calls and should return promptly. Embed NoopRecorder to
 // implement only the instruments your application uses.
+//
+// Recorder won't gain methods in a v1 release. A later instrument kind, such
+// as a gauge, will be a separate optional interface that a Recorder can also
+// implement. The SDK detects it with a type assertion, so existing recorders
+// keep compiling and simply don't receive the new observations.
 type Recorder interface {
 	Increment(ctx context.Context, name string, count int64, tags ...Tag)
 	Record(ctx context.Context, name string, value float64, tags ...Tag)

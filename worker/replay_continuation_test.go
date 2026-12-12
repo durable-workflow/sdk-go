@@ -77,7 +77,7 @@ func TestReplayContinuationVerifiesTheRecordedSuccessor(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			err := ReplayContinuation(t.Context(), &registry, first, next, options)
+			err := ReplayContinuationWithOptions(t.Context(), &registry, first, next, options)
 			if test.want == "" {
 				if err != nil {
 					t.Fatal(err)

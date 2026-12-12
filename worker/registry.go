@@ -129,20 +129,45 @@ type Registry struct {
 	firstError *RegistrationError
 }
 
-// RegisterActivity binds an activity and its optional aliases to a handler.
+// RegisterActivity binds an activity to a handler.
 // The input type must be a struct. A refusal preserves all registered
 // handlers and prevents the registry from supplying a startup declaration.
 func RegisterActivity[In, Out any](
 	registry *Registry,
 	ref durableworkflow.ActivityRef[In, Out],
 	handler func(context.Context, In) (Out, error),
-	aliases ...string,
+) error {
+	_, file, line, _ := runtime.Caller(1)
+	return registerActivity(registry, ref, handler, ActivityRegistrationOptions{}, RegistrationSite{File: file, Line: line})
+}
+
+// ActivityRegistrationOptions configures RegisterActivityWithOptions.
+type ActivityRegistrationOptions struct {
+	// Aliases are additional wire names served by the same handler.
+	Aliases []string
+}
+
+// RegisterActivityWithOptions binds an activity to a handler with aliases.
+func RegisterActivityWithOptions[In, Out any](
+	registry *Registry,
+	ref durableworkflow.ActivityRef[In, Out],
+	handler func(context.Context, In) (Out, error),
+	options ActivityRegistrationOptions,
+) error {
+	_, file, line, _ := runtime.Caller(1)
+	return registerActivity(registry, ref, handler, options, RegistrationSite{File: file, Line: line})
+}
+
+func registerActivity[In, Out any](
+	registry *Registry,
+	ref durableworkflow.ActivityRef[In, Out],
+	handler func(context.Context, In) (Out, error),
+	options ActivityRegistrationOptions,
+	site RegistrationSite,
 ) error {
 	if registry == nil {
 		return errors.New("register activity requires a registry")
 	}
-	_, file, line, _ := runtime.Caller(1)
-	site := RegistrationSite{File: file, Line: line}
 	name := names.TrimWire(ref.Name())
 
 	registry.mu.Lock()
@@ -152,7 +177,7 @@ func RegisterActivity[In, Out any](
 		return registry.reject(err)
 	}
 
-	names := registrationNames(name, aliases)
+	names := registrationNames(name, options.Aliases)
 	if err := checkNames("activity", names, site, func(candidate string) (RegistrationSite, bool) {
 		entry, ok := registry.activities[candidate]
 		return entry.site, ok

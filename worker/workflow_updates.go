@@ -10,6 +10,7 @@ import (
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	"go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/worker/internal/failure"
+	"go.durable-workflow.com/sdk/workflow"
 )
 
 const updateHandlerUnavailableReason = "update_handler_unavailable"
@@ -62,9 +63,9 @@ func (r *workflowReplay) applyWorkflowUpdate(update acceptedWorkflowUpdate, limi
 	if err != nil {
 		return failedUpdateArguments(failed, update, err)
 	}
-	ctx, stop := r.handlerContext(r.operationContext, live)
+	ctx, stop := r.handlerContext(workflowcontext.ReadOnlyContext(r.operationContext), live)
 	defer stop()
-	output, err := handler.execute(ctx, input, r.watch.run)
+	output, err := handler.execute(workflow.Context(ctx), input, r.watch.run)
 	if err != nil {
 		var inputError *handlerInputError
 		var outputError *handlerOutputError

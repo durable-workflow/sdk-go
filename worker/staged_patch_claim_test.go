@@ -73,7 +73,7 @@ func TestRegisterNegotiatesStagedPatchIDs(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			reg, err := Register(t.Context(), &registry, RegistrationConfig{
+			reg, err := Register(t.Context(), &registry, Config{
 				Endpoint: server.URL, WorkerID: "fixture-worker", TaskQueue: "queue", SupportedPatchIDs: tc.ids,
 			})
 			if err != nil || reg.stagedPatches != tc.want {

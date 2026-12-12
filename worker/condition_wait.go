@@ -10,6 +10,7 @@ import (
 
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	"go.durable-workflow.com/sdk/payload"
+	"go.durable-workflow.com/sdk/workflow"
 )
 
 type conditionBranch struct {
@@ -303,7 +304,7 @@ func (r *workflowReplay) applyConditionSignal(signal *conditionSignal, view work
 	}
 }
 
-func (r *workflowReplay) executeConditionSignal(handler registeredHandler[workflowcontext.Context], view workflowcontext.ReadOnlyContext, frame []byte, live bool) (err error) {
+func (r *workflowReplay) executeConditionSignal(handler registeredHandler[workflow.Context], view workflowcontext.ReadOnlyContext, frame []byte, live bool) (err error) {
 	defer func() {
 		if cause := recover(); cause != nil {
 			err = fmt.Errorf("workflow signal handler panicked: %v", cause)
@@ -311,7 +312,7 @@ func (r *workflowReplay) executeConditionSignal(handler registeredHandler[workfl
 	}()
 	ctx, stop := r.handlerContext(view, live)
 	defer stop()
-	_, err = handler.execute(ctx, frame, r.watch.run)
+	_, err = handler.execute(workflow.Context(ctx), frame, r.watch.run)
 	return err
 }
 

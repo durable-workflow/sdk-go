@@ -27,12 +27,17 @@ uses its recorded turn. [Dispatcher and replay](https://github.com/durable-workf
 
 ### Activity and timer selection
 
-`workflow.Select` submits an activity and a timer together. Native records the winner when it
+`workflow.Select(ctx, futures...)` takes prepared futures of any result type through the sealed
+`workflow.Awaitable` interface and reports the winner's position. This release accepts one activity
+future followed by one timer future, so the member index on the wire equals the argument position.
+Later releases can accept child, condition and nested members without a new signature. The
+activity and timer are submitted together. Native records the winner when it
 records the activity's terminal outcome or the timer firing, whichever comes first in history.
 The history sequence breaks a tie when both outcomes have the same timestamp. An activity retry
 leaves the selection pending. The worker resumes on the recorded winner and advances the workflow
-clock to that event. `CancelLoser` targets the exact recorded operation and repeated calls emit at
-most one cancellation. Replay preserves the winner and its applying turn.
+clock to that event. The winner's `Get` returns its result or failure, and a loser's `Get` returns
+`ErrSelectionLost`. `CancelLosers` targets the exact recorded operations and repeated calls emit
+at most one cancellation. Replay preserves the winner and its applying turn.
 [Selection fixture](../worker/selection_test.go)
 
 ### Parallel completion
@@ -50,9 +55,10 @@ evidence of the next authored command on that turn. A marked history requires it
 application. [Activity barrier fixture](../worker/parallel_activity_test.go) ·
 [Timer barrier fixture](../worker/parallel_test.go)
 
-`workflow.PrepareActivity` snapshots arguments and options for a typed future.
-Its first `Get` schedules one activity. `workflow.All` schedules pending futures
-as one activity barrier and returns results in the order of its arguments.
+`workflow.PrepareActivity` snapshots arguments, and `PrepareActivityWithOptions` also snapshots
+options, for a typed future. `workflow.PrepareTimer` prepares a timer future.
+Its first `Get` schedules one operation. `workflow.All` schedules pending futures
+as one activity or timer barrier and returns results in the order of its arguments.
 Repeating a future in `All` repeats its output in that position and schedules
 one activity. A terminal group failure is returned by each future scheduled by
 that `All` call. A workflow can catch the group failure and complete. Offline
@@ -117,8 +123,8 @@ bounded, counted, and logged until process restart. Debugger mode may suppress w
 while lease fencing remains in force.
 
 The development worker warns after five seconds in workflow code by default.
-Set `RegistrationConfig.WorkflowWarningAfter` to adjust the threshold, or
-`RegistrationConfig.WorkflowDebugger` to suppress warnings when using a debugger.
+Set `Config.WorkflowWarningAfter` to adjust the threshold, or
+`Config.WorkflowDebugger` to suppress warnings when using a debugger.
 An expired claim still retires its workflow slot in debugger mode. The warning
 includes the workflow, run, branch and available Go stack.
 
@@ -207,7 +213,7 @@ fixtures](https://github.com/durable-workflow/.github/issues/536)
 
 ## 9. Definition identity
 
-Use `worker.RegisterWorkflowWithRevision` to opt in to an authored definition revision for a
+Use `worker.RegisterWorkflowWithOptions` with `WorkflowRegistrationOptions.Revision` to opt in to an authored definition revision for a
 workflow type. The SDK sends `revision:v1:<revision>` in `workflow_definition_fingerprints` and
 uses the same registration for offline replay. Keep the revision across equivalent builds, package
 moves, and comment edits. Change it when the workflow's replay contract changes. A revision is
@@ -270,7 +276,9 @@ the analyzer, and OpenTelemetry in separate modules. Favor concrete client and h
 interfaces for extension points and documented experimental APIs.
 The client, workflow handles, and update handles are concrete types. Custom metric
 recorders can embed `metrics.NoopRecorder` and implement the methods they use.
-Mark an experimental API with an `Experimental:` paragraph in its Go doc.
+Mark an experimental API with an `Experimental:` paragraph in its Go doc. The
+`worker/interop` replay adapters, `ErrSelectionLost`, `Config.StartWorkflowTrace` and the
+shape-mismatch conformance report carry the marker.
 This gives callers who only need client operations a small dependency graph and lets tooling evolve
 on its own schedule. [Module layout](https://github.com/durable-workflow/sdk-go/issues/9) · [Go
 release policy](https://go.dev/doc/devel/release#policy)

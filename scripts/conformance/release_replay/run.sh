@@ -61,7 +61,7 @@ report="$source_dir/../../../worker/testdata/reordered-activity-results-after-ch
 
 for tag in "$predecessor" "$candidate"; do
     mkdir "$out/$tag"
-    cp "$source_dir"/{main.go,behavior_flags.go,continuation.go,activity_join.go,selection.go} \
+    cp "$source_dir"/{main.go,api_v0.go,api_v1.go,behavior_flags.go,continuation.go,activity_join.go,selection.go} \
         "$source_dir"/{parallel_condition.go,parallel_timer.go,staged_patch.go,go.mod,go.sum} "$out/$tag/"
 done
 if [[ -n "$candidate_revision" ]]; then
@@ -91,7 +91,12 @@ docker run --rm --init --name "$prefix-build" --cpus 2 --memory 1536m --pids-lim
                 GOPROXY=https://proxy.golang.org GOMODCACHE=/replay-cache/proxy go mod download -json "$module@$tag" > proxy.json
                 GOPROXY=direct GOMODCACHE=/replay-cache/direct go mod download -json "$module@$tag" > direct.json
             fi
-            GOPROXY=off GOMODCACHE=/replay-cache/proxy go build -mod=readonly -trimpath -o fixture .
+            # v0.34.0 froze the v1 API; api_v0.go and api_v1.go adapt the shared source.
+            api=dwapi_v0
+            if [[ "$tag" == candidate-source || "$(printf "%s\n" v0.34.0 "$tag" | sort -V | head -n 1)" == v0.34.0 ]]; then
+                api=dwapi_v1
+            fi
+            GOPROXY=off GOMODCACHE=/replay-cache/proxy go build -mod=readonly -trimpath -tags "$api" -o fixture .
             go version -m fixture > build.txt
         )
     done

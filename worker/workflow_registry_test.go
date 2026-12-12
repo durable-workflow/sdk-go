@@ -20,7 +20,7 @@ func registerInvoiceWorkflow(t *testing.T, registry *Registry) durableworkflow.W
 
 	ref := durableworkflow.Workflow[input, string]("billing.invoice")
 	main := func(ctx workflow.Context, in input) (string, error) { return in.Value, nil }
-	if err := RegisterWorkflow(registry, ref, main, "billing.invoice.legacy"); err != nil {
+	if err := RegisterWorkflowWithOptions(registry, ref, main, WorkflowRegistrationOptions{Aliases: []string{"billing.invoice.legacy"}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -52,7 +52,7 @@ func TestWorkflowCommandsShareTheAuthoredDeclarationAcrossAliases(t *testing.T) 
 		t.Fatal("workflow alias did not retain the original declaration")
 	}
 	origin := time.Date(2026, 12, 2, 18, 0, 0, 0, time.UTC)
-	context := workflow.WithValue(workflowcontext.New(origin), fixtureContextKey{}, "child:")
+	context := workflow.WithValue(workflow.Context(workflowcontext.New(origin)), fixtureContextKey{}, "child:")
 	view := context.ReadOnly()
 	if !view.Now().Equal(origin) || !context.Now().Equal(origin) {
 		t.Fatalf("workflow clock changed: workflow=%s read-only=%s", context.Now(), view.Now())
@@ -113,13 +113,13 @@ func TestRegistryNormalizesActivityAndWorkflowTypes(t *testing.T) {
 	var registry Registry
 	ref := durableworkflow.Workflow[input, string]("\u200bbilling.invoice ")
 	handler := func(workflow.Context, input) (string, error) { return "", nil }
-	if err := RegisterWorkflow(&registry, ref, handler, "billing.workflow-alias\u00a0"); err != nil {
+	if err := RegisterWorkflowWithOptions(&registry, ref, handler, WorkflowRegistrationOptions{Aliases: []string{"billing.workflow-alias\u00a0"}}); err != nil {
 		t.Fatal(err)
 	}
 	activity := durableworkflow.Activity[input, string]("\u00a0billing.echo ")
-	if err := RegisterActivity(&registry, activity, func(context.Context, input) (string, error) {
+	if err := RegisterActivityWithOptions(&registry, activity, func(context.Context, input) (string, error) {
 		return "", nil
-	}, "billing.activity-alias\u200b"); err != nil {
+	}, ActivityRegistrationOptions{Aliases: []string{"billing.activity-alias\u200b"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := RegisterUpdate(&registry, ref, durableworkflow.Update[input, string](" address\u200b"), handler); err != nil {

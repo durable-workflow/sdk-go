@@ -23,18 +23,18 @@ func Parallel[T any](ctx Context, branches ...func(Context) (T, error)) ([]T, er
 
 func parallel[T any](ctx Context, source workflowcontext.Source, branches []func(Context) (T, error)) ([]T, error) {
 	results := make([]T, len(branches))
-	callbacks := make([]func(Context) error, len(branches))
+	callbacks := make([]func(workflowcontext.Context) error, len(branches))
 	for index, branch := range branches {
 		if branch == nil {
 			return nil, errors.New("parallel workflow branch must be a function")
 		}
-		callbacks[index] = func(branchContext Context) error {
+		callbacks[index] = func(branchContext workflowcontext.Context) error {
 			var err error
-			results[index], err = branch(branchContext)
+			results[index], err = branch(Context(branchContext))
 			return err
 		}
 	}
-	if err := workflowcontext.Parallel(ctx, callbacks, source); err != nil {
+	if err := workflowcontext.Parallel(ctx.state(), callbacks, source); err != nil {
 		return nil, err
 	}
 	return results, nil

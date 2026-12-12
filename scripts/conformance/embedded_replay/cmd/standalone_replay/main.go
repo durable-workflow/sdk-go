@@ -15,6 +15,7 @@ import (
 	dw "go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/worker"
+	"go.durable-workflow.com/sdk/worker/interop"
 	"go.durable-workflow.com/sdk/workflow"
 )
 
@@ -94,14 +95,14 @@ func (f fixture) replay(root string) error {
 		if err != nil {
 			return err
 		}
-		options.ConditionBindings = []worker.ReplayConditionBinding{{
+		options.ConditionBindings = []interop.ConditionBinding{{
 			WorkflowType: f.workflowType, Key: f.condition, GoRevision: conditionRevision,
 			RecordedOccurrence: f.language + ":condition-wait:0", RecordedFingerprint: f.fingerprint,
 		}}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := worker.ReplayExport(ctx, &registry, raw, options); err != nil {
+	if err := worker.ReplayExportWithOptions(ctx, &registry, raw, options); err != nil {
 		return err
 	}
 	fmt.Printf("PASS %s version-marker sha256:%s\n", f.language, digest)
@@ -118,7 +119,7 @@ func resume[Input any](ctx workflow.Context, _ Input) error {
 }
 
 func (f fixture) workflow(ctx workflow.Context, _ dw.Unit) (result, error) {
-	version, err := worker.RecordedVersion(ctx, f.changeID)
+	version, err := interop.RecordedVersion(ctx, f.changeID)
 	if err != nil {
 		return result{}, err
 	}
@@ -128,7 +129,7 @@ func (f fixture) workflow(ctx workflow.Context, _ dw.Unit) (result, error) {
 		if version >= 2 {
 			name = "golden.version-new-path"
 		}
-		decision, err = worker.ReplayActivity(ctx, name)
+		decision, err = interop.ReplayActivity(ctx, name)
 		if err != nil {
 			return result{}, err
 		}
@@ -145,7 +146,7 @@ func (f fixture) workflow(ctx workflow.Context, _ dw.Unit) (result, error) {
 	if err != nil {
 		return result{}, err
 	}
-	final, err := worker.ReplayActivity(ctx, "release-replay.after-checkpoint", decision)
+	final, err := interop.ReplayActivity(ctx, "release-replay.after-checkpoint", decision)
 	if f.versionActivity {
 		return result{Outcome: decision, After: final}, err
 	}
