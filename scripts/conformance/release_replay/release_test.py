@@ -243,7 +243,8 @@ class ReleaseTagGateTest(unittest.TestCase):
 
         def api(endpoint, *options):
             if endpoint.startswith("releases"):
-                return [[{"tag_name": "v0.33.1", "draft": False, "published_at": "2026-12-11T00:00:00Z"}]]
+                return [[{"tag_name": "v0.33.1", "draft": False, "published_at": "2026-12-11T00:00:00Z"},
+                         {"tag_name": "v0.34.0-rc.1", "draft": False, "published_at": "2026-12-11T01:00:00Z"}]]
             if endpoint == "branches/main":
                 return {"protected": True, "commit": {"sha": COMMIT}}
             if endpoint.startswith("actions/workflows/") and "/runs?" in endpoint:
@@ -254,7 +255,7 @@ class ReleaseTagGateTest(unittest.TestCase):
             raise AssertionError(f"unexpected API call {endpoint}")
 
         def tag_commit(tag):
-            return {"v0.33.1": PRIOR, "v0.34.0": COMMIT}[tag]
+            return {"v0.33.1": PRIOR, "v0.34.0": COMMIT, "v0.34.0-rc.1": COMMIT, "v1.0.0-rc.1": COMMIT}[tag]
 
         def verify_source(run_id, workflow_id, commit, predecessor, prior_commit, path):
             self.assertEqual((workflow_id, commit, predecessor, prior_commit), (7, COMMIT, "v0.33.1", PRIOR))
@@ -292,6 +293,31 @@ class ReleaseTagGateTest(unittest.TestCase):
         for runs in ((), (52,)):
             with self.subTest(runs=runs), self.assertRaisesRegex(ValueError, "no passing cross-release replay"):
                 self.run_release("v0.34.0", "--check-tag", runs=runs, verify=lambda run: False)
+
+    def test_release_candidate_replays_against_the_latest_final_release(self):
+        for tag in ("v0.34.0-rc.1", "v0.34.0", "v1.0.0-rc.1"):
+            with self.subTest(tag=tag):
+                calls, output = self.run_release(tag, "--source-run", "41", "--create-tag")
+                self.assertEqual(calls["created"], [(tag, COMMIT)])
+                self.assertEqual(json.loads(output)["predecessor"], {"version": "v0.33.1"})
+
+    def test_check_tag_accepts_a_release_candidate(self):
+        _, output = self.run_release("v1.0.0-rc.1", "--check-tag", runs=(51,))
+        self.assertEqual(json.loads(output)["source_run"], 51)
+
+    def test_refuses_other_prerelease_suffixes(self):
+        for tag in ("v1.0.0-rc.0", "v1.0.0-beta.1", "v1.0.0-rc1", "v1.0.0-rc.01"):
+            with self.subTest(tag=tag), self.assertRaises(SystemExit), \
+                    mock.patch("sys.stderr", new_callable=io.StringIO):
+                self.run_release(tag, "--source-run", "41")
+
+    def test_release_presentation(self):
+        self.assertEqual(release.release_presentation("v0.35.0"),
+                         ("Go SDK v0.35.0 preview", ["--prerelease", "--latest=false"]))
+        self.assertEqual(release.release_presentation("v1.0.0-rc.1"),
+                         ("Go SDK v1.0.0-rc.1 release candidate", ["--prerelease", "--latest=false"]))
+        self.assertEqual(release.release_presentation("v1.0.0"), ("Go SDK v1.0.0", ["--latest"]))
+        self.assertEqual(release.release_presentation("v1.2.3"), ("Go SDK v1.2.3", ["--latest"]))
 
     def test_tag_modes_refuse_conflicting_arguments(self):
         for argv in (("v0.34.0", "--check-tag", "--source-run", "41"),

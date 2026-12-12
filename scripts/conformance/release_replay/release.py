@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Verify exact hosted replay evidence, then tag or publish a Go preview.
+"""Verify exact hosted replay evidence, then tag or publish a Go core release.
 
 A core tag is created only by --create-tag, after the cross-release source
 replay passed on the exact protected-main commit. The tag gate workflow runs
 --check-tag on every pushed core tag and fails when that evidence is missing.
+
+Release candidates (vX.Y.Z-rc.N) follow the same gate. A candidate is never a
+replay predecessor: every release, candidate or final, replays against the
+latest published final release below it.
 """
 
 import argparse
@@ -49,7 +53,7 @@ FLAG_EVIDENCE = {
     for reader in FLAG_READERS for state in FLAG_STATES for mode in ("live", "offline")
 }
 MAX_ARCHIVE_BYTES = 16 * 1024 * 1024
-VERSION = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+VERSION = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-rc\.([1-9][0-9]*))?")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 CHECKSUM = re.compile(r"h1:[A-Za-z0-9+/]{43}=")
 IMAGE = re.compile(r"ghcr\.io/durable-workflow/server@sha256:[0-9a-f]{64}")
@@ -82,14 +86,26 @@ def is_ancestor(older, newer):
 
 
 def published_versions():
+    """Published final core releases by version. Release candidates are left out."""
     versions = {}
     for page in api("releases?per_page=100", "--paginate", "--slurp"):
         for release in page:
             tag = release["tag_name"]
             match = VERSION.fullmatch(tag)
-            if match and not release["draft"] and release["published_at"]:
-                versions[tuple(map(int, match.groups()))] = tag
+            if match and match.group(4) is None and not release["draft"] and release["published_at"]:
+                versions[tuple(map(int, match.groups()[:3]))] = tag
     return versions
+
+
+def release_presentation(tag):
+    """The GitHub release title and flags for a verified core tag."""
+    match = VERSION.fullmatch(tag)
+    require(match is not None, f"{tag} is not a core release tag")
+    if match.group(4) is not None:
+        return f"Go SDK {tag} release candidate", ["--prerelease", "--latest=false"]
+    if match.group(1) == "0":
+        return f"Go SDK {tag} preview", ["--prerelease", "--latest=false"]
+    return f"Go SDK {tag}", ["--latest"]
 
 
 def verify_flag_release(live, claims):
@@ -300,7 +316,7 @@ def module_identity(identity, tag, commit):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("tag", help="core Go preview tag, for example v0.4.0")
+    parser.add_argument("tag", help="core Go tag, for example v1.2.0 or v1.2.0-rc.1")
     parser.add_argument("--source-run", type=int, help="the source replay run of the candidate commit")
     parser.add_argument("--create-tag", action="store_true",
                         help="create the tag on protected main's head after verifying its source replay")
@@ -320,13 +336,13 @@ def main():
         parser.error("--create-tag runs before the installed-module replay")
     if not match or (args.source_run is not None and args.source_run < 1) or (
             args.installed_run is not None and args.installed_run < 1):
-        parser.error("use a core vX.Y.Z tag and positive run IDs")
+        parser.error("use a core vX.Y.Z or vX.Y.Z-rc.N tag and positive run IDs")
     if (args.publish_notes or args.asset) and not (args.installed_run and args.publish_notes):
         parser.error("publication requires both runs and --publish-notes")
     if args.installed_run is not None and args.installed_run == args.source_run:
         parser.error("source and installed-module runs must be distinct")
 
-    version = tuple(map(int, match.groups()))
+    version = tuple(map(int, match.groups()[:3]))
     releases = published_versions()
     earlier = [entry for entry in releases if entry < version]
     require(earlier, "the successive-release gate needs a published core predecessor")
@@ -395,8 +411,9 @@ def main():
                 current = api(f"actions/runs/{run['id']}")
                 require(current["run_attempt"] == run["run_attempt"] and current["conclusion"] == "success",
                         "a verified run changed during verification")
+            title, flags = release_presentation(args.tag)
             subprocess.run(["gh", "release", "create", args.tag, "--repo", REPOSITORY, "--verify-tag",
-                            "--prerelease", "--latest=false", "--title", f"Go SDK {args.tag} preview",
+                            *flags, "--title", title,
                             "--notes-file", str(notes), str(asset), *map(str, extra_assets)], check=True)
         print(json.dumps(summary))
 
