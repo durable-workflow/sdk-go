@@ -32,11 +32,11 @@ tag on that commit through the GitHub API. Without a passing source replay of
 that commit against the published predecessor, it refuses and creates
 nothing. Don't push core tags by hand. The
 [Go release tag gate](../../../.github/workflows/release-tag-gate.yml) runs
-`release.py --check-tag` on every pushed `vX.Y.Z` tag and fails when the
+`release.py --check-tag` on every pushed `vX.Y.Z` or `vX.Y.Z-rc.N` tag and fails when the
 tagged commit has no passing source replay. A red gate means the tag
 skipped qualification: don't publish it, and release a new patch from a
 qualified commit instead. After the tag exists and the installed-module run
-passes, publish the preview with the replay evidence.
+passes, publish the release with the replay evidence.
 
 ```sh
 # Dispatch Go release replay on main with the predecessor and no candidate tag.
@@ -48,10 +48,17 @@ python3 scripts/conformance/release_replay/release.py "$tag" --source-run "$sour
 
 The release commands call `gh`, so run them with an authenticated GitHub CLI.
 
-The release command derives the predecessor from published core previews and
-verifies the exact commits, successful replay jobs, retained archive digests,
-and required case receipts before creating a GitHub prerelease. It attaches the
-verified installed replay archive. Add `--asset FILE` for additional
+The release command derives the predecessor from the latest published final
+core release below the tag and verifies the exact commits, successful replay
+jobs, retained archive digests, and required case receipts before creating the
+GitHub release. It attaches the verified installed replay archive.
+
+A release candidate `vX.Y.Z-rc.N` goes through the same commands. It replays
+against the latest final release, never against an earlier candidate, and is
+published as a GitHub prerelease titled "release candidate". The installed
+worker lifecycle matrix runs on candidate tags as it does on final tags. A
+v0 release is published as a prerelease titled "preview"; a final v1 or later
+release is published as the latest release. Add `--asset FILE` for additional
 qualification evidence. Omit `--publish-notes` to verify both runs read-only.
 
 Each version records an original history. For each direction, a separate

@@ -9,7 +9,7 @@ on:
       - scripts/conformance/worker_lifecycle/sigterm/**
       - scripts/conformance/worker_lifecycle/recovery/**
   push:
-    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+    tags: ['v[0-9]+.[0-9]+.[0-9]+', 'v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+']
   workflow_dispatch:
     inputs:
       sdk_tag:

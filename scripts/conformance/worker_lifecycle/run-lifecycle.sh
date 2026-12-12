@@ -5,7 +5,7 @@
 set -euo pipefail
 umask 077
 
-if [[ $# != 3 || ! $3 =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+if [[ $# != 3 || ! $3 =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]]; then
     printf 'Usage: bash run-lifecycle.sh NEW_RECEIPT CORPUS_CHECKOUT GO_SDK_TAG\n' >&2
     exit 2
 fi
