@@ -6,6 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Worker registration reports the SDK as `sdk_version`, for example
+  `durable-workflow-go/1.1.0`, read from the binary's module information
+  ([#277](https://github.com/durable-workflow/sdk-go/issues/277)). The Server
+  shows it in the task-queue build-ID view and worker listings. A development
+  build of the SDK reports `durable-workflow-go/0.0.0+unknown`.
+- `worker.Config.BuildID` registers the worker with a build ID (#277). When the
+  live workers for a workflow type on the task queue report exactly one build
+  ID, the Server pins each new run of that type to it, and only workers with
+  that build ID claim the run's workflow tasks. An empty build ID registers an
+  unversioned worker, as before. Native 3.56.0 refuses the whole workflow list
+  page when it contains a build-pinned run
+  ([server#1791](https://github.com/durable-workflow/server/issues/1791)).
+
 ## [workflowtest 1.2.0] - 2026-12-13
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.2.0,

@@ -49,6 +49,14 @@ type Config struct {
 	WorkerID string
 	// TaskQueue is a UTF-8 name of 1 to 255 bytes.
 	TaskQueue string
+	// BuildID names the build of the workflow code this worker runs, as a
+	// UTF-8 name of 1 to 255 bytes. Empty registers an unversioned worker,
+	// as before v1.1.0. When the live workers for a workflow type on the
+	// task queue report exactly one build ID, the Server pins each new run
+	// of that type to the build, and only workers with that build ID claim
+	// the run's workflow tasks. A run started without a pin can be claimed
+	// by a worker of any build.
+	BuildID string
 	// HTTPClient overrides HTTP transport and redirect handling.
 	HTTPClient *http.Client
 	// PollTimeout is how long the Server may hold a poll open while it waits
@@ -218,6 +226,12 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 	if !names.Valid(config.WorkerID) || !names.Valid(config.TaskQueue) {
 		return nil, errors.New("worker ID and task queue must be UTF-8 names of 1 to 255 bytes")
 	}
+	if config.BuildID != "" {
+		config.BuildID = names.TrimWire(config.BuildID)
+		if !names.Valid(config.BuildID) {
+			return nil, errors.New("worker build ID must be a UTF-8 name of 1 to 255 bytes")
+		}
+	}
 	patchIDs := make(map[string]struct{}, len(config.SupportedPatchIDs))
 	for _, id := range config.SupportedPatchIDs {
 		_, duplicate := patchIDs[id]
@@ -350,6 +364,8 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		WorkerID               string                           `json:"worker_id"`
 		TaskQueue              string                           `json:"task_queue"`
 		Runtime                string                           `json:"runtime"`
+		SDKVersion             string                           `json:"sdk_version"`
+		BuildID                string                           `json:"build_id,omitempty"`
 		Capabilities           []string                         `json:"capabilities,omitempty"`
 		SupportedWorkflows     []string                         `json:"supported_workflow_types"`
 		SupportedActivities    []string                         `json:"supported_activity_types"`
@@ -364,6 +380,8 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		WorkerID:               config.WorkerID,
 		TaskQueue:              config.TaskQueue,
 		Runtime:                "go",
+		SDKVersion:             sdkVersion(),
+		BuildID:                config.BuildID,
 		SupportedWorkflows:     declaration.Workflows,
 		SupportedActivities:    declaration.Activities,
 		DefinitionFingerprints: declaration.DefinitionFingerprints,
