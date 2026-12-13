@@ -421,6 +421,48 @@ ordinary signal. It needs Native 3.56.0 or later, which advertises the
 `signal_external_workflow` command, and isn't available with payload
 protection.
 
+## Saga compensation
+
+`workflow.Saga` undoes completed steps when a later step fails. Register a
+compensation after its forward step succeeds. `Compensate` runs them in
+reverse registration order and returns the error for the workflow to return.
+
+```go
+saga := workflow.NewSaga(workflow.SagaOptions{})
+if _, err := workflow.CallActivity(ctx, bookFlight, trip); err != nil {
+    return "", saga.Compensate(ctx, err)
+}
+saga.AddCompensation("cancel-flight", func(ctx workflow.Context) error {
+    _, err := workflow.CallActivity(ctx, cancelFlight, trip)
+    return err
+})
+if _, err := workflow.CallActivity(ctx, chargeCard, trip); err != nil {
+    return "", saga.Compensate(ctx, err)
+}
+```
+
+A compensation is ordinary workflow code, so the saga adds no history or
+command of its own and replays like hand-written cleanup. When every
+compensation succeeds, `Compensate` returns the initiating failure unchanged.
+When one fails, it stops and returns a `*workflow.SagaCompensationError`.
+`SagaOptions.ContinueOnError` runs the remaining compensations and reports
+every failure. The error's `Failures` list each compensation's name,
+registration order (from 1) and error. It unwraps to the initiating failure
+only, so `errors.Is` and `errors.As` find that failure and the run fails with
+the initiating `*dw.ApplicationError` type and message. Compensations run
+once; registering one after `Compensate` panics. Compensations run one at a
+time.
+
+Compensation also runs after cooperative cancellation. When a wait returns a
+`*workflow.CancellationError`, pass it to `Compensate`. Later waits run
+normally, so compensations can call activities, and returning the result
+closes the run as cancelled. Go has no cancellation shield. A cancellation
+requested while compensations run is delivered at the next compensation's
+wait, which returns the `*workflow.CancellationError` as that compensation's
+failure. `errors.Is` and `errors.As` also find a cancellation returned by a
+compensation, so the run still closes as cancelled. Use `ContinueOnError` to
+run the remaining compensations after it.
+
 ## Futures and selection
 
 `workflow.PrepareActivity` and `workflow.PrepareTimer` return a typed

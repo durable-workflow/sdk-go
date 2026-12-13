@@ -405,6 +405,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow.Context], observeContext bool) replayResult {
 	ctx := workflowcontext.WithRuntime(func() time.Time { return r.now }, r.sleep, r.callActivity, r.continueAsNew, r.sideEffect, r.awaitSignal, r.watch.pause)
 	ctx = workflowcontext.WithOfflineReplay(ctx, r.offline)
+	ctx = workflowcontext.WithInterruption(ctx, func() bool { return r.suspended || r.fault != nil })
 	if r.logHandler != nil {
 		ctx = workflowcontext.WithLogger(ctx, r.logGate.logger(r.logHandler))
 	}

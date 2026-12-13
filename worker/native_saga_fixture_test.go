@@ -68,6 +68,70 @@ func TestReplayPublishedNativeSagaAfterChildFailure(t *testing.T) {
 	}
 }
 
+// TestReplayPublishedNativeSagaWithSagaHelper writes the same workflow with
+// workflow.Saga. The recorded Rust history replays unchanged, so the helper
+// adds no command or history of its own.
+func TestReplayPublishedNativeSagaWithSagaHelper(t *testing.T) {
+	data, err := os.ReadFile(nativeSagaExport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, options := range []workflow.SagaOptions{{}, {ContinueOnError: true}} {
+		registry := &Registry{}
+		parent := durableworkflow.Workflow[durableworkflow.Unit, map[string]string]("saga-compensation")
+		child := durableworkflow.Workflow[durableworkflow.Unit, string]("release-replay.failing-child")
+		callActivity := func(ctx workflow.Context, name, value string) (string, error) {
+			blob, err := avro.EncodeBlob(avro.Array(avro.String(value)))
+			if err != nil {
+				return "", err
+			}
+			var result string
+			err = workflowcontext.CallActivity(workflowcontext.Context(ctx), name, blob, workflowcontext.ActivityOptions{}, &result, workflowcontext.Source{})
+			return result, err
+		}
+		compensations := 0
+		err = RegisterWorkflow(registry, parent, func(ctx workflow.Context, _ durableworkflow.Unit) (map[string]string, error) {
+			saga := workflow.NewSaga(options)
+			var result string
+			saga.AddCompensation("release-replay.echo", func(ctx workflow.Context) error {
+				compensations++
+				var err error
+				result, err = callActivity(ctx, "release-replay.echo", "compensated")
+				return err
+			})
+			_, forward := workflow.CallChildWorkflow(ctx, child, durableworkflow.Unit{})
+			if forward == nil {
+				return nil, errors.New("expected the recorded child failure")
+			}
+			err := saga.Compensate(ctx, forward)
+			var failure *durableworkflow.ChildWorkflowError
+			var cause *durableworkflow.ApplicationError
+			if err != forward || !errors.As(err, &failure) || failure.ClosedReason != "failed" ||
+				!errors.As(err, &cause) || cause.Type != "RustWorkflowError" || result != "compensated" {
+				return nil, fmt.Errorf("expected the compensated child application failure: %v", err)
+			}
+			var resume string
+			if err := workflowcontext.AwaitSignal(workflowcontext.Context(ctx), "resume", &resume, workflowcontext.Source{}); err != nil {
+				return nil, err
+			}
+			result, err = callActivity(ctx, "release-replay.after-checkpoint", result)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]string{"outcome": result}, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ReplayExport(t.Context(), registry, data); err != nil {
+			t.Fatalf("replay with %+v: %v", options, err)
+		}
+		if compensations != 1 {
+			t.Fatalf("replay ran the compensation %d times", compensations)
+		}
+	}
+}
+
 type nativeSagaChild struct {
 	CallID     string `json:"child_call_id"`
 	LinkID     string `json:"workflow_link_id"`
