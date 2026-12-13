@@ -77,6 +77,29 @@ prepared value before its first submission. Save the returned value and use it
 for every retry. It keeps the request key and records the verified reference to
 the original encoded input.
 
+### Signal-with-start
+
+`client.SignalWithStart` starts a workflow, or reuses its open run, and admits
+one signal on that run in a single Server transaction. Use it in place of
+`Start` followed by `Signal` when the signal must not be lost to a run that
+closes in between:
+
+```go
+handle, receipt, err := client.SignalWithStart(ctx, c, inbox,
+	client.SignalWithStartOptions{
+		StartOptions: client.StartOptions{WorkflowID: "customer-42", TaskQueue: "inbox"},
+	},
+	Customer{ID: "42"}, noteSignal, Note{Text: "hello"})
+```
+
+`receipt.StartOutcome` reports `started_new` or `returned_existing_active`.
+`OpenRunPolicy: client.OpenRunFail` refuses an open run with
+`instance_already_started`. A closed run is refused with `run_not_active`
+unless `ClosedRunPolicy` is `client.ClosedRunStartNew`. A `RequestID` makes
+retries safe: the Server returns the original receipt with `Retained` set.
+It needs Native 3.56.0 or later, which advertises the `signal_with_start`
+capability.
+
 ### Update input and replay failures
 
 Register an optional admission check with `worker.RegisterUpdateValidator`
