@@ -578,7 +578,9 @@ func (activity *activityStep) matches(name, arguments string, options workflowco
 		return false
 	}
 	if activity.recordedArguments == nil {
-		return activity.inlineArguments == arguments
+		// Writers, and Avro JSON workflow-task responses, can spell equal
+		// Avro maps in different key orders, so equal Values match.
+		return activity.inlineArguments == arguments || sameDecodedAvroBlob(activity.inlineArguments, arguments)
 	}
 	actual, err := avro.DecodeBlob(arguments)
 	return err == nil && activity.recordedArguments.Equal(actual)

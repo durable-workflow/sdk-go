@@ -31,6 +31,24 @@ type Config struct {
 	// Its zero value uses ordinary Avro. With a Protector, Namespace must
 	// use the exact spelling registered on the Server.
 	PayloadCodec payload.Codec
+	// AvroJSON opts in to Avro JSON payloads (server#1598). It defaults to
+	// false, which keeps every payload binary Avro. When true, the client
+	// sends a payload as {"codec":"avro-json","value":…} only in the members
+	// a route admits, and only while GET /api/cluster/info advertises that
+	// route's Server switch: keyed signals ([SignalWithRequestID] and
+	// [PreparedSignal]), updates and the signal input of [SignalWithStart]
+	// send their input that way. Start input, query arguments, unkeyed
+	// signals, external references and any payload that is not one plain
+	// inline Value stay binary. A PayloadCodec with a Protector turns the
+	// option off.
+	//
+	// The client reads discovery for this at most once a minute. If the
+	// answering Server refuses the codec with 422 unsupported_payload_codec
+	// (a rolling deploy or a rollback), the client resends the same request
+	// once as binary, under the same request key, and keeps that route
+	// binary until its next discovery read. Strict JSON-only mode is not
+	// exposed.
+	AvroJSON bool
 }
 
 // Client sends control-plane requests for one namespace.
@@ -45,6 +63,7 @@ func New(config Config) (*Client, error) {
 	http, err := transport.New(transport.Config{
 		Endpoint: config.Endpoint, Namespace: config.Namespace, Token: config.Token,
 		HTTPClient: config.HTTPClient, Logger: config.Logger, Metrics: config.Metrics,
+		AvroJSON: config.AvroJSON && config.PayloadCodec.Protector == nil,
 	})
 	if err != nil {
 		return nil, err

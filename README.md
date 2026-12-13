@@ -241,6 +241,60 @@ The Go codec in the `avro` package is hand-written, matches the shared golden
 vectors and malformed frames byte for byte, and maps Go values to and from the
 eight schema branches. See the [mapping design note](docs/design/avro-value-mapping.md).
 
+### Avro JSON payloads
+
+Binary Avro stays the default. `client.Config{AvroJSON: true}` lets the client
+send a payload as Avro JSON, `{"codec":"avro-json","value":…}`, and
+`worker.Config{AvroJSON: true}` does the same for the worker's writes and
+reads. Native Server admits Avro JSON route by route from 3.53.0 on
+([server#1598](https://github.com/durable-workflow/server/issues/1598)). The
+SDK sends it only where `GET /api/cluster/info` advertises the route's Server
+switch:
+
+| Writer and member | Discovery member | Native Server |
+| --- | --- | --- |
+| Client: `SignalWithRequestID` and `PreparedSignal` input | `avro_json_selected_run_signal_input_v1` | 3.54.0 |
+| Client: `SignalWithStart` signal input | `avro_json_signal_with_start_input_v1` | 3.54.0 |
+| Client: `StartUpdate` and `PreparedUpdate` input | `avro_json_update_input_v1` | 3.56.0 |
+| Worker: activity result, failure details, a binary heartbeat details envelope | `avro_json_activity_worker_input_v1` | 3.55.0 |
+| Worker: workflow-task completion commands, query result | `avro_json_workflow_worker_input_v1` | 3.55.0 |
+
+Everything else stays binary Avro: start input (including the start input of
+`SignalWithStart`), query arguments, unkeyed `Signal` input, external payload
+references, and any payload that isn't one plain Value within the Server's
+bounds (64 levels, 16,384 values, and the payload byte limit as Avro JSON).
+A `PayloadCodec` with a `Protector` turns the option off. Signals and updates
+always carry a request key here, so a retry in either encoding returns the
+original receipt.
+
+The client and the worker read discovery for this at most once a minute.
+They also reuse a discovery read made for another operation. Discovery
+describes the instance that answered. If another instance refuses the codec
+during a rolling deploy or a rollback (`422 unsupported_payload_codec`), the
+SDK resends the same request once as binary, under the same key or lease. The
+refusal wrote nothing, so the resend is the first write. That route then stays
+binary until the next discovery read. Every other refusal is returned as
+before.
+
+A worker that has workflows also asks for Avro JSON workflow-task responses
+when the Server advertises
+`worker_protocol.server_capabilities.avro_json_workflow_task_responses_v1`
+(Native 3.55.0 and later). It registers the flag, keeps it only when the
+registration reply confirms it, and then sends its registration token on
+polls, history pages and completions. Every Avro JSON payload in an answer is
+converted back to canonical binary before the worker reads it, so workflow
+code, replay and history checks see binary Avro only. The Server can still
+answer any response in binary, which the worker always accepts. Activity
+arguments stay binary: the Go SDK doesn't implement provisional activity
+delivery, which `avro_json_activity_arguments_v1` needs.
+
+Strict JSON-only mode isn't exposed. The SDK always ships a binary codec, so
+SDK workers use the negotiated mode with binary fallback. See
+[Avro JSON workers](https://durable-workflow.com/docs/2.0/polyglot/avro-json-workers/)
+for the Server switches, strict workers and rollback order, and the
+[Avro JSON design note](docs/design/avro-json-payloads.md) for the route table
+and the replay audit.
+
 ## Workflow logging
 
 Use `ctx.Logger()` in workflows and their signal and update handlers. It
