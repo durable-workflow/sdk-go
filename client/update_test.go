@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -293,6 +294,12 @@ func TestUpdateResultRefusals(t *testing.T) {
 			want:  "invalid_update_receipt", wantReads: 1},
 		{name: "validation refusal", capable: true, status: http.StatusUnprocessableEntity, reply: `{"reason":"invalid_update_request"}`,
 			want: "invalid_update_request", wantReads: 1},
+		{name: "rejected update", capable: true, status: http.StatusUnprocessableEntity,
+			reply: `{"workflow_id":"fixture.invoice","update_id":"update-1","run_id":"run-1","update_status":"rejected","reason":"update_validator_rejected","rejection_reason":"update_validator_rejected","message":null,"validation_errors":{}}`,
+			want:  "update_validator_rejected", wantReads: 1},
+		{name: "other rejected update", capable: true, status: http.StatusUnprocessableEntity,
+			reply: `{"workflow_id":"fixture.invoice","update_id":"update-other","run_id":"run-1","update_status":"rejected","reason":"update_validator_rejected"}`,
+			want:  "invalid_update_receipt", wantReads: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var reads atomic.Int32
@@ -351,5 +358,86 @@ func TestUpdateResultKeepsTheContextDeadline(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) || !errors.As(err, &refusal) ||
 		refusal.Code != "request_ended" || reads.Load() == 0 {
 		t.Fatalf("deadline lost its cause or code: %v, reads=%d", err, reads.Load())
+	}
+}
+
+func TestUpdateRejectionKeepsTheValidatorMessageAndUpdateID(t *testing.T) {
+	const message = "deposit must be positive, got -3"
+	for _, tc := range []struct {
+		name, reply, reason, wantMessage string
+		status                           int
+		wantErrors                       map[string][]string
+	}{
+		{name: "validator", status: http.StatusUnprocessableEntity, reason: "update_validator_rejected", wantMessage: message,
+			reply: `{"approved":false,"workflow_id":"fixture.invoice","run_id":"run-1","update_name":"approve","update_id":"update-9",
+				"update_status":"rejected","outcome":"rejected_invalid_arguments","reason":"update_validator_rejected",
+				"rejection_reason":"update_validator_rejected","message":"` + message + `","retryable":false,"accepted":false}`},
+		{name: "unknown update", status: http.StatusNotFound, reason: "unknown_update",
+			reply: `{"workflow_id":"fixture.invoice","run_id":"run-1","update_name":"approve","update_id":"update-9",
+				"update_status":"rejected","outcome":"rejected_unknown_update","reason":"unknown_update",
+				"rejection_reason":"unknown_update","validation_errors":[]}`},
+		{name: "closed run", status: http.StatusConflict, reason: "run_not_active",
+			reply: `{"workflow_id":"fixture.invoice","run_id":"run-1","update_name":"approve","update_id":"update-9",
+				"update_status":"rejected","outcome":"rejected_not_active","reason":"run_not_active"}`},
+		{name: "invalid arguments", status: http.StatusUnprocessableEntity, reason: "invalid_update_arguments",
+			wantErrors: map[string][]string{"input": {"The input field is required."}},
+			reply: `{"workflow_id":"fixture.invoice","run_id":"run-1","update_name":"approve","update_id":"update-9",
+				"update_status":"rejected","reason":"invalid_update_arguments","rejection_reason":"invalid_update_arguments",
+				"validation_errors":{"input":["The input field is required."]}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+				if request.Method+" "+request.URL.Path != "POST /api/workflows/fixture.invoice/runs/run-1/update/approve" {
+					t.Errorf("unexpected update request %s %s", request.Method, request.URL.Path)
+				}
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.reply)
+			}))
+			defer server.Close()
+			sdk, err := New(Config{Endpoint: server.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := &Handle[string]{WorkflowID: "fixture.invoice", RunID: "run-1", client: sdk}
+			_, err = StartUpdate(t.Context(), run, durableworkflow.Update[durableworkflow.Unit, string]("approve"),
+				durableworkflow.Unit{}, UpdateOptions{RequestID: "fixture-update-9"})
+			var rejected *UpdateRejectedError
+			if !errors.As(err, &rejected) || rejected.WorkflowID != "fixture.invoice" || rejected.RunID != "run-1" ||
+				rejected.UpdateID != "update-9" || rejected.Reason != tc.reason || rejected.Message != tc.wantMessage ||
+				!reflect.DeepEqual(rejected.ValidationErrors, tc.wantErrors) {
+				t.Fatalf("rejection lost its receipt: %#v", rejected)
+			}
+			if strings.Contains(err.Error(), message) || err.Error() != "workflow update rejected: "+tc.reason {
+				t.Fatalf("rejection error text = %q", err.Error())
+			}
+			var refusal *Error
+			if !errors.As(err, &refusal) || refusal.Code != tc.reason || refusal.StatusCode != tc.status {
+				t.Fatalf("rejection hid the Server refusal: %v", err)
+			}
+			var submission *UpdateRequestError
+			if !errors.As(err, &submission) || submission.RequestID != "fixture-update-9" {
+				t.Fatalf("rejection lost the request ID: %v", err)
+			}
+		})
+	}
+}
+
+func TestUpdateRejectionForAnotherWorkflowIsInvalid(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = io.WriteString(w, `{"workflow_id":"fixture.other","run_id":"run-1","update_id":"update-9","update_status":"rejected","reason":"update_validator_rejected"}`)
+	}))
+	defer server.Close()
+	sdk, err := New(Config{Endpoint: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := &Handle[string]{WorkflowID: "fixture.invoice", RunID: "run-1", client: sdk}
+	_, err = StartUpdate(t.Context(), run, durableworkflow.Update[durableworkflow.Unit, string]("approve"),
+		durableworkflow.Unit{}, UpdateOptions{})
+	var rejected *UpdateRejectedError
+	var refusal *Error
+	if errors.As(err, &rejected) || !errors.As(err, &refusal) || refusal.Code != "invalid_update_receipt" {
+		t.Fatalf("mismatched rejection returned %v", err)
 	}
 }
