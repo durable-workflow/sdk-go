@@ -52,6 +52,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `*UpdateRequestError` and wraps the existing `*Error`, so code that matches
   either type and its `Code` keeps working. Like `UpdateFailedError`, its
   `Error` text doesn't include the application message.
+- `client.SignalWithStart` starts a workflow, or reuses its open run, and
+  admits one signal on that run in a single Server transaction
+  ([#279](https://github.com/durable-workflow/sdk-go/issues/279)).
+  `SignalWithStartOptions` selects the open-run policy (`OpenRunUseExisting`,
+  the default, or `OpenRunFail`), the closed-run policy (`ClosedRunReject`,
+  the default, or `ClosedRunStartNew`) and an optional request key. The
+  returned `SignalWithStartReceipt` reports the start outcome, a retained
+  retry and the closed run that a new run replaced. It needs the Server's
+  `signal_with_start` capability (Native 3.56.0 or later) and otherwise
+  refuses with `signal_with_start_unavailable` before sending anything.
 
 ### Fixed
 
