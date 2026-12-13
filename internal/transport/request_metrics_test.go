@@ -20,6 +20,7 @@ func TestMetricRouteTemplatesContainNoRequestValues(t *testing.T) {
 		{"/api/cluster/info", "/cluster/info"},
 		{"/api/external-payloads/v1/reference-alpha", "/external-payloads/v1/{reference_id}"},
 		{"/api/workflows", "/workflows"},
+		{"/api/workflows/order-alpha/runs", "/workflows/{workflow_id}/runs"},
 		{"/api/workflows/order-alpha/runs/run-alpha", "/workflows/{workflow_id}/runs/{run_id}"},
 		{"/api/workflows/order-alpha/runs/run-alpha/signal/approval-alpha", "/workflows/{workflow_id}/runs/{run_id}/signal/{name}"},
 		{"/api/workflows/order-alpha/runs/run-alpha/query/status-alpha", "/workflows/{workflow_id}/runs/{run_id}/query/{name}"},

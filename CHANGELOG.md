@@ -50,6 +50,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   retry and the closed run that a new run replaced. It needs the Server's
   `signal_with_start` capability (Native 3.56.0 or later) and otherwise
   refuses with `signal_with_start_unavailable` before sending anything.
+- `Client.ListWorkflows` reads one page of the namespace's runs, newest
+  first, and `Client.Workflows` returns an `iter.Seq2` that follows every
+  `next_page_token` ([#280](https://github.com/durable-workflow/sdk-go/issues/280)).
+  `ListOptions` filters by `WorkflowType`, by `Status` as a `StatusBucket`
+  (`running`, `completed` or `failed`) and with a visibility `Query`, and
+  takes a `PageSize` from 1 to 200 and a `NextPageToken`. Each
+  `WorkflowSummary` carries the workflow and run IDs, type, business key,
+  task queue, typed `Status`, `StatusBucket`, `Closed`, `BuildID` and start
+  and close times, and binds to a handle with `SelectRun`. `Client.ListRuns`
+  and `Client.Runs` list the runs of one workflow, oldest first or newest
+  first, with each `RunNumber` and the `CurrentRun` flag. A response whose
+  entries, count or token don't agree returns an `*Error` with Code
+  `invalid_workflow_list` or `invalid_run_list`, and a repeated page token
+  ends the iterator with `repeated_page_token`. Native 3.56.0 refuses a whole
+  list page that would contain a build-pinned run with an `*Error` whose Code
+  is `unqualified_build_visibility` (HTTP 409)
+  ([server#1791](https://github.com/durable-workflow/server/issues/1791));
+  `ListRuns` still lists those runs and reports their `BuildID`.
 
 ### Fixed
 
