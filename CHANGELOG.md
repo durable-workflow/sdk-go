@@ -6,6 +6,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [workflowtest 1.2.0] - 2026-12-13
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.2.0,
+tagged `workflowtest/v1.2.0`.
+
+### Changed
+
+- `StartDevServer` runs [CLI 2.20.0](https://github.com/durable-workflow/cli/releases/tag/2.20.0)
+  (was 2.19.0), whose development server embeds
+  [Native Server 3.56.0](https://github.com/durable-workflow/server/releases/tag/3.56.0)
+  (was 3.55.0). Each platform's size and SHA-256 come from the release
+  `SHA256SUMS`. The new Native settings, Avro JSON input on the update and
+  message-stream routes, are off by default, and the API is unchanged. Native
+  now reports `capabilities.nexus: false`; the Go SDK has no service-operation
+  call, so nothing here reads it.
+
 ## [workflowtest 1.1.0] - 2026-12-13
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.1.0,
