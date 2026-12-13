@@ -41,6 +41,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `signal_with_start` capability (Native 3.56.0 or later) and otherwise
   refuses with `signal_with_start_unavailable` before sending anything.
 
+### Fixed
+
+- A workflow no longer fails every workflow task when a signal reaches the
+  run before the workflow awaits it
+  ([#299](https://github.com/durable-workflow/sdk-go/issues/299)). Native
+  buffers such a signal with a `signal-command:` wait identity, and the wait
+  that later takes that identity now receives it, for `AwaitSignal` and for
+  `AwaitCondition` handlers. This happened when a client signalled right
+  after `Start`, while the workflow was in a timer or activity, or through
+  signal-with-start. The resumed workflow's clock is the wait's opening time,
+  never earlier than the work before it. Histories that v1.0.0 replayed are
+  unaffected: it refused every history with a buffered signal.
+- Replay accepts the `StartAccepted` event, with outcome
+  `returned_existing_active`, that signal-with-start records on an open run
+  it reuses (#299).
+
 ## [workflowtest 1.2.0] - 2026-12-13
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.2.0,
