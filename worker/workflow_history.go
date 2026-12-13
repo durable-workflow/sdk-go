@@ -84,6 +84,7 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 	var steps []replayStep
 	var timerCancelled bool
 	conditionSignals := make(map[string]*conditionSignal)
+	var buffered []bufferedSignal
 	var conditionGroup *conditionGroupHistory
 	var groupInputRequired bool
 	var embeddedUpdateAdmissions map[string]int
@@ -174,6 +175,17 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 		case sdkBehaviorFlagActivation:
 			if _, bound := flagPositions[event.Sequence]; !bound {
 				return nil, errors.New("SDK behavior flag activation has no validated workflow turn")
+			}
+			continue
+		case "StartAccepted":
+			// Signal-with-start, or a start with the use-existing duplicate
+			// policy, records the returned start on the open run. It authors
+			// nothing, and the signal it admitted follows as its own receipt.
+			var start struct {
+				Outcome string `json:"outcome"`
+			}
+			if json.Unmarshal(event.Payload, &start) != nil || start.Outcome != "returned_existing_active" {
+				return nil, errors.New("workflow history repeats its start")
 			}
 			continue
 		case "RepairRequested":
@@ -275,6 +287,12 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 			}
 			if options.offline && options.turnPlan == nil && step.patch != nil {
 				step.numericVersion = hasNumericVersionFields(event.Payload)
+			}
+			if step.signal != nil {
+				buffered, err = step.takeBufferedSignal(ctx, event, buffered, conditionSignals, options.reader)
+				if err != nil {
+					return nil, err
+				}
 			}
 			step.openedAt = event.Sequence
 			step.selection, step.selectionHistory = selected, group
@@ -388,6 +406,14 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 			if event.Kind == "MessageCursorAdvanced" && history[i-1].Kind == "UpdateCompleted" {
 				continue
 			}
+			if event.Kind == "SignalReceived" && conditionGroup == nil && bufferedSignalReceipt(steps, payload.signalPayload) {
+				receipt, err := bufferSignal(event, payload, conditionSignals)
+				if err != nil {
+					return nil, err
+				}
+				buffered = append(buffered, receipt)
+				continue
+			}
 			if len(steps) == 0 {
 				return nil, errors.New("signal event does not have an open wait")
 			}
@@ -467,7 +493,6 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 		if err := step.acceptClaimedSignal(receipt); err != nil {
 			return nil, err
 		}
-		step.resolvedAt = step.signal.receiptSequence
 	}
 	return steps, nil
 }
