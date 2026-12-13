@@ -76,3 +76,20 @@ The worker test verifies SHA-256
 `14870e1ce672fe54ff26c3bb57ec6401152bdb019c1385ebc07350cc5d451852`
 before using the shared signal case. The conformance adapter maps Go's
 wrong-kind decode error to `value_kind_mismatch`.
+
+## Native buffered signals
+
+The three `native-3.56.0-*-export.json` files are unmodified responses from
+Native 3.56.0's `/api/workflows/{workflow_id}/runs/{run_id}/history/export`
+(published index
+`sha256:4d0ee7137991f961e5cb584b6a1e6e2e334c70472b7a4d2fe8880a6326b55c60`,
+SQLite, default settings). A Go worker built from the
+[#299](https://github.com/durable-workflow/sdk-go/issues/299) fix recorded
+them. `native_buffered_signal_test.go` defines the same workflows and replays
+each export offline.
+
+| File | SHA-256 | History |
+| --- | --- | --- |
+| `native-3.56.0-early-sleep-export.json` | `da8a5f58948b34cb6a6a1e9ca37b57e5321946057a14150cf546e354b0e9b4fe` | `goparity.inbox` with input `sleep-first`. Both `note` signals arrive before the first task, with buffered `signal-command:` wait IDs. The workflow sleeps one second, then each `SignalWaitOpened` takes a buffered identity. The wait resolves at its opening time, after the timer. |
+| `native-3.56.0-early-condition-sleep-export.json` | `07710ef443c8eb39dfb6cb63f89996953b8656147da5caf7afdb3b654810a2c5` | `goparity.counter` with input `sleep-first`. The same two signals reach an `AwaitCondition` that opens after the timer. Each wake applies one buffered receipt, and the result is `count:2`. |
+| `native-3.56.0-sws-reuse-export.json` | `60c2606363a9a08e99bb2fb21484dcd53a2d13da52a9aa3b5e07b7de9edeca70` | `goparity.inbox` started by signal-with-start. Two later signal-with-start requests reuse the open run and record `StartAccepted` with outcome `returned_existing_active` before their signals. The result is `inbox:start:4`. |

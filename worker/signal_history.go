@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 
 	"go.durable-workflow.com/sdk/avro"
@@ -45,6 +47,19 @@ type signalStep struct {
 	advanced           bool
 	pendingApplication bool
 	receiptSequence    int
+	// opened and openedSequence record when a wait that took a buffered
+	// receipt opened. The wait can't resolve before it opened.
+	opened         time.Time
+	openedSequence int
+}
+
+// resolution is when the signal resolved its wait: the receipt, or the
+// opening of a wait that took a buffered receipt.
+func (signal *signalStep) resolution() (time.Time, int) {
+	if signal.opened.After(signal.received) {
+		return signal.opened, max(signal.receiptSequence, signal.openedSequence)
+	}
+	return signal.received, max(signal.receiptSequence, signal.openedSequence)
 }
 
 func (step *replayStep) recordSignal(ctx context.Context, event historyEvent, payload stepEvent, reader replayPayloadReader) error {
@@ -90,7 +105,7 @@ func (step *replayStep) recordSignal(ctx context.Context, event historyEvent, pa
 		if !matches {
 			return errors.New("applied signal input differs from its received arguments")
 		}
-		step.resolved = signal.received
+		step.resolved, _ = signal.resolution()
 	}
 	return nil
 }
@@ -144,7 +159,7 @@ func (step *replayStep) acceptClaimedSignal(claim *claimedSignal) error {
 		return errors.New("signal claim does not match the received input for its wait")
 	}
 	signal.pendingApplication = true
-	step.resolved = signal.received
+	step.resolved, step.resolvedAt = signal.resolution()
 	return nil
 }
 
@@ -187,4 +202,69 @@ func (reader replayPayloadReader) matchesSignalApplication(ctx context.Context, 
 	}
 	value, err := reader.readEnvelope(ctx, payloadcodec.SignalInput, applied)
 	return err == nil && value.Equal(received), err
+}
+
+// bufferedSignalWait is the prefix of the wait identity Native gives a signal
+// that arrives while no wait for its name is open. A later wait for that name
+// takes the identity and receives the signal.
+const bufferedSignalWait = "signal-command:"
+
+// bufferedSignal is a signal receipt recorded before the wait that takes it.
+type bufferedSignal struct {
+	event   historyEvent
+	payload stepEvent
+}
+
+// bufferedSignalReceipt reports whether a SignalReceived event waits for a
+// later wait rather than resolving the last recorded one. An open condition
+// wait keeps its existing pending-signal handling.
+func bufferedSignalReceipt(steps []replayStep, receipt signalPayload) bool {
+	if !strings.HasPrefix(receipt.WaitID, bufferedSignalWait) {
+		return false
+	}
+	if len(steps) != 0 {
+		last := steps[len(steps)-1]
+		if last.condition != nil && last.resolved.IsZero() {
+			return false
+		}
+	}
+	return true
+}
+
+// bufferSignal keeps a receipt until a signal wait takes its identity. A
+// condition wait opened later reads it from the shared pending receipts.
+func bufferSignal(event historyEvent, payload stepEvent, pending map[string]*conditionSignal) (bufferedSignal, error) {
+	receipt := payload.signalPayload
+	if receipt.SignalID == "" || receipt.SignalName == "" || receipt.CommandID == "" || receipt.RunID == "" ||
+		receipt.WorkflowID == "" || receipt.WaitID == bufferedSignalWait || event.Recorded.IsZero() || pending[receipt.SignalID] != nil {
+		return bufferedSignal{}, errors.New("invalid buffered signal receipt")
+	}
+	pending[receipt.SignalID] = &conditionSignal{receipt: receipt, at: event.Recorded, sequence: event.Sequence}
+	return bufferedSignal{event: event, payload: payload}, nil
+}
+
+// takeBufferedSignal gives a newly opened signal wait the buffered receipt
+// whose identity it took.
+func (step *replayStep) takeBufferedSignal(ctx context.Context, opened historyEvent, buffered []bufferedSignal, pending map[string]*conditionSignal, reader replayPayloadReader) ([]bufferedSignal, error) {
+	if !strings.HasPrefix(step.id, bufferedSignalWait) {
+		return buffered, nil
+	}
+	if opened.Recorded.IsZero() {
+		return nil, errors.New("signal wait that took a buffered receipt has no opening time")
+	}
+	step.signal.opened, step.signal.openedSequence = opened.Recorded, opened.Sequence
+	for i, receipt := range buffered {
+		if receipt.payload.WaitID != step.id {
+			continue
+		}
+		if receipt.payload.SignalName != step.signal.name {
+			return nil, errors.New("signal wait took a buffered receipt for another signal")
+		}
+		if err := step.recordSignal(ctx, receipt.event, receipt.payload, reader); err != nil {
+			return nil, err
+		}
+		delete(pending, receipt.payload.SignalID)
+		return slices.Delete(buffered, i, i+1), nil
+	}
+	return nil, errors.New("signal wait took an unknown buffered receipt")
 }
