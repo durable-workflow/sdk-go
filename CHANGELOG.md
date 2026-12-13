@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-13
+
+A minor release of additive features from the
+[v1.x parity plan](https://github.com/durable-workflow/sdk-go/issues/296)
+and optional Avro JSON payloads. Nothing changes for existing code: every new
+option defaults to the v1.0.0 behaviour, and histories recorded by v1.0.0
+replay unchanged. It passed cross-release replay against v1.0.0 in both
+directions before tagging.
+
 ### Added
 
 - Optional Avro JSON payloads
@@ -1038,7 +1047,8 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/durable-workflow/sdk-go/compare/v1.0.0...v1.1.0
 [Laravel Go integration 0.13.0]: https://github.com/durable-workflow/sdk-go/compare/integrations/laravel/v0.12.0...integrations/laravel/v0.13.0
 [workflowtest 1.0.0]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v0.4.0...workflowtest/v1.0.0
 [payloadcrypto 0.3.0]: https://github.com/durable-workflow/sdk-go/compare/payloadcrypto/v0.2.0...payloadcrypto/v0.3.0
