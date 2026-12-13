@@ -109,3 +109,23 @@ same workflow when it authors the default policy.
 | --- | --- | --- |
 | `native-3.56.0-parent-close-request-cancellation-export.json` | `473e25d85484231fd25dcd17d00bf03fd1f6f57937111dc068a5168e73b3f18f` | Cancelled cooperatively: its `AwaitSignal` returned a `*workflow.CancellationError` |
 | `native-3.56.0-parent-close-terminate-export.json` | `98a5917482bb740bad336f410c966e7fedea4df17815466b1b5e9a1f1471a14c` | Terminated |
+## Native external signals
+
+These two files are unmodified Native 3.56.0 history exports (published index
+`sha256:4d0ee7137991f961e5cb584b6a1e6e2e334c70472b7a4d2fe8880a6326b55c60`,
+SQLite). `goparity.sender.plan` first waits for two parallel one-second timers,
+then calls `workflow.SignalExternalWorkflow` seven times:
+- an undeclared signal name and a delivered signal to an open waiter;
+- its own workflow ID (`rejected`/`self_target`);
+- a missing workflow (`target_not_found`/`instance_not_found`);
+- a completed workflow, by current run and by its closed run ID
+  (`target_closed`/`run_not_active`);
+- an unknown run (`target_not_found`/`run_not_found`).
+
+It then sleeps one second and returns the outcomes.
+`external_signal_test.go` defines the same workflow and replays both exports.
+
+| File | SHA-256 | Server |
+| --- | --- | --- |
+| `native-3.56.0-external-signal-export.json` | `98618e2de95a60fd642c1915cd731420dc2ce438b21a5a053e458ae06d17703a` | Default settings (schema version 2) |
+| `native-3.56.0-external-signal-turns-export.json` | `5178a8758b0afb99d120df117f822739817e80fb83c8ea62ab78de8427d4c34c` | `DW_WORKFLOW_TURN_ENROLLMENT=true`, exported with `schema_version=3`. Each external signal resumes on the turn after its command's turn, with no recorded input application. |

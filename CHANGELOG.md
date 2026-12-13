@@ -18,6 +18,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ParentClosePolicyApplied` and `ParentClosePolicyFailed` events that Native
   appends after the parent's outcome. A child with no policy sends none, so
   recorded histories replay unchanged.
+- `workflow.SignalExternalWorkflow` signals another workflow in the same
+  namespace from workflow code
+  ([#283](https://github.com/durable-workflow/sdk-go/issues/283)). It sends
+  Native's `signal_external_workflow` command and returns once the outcome is
+  recorded: nil when the target admitted the signal, or a
+  `*workflow.ExternalSignalError` with the recorded outcome
+  (`target_not_found`, `target_closed` or `rejected`), reason and message.
+  Replay reads `ExternalSignalRequested` and its outcome and never sends
+  again; a changed target, run, signal name or input is a
+  `recorded_command_detail_mismatch`. A worker uses it only when the Server
+  advertises the command, and refuses it with payload protection, since
+  Native admits its arguments only as plain Avro.
 - Worker registration reports the SDK as `sdk_version`, for example
   `durable-workflow-go/1.1.0`, read from the binary's module information
   ([#277](https://github.com/durable-workflow/sdk-go/issues/277)). The Server

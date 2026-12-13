@@ -294,6 +294,27 @@ Go workflow workers opt in when the Server advertises and confirms
 `workflow_cancellation_turn_release`. Workers that also run activities require
 `activity_cancellation_acknowledgement`.
 
+## Signal another workflow
+
+`workflow.SignalExternalWorkflow` sends a signal to another workflow in the
+same namespace as a durable command. The Server records the request and its
+outcome in the sender's history, and replay returns the recorded outcome
+without sending again:
+
+```go
+err := workflow.SignalExternalWorkflow(ctx, "order-42", "", approve, Approval{By: "ops"})
+var failed *workflow.ExternalSignalError
+if errors.As(err, &failed) {
+    // failed.Outcome is target_not_found, target_closed or rejected, with
+    // failed.Reason such as run_not_active.
+}
+```
+
+An empty run ID signals the target's current run. The target receives an
+ordinary signal. It needs Native 3.56.0 or later, which advertises the
+`signal_external_workflow` command, and isn't available with payload
+protection.
+
 ## Futures and selection
 
 `workflow.PrepareActivity` and `workflow.PrepareTimer` return a typed

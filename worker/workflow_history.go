@@ -210,7 +210,14 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 				embeddedUpdateAdmissions[payload.UpdateID] = event.Sequence
 			}
 			continue
-		case "TimerScheduled", "ActivityScheduled", "ChildWorkflowScheduled", "SideEffectRecorded", "SignalWaitOpened", "ConditionWaitOpened", "VersionMarkerRecorded":
+		case "ExternalSignalDelivered", "ExternalSignalFailed":
+			if len(steps) == 0 {
+				return nil, errors.New("external signal outcome has no recorded request")
+			}
+			if err := steps[len(steps)-1].recordExternalSignalOutcome(event, payload.Index); err != nil {
+				return nil, err
+			}
+		case "TimerScheduled", "ActivityScheduled", "ChildWorkflowScheduled", "SideEffectRecorded", "SignalWaitOpened", "ConditionWaitOpened", "VersionMarkerRecorded", "ExternalSignalRequested":
 			var conditionMember parallelConditionMember
 			if event.Kind == "ConditionWaitOpened" {
 				conditionMember, err = payload.parallelGroup.condition()
@@ -571,6 +578,9 @@ func recordedStep(ctx context.Context, event historyEvent, payload stepEvent, re
 	}
 	if kind == "ChildWorkflowScheduled" {
 		return recordedChildStep(payload)
+	}
+	if kind == "ExternalSignalRequested" {
+		return recordedExternalSignal(event)
 	}
 	if kind == "TimerScheduled" {
 		if payload.TimerID == "" || payload.Delay <= 0 {

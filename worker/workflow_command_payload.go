@@ -15,6 +15,10 @@ func (r *Registration) prepareWorkflowCommands(commands []workflowCommand) error
 	}
 	for i := range commands {
 		command := &commands[i]
+		if command.Type == externalSignalCommand {
+			// Native admits external signal arguments only as plain Avro.
+			return &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported, Message: "external signals do not support payload protection"}
+		}
 		arguments, result := workflowCommandBoundaries(command.Type)
 		if (command.Arguments != nil && arguments == "") || (command.Result != nil && result == "") ||
 			(command.Exception != nil && command.Exception.Details != nil) {
