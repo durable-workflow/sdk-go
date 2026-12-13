@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-13
+
+Adds the saga compensation helper from the
+[v1.x parity plan](https://github.com/durable-workflow/sdk-go/issues/296) and
+fixes the replay of a closed run whose activity acknowledged cancellation
+late. Nothing changes for existing code, and histories recorded by v1.1.0
+replay unchanged. It passed cross-release replay against v1.1.0 in both
+directions before tagging.
+
 ### Added
 
 - `workflow.Saga` registers compensations with `AddCompensation(name, func(Context) error)`
@@ -1069,7 +1078,8 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/durable-workflow/sdk-go/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/durable-workflow/sdk-go/compare/v1.0.0...v1.1.0
 [Laravel Go integration 0.13.0]: https://github.com/durable-workflow/sdk-go/compare/integrations/laravel/v0.12.0...integrations/laravel/v0.13.0
 [workflowtest 1.0.0]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v0.4.0...workflowtest/v1.0.0
