@@ -119,6 +119,48 @@ type UpdateFailedError struct {
 // Error reports the outcome without rendering the application message.
 func (err *UpdateFailedError) Error() string { return "workflow update failed" }
 
+// UpdateRejectedError reports an update that was never delivered to the
+// workflow. The workflow's validator rejected its input, or the Server
+// refused it because the update is unknown, the run has closed or the
+// arguments don't match the update's contract. The Server records the
+// rejection in the run's history under UpdateID.
+//
+// StartUpdate and PreparedUpdate.Submit return it inside an
+// *UpdateRequestError, so the request ID stays available. It wraps the
+// Server's refusal, so errors.As with *Error still finds the reason code
+// and HTTP status. Message holds the validator's text, which can come from
+// the application; Error doesn't render it.
+type UpdateRejectedError struct {
+	// WorkflowID and RunID identify the run that recorded the rejection.
+	WorkflowID string
+	RunID      string
+	// UpdateID identifies the rejected update in the run's history. It is
+	// empty when the Server's refusal names none.
+	UpdateID string
+	// Reason is the Server's rejection reason, such as
+	// update_validator_rejected, unknown_update, run_not_active or
+	// invalid_update_arguments.
+	Reason string
+	// Message is the validator's rejection message or the Server's
+	// explanation.
+	Message string
+	// ValidationErrors maps each invalid argument to its messages when the
+	// Server reports them.
+	ValidationErrors map[string][]string
+	cause            error
+}
+
+// Error reports the reason without rendering the rejection message.
+func (err *UpdateRejectedError) Error() string {
+	if err.Reason == "" {
+		return "workflow update rejected"
+	}
+	return "workflow update rejected: " + err.Reason
+}
+
+// Unwrap returns the Server's refusal.
+func (err *UpdateRejectedError) Unwrap() error { return err.cause }
+
 type updateReceipt struct {
 	WorkflowID     string           `json:"workflow_id"`
 	RunID          string           `json:"run_id"`
@@ -131,29 +173,57 @@ type updateReceipt struct {
 	Result         *payloadEnvelope `json:"result_envelope"`
 	FailureID      string           `json:"failure_id"`
 	FailureMessage string           `json:"failure_message"`
+	Reason         string           `json:"rejection_reason"`
+	Message        string           `json:"message"`
+	Errors         json.RawMessage  `json:"validation_errors"`
 }
 
-// DecodeRefusal recognizes the terminal failure receipt returned with HTTP 422.
-// Validation refusals still follow the normal transport error path.
+// DecodeRefusal recognizes the terminal failure receipt returned with HTTP
+// 422 and the rejection receipt returned with HTTP 404, 409 or 422. Other
+// refusals still follow the normal transport error path.
 func (r *updateReceipt) DecodeRefusal(status int, data []byte) {
-	if status != http.StatusUnprocessableEntity {
+	var receipt updateReceipt
+	if json.Unmarshal(data, &receipt) != nil {
 		return
 	}
-	var receipt updateReceipt
-	if json.Unmarshal(data, &receipt) == nil && receipt.Status == "failed" {
+	switch {
+	case receipt.Status == "failed" && status == http.StatusUnprocessableEntity,
+		receipt.Status == "rejected" && (status == http.StatusNotFound || status == http.StatusConflict || status == http.StatusUnprocessableEntity):
 		*r = receipt
 	}
 }
 
 func (c *Client) requestUpdate(ctx context.Context, operation, method, path string, body any, receipt *updateReceipt) error {
 	err := c.request(ctx, operation, method, path, body, receipt)
-	if receipt.Status == "failed" {
-		var refusal *Error
-		if errors.As(err, &refusal) && refusal.StatusCode == http.StatusUnprocessableEntity {
+	var refusal *Error
+	if err == nil || !errors.As(err, &refusal) {
+		return err
+	}
+	switch receipt.Status {
+	case "failed":
+		if refusal.StatusCode == http.StatusUnprocessableEntity {
 			return nil
 		}
+	case "rejected":
+		return receipt.rejection(err)
 	}
 	return err
+}
+
+func (r updateReceipt) rejection(cause error) *UpdateRejectedError {
+	var fields map[string][]string
+	if json.Unmarshal(r.Errors, &fields) != nil || len(fields) == 0 {
+		fields = nil
+	}
+	reason := r.Reason
+	var refusal *Error
+	if reason == "" && errors.As(cause, &refusal) {
+		reason = refusal.Code
+	}
+	return &UpdateRejectedError{
+		WorkflowID: r.WorkflowID, RunID: r.RunID, UpdateID: r.UpdateID, Reason: reason,
+		Message: r.Message, ValidationErrors: fields, cause: cause,
+	}
 }
 
 // StartUpdate submits typed input to a named handler on the selected run and
@@ -216,6 +286,10 @@ func submitUpdate[Out any](ctx context.Context, c *Client, workflowID, runID, na
 		"/update/" + url.PathEscape(name)
 	var receipt updateReceipt
 	if err := c.requestUpdate(ctx, operation, http.MethodPost, path, body, &receipt); err != nil {
+		var rejected *UpdateRejectedError
+		if errors.As(err, &rejected) && (rejected.WorkflowID != workflowID || rejected.UpdateID == "") {
+			err = &Error{Operation: operation, Endpoint: c.http.Endpoint(), Code: "invalid_update_receipt"}
+		}
 		return nil, &UpdateRequestError{RequestID: requestID, cause: err}
 	}
 	target := receipt.RequestedRunID
@@ -272,6 +346,10 @@ func (h *UpdateHandle[Out]) Result(ctx context.Context) (_ Out, err error) {
 	for {
 		var response updateReceipt
 		if err := h.client.requestUpdate(ctx, operation, http.MethodGet, path, nil, &response); err != nil {
+			var rejected *UpdateRejectedError
+			if errors.As(err, &rejected) && (rejected.WorkflowID != h.WorkflowID || rejected.UpdateID != h.UpdateID) {
+				err = &Error{Operation: operation, Endpoint: h.client.http.Endpoint(), Code: "invalid_update_receipt"}
+			}
 			return zero, err
 		}
 		if response.WorkflowID != h.WorkflowID || response.UpdateID != h.UpdateID || response.RunID == "" {

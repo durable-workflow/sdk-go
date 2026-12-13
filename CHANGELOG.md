@@ -20,6 +20,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unversioned worker, as before. Native 3.56.0 refuses the whole workflow list
   page when it contains a build-pinned run
   ([server#1791](https://github.com/durable-workflow/server/issues/1791)).
+- `client.UpdateRejectedError` reports an update that was never delivered to
+  the workflow ([#278](https://github.com/durable-workflow/sdk-go/issues/278)):
+  its validator rejected it, or the Server rejected it as `unknown_update`,
+  `run_not_active` or `invalid_update_arguments`. It carries `WorkflowID`,
+  `RunID`, the `UpdateID` recorded in history, `Reason`, the validator's
+  `Message` and any `ValidationErrors`. `StartUpdate`, `PreparedUpdate.Submit`
+  and `UpdateHandle.Result` return it. It sits inside the existing
+  `*UpdateRequestError` and wraps the existing `*Error`, so code that matches
+  either type and its `Code` keeps working. Like `UpdateFailedError`, its
+  `Error` text doesn't include the application message.
 
 ## [workflowtest 1.2.0] - 2026-12-13
 

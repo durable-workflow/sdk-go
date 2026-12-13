@@ -83,6 +83,10 @@ Register an optional admission check with `worker.RegisterUpdateValidator`
 using the same typed reference as `worker.RegisterUpdate`. The validator
 receives a `workflow.ReadOnlyContext` with the replayed clock and workflow
 values. Returning an error refuses the request before the update handler runs.
+The client then returns a `*client.UpdateRejectedError` with the rejected
+update's `UpdateID`, the `Reason` and the validator's `Message`. The same type
+reports updates the Server rejects as `unknown_update`, `run_not_active` or
+`invalid_update_arguments`.
 
 If the worker cannot decode the arguments of a newly claimed update or bind
 them to the handler's input type, it fails the update before calling the
