@@ -143,6 +143,8 @@ type workflowCommand struct {
 	Satisfied          bool                                 `json:"satisfied,omitempty"`
 	InputReceipt       int                                  `json:"input_receipt_sequence,omitempty"`
 	Arguments          *avroEnvelope                        `json:"arguments,omitempty"`
+	TargetWorkflowID   string                               `json:"workflow_id,omitempty"`
+	TargetRunID        string                               `json:"run_id,omitempty"`
 	Result             *avroEnvelope                        `json:"result,omitempty"`
 	Exception          *failure.Application                 `json:"exception,omitempty"`
 	source             workflowcontext.Source
@@ -166,6 +168,7 @@ type replayStep struct {
 	activity                *activityStep
 	child                   *childStep
 	sideEffect              *sideEffectStep
+	external                *externalSignalStep
 	patch                   *workflowPatchMarker
 	numericVersion          bool
 	signal                  *signalStep
@@ -242,6 +245,7 @@ type workflowReplay struct {
 
 	cooperativeCancellation bool
 	timerSelection          bool
+	externalSignals         bool
 }
 
 type replayOptions struct {
@@ -270,6 +274,7 @@ type replayOptions struct {
 
 	cooperativeCancellation bool
 	timerSelection          bool
+	externalSignals         bool
 }
 
 func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch) (replayResult, bool) {
@@ -330,7 +335,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		signalHandlers: options.signalHandlers, anchorConditions: options.anchorConditions,
 		conditionUpdateWait: options.conditionUpdateWait, conditionBindings: options.conditionBindings,
 		cancellation: options.cancellation, cooperativeCancellation: options.cooperativeCancellation,
-		timerSelection: options.timerSelection,
+		timerSelection: options.timerSelection, externalSignals: options.externalSignals,
 	}
 	for _, step := range steps {
 		if step.selection.index == 0 && step.selectionHistory != nil && step.selectionHistory.cancelledAt != 0 {
@@ -405,6 +410,7 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 	}
 	ctx = workflowcontext.WithConditionRuntime(ctx, r.awaitCondition)
 	ctx = workflowcontext.WithChildRuntime(ctx, r.callChildWorkflow)
+	ctx = workflowcontext.WithExternalSignalRuntime(ctx, r.signalExternal)
 	ctx = workflowcontext.WithParallelRuntime(ctx, r.parallel)
 	ctx = workflowcontext.WithSelectionRuntime(ctx, r.selectActivityTimer)
 	ctx = workflowcontext.WithPatchRuntime(ctx, func(id string, source workflowcontext.Source) (bool, error) {
@@ -659,6 +665,9 @@ func (step replayStep) kind() string {
 	}
 	if step.sideEffect != nil {
 		return "side effect"
+	}
+	if step.external != nil {
+		return "external signal"
 	}
 	if step.patch != nil {
 		return "version marker"

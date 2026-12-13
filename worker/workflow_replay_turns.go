@@ -123,6 +123,12 @@ func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep) erro
 		if step.patch != nil || step.sideEffect != nil {
 			continue
 		}
+		if step.external != nil {
+			if turnIndex, err = projection.bindExternalSignal(step, applications, turnIndex, lastTurn); err != nil {
+				return err
+			}
+			continue
+		}
 		updateTurn := turnIndex
 		updateSourceMatches := false
 		for _, update := range step.updates {

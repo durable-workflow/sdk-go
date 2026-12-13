@@ -38,9 +38,11 @@ type Context struct {
 	version      func(string, Source) (int, error)
 	parallel     func(Context, []func(Context) error, Source) error
 	selection    selectionRuntime
-	offline      bool
-	pause        func() func()
-	atOperation  func(ReadOnlyContext)
+	// externalSignal sends a signal_external_workflow command.
+	externalSignal func(ExternalSignal, Source) (ExternalSignalOutcome, error)
+	offline        bool
+	pause          func() func()
+	atOperation    func(ReadOnlyContext)
 }
 
 var silentLogger = slog.New(slog.DiscardHandler)

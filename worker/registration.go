@@ -131,6 +131,7 @@ type Registration struct {
 	childTurnInputs bool
 	stagedPatches   bool
 	timerSelection  bool
+	externalSignals bool
 	patchIDs        map[string]struct{}
 	metrics         metrics.Recorder
 	readyAge        bool
@@ -183,6 +184,19 @@ type workerCancellationCapabilities struct {
 type workerSelectionCapabilities struct {
 	ActivityTimerSelection json.RawMessage `json:"activity_timer_selection"`
 	SupportedCommands      []string        `json:"supported_workflow_task_commands"`
+	ExternalSignals        json.RawMessage `json:"signal_external_workflow"`
+}
+
+// supportsExternalSignals reads the signal_external_workflow flag, as a
+// boolean or a {"supported": true} declaration, and the command in the
+// supported workflow-task commands.
+func (capabilities workerSelectionCapabilities) supportsExternalSignals() bool {
+	var declaration struct {
+		Supported bool `json:"supported"`
+	}
+	flag := string(capabilities.ExternalSignals) == "true" ||
+		(json.Unmarshal(capabilities.ExternalSignals, &declaration) == nil && declaration.Supported)
+	return flag && slices.Contains(capabilities.SupportedCommands, externalSignalCommand)
 }
 
 // activityFailureCauses is the v1 cause list bound this registration's
@@ -533,6 +547,8 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		stagedPatches:   turnHistory && offerStaged && response.ServerCapabilities.StagedPatches.supportsWorkflowTurns(),
 		timerSelection: ad.ServerCapabilities.supportsActivityTimerSelection() &&
 			response.ServerCapabilities.supportsActivityTimerSelection(),
+		externalSignals: ad.ServerCapabilities.supportsExternalSignals() &&
+			response.ServerCapabilities.supportsExternalSignals(),
 		patchIDs:             patchIDs,
 		metrics:              config.Metrics,
 		readyAge:             string(ad.ServerCapabilities.ClaimedTaskReadyAge) == "true",
