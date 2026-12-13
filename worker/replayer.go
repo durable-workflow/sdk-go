@@ -275,11 +275,11 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 			}
 		}
 	}
-	terminal := bundle.Events[len(bundle.Events)-1]
-	if terminal.Sequence != bundle.Workflow.Last {
+	if bundle.Events[len(bundle.Events)-1].Sequence != bundle.Workflow.Last {
 		return errors.New("workflow history export is missing its recorded outcome")
 	}
-	events := bundle.Events
+	events := withoutParentCloseRecords(bundle.Events, func(event exportedHistoryEvent) string { return event.Type })
+	terminal := events[len(events)-1]
 	if turns == nil {
 		events = events[:len(events)-1]
 	}

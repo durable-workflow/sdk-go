@@ -93,3 +93,19 @@ each export offline.
 | `native-3.56.0-early-sleep-export.json` | `da8a5f58948b34cb6a6a1e9ca37b57e5321946057a14150cf546e354b0e9b4fe` | `goparity.inbox` with input `sleep-first`. Both `note` signals arrive before the first task, with buffered `signal-command:` wait IDs. The workflow sleeps one second, then each `SignalWaitOpened` takes a buffered identity. The wait resolves at its opening time, after the timer. |
 | `native-3.56.0-early-condition-sleep-export.json` | `07710ef443c8eb39dfb6cb63f89996953b8656147da5caf7afdb3b654810a2c5` | `goparity.counter` with input `sleep-first`. The same two signals reach an `AwaitCondition` that opens after the timer. Each wake applies one buffered receipt, and the result is `count:2`. |
 | `native-3.56.0-sws-reuse-export.json` | `60c2606363a9a08e99bb2fb21484dcd53a2d13da52a9aa3b5e07b7de9edeca70` | `goparity.inbox` started by signal-with-start. Two later signal-with-start requests reuse the open run and record `StartAccepted` with outcome `returned_existing_active` before their signals. The result is `inbox:start:4`. |
+## Native parent-close policies
+
+These two files are unmodified Native 3.56.0 history exports (published index
+`sha256:4d0ee7137991f961e5cb584b6a1e6e2e334c70472b7a4d2fe8880a6326b55c60`,
+SQLite, default settings). `goparity.parent` calls
+`goparity.waiter` with `CallChildWorkflowWithOptions`, using the parent's input
+as the `ParentClosePolicy`. The child waits for a `release` signal that never
+comes. Each parent was cancelled with `RequestCancellation` while it waited, so
+its history ends `WorkflowCancelled, ParentClosePolicyApplied`.
+`parent_close_policy_test.go` replays them, and checks that replay refuses the
+same workflow when it authors the default policy.
+
+| File | SHA-256 | Child outcome |
+| --- | --- | --- |
+| `native-3.56.0-parent-close-request-cancellation-export.json` | `473e25d85484231fd25dcd17d00bf03fd1f6f57937111dc068a5168e73b3f18f` | Cancelled cooperatively: its `AwaitSignal` returned a `*workflow.CancellationError` |
+| `native-3.56.0-parent-close-terminate-export.json` | `98a5917482bb740bad336f410c966e7fedea4df17815466b1b5e9a1f1471a14c` | Terminated |

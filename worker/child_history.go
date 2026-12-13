@@ -145,14 +145,16 @@ func (r *workflowReplay) callChildWorkflow(name, arguments string, options workf
 		return err
 	}
 	if r.cursor == len(r.steps) {
-		if childPolicy(options.CancellationPolicy) != "abandon" && !r.cooperativeCancellation && !r.offline {
+		// Native needs a cooperative claim for these policies.
+		if (childPolicy(options.CancellationPolicy) != "abandon" || options.ParentClosePolicy == "request_cancellation") &&
+			!r.cooperativeCancellation && !r.offline {
 			r.fault = errors.New("child workflow cancellation policy requires a negotiated cooperative worker")
 			return r.fault
 		}
 		return r.yield(&workflowCommand{
 			Type: "start_child_workflow", Sequence: r.nextSequence(), WorkflowType: name,
 			Arguments: &avroEnvelope{Codec: "avro", Blob: arguments}, CancellationPolicy: options.CancellationPolicy,
-			source: source,
+			ParentClosePolicy: options.ParentClosePolicy, source: source,
 		})
 	}
 	step := r.steps[r.cursor]
@@ -162,7 +164,7 @@ func (r *workflowReplay) callChildWorkflow(name, arguments string, options workf
 	child := step.child
 	identity := child.identity
 	if identity.WorkflowType != name || identity.RequestedID != "" ||
-		childPolicy(identity.ParentClose) != "abandon" ||
+		childPolicy(identity.ParentClose) != childPolicy(options.ParentClosePolicy) ||
 		childPolicy(identity.Cancellation) != childPolicy(options.CancellationPolicy) {
 		r.fault = shapeMismatch(r.cursor+1, "child workflow", "child workflow", "recorded_command_detail_mismatch",
 			"workflow changed the child type or options", source)
@@ -194,4 +196,21 @@ func childPolicy(policy string) string {
 		return "abandon"
 	}
 	return policy
+}
+
+// withoutParentCloseRecords drops the ParentClosePolicyApplied and
+// ParentClosePolicyFailed events Native appends after a run's outcome when it
+// applies its children's parent-close policies. The workflow authored none of
+// them, so replay ends at the outcome. At least one event always remains.
+func withoutParentCloseRecords[E any](history []E, kind func(E) string) []E {
+	end := len(history)
+	for end > 1 {
+		switch kind(history[end-1]) {
+		case "ParentClosePolicyApplied", "ParentClosePolicyFailed":
+			end--
+			continue
+		}
+		break
+	}
+	return history[:end]
 }

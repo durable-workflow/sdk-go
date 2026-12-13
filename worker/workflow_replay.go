@@ -132,6 +132,7 @@ type workflowCommand struct {
 	TaskQueue          string                               `json:"queue,omitempty"`
 	RetryPolicy        *workflowcontext.ActivityRetryPolicy `json:"retry_policy,omitempty"`
 	CancellationPolicy string                               `json:"cancellation_policy,omitempty"`
+	ParentClosePolicy  string                               `json:"parent_close_policy,omitempty"`
 	Type               string                               `json:"type"`
 	Sequence           int                                  `json:"sequence,omitempty"`
 	DelaySeconds       int64                                `json:"delay_seconds,omitempty"`

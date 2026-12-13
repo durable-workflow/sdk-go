@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `workflow.ChildWorkflowOptions.ParentClosePolicy` chooses what happens to a
+  child that is still open when its parent closes
+  ([#281](https://github.com/durable-workflow/sdk-go/issues/281)):
+  `ParentCloseAbandon` (the default, as before), `ParentCloseRequestCancel`,
+  `ParentCloseRequestCancellation` (cooperative, which needs a worker that
+  negotiated cooperative cancellation) or `ParentCloseTerminate`. Replay
+  compares the recorded policy with the authored one, and ignores the
+  `ParentClosePolicyApplied` and `ParentClosePolicyFailed` events that Native
+  appends after the parent's outcome. A child with no policy sends none, so
+  recorded histories replay unchanged.
 - Worker registration reports the SDK as `sdk_version`, for example
   `durable-workflow-go/1.1.0`, read from the binary's module information
   ([#277](https://github.com/durable-workflow/sdk-go/issues/277)). The Server
