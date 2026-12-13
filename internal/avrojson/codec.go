@@ -78,7 +78,7 @@ func Datum(blob string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	writer := datumWriter{left: MaxValues, buf: make([]byte, 0, len(blob)*2)}
+	writer := datumWriter{left: MaxValues, buf: make([]byte, 0, len(blob))}
 	if err := writer.value(value, 0); err != nil {
 		return nil, err
 	}
