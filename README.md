@@ -100,6 +100,35 @@ retries safe: the Server returns the original receipt with `Retained` set.
 It needs Native 3.56.0 or later, which advertises the `signal_with_start`
 capability.
 
+### List workflows
+
+`client.ListWorkflows` reads one page of the namespace's runs, newest first.
+Filter by `WorkflowType`, by `Status` (`client.StatusBucketRunning`,
+`StatusBucketCompleted` or `StatusBucketFailed`) or with a visibility `Query`,
+and choose a `PageSize` from 1 to 200 (50 by default). Pass the page's
+`NextPageToken` back in `ListOptions` to read the next page, or range over
+`Workflows` to follow every page:
+
+```go
+for summary, err := range sdk.Workflows(ctx, client.ListOptions{Status: client.StatusBucketRunning}) {
+	if err != nil {
+		return err
+	}
+	handle, err := client.SelectRun[string](sdk, summary.WorkflowID, summary.RunID)
+	// ...
+}
+```
+
+`client.ListRuns` and `Runs` list the runs of one workflow, including the
+runs it continued as new, oldest first or with `NewestFirst`.
+
+Native Server 3.56.0 refuses a whole list page with a `*client.Error` whose
+`Code` is `unqualified_build_visibility` (HTTP 409) when the page would
+contain a run pinned to a worker build, which happens once a worker registers
+with `worker.Config.BuildID`
+([server#1791](https://github.com/durable-workflow/server/issues/1791)).
+`ListRuns` still lists such runs and reports their `BuildID`.
+
 ### Update input and replay failures
 
 Register an optional admission check with `worker.RegisterUpdateValidator`
