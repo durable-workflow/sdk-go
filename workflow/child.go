@@ -10,11 +10,34 @@ import (
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
-// ChildWorkflowOptions controls cancellation while the parent waits.
-// A zero policy leaves the child running independently.
+// ChildWorkflowOptions controls cancellation while the parent waits and what
+// happens to the child when the parent closes. Zero policies leave the child
+// running independently.
 type ChildWorkflowOptions struct {
 	CancellationPolicy ChildCancellationPolicy
+	// ParentClosePolicy applies when the parent run closes, by completing,
+	// failing, being cancelled, terminated or timing out, while the child is
+	// still open. It is recorded with the child and checked on replay.
+	ParentClosePolicy ParentClosePolicy
 }
+
+// ParentClosePolicy controls an open child when its parent run closes.
+type ParentClosePolicy string
+
+const (
+	// ParentCloseAbandon leaves the child running. It is the default.
+	ParentCloseAbandon ParentClosePolicy = "abandon"
+	// ParentCloseRequestCancel cancels the child at once, without cooperative
+	// cleanup, and records it as cancelled.
+	ParentCloseRequestCancel ParentClosePolicy = "request_cancel"
+	// ParentCloseRequestCancellation asks the child to cancel cooperatively,
+	// under the parent's cancellation lineage and cleanup deadline. The
+	// child's waits return a *CancellationError so it can clean up. It needs
+	// a worker that negotiated cooperative cancellation.
+	ParentCloseRequestCancellation ParentClosePolicy = "request_cancellation"
+	// ParentCloseTerminate terminates the child at once.
+	ParentCloseTerminate ParentClosePolicy = "terminate"
+)
 
 // ChildCancellationPolicy controls cancellation while the parent waits.
 type ChildCancellationPolicy string
@@ -29,7 +52,8 @@ const (
 )
 
 // CallChildWorkflow starts a child on the parent's task queue and waits for its
-// terminal result. Closing the parent leaves the child running. A recorded
+// terminal result. Closing the parent leaves the child running; use
+// CallChildWorkflowWithOptions to choose a ParentClosePolicy. A recorded
 // child failure returns a *durableworkflow.ChildWorkflowError.
 // Replay uses the child identity and outcome in parent history. The child
 // run's export contains its input arguments.
@@ -38,8 +62,8 @@ func CallChildWorkflow[In, Out any](ctx Context, ref durableworkflow.WorkflowRef
 	return callChildWorkflow(ctx, ref, input, ChildWorkflowOptions{}, workflowcontext.Caller())
 }
 
-// CallChildWorkflowWithOptions starts a child with an explicit cancellation
-// policy and waits for its terminal result.
+// CallChildWorkflowWithOptions starts a child with explicit cancellation and
+// parent-close policies and waits for its terminal result.
 func CallChildWorkflowWithOptions[In, Out any](ctx Context, ref durableworkflow.WorkflowRef[In, Out], input In, options ChildWorkflowOptions) (Out, error) {
 	return callChildWorkflow(ctx, ref, input, options, workflowcontext.Caller())
 }
@@ -51,6 +75,11 @@ func callChildWorkflow[In, Out any](ctx Context, ref durableworkflow.WorkflowRef
 	case "", ChildCancellationAbandon, ChildCancellationTryCancel, ChildCancellationWaitForCompletion:
 	default:
 		return result, errors.New("invalid child workflow cancellation policy")
+	}
+	switch options.ParentClosePolicy {
+	case "", ParentCloseAbandon, ParentCloseRequestCancel, ParentCloseRequestCancellation, ParentCloseTerminate:
+	default:
+		return result, errors.New("invalid child workflow parent-close policy")
 	}
 	name := names.TrimWire(ref.Name())
 	if !names.Valid(name) || len(name) > 191 || reflect.TypeFor[In]().Kind() != reflect.Struct {
@@ -66,6 +95,7 @@ func callChildWorkflow[In, Out any](ctx Context, ref durableworkflow.WorkflowRef
 	}
 	err = workflowcontext.CallChildWorkflow(ctx.state(), name, blob, workflowcontext.ChildWorkflowOptions{
 		CancellationPolicy: string(options.CancellationPolicy),
+		ParentClosePolicy:  string(options.ParentClosePolicy),
 	}, &result, source)
 	return result, err
 }
