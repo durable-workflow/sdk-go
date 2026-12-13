@@ -6,6 +6,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `workflow.Saga` registers compensations with `AddCompensation(name, func(Context) error)`
+  and `Compensate(ctx, cause)` runs them in reverse registration order
+  ([#282](https://github.com/durable-workflow/sdk-go/issues/282)). It stops at
+  the first failed compensation unless `SagaOptions.ContinueOnError` is set,
+  and reports failures as a `*workflow.SagaCompensationError` with each
+  compensation's name, registration order and error. The error unwraps to the
+  initiating failure, so the run keeps its `ApplicationError` type. A
+  cancellation delivered at a compensation's wait still closes the run as
+  cancelled. Compensations are ordinary workflow operations, so the saga adds
+  no history or command and replays the Rust SDK's recorded compensation
+  history.
+
+### Fixed
+
+- Replay of a closed run no longer refuses the history when an activity's
+  worker acknowledged a cancellation only after the run closed
+  ([#309](https://github.com/durable-workflow/sdk-go/issues/309)). Native then
+  records `ActivityCancellationAcknowledged` after the run's outcome, and
+  `ReplayExport` reported `workflow history export has an unsupported run
+  outcome`. Replay now ends at the outcome, as it does for the parent-close
+  records. In an open run the acknowledgement is still an activity stop.
+
 ## [1.1.0] - 2026-12-13
 
 A minor release of additive features from the
@@ -109,7 +133,6 @@ directions before tagging.
   is `unqualified_build_visibility` (HTTP 409)
   ([server#1791](https://github.com/durable-workflow/server/issues/1791));
   `ListRuns` still lists those runs and reports their `BuildID`.
-
 ### Fixed
 
 - Cancellation-delivery history refresh compares an event's payload with its
@@ -130,7 +153,6 @@ directions before tagging.
 - Replay accepts the `StartAccepted` event, with outcome
   `returned_existing_active`, that signal-with-start records on an open run
   it reuses (#299).
-
 ## [workflowtest 1.2.0] - 2026-12-13
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.2.0,

@@ -43,6 +43,7 @@ type Context struct {
 	offline        bool
 	pause          func() func()
 	atOperation    func(ReadOnlyContext)
+	interrupted    func() bool
 }
 
 var silentLogger = slog.New(slog.DiscardHandler)
@@ -103,6 +104,19 @@ func WithRuntime(clock func() time.Time, sleep func(time.Duration, Source) error
 		view: ReadOnlyContext{clock: clock}, sleep: sleep, activity: activity,
 		continuation: continuation, sideEffect: sideEffect, awaitSignal: awaitSignal, pause: pause,
 	}
+}
+
+// WithInterruption reports when the replay has suspended at a task boundary
+// or faulted, so helpers stop calling workflow code that cannot run.
+func WithInterruption(ctx Context, interrupted func() bool) Context {
+	ctx.interrupted = interrupted
+	return ctx
+}
+
+// Interrupted reports whether the replay can no longer run workflow
+// operations in this attempt. Every later operation returns the same error.
+func Interrupted(ctx Context) bool {
+	return ctx.interrupted != nil && ctx.interrupted()
 }
 
 // Pause pauses workflow diagnostics while an SDK operation runs.

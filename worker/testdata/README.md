@@ -51,6 +51,36 @@ The full child-failure replay and Go-produced live capture are tracked in
 [#4](https://github.com/durable-workflow/sdk-go/issues/4) and
 [#54](https://github.com/durable-workflow/sdk-go/issues/54).
 
+`TestReplayPublishedNativeSagaWithSagaHelper` replays the same export with
+the Go workflow written with `workflow.Saga`, which shows that the helper adds
+no command or history of its own.
+
+## Go saga cancelled during compensation
+
+`native-3.56.0-go-saga-cancelled-compensation-export.json` is the unmodified
+portable history envelope (`durable-workflow.portable.history-export`
+revision 1) returned by `handle.ExportPortableHistory` for a Go
+`workflow.Saga` run on Native 3.56.0. The file SHA-256 is
+`ffa66ec7919576296c4e37eccc426f720c661308eb0df3bf170bb15483117de7`.
+
+Run `01M9R9MB0G3E33B0M4M3A4V65X` of `fixture.saga-trip` books a flight, a
+hotel and a car (command sequences 1–3), and the charge at sequence 4 fails
+with `payment.declined`. With `ContinueOnError`, the saga cancels the car
+(sequence 5). A cooperative cancellation requested while the hotel
+compensation runs is delivered at its activity wait (sequence 6). The flight
+compensation still runs (sequence 7), and the run closes `cancelled`.
+`TestReplayGoSagaCancelledDuringCompensation` replays it and checks that
+stopping at the cancelled compensation, or hiding the cancellation, no longer
+replays.
+
+`native-3.56.0-go-saga-late-cancellation-ack-export.json` records the same
+saga again as run `01M9R9RY0KSX5YNBSAB3Y3NX86`. Its file SHA-256 is
+`264492d87f0ee098fdf298b4e6877e8700ebb4b50acc31ae250b80600e51a974`. Here the
+hotel activity's worker acknowledged the cancellation only after the run had
+closed, so `ActivityCancellationAcknowledged` follows `WorkflowCancelled`
+([#309](https://github.com/durable-workflow/sdk-go/issues/309)). The same test
+replays it.
+
 ## SDK metrics contract
 
 `sdk-metrics-contract.json` copies the shared revision 2 recorder contract from

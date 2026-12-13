@@ -198,11 +198,36 @@ func childPolicy(policy string) string {
 	return policy
 }
 
-// withoutParentCloseRecords drops the ParentClosePolicyApplied and
-// ParentClosePolicyFailed events Native appends after a run's outcome when it
-// applies its children's parent-close policies. The workflow authored none of
-// them, so replay ends at the outcome. At least one event always remains.
+// withoutParentCloseRecords drops the records Native appends after a run's
+// outcome. ParentClosePolicyApplied and ParentClosePolicyFailed record the
+// parent-close policies of its children. ActivityCancellationAcknowledged
+// records an activity worker that acknowledged a cancellation only after the
+// run had closed. The workflow authored none of them, so replay ends at the
+// outcome. An acknowledgement is dropped only when the run's outcome precedes
+// it; in an open run it is an ordinary activity stop. At least one event
+// always remains.
 func withoutParentCloseRecords[E any](history []E, kind func(E) string) []E {
+	end := len(history)
+	acknowledged := false
+	for end > 1 {
+		switch kind(history[end-1]) {
+		case "ParentClosePolicyApplied", "ParentClosePolicyFailed":
+			end--
+			continue
+		case "ActivityCancellationAcknowledged":
+			end--
+			acknowledged = true
+			continue
+		}
+		break
+	}
+	if acknowledged && !workflowOutcomeEvent(kind(history[end-1])) {
+		return withoutParentClosePolicies(history, kind)
+	}
+	return history[:end]
+}
+
+func withoutParentClosePolicies[E any](history []E, kind func(E) string) []E {
 	end := len(history)
 	for end > 1 {
 		switch kind(history[end-1]) {
@@ -213,4 +238,13 @@ func withoutParentCloseRecords[E any](history []E, kind func(E) string) []E {
 		break
 	}
 	return history[:end]
+}
+
+func workflowOutcomeEvent(kind string) bool {
+	switch kind {
+	case "WorkflowCompleted", "WorkflowFailed", "WorkflowCancelled", "WorkflowTerminated",
+		"WorkflowTimedOut", "WorkflowContinuedAsNew":
+		return true
+	}
+	return false
 }
