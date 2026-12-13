@@ -277,6 +277,13 @@ cleanup. `workflow.CallActivityWithOptions` and
 `workflow.CallChildWorkflowWithOptions` let the parent choose whether to wait
 for the activity or child to stop.
 
+`ChildWorkflowOptions.ParentClosePolicy` decides what happens to a child that
+is still open when its parent closes. `ParentCloseAbandon`, the default, leaves
+it running. `ParentCloseRequestCancellation` asks it to cancel cooperatively
+under the parent's cancellation lineage. `ParentCloseRequestCancel` cancels it
+at once, and `ParentCloseTerminate` terminates it. The Server applies the policy
+and records `ParentClosePolicyApplied` after the parent's outcome.
+
 Use `handle.Terminate(ctx, client.TerminationOptions{Reason: "..."})` to
 close the selected run at once with status `terminated`. No workflow cleanup
 runs, and `Result` returns a `*client.Error` with `Code` `terminated`. A run

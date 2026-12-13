@@ -137,6 +137,7 @@ func ReplayActivity(ctx Context, name, arguments string, destination any, source
 // ChildWorkflowOptions contains the durable policies authored with a child.
 type ChildWorkflowOptions struct {
 	CancellationPolicy string
+	ParentClosePolicy  string
 }
 
 // WithChildRuntime provides the replay-owned child workflow call.

@@ -43,6 +43,7 @@ func (r *Registration) replayObservation(ctx context.Context, task *workflowObse
 	if !task.Clock.matchesHistory(prefix) {
 		return workflow.ReadOnlyContext{}, errors.New("history does not match its canonical replay clock"), false
 	}
+	prefix = withoutParentCloseRecords(prefix, func(event historyEvent) string { return event.Kind })
 	var turns *replayTurnPlan
 	var flags *replayBehaviorFlags
 	tail := prefix[len(prefix)-1]
