@@ -1,7 +1,6 @@
 package worker
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -227,5 +226,5 @@ func (r *Registration) refreshCancellationHistory(ctx context.Context, path stri
 func sameCancellationHistoryEvent(before, after historyEvent) bool {
 	return before.Sequence == after.Sequence && before.ID == after.ID && before.Kind == after.Kind &&
 		before.CommandID == after.CommandID &&
-		before.Recorded.Equal(after.Recorded) && bytes.Equal(before.Payload, after.Payload)
+		before.Recorded.Equal(after.Recorded) && sameHistoryPayload(before.Payload, after.Payload)
 }

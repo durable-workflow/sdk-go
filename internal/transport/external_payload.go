@@ -250,14 +250,14 @@ func (c *HTTP) uploadExternalPayload(ctx context.Context, capability ExternalPay
 	defer response.Body.Close()
 	status = response.StatusCode
 	if status < 200 || status >= 300 {
-		return ref, nil, c.decodeResponse(operation, response, receipt)
+		return ref, nil, c.decodeResponse(operation, http.MethodPost, externalUploadPath, status, readAnswer(response), receipt)
 	}
 	invalid := &Error{Operation: operation, Endpoint: c.endpoint, StatusCode: status, Code: "invalid_external_payload_receipt"}
 	contentType, _, err := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	if status != http.StatusCreated || err != nil || contentType != "application/json" {
 		return ref, nil, invalid
 	}
-	if err := c.decodeResponse(operation, response, receipt); err != nil {
+	if err := c.decodeResponse(operation, http.MethodPost, externalUploadPath, status, readAnswer(response), receipt); err != nil {
 		return ref, nil, err
 	}
 	if receipt.Schema != externalUploadSchema || receipt.Version != 1 {
@@ -319,7 +319,7 @@ func (c *HTTP) FetchExternalPayload(ctx context.Context, capability ExternalPayl
 	defer response.Body.Close()
 	status = response.StatusCode
 	if status < 200 || status >= 300 {
-		return nil, c.decodeResponse(operation, response, nil)
+		return nil, c.decodeResponse(operation, http.MethodGet, path, status, readAnswer(response), nil)
 	}
 	failure := &Error{Operation: operation, Endpoint: c.endpoint, StatusCode: status, Code: externalIntegrityCode}
 	contentType, _, err := mime.ParseMediaType(response.Header.Get("Content-Type"))

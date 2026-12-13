@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"go.durable-workflow.com/sdk/internal/avrojson"
 	"go.durable-workflow.com/sdk/metrics"
 )
 
@@ -27,6 +28,12 @@ type Config struct {
 	Logger     *slog.Logger
 	Metrics    metrics.Recorder
 	Plane      string
+	// AvroJSON opts in to Avro JSON payloads (server#1598). The transport
+	// converts the payloads of a request to Avro JSON only on routes whose
+	// Server switch discovery advertises, resends once as binary after a
+	// 422 unsupported_payload_codec, and converts every Avro JSON envelope in
+	// an answer back to canonical binary before the SDK reads it.
+	AvroJSON bool
 }
 
 // HTTP sends requests for one namespace.
@@ -41,6 +48,9 @@ type HTTP struct {
 	// leaseToken is the worker's registration token, attached to its lease
 	// requests when the server advertises lease_registration_token.
 	leaseToken string
+	// avroJSON is nil unless the transport was opted in to Avro JSON. Copies
+	// of the transport share it.
+	avroJSON *avroJSONState
 }
 
 // leaseRequestPath matches the worker lease requests that prove the lease
@@ -107,7 +117,7 @@ func New(config Config) (*HTTP, error) {
 			},
 		}
 	}
-	return &HTTP{
+	transport := &HTTP{
 		endpoint:    strings.TrimRight(endpoint.String(), "/"),
 		namespace:   config.Namespace,
 		token:       config.Token,
@@ -115,7 +125,11 @@ func New(config Config) (*HTTP, error) {
 		logger:      config.Logger,
 		metrics:     config.Metrics,
 		metricPlane: config.Plane,
-	}, nil
+	}
+	if config.AvroJSON {
+		transport.avroJSON = &avroJSONState{}
+	}
+	return transport, nil
 }
 
 // Error reports a failed HTTP request. Code is the server's reason
@@ -219,22 +233,55 @@ func (c *HTTP) Request(ctx context.Context, operation, method, path, header, ver
 				"duration", time.Since(start), "failed", err != nil)
 		}()
 	}
-	var input *bytes.Reader
+	var data []byte
 	if body != nil {
-		data, err := json.Marshal(body)
-		if err != nil {
+		if data, err = json.Marshal(body); err != nil {
 			return err
 		}
 		if data, err = c.withLeaseCredential(method, path, data); err != nil {
 			return err
 		}
-		input = bytes.NewReader(data)
-	} else {
-		input = bytes.NewReader(nil)
+		if data, err = c.withAvroJSONResponseToken(method, path, data); err != nil {
+			return err
+		}
 	}
-	request, err := c.newRequest(ctx, method, path, input)
+	// Avro JSON is chosen last, from the final binary body, so a resend after
+	// a codec refusal is exactly the binary request.
+	wire, member := c.avroJSONRequest(ctx, method, path, data)
+	var reply answer
+	status, reply, err = c.send(ctx, operation, method, path, header, version, wire, body != nil, extras)
 	if err != nil {
-		return &Error{Operation: operation, Endpoint: c.endpoint, Code: "invalid_request", cause: err}
+		return err
+	}
+	if member != "" && reply.err == nil && unsupportedPayloadCodec(status, reply.body) {
+		// The answering instance has this switch off: a rolling deploy or a
+		// rollback after discovery. The refusal wrote nothing, so send the
+		// same request once as binary, under the same key or lease. The
+		// member stays binary until the next discovery read.
+		c.avroJSON.refuse(member)
+		if c.logger != nil {
+			c.logger.DebugContext(ctx, "Durable Workflow Server refused Avro JSON payloads; resending as binary",
+				"operation", operation, "member", member)
+		}
+		if status, reply, err = c.send(ctx, operation, method, path, header, version, data, body != nil, extras); err != nil {
+			return err
+		}
+	}
+	return c.decodeResponse(operation, method, path, status, reply, output)
+}
+
+// answer is a bounded response body.
+type answer struct {
+	body     []byte
+	tooLarge bool
+	err      error
+}
+
+// send sends one request and reads its bounded body.
+func (c *HTTP) send(ctx context.Context, operation, method, path, header, version string, data []byte, hasBody bool, extras []Header) (int, answer, error) {
+	request, err := c.newRequest(ctx, method, path, bytes.NewReader(data))
+	if err != nil {
+		return 0, answer{}, &Error{Operation: operation, Endpoint: c.endpoint, Code: "invalid_request", cause: err}
 	}
 	request.Header.Set("Accept", "application/json")
 	if header != "" {
@@ -243,17 +290,26 @@ func (c *HTTP) Request(ctx context.Context, operation, method, path, header, ver
 	for _, extra := range extras {
 		request.Header.Set(extra.Name, extra.Value)
 	}
-	if body != nil {
+	if hasBody {
 		request.Header.Set("Content-Type", "application/json")
 	}
 
 	response, err := c.http.Do(request)
 	if err != nil {
-		return &Error{Operation: operation, Endpoint: c.endpoint, Code: "request_failed", cause: err}
+		return 0, answer{}, &Error{Operation: operation, Endpoint: c.endpoint, Code: "request_failed", cause: err}
 	}
-	status = response.StatusCode
 	defer response.Body.Close()
-	return c.decodeResponse(operation, response, output)
+	return response.StatusCode, readAnswer(response), nil
+}
+
+// readAnswer reads a response body up to the limit for its status.
+func readAnswer(response *http.Response) answer {
+	limit := maxResponseBytes
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		limit = maxErrorBytes
+	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, int64(limit)+1))
+	return answer{body: body, tooLarge: len(body) > limit, err: err}
 }
 
 // Header adds a header to one request.
@@ -279,22 +335,18 @@ const (
 	maxErrorBytes    = 64 << 10
 )
 
-func (c *HTTP) decodeResponse(operation string, response *http.Response, output any) error {
-	refused := response.StatusCode < 200 || response.StatusCode >= 300
-	limit := maxResponseBytes
-	if refused {
-		limit = maxErrorBytes
-	}
-	failure := &Error{Operation: operation, Endpoint: c.endpoint, StatusCode: response.StatusCode}
-	body, err := io.ReadAll(io.LimitReader(response.Body, int64(limit)+1))
-	if len(body) > limit {
+func (c *HTTP) decodeResponse(operation, method, path string, status int, reply answer, output any) error {
+	refused := status < 200 || status >= 300
+	failure := &Error{Operation: operation, Endpoint: c.endpoint, StatusCode: status}
+	body := reply.body
+	if reply.tooLarge {
 		failure.Code = "response_too_large"
-		failure.cause = err
+		failure.cause = reply.err
 		return failure
 	}
-	if err != nil {
+	if reply.err != nil {
 		failure.Code = "response_read_failed"
-		failure.cause = err
+		failure.cause = reply.err
 		return failure
 	}
 	if refused {
@@ -316,12 +368,27 @@ func (c *HTTP) decodeResponse(operation string, response *http.Response, output 
 				failure.Code = refusal.Code
 			}
 			if receiver, ok := output.(interface{ DecodeRefusal(int, []byte) }); ok {
-				receiver.DecodeRefusal(response.StatusCode, body)
+				receiver.DecodeRefusal(status, body)
 			}
 		} else {
 			failure.cause = err
 		}
 		return failure
+	}
+	if c.avroJSON != nil {
+		if method == http.MethodGet && path == discoveryPath {
+			c.observeDiscovery(method, path, body)
+		} else {
+			// Every Avro JSON payload reaches the SDK as canonical binary, so
+			// replay, history checks and payload decoders see binary Avro only.
+			normalized, _, err := avrojson.Normalize(body)
+			if err != nil {
+				failure.Code = "invalid_avro_json_payload"
+				failure.cause = err
+				return failure
+			}
+			body = normalized
+		}
 	}
 	if err := json.Unmarshal(body, output); err != nil {
 		failure.Code = "invalid_response"

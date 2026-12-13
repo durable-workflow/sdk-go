@@ -8,6 +8,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Optional Avro JSON payloads
+  ([server#1598](https://github.com/durable-workflow/server/issues/1598)).
+  `client.Config.AvroJSON` and `worker.Config.AvroJSON`, both off by default,
+  send a payload as `{"codec":"avro-json","value":…}` only on routes whose
+  Server switch `GET /api/cluster/info` advertises: keyed signals, the signal
+  input of `SignalWithStart`, updates, activity results, failure details and
+  binary heartbeat details envelopes, workflow-task completion commands and
+  query results. Start input, query arguments, unkeyed signals, protected
+  payloads and external references stay binary. Discovery is read at most
+  once a minute. A `422 unsupported_payload_codec` from an instance with the
+  switch off is resent once as binary under the same key or lease, and that
+  route stays binary until the next discovery read. A worker with workflows
+  registers `avro_json_workflow_task_responses_v1` when the Server advertises
+  it and sends its registration token on polls, history pages and
+  completions. Every Avro JSON payload in an answer is converted to canonical
+  binary before the SDK reads it, so history and replay stay binary. Strict
+  JSON-only mode is not exposed: SDK workers use the negotiated mode with
+  binary fallback. Activity arguments stay binary until the SDK implements
+  provisional activity delivery.
+
 - `workflow.ChildWorkflowOptions.ParentClosePolicy` chooses what happens to a
   child that is still open when its parent closes
   ([#281](https://github.com/durable-workflow/sdk-go/issues/281)):
@@ -83,6 +103,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Cancellation-delivery history refresh compares an event's payload with its
+  earlier copy by value, so an equal map recorded in another key order, or
+  one page read as Avro JSON and the next as binary, no longer refuses the
+  claim. Replay also matches recorded activity arguments by decoded value when
+  their bytes differ.
 - A workflow no longer fails every workflow task when a signal reaches the
   run before the workflow awaits it
   ([#299](https://github.com/durable-workflow/sdk-go/issues/299)). Native
