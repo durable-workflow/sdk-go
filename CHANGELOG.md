@@ -6,6 +6,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [workflowtest 1.1.0] - 2026-12-13
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.1.0,
+tagged `workflowtest/v1.1.0`.
+
+### Changed
+
+- `StartDevServer` runs [CLI 2.19.0](https://github.com/durable-workflow/cli/releases/tag/2.19.0)
+  (was 2.18.0), whose development server embeds
+  [Native Server 3.55.0](https://github.com/durable-workflow/server/releases/tag/3.55.0)
+  (was 3.54.0). Each platform's size and SHA-256 come from the release
+  `SHA256SUMS`. The new Native settings, Avro JSON for workers, are off by
+  default, and the API is unchanged.
+
 ## [Laravel Go integration 0.13.0] - 2026-12-12
 
 These entries ship in `go.durable-workflow.com/sdk/integrations/laravel`
