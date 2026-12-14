@@ -229,3 +229,41 @@ each cancelled run then called `live285.cleanup`.
 | `native-3.57.0-group-cancellation-par-timers-export.json` | `8e80853c255077d486ed438d63278dc18ca0f4764e92b2512da744a448e5afae` |
 | `native-3.57.0-group-cancellation-select-export.json` | `274ddcefc8ee26e20a7f04e1cf76e21c2f7796a97007826dde50295dbae1304a` |
 | `native-3.57.0-group-cancellation-select-turns-export.json` | `2f1ac6b337faaa692949d4a56be82bcf78da9ba61690b509040a32146a6645db` |
+
+## Native group updates
+
+Native 3.57.0 (`sha256:50e353f1dc3b243867200b2573fffe047c2b567655e2dc2e57d8ab94175fd3ac`)
+recorded these exports of the `live325.*` workflows (#325), with default
+settings and, for the `-turns` files, `DW_WORKFLOW_TURN_ENROLLMENT=true`.
+A client sent the `bump` update about 1.5 s after each start, and a second
+one at 3 s for the two-update cases. The handler adds 1 to workflow state
+that the run returns after its group. The cancel cases requested cooperative
+cancellation at 3.5 s, after the update.
+
+| Case | Group | Updates |
+| --- | --- | --- |
+| `par-activities` | two 4 s activities | one, both members open |
+| `par-partial-two-updates` | 0 s and 6 s activities | two, both after member 1 completed |
+| `par-timers` | 3 s and 5 s timers | one |
+| `par-failure` | a failing 3 s activity and an 8 s activity | one, before the failure ends the group |
+| `select-activity-wins` | 4 s activity against a 1 min timer | one |
+| `select-timer-wins` | 30 s activity against a 4 s timer | one |
+| `select-two-updates` | 6 s activity against a 1 min timer | two |
+| `par-update-then-cancel` | two 30 s activities | one, then cancellation at the group |
+| `select-update-then-cancel` | 30 s activity against a 1 min timer | one, then cancellation at the selection |
+
+| File | SHA-256 |
+| --- | --- |
+| `native-3.57.0-group-update-par-activities-export.json` | `0dfa2fb795cb6dce13dd8ffd7df852cff968c2cd65295e7c47cf0cffaed6bc24` |
+| `native-3.57.0-group-update-par-failure-export.json` | `95ea12db55b673f56751bc2b488a75aa55664f4fb9d6781442a864e3c43ce9c5` |
+| `native-3.57.0-group-update-par-partial-two-updates-export.json` | `458aca50b31ae7dc3efd21651a8fee906c01df74defcddd2cfd1737cc336561f` |
+| `native-3.57.0-group-update-par-partial-two-updates-turns-export.json` | `474e12f8627725ad1da0efa034cfdf75c97a8554b6c23894263107246f31acc7` |
+| `native-3.57.0-group-update-par-timers-export.json` | `81d8b4ae6498055c72b4f52553a23f412cc0be5b46b883465335cbe9d09b56da` |
+| `native-3.57.0-group-update-par-timers-turns-export.json` | `5abd7556261ed701136d5a6ef14e76d57018df69f3448deb052fe5717d5306e7` |
+| `native-3.57.0-group-update-par-update-then-cancel-export.json` | `c2bd7fbc3e86a7c2c3b978f0248b147abee52d427fbb94f60f866d0996870cfe` |
+| `native-3.57.0-group-update-par-update-then-cancel-turns-export.json` | `ff9c6f4507ffdd802155eefb62d72b74418eef505eaf0c3646f8646658159ca3` |
+| `native-3.57.0-group-update-select-activity-wins-export.json` | `0e1cda47acf90b99763b3a6b45cd44e19f8e4b77cd681ecacd0bcf7b13cda187` |
+| `native-3.57.0-group-update-select-timer-wins-export.json` | `293e53065963263cb43a5eba6b0fcbe36992a536f59a4ccc7a8bbf82d1de8fc6` |
+| `native-3.57.0-group-update-select-two-updates-export.json` | `322c646994495d81c5c7465654e8362801257959cd40a16fe02c96e505839861` |
+| `native-3.57.0-group-update-select-two-updates-turns-export.json` | `3a865cb60a3af5d89680af48a4c3eba95228fd435fdcf79b6a393f36dc02d417` |
+| `native-3.57.0-group-update-select-update-then-cancel-export.json` | `e0505f794c1a5aebf3960f529db5e0ade668943877e0361c54264f823cd1c0f6` |

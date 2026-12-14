@@ -104,24 +104,12 @@ func bindWorkflowUpdates(ctx context.Context, history []historyEvent, steps []re
 	for _, update := range completed {
 		var waitClosedAt int
 		for index < len(steps) {
-			step := &steps[index]
-			waitClosedAt = step.resolvedAt
-			if step.signal != nil && step.signal.pendingApplication {
-				// A live signal claim can make the wait runnable using the
-				// receipt sequence. The wait stays open in committed history
-				// until the Server records its application.
-				waitClosedAt = 0
-			}
-			if step.condition != nil && step.condition.signal != nil && !step.condition.signal.applied {
-				// The same holds for a condition wait that a live signal
-				// claim resolves: until Native records the application, an
-				// update applied after the receipt still belongs to it.
-				waitClosedAt = 0
-			}
+			var next int
+			waitClosedAt, next = updateWaitSpan(steps, index)
 			if waitClosedAt == 0 || waitClosedAt >= update.appliedAt {
 				break
 			}
-			index++
+			index = next
 		}
 		if index == len(steps) || steps[index].openedAt >= update.appliedAt ||
 			(waitClosedAt != 0 && waitClosedAt <= update.finishedAt) {
@@ -148,4 +136,33 @@ func bindWorkflowUpdates(ctx context.Context, history []historyEvent, steps []re
 		return nil, errors.New("workflow update claim does not identify a pending admission")
 	}
 	return &claimed.accepted, nil
+}
+
+// updateWaitSpan reports when the wait that starts at steps[index] closed,
+// and where the next wait starts. An activity/timer group or selection is
+// one wait: an update applied while any member is open belongs to the
+// group's first member, which replay reaches before the group returns.
+func updateWaitSpan(steps []replayStep, index int) (closedAt, next int) {
+	step := &steps[index]
+	if group := step.selectionHistory; group != nil && step.selection.index == 0 && index+selectionSize <= len(steps) {
+		return group.resolvedAt, index + selectionSize
+	}
+	if step.parallelBarrier.base != 0 {
+		end := parallelTurnGroupEnd(steps, index)
+		return barrierOutcome(steps[index:end]).sequence, end
+	}
+	closedAt = step.resolvedAt
+	if step.signal != nil && step.signal.pendingApplication {
+		// A live signal claim can make the wait runnable using the
+		// receipt sequence. The wait stays open in committed history
+		// until the Server records its application.
+		closedAt = 0
+	}
+	if step.condition != nil && step.condition.signal != nil && !step.condition.signal.applied {
+		// The same holds for a condition wait that a live signal
+		// claim resolves: until Native records the application, an
+		// update applied after the receipt still belongs to it.
+		closedAt = 0
+	}
+	return closedAt, index + 1
 }

@@ -51,6 +51,10 @@ func (plan replayTurnPlan) bindParallelBarrier(steps []replayStep, applications 
 			return 0, false, errors.New("parallel barrier members were not opened on the same logical turn")
 		}
 	}
+	updateTurn, err := bindGroupUpdates(steps[0], applications, turnIndex)
+	if err != nil {
+		return 0, false, err
+	}
 	outcome := barrierOutcome(steps)
 	resume, applied := applications[outcome.sequence]
 	if !applied && outcome.sequence != 0 && steps[0].parallelBarrier.kind == "activity" && !steps[0].requiresGroupInput {
@@ -67,7 +71,7 @@ func (plan replayTurnPlan) bindParallelBarrier(steps []replayStep, applications 
 		}
 		return turnIndex, true, nil
 	}
-	if resume <= turnIndex || outcome.sequence > plan.projection.Turns[resume].HistoryStart {
+	if resume <= turnIndex || resume < updateTurn || outcome.sequence > plan.projection.Turns[resume].HistoryStart {
 		return 0, false, errors.New("parallel barrier wakes outside its applying turn")
 	}
 	delete(applications, outcome.sequence)
@@ -75,6 +79,23 @@ func (plan replayTurnPlan) bindParallelBarrier(steps []replayStep, applications 
 		steps[i].resumeTurn = resume
 	}
 	return resume, false, nil
+}
+
+// bindGroupUpdates consumes the input application of each update that
+// Native committed while an activity/timer group or selection waited. They
+// are bound to the group's first member. Each applies on its own later turn,
+// in order, and the group can resume no earlier than the last of them.
+func bindGroupUpdates(first replayStep, applications map[int]int, opened int) (int, error) {
+	updateTurn := opened
+	for _, update := range first.updates {
+		applied, recorded := applications[update.appliedAt]
+		if !recorded || applied <= opened || applied < updateTurn {
+			return 0, fmt.Errorf("workflow update at sequence %d has no ordered input application while its group waited", update.appliedAt)
+		}
+		delete(applications, update.appliedAt)
+		updateTurn = applied
+	}
+	return updateTurn, nil
 }
 
 // Legacy groups make their resolution available at the first subsequent

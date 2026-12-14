@@ -44,10 +44,12 @@ func (selection Selection) CancelLosers() error {
 // *CancellationError. A selection that resolved before the request returns
 // its winner, and the cancellation reaches the next wait.
 //
+// An update that arrives while the selection waits runs at the selection,
+// before Select returns.
+//
 // This release selects between one activity future followed by one timer
-// future, needs Native 3.49.0 or later, and can't be used in a workflow
-// with update handlers. Other combinations return an error before any
-// operation starts. Later releases accept more members without changing
+// future and needs Native 3.49.0 or later. Other combinations return an
+// error before any operation starts. Later releases accept more members without changing
 // this signature.
 func Select(ctx Context, futures ...Awaitable) (Selection, error) {
 	defer workflowcontext.Pause(ctx.state())()

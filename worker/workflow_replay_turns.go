@@ -318,8 +318,12 @@ func (plan replayTurnPlan) bindGroupCancellation(steps []replayStep, application
 			return 0, errors.New("cancelled group members were not opened on the same logical turn")
 		}
 	}
+	updateTurn, err := bindGroupUpdates(steps[0], applications, turnIndex)
+	if err != nil {
+		return 0, err
+	}
 	resume := plan.projection.commandTurn(steps[0].cancellation.delivery)
-	if resume <= turnIndex {
+	if resume <= turnIndex || resume < updateTurn {
 		return 0, errors.New("workflow cancellation delivery is outside its applying turn")
 	}
 	for i := range steps {
