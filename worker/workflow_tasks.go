@@ -288,10 +288,16 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 		options.watch = newWorkflowWatch(ctx, r.logger, r.warningAfter, claim.Type, claim.RunID)
 		return runWorkflowReplay(ctx, history.Events, clock.Start, input, handler, options)
 	}
-	if hasCancellation {
-		return r.replayCancellationClaim(ctx, path, claim, history, replay)
+	scoped := func(history workflowHistoryPage, cancel *cancellationReplay) (replayResult, bool) {
+		if r.cancellationScopes == nil || claim.UpdateID != "" {
+			return replay(history, cancel)
+		}
+		return r.replayScopes(ctx, path, claim, history, cancel, replay)
 	}
-	return replay(history, nil)
+	if hasCancellation {
+		return r.replayCancellationClaim(ctx, path, claim, history, scoped)
+	}
+	return scoped(history, nil)
 }
 
 func (r *Registration) claimReplayOptions(claim *workflowClaim, history workflowHistoryPage, cancel *cancellationReplay) (replayOptions, error) {
@@ -345,6 +351,8 @@ func (r *Registration) claimReplayOptions(claim *workflowClaim, history workflow
 		cooperativeCancellation: r.workflowCancellation,
 		timerSelection:          r.timerSelection,
 		externalSignals:         r.externalSignals,
+		cancellationScopes:      r.cancellationScopes,
+		scopeDelivery:           r.cancellationScopes != nil,
 	}
 	if r.logger != nil {
 		options.logger = r.logger.With((&claimedTask{workflow: claim}).attrs()...)

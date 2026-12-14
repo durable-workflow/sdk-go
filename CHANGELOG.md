@@ -6,6 +6,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Cancellation scopes ([#284](https://github.com/durable-workflow/sdk-go/issues/284)).
+  `workflow.WithCancellationScope` runs a body in a scope that can be
+  cancelled on its own, without cancelling the run.
+  `(*workflow.CancellationScope).Cancel` requests it from the body or from an
+  update handler, which finds the scope of the wait with
+  `workflow.CurrentCancellationScope`. Activities, timers and child workflows
+  in the scope stop, and the open wait returns a `*workflow.CancellationError`
+  whose new `ScopeID` names the scope. The workflow catches it and continues.
+  Scopes nest, and `CancellationScopeOptions.Shielded` keeps a scope out of
+  its parent's cancellation and the run's. Run cancellation reaches
+  unshielded scopes first and then the next wait outside every scope; no new
+  scope opens after it (`cancellation_scope_run_not_active`). Scopes
+  need a Server that advertises `cancellation_scopes` version 1 to a worker
+  that negotiated cooperative workflow cancellation. With an older Server,
+  opening a new scope returns a `*workflow.CancellationScopeError` with reason
+  `cancellation_scope_execution_not_supported`. Signal waits, condition waits,
+  `workflow.Parallel`, `workflow.All`, `workflow.Select` and activities with
+  `ActivityCancellationAbandon` are refused inside a scope with their own
+  reasons. Recorded scopes replay offline.
+
 ## [workflowtest 1.5.0] - 2026-12-14
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.5.0,

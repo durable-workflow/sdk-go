@@ -151,7 +151,8 @@ type workflowCommand struct {
 	// fail_workflow command reports, so the Server can redrive the run.
 	FailedStep     int    `json:"failed_step_sequence,omitempty"`
 	FailedActivity string `json:"failed_activity_execution_id,omitempty"`
-	source         workflowcontext.Source
+	scopeCommand
+	source workflowcontext.Source
 }
 
 type replayStep struct {
@@ -180,6 +181,15 @@ type replayStep struct {
 	cancellation            *cancellationReplay
 	timerFireAt             time.Time
 	cancelledBeforeSchedule bool
+	// scope is the cancellation scope an activity, timer or child joined.
+	// It is empty at the root.
+	scope     string
+	scopeStep *scopeStep
+	// scopeDelivery is the scope whose cancellation was delivered at this
+	// operation, and scopeKind the call kind of an unscheduled boundary.
+	scopeDelivery *scopeRecord
+	scopeKind     string
+	scopeStopped  bool
 }
 
 type activityStep struct {
@@ -207,6 +217,7 @@ type replayResult struct {
 	// returned, when it returned one.
 	failedActivity     *activityFailureBoundary
 	cancellationIntent *cancellationBoundary
+	scopeIntent        *scopeIntent
 	skipReport         bool
 	observation        workflow.ReadOnlyContext
 }
@@ -257,6 +268,14 @@ type workflowReplay struct {
 	cooperativeCancellation bool
 	timerSelection          bool
 	externalSignals         bool
+
+	scopes             *scopeHistory
+	cancellationScopes *cancellationScopeCapability
+	scopeDelivery      bool
+	scopeIntent        *scopeIntent
+	operationScope     string
+	handlerRequests    map[int]bool
+	updateRequests     []workflowCommand
 }
 
 type replayOptions struct {
@@ -286,6 +305,12 @@ type replayOptions struct {
 	cooperativeCancellation bool
 	timerSelection          bool
 	externalSignals         bool
+
+	// cancellationScopes is the Server's scope capability, and scopeDelivery
+	// lets a live claim prepare and deliver scope cancellations.
+	cancellationScopes *cancellationScopeCapability
+	scopeDelivery      bool
+	scopeHistory       *scopeHistory
 }
 
 func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch) (replayResult, bool) {
@@ -348,6 +373,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		conditionUpdateWait: options.conditionUpdateWait, conditionBindings: options.conditionBindings,
 		cancellation: options.cancellation, cooperativeCancellation: options.cooperativeCancellation,
 		timerSelection: options.timerSelection, externalSignals: options.externalSignals,
+		scopes: recorded.scopes, cancellationScopes: options.cancellationScopes, scopeDelivery: options.scopeDelivery,
 	}
 	for _, step := range steps {
 		if step.selection.index == 0 && step.selectionHistory != nil && step.selectionHistory.cancelledAt != 0 {
@@ -402,7 +428,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 				return result, false
 			}
 			return replayResult{
-				command: command, prefix: r.prefix, cancellationIntent: r.cancellationIntent,
+				command: command, prefix: r.prefix, cancellationIntent: r.cancellationIntent, scopeIntent: r.scopeIntent,
 				observation: workflow.ReadOnlyContext(workflowcontext.Snapshot(workflowcontext.ReadOnlyContext(r.operationContext), r.now)),
 			}, false
 		case <-ctx.Done():
@@ -421,6 +447,7 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 	if r.logHandler != nil {
 		ctx = workflowcontext.WithLogger(ctx, r.logGate.logger(r.logHandler))
 	}
+	ctx = workflowcontext.WithScopeRuntime(ctx, r.scopeRuntime())
 	ctx = workflowcontext.WithConditionRuntime(ctx, r.awaitCondition)
 	ctx = workflowcontext.WithChildRuntime(ctx, r.callChildWorkflow)
 	ctx = workflowcontext.WithExternalSignalRuntime(ctx, r.signalExternal)
@@ -483,16 +510,22 @@ func (r *workflowReplay) sleep(duration time.Duration, source workflowcontext.So
 	if err := r.canRun(); err != nil {
 		return err
 	}
+	scope := r.takeScope()
 	delay, err := r.timerDelay(duration)
 	if err != nil {
 		r.fault = err
 		return err
 	}
-	if err := r.cancellationBeforeSchedule("timer", source); err != nil {
+	if err := r.scopeMember(scope, "timer"); err != nil {
+		return err
+	}
+	if err := r.beforeSchedule("timer", scope, source); err != nil {
 		return err
 	}
 	if r.cursor == len(r.steps) {
-		return r.yield(&workflowCommand{Type: "start_timer", Sequence: r.nextSequence(), DelaySeconds: delay, source: source})
+		return r.yield(&workflowCommand{
+			Type: "start_timer", Sequence: r.nextSequence(), DelaySeconds: delay, source: source, scopeCommand: memberScope(scope),
+		})
 	}
 
 	step := r.steps[r.cursor]
@@ -505,12 +538,15 @@ func (r *workflowReplay) sleep(duration time.Duration, source workflowcontext.So
 	if step.kind() != "timer" {
 		return r.wrongCommand("timer", step.kind(), source)
 	}
+	if err := r.sameScope(step, scope, "timer", source); err != nil {
+		return err
+	}
 	if step.delay != delay {
 		r.fault = shapeMismatch(r.cursor+1, fmt.Sprintf("timer with %ds delay", delay), fmt.Sprintf("timer with %ds delay", step.delay),
 			"timer_delay_mismatch", "workflow changed delay", source)
 		return r.fault
 	}
-	if err := r.cancellationAtWait(step); err != nil {
+	if err := r.atWait(step, "timer", source); err != nil {
 		return err
 	}
 	if step.resolved.IsZero() {
@@ -535,7 +571,14 @@ func (r *workflowReplay) callActivity(name, arguments string, options workflowco
 	if err := r.canRun(); err != nil {
 		return err
 	}
-	if err := r.cancellationBeforeSchedule("activity", source); err != nil {
+	scope := r.takeScope()
+	if err := r.scopeMember(scope, "activity"); err != nil {
+		return err
+	}
+	if err := r.scopePolicy(scope, "activity", options.CancellationPolicy); err != nil {
+		return err
+	}
+	if err := r.beforeSchedule("activity", scope, source); err != nil {
 		return err
 	}
 	if r.cursor == len(r.steps) {
@@ -545,6 +588,7 @@ func (r *workflowReplay) callActivity(name, arguments string, options workflowco
 		}
 		command := activityCommand(name, arguments, options, source)
 		command.Sequence = r.nextSequence()
+		command.scopeCommand = memberScope(scope)
 		return r.yield(&command)
 	}
 	step := r.steps[r.cursor]
@@ -557,13 +601,16 @@ func (r *workflowReplay) callActivity(name, arguments string, options workflowco
 	if step.activity == nil {
 		return r.wrongCommand("activity", step.kind(), source)
 	}
+	if err := r.sameScope(step, scope, "activity", source); err != nil {
+		return err
+	}
 	activity := step.activity
 	if !activity.matches(name, arguments, options) {
 		r.fault = shapeMismatch(r.cursor+1, "activity", "activity", "activity_identity_mismatch",
 			"workflow changed the activity type, arguments, or options", source)
 		return r.fault
 	}
-	if err := r.cancellationAtWait(step); err != nil {
+	if err := r.atWait(step, "activity", source); err != nil {
 		return err
 	}
 	if step.resolved.IsZero() {
@@ -676,8 +723,17 @@ func (r *workflowReplay) wrongCommand(authored, recorded string, source workflow
 }
 
 func (step replayStep) kind() string {
+	if step.scopeDelivery != nil && step.cancelledBeforeSchedule {
+		return scopeOperationKind(step.scopeKind)
+	}
 	if step.cancelledBeforeSchedule {
 		return step.cancellation.Kind
+	}
+	if step.scopeStep != nil {
+		if step.scopeStep.request {
+			return "scope cancellation request"
+		}
+		return "cancellation scope"
 	}
 	if step.activity != nil {
 		return "activity"
@@ -744,7 +800,13 @@ func (r *workflowReplay) yieldAfterUpdates(command *workflowCommand) error {
 			r.fault = fault
 			return r.fault
 		}
+		if r.fault != nil {
+			return r.fault
+		}
 		command = result
+		if result != nil && result.Type == "complete_update" {
+			r.prefix = append(r.prefix, r.updateRequests...)
+		}
 	}
 	r.stopWorkflowLogging()
 	r.suspended = true

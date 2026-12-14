@@ -84,14 +84,20 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 type recordedWorkflowHistory struct {
 	steps      []replayStep
 	deliveries []*signalDelivery
+	scopes     *scopeHistory
 }
 
 func collectWorkflowHistory(ctx context.Context, history []historyEvent, options replayOptions) (recordedWorkflowHistory, error) {
+	scopes, err := readScopeHistory(history, options.runID)
+	if err != nil {
+		return recordedWorkflowHistory{}, err
+	}
+	options.scopeHistory = scopes
 	steps, deliveries, err := collectHistory(ctx, history, options)
 	if err != nil {
 		return recordedWorkflowHistory{}, err
 	}
-	return recordedWorkflowHistory{steps: steps, deliveries: deliveries}, nil
+	return recordedWorkflowHistory{steps: steps, deliveries: deliveries, scopes: scopes}, nil
 }
 
 func collectHistory(ctx context.Context, history []historyEvent, options replayOptions) ([]replayStep, []*signalDelivery, error) {
@@ -129,6 +135,9 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			flagPositions[activation.effectiveHistoryFrom] = struct{}{}
 		}
 	}
+	// Scope cancellation requests that an update handler recorded while an
+	// operation was open. They join the steps after that operation's events.
+	var heldRequests []replayStep
 	for i, event := range history {
 		if event.Sequence != i+1 {
 			return nil, nil, errors.New("workflow history sequence is incomplete or reordered")
@@ -145,6 +154,18 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 				return nil, nil, errors.New("reused workflow history has inconsistent redrive provenance")
 			}
 			event.Recorded = payload.ReusedRecordedAt
+		}
+		if len(heldRequests) != 0 && payload.Index > len(steps) {
+			steps, heldRequests = append(steps, heldRequests...), nil
+		}
+		if handled, err := collectScopeEvent(event, options.scopeHistory, &steps, &heldRequests); handled {
+			if err != nil {
+				return nil, nil, err
+			}
+			continue
+		}
+		if settledByScope(event, steps) {
+			continue
 		}
 		if event.Kind == "ConditionWaitSatisfied" && !options.readConditionClock {
 			if clock := bytes.TrimSpace(payload.ConditionClock); len(clock) != 0 && !bytes.Equal(clock, []byte("null")) {
@@ -335,6 +356,23 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 				}
 			}
 			step.openedAt = event.Sequence
+			if event.Kind == "ActivityScheduled" || event.Kind == "TimerScheduled" || event.Kind == "ChildWorkflowScheduled" ||
+				event.Kind == "SignalWaitOpened" || event.Kind == "ConditionWaitOpened" {
+				scoped, err := readScopedEvent(event)
+				if err != nil {
+					return nil, nil, err
+				}
+				step.scope = scoped.ScopeID
+				if step.scope == "" {
+					step.scope = scoped.Activity.ScopeID
+				}
+				if step.scope == rootScope {
+					step.scope = ""
+				}
+				if step.scope != "" && options.scopeHistory.scope(step.scope) == nil {
+					return nil, nil, errors.New("scoped workflow operation names a scope that was not opened")
+				}
+			}
 			step.selection, step.selectionHistory = selected, group
 			step.parallelBarrier = member
 			groupInputRequired = groupInputRequired || payload.GroupInputRequired
@@ -528,6 +566,7 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			return nil, nil, fmt.Errorf("workflow history event %q is unsupported by sequential replay", event.Kind)
 		}
 	}
+	steps = append(steps, heldRequests...)
 	if err := checkSelectionHistory(steps); err != nil {
 		return nil, nil, err
 	}

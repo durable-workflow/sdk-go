@@ -93,6 +93,11 @@ func (group parallelGroup) position(kind, prefix string) (parallelPosition, erro
 
 func acceptsNextSchedule(steps []replayStep, member parallelBarrierMember) bool {
 	beginning := member.base == 0 || member.index == 0
+	// A scope cancellation request is not a wait. An update handler can
+	// record one while an earlier operation is still open.
+	for len(steps) != 0 && steps[len(steps)-1].scopeStep != nil && steps[len(steps)-1].scopeStep.request {
+		steps = steps[:len(steps)-1]
+	}
 	if len(steps) == 0 {
 		return beginning
 	}

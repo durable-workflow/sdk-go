@@ -65,7 +65,12 @@ func (r *workflowReplay) applyWorkflowUpdate(update acceptedWorkflowUpdate, limi
 	}
 	ctx, stop := r.handlerContext(workflowcontext.ReadOnlyContext(r.operationContext), live)
 	defer stop()
+	var requests []workflowCommand
+	ctx = workflowcontext.WithScopeRuntime(ctx, r.handlerScopeRuntime(live, &requests))
 	output, err := handler.execute(workflow.Context(ctx), input, r.watch.run)
+	if r.fault != nil {
+		return failed, nil
+	}
 	if err != nil {
 		var inputError *handlerInputError
 		var outputError *handlerOutputError
@@ -90,6 +95,8 @@ func (r *workflowReplay) applyWorkflowUpdate(update acceptedWorkflowUpdate, limi
 	if limit > 0 && base64.StdEncoding.EncodedLen(len(output)) > limit {
 		return oversizedUpdateResult(update.ID), nil
 	}
+	// Scope cancellations the handler requested ride in its completion.
+	r.updateRequests = requests
 	return &workflowCommand{
 		Type: "complete_update", updateCommand: updateCommand{UpdateID: update.ID},
 		Result: &avroEnvelope{Codec: "avro", Blob: base64.StdEncoding.EncodeToString(output)},
@@ -121,6 +128,9 @@ func (r *workflowReplay) applyRecordedUpdates() error {
 		// The original completion already passed admission. A later worker's
 		// response budget cannot change successful recorded outcomes.
 		outcome, decodeFault := r.applyWorkflowUpdate(recorded.accepted, 0, false)
+		if r.fault != nil {
+			return r.fault
+		}
 		if decodeFault != nil {
 			r.fault = decodeFault
 			return r.fault

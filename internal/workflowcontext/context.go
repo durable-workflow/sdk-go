@@ -44,6 +44,7 @@ type Context struct {
 	pause          func() func()
 	atOperation    func(ReadOnlyContext)
 	interrupted    func() bool
+	scopes         *ScopeRuntime
 }
 
 var silentLogger = slog.New(slog.DiscardHandler)
@@ -79,6 +80,7 @@ func (ctx Context) observe() {
 	if ctx.atOperation != nil {
 		ctx.atOperation(ctx.view)
 	}
+	ctx.enterScope()
 }
 
 // Source identifies the workflow call that authored a durable command.
