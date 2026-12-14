@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"go.durable-workflow.com/sdk/internal/transport"
 	"go.durable-workflow.com/sdk/metrics"
@@ -49,12 +50,37 @@ type Config struct {
 	// binary until its next discovery read. Strict JSON-only mode is not
 	// exposed.
 	AvroJSON bool
+	// OffloadLargePayloads opts in to automatic external payload storage
+	// (#287). It defaults to false, which keeps every input inline. When
+	// true, the inputs of [Start], [Client.StartNamed], [Signal],
+	// [SignalWithRequestID], [SignalWithStart], [Query] and updates,
+	// including [PreparedSignal.Submit] and [PreparedUpdate.Submit], follow
+	// the namespace storage policy in GET /api/cluster/info, as the PHP,
+	// Python and Rust clients do:
+	//
+	//   - An encoded input larger than threshold_bytes is uploaded to the
+	//     Server's external payload storage and sent as a reference.
+	//   - While the request body is still larger than limits.max_payload_bytes,
+	//     the largest remaining input is uploaded too.
+	//   - The request is refused, before anything is sent, with
+	//     external_payload_oversized when one input is larger than the
+	//     storage maximum, payload_too_large when the body can't fit, or
+	//     external_payload_unavailable when an input must be stored but the
+	//     namespace has no available storage. It never falls back to inline.
+	//     When storage isn't configured, a body that fits stays inline.
+	//
+	// The size is that of the encoded blob, after any PayloadCodec
+	// protection. The client reads the policy at most once a minute. Keep
+	// the setting the same across retries of one keyed command.
+	OffloadLargePayloads bool
 }
 
 // Client sends control-plane requests for one namespace.
 type Client struct {
-	http         *transport.HTTP
-	payloadCodec payload.Codec
+	http            *transport.HTTP
+	payloadCodec    payload.Codec
+	offloadLarge    bool
+	payloadPolicies *payloadPolicyCache
 }
 
 // New constructs a client without sending a request. Endpoint is the Server
@@ -68,7 +94,10 @@ func New(config Config) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{http: http, payloadCodec: config.PayloadCodec}, nil
+	return &Client{
+		http: http, payloadCodec: config.PayloadCodec, offloadLarge: config.OffloadLargePayloads,
+		payloadPolicies: &payloadPolicyCache{now: time.Now},
+	}, nil
 }
 
 func (c *Client) request(ctx context.Context, operation, method, path string, body, output any) error {

@@ -33,7 +33,7 @@ func (r *Registration) prepareWorkflowCommands(commands []workflowCommand) error
 		if err != nil {
 			return err
 		}
-		if !r.offloadsWorkflowResult(command.Result) {
+		if !r.offloadsWorkflowResult(command.Type, command.Result) {
 			if err := r.checkInlinePayload(result, command.Result); err != nil {
 				return err
 			}
@@ -42,17 +42,28 @@ func (r *Registration) prepareWorkflowCommands(commands []workflowCommand) error
 	return nil
 }
 
-func (r *Registration) offloadsWorkflowResult(result *avroEnvelope) bool {
+func (r *Registration) offloadsWorkflowResult(kind string, result *avroEnvelope) bool {
 	storage := r.payloadStorage.Storage
-	return result != nil && r.payloadCodec.Protector != nil && r.payloadStorage.AvailableFor(r.namespace) &&
+	// Native 3.57.0 admits a reference to an unprotected result only on
+	// complete_workflow. Update and side-effect results need a protected
+	// frame to be stored by reference.
+	if r.payloadCodec.Protector == nil && kind != "complete_workflow" {
+		return false
+	}
+	return result != nil && r.offloadsResults() && r.payloadStorage.AvailableFor(r.namespace) &&
 		storage.ThresholdBytes != nil && *storage.ThresholdBytes >= 0 &&
 		(int64(len(result.Blob)) > *storage.ThresholdBytes || len(result.Blob) > r.payloadLimits.payload())
+}
+
+// offloadsResults reports whether results may be stored by reference.
+func (r *Registration) offloadsResults() bool {
+	return r.offloadResults || r.payloadCodec.Protector != nil
 }
 
 func (r *Registration) uploadWorkflowResults(ctx context.Context, commands []workflowCommand) error {
 	for i := range commands {
 		result := commands[i].Result
-		if !r.offloadsWorkflowResult(result) {
+		if !r.offloadsWorkflowResult(commands[i].Type, result) {
 			continue
 		}
 		_, reference, err := r.http.UploadExternalPayload(ctx, r.payloadStorage.Storage.Transport, result.Blob)

@@ -170,6 +170,9 @@ func SignalWithStart[In, Out, SignalIn any](ctx context.Context, c *Client, ref 
 		RequestID: requestID, DuplicatePolicy: options.OpenRunPolicy, ClosedRunPolicy: options.ClosedRunPolicy,
 		Trace: c.traceContext(ctx, "signal_with_start"),
 	}
+	if err := c.offloadInputs(ctx, operation, &body, &body.Input, &body.SignalInput); err != nil {
+		return nil, SignalWithStartReceipt{}, err
+	}
 	var receipt struct {
 		WorkflowID     string `json:"workflow_id"`
 		RunID          string `json:"run_id"`

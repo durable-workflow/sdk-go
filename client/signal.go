@@ -162,6 +162,9 @@ func submitSignal(ctx context.Context, c *Client, workflowID, runID, name, reque
 		RequestID string              `json:"request_id,omitempty"`
 		Trace     *tracewire.Envelope `json:"observability_context,omitempty"`
 	}{Input: arguments, RequestID: requestID, Trace: c.traceContext(ctx, "signal")}
+	if err := c.offloadInputs(ctx, operation, &request, &request.Input); err != nil {
+		return SignalReceipt{}, err
+	}
 	path := "/api/workflows/" + url.PathEscape(workflowID) + "/runs/" + url.PathEscape(runID) + "/signal/" + url.PathEscape(name)
 	var receipt struct {
 		CommandID      string `json:"command_id"`
