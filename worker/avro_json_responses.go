@@ -1,0 +1,51 @@
+package worker
+
+import (
+	"encoding/json"
+	"slices"
+
+	"go.durable-workflow.com/sdk/internal/transport"
+)
+
+// avroJSONResponses is the Avro JSON workflow-task responses flag a worker
+// offers at registration, or none.
+type avroJSONResponses struct {
+	name    string
+	version int
+}
+
+// avroJSONResponsesFlag picks the responses flag to offer. It prefers
+// avro_json_workflow_task_responses_v2, advertised with version 2, which
+// promises each map in its stored order both ways (server#1794).
+//
+// It falls back to avro_json_workflow_task_responses_v1 for a Server that
+// advertises only version 1 (Native 3.53.0 to 3.56.0). Those Servers stored
+// Avro JSON input maps in UTF-8 key order, which is the only order a Go
+// worker writes: an avro.Value map is always sorted. Their projections
+// already followed the stored entries, and the worker converts every answer
+// back to binary in member order, so a v1 answer gives the worker the same
+// frames as a binary answer. The SDKs that stopped listing v1 (PHP and
+// Python) write maps in insertion order, which that ingress sort changed.
+func avroJSONResponsesFlag(eligible bool, v1, v2 json.RawMessage) avroJSONResponses {
+	switch {
+	case !eligible:
+		return avroJSONResponses{}
+	case transport.AvroJSONAdvertisedVersion(v2, 2):
+		return avroJSONResponses{name: transport.AvroJSONWorkflowTaskResponsesV2, version: 2}
+	case transport.AvroJSONAdvertisedVersion(v1, 1):
+		return avroJSONResponses{name: transport.AvroJSONWorkflowTaskResponses, version: 1}
+	}
+	return avroJSONResponses{}
+}
+
+// confirmed reports whether a registration reply confirms the offered flag:
+// its descriptor with the same version, and the flag itself when the reply
+// lists its capabilities.
+func (flag avroJSONResponses) confirmed(v1, v2 json.RawMessage, capabilities []string) bool {
+	descriptor := v1
+	if flag.version == 2 {
+		descriptor = v2
+	}
+	return flag.name != "" && transport.AvroJSONAdvertisedVersion(descriptor, flag.version) &&
+		(capabilities == nil || slices.Contains(capabilities, flag.name))
+}

@@ -120,13 +120,16 @@ type Config struct {
 	// lease, and that route stays binary until the next discovery read.
 	//
 	// Reads: a worker with workflows registers
-	// avro_json_workflow_task_responses_v1 when the Server advertises it in
-	// worker_protocol.server_capabilities, and keeps using it only when the
-	// registration reply confirms it. Every Avro JSON payload in an answer
-	// is converted to canonical binary before the worker reads it, so
-	// workflow code, replay and history checks see binary Avro only. Activity
-	// arguments stay binary. Strict JSON-only mode is not exposed: SDK workers
-	// use the negotiated mode with binary fallback.
+	// avro_json_workflow_task_responses_v2 when the Server advertises it in
+	// worker_protocol.server_capabilities with version 2, or else
+	// avro_json_workflow_task_responses_v1 when that is advertised with
+	// version 1, and keeps using the flag only when the registration reply
+	// confirms it. Every Avro JSON payload in an answer is converted back to
+	// binary with each map's entries in the order they arrive, which is the
+	// stored frame byte for byte, so workflow code, replay and history checks
+	// see exactly what a binary worker sees. Activity arguments stay binary.
+	// Strict JSON-only mode is not exposed: SDK workers use the negotiated
+	// mode with binary fallback.
 	AvroJSON bool
 }
 
@@ -346,7 +349,8 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 					Supported bool   `json:"supported"`
 					Field     string `json:"field"`
 				} `json:"lease_registration_token"`
-				AvroJSONResponses json.RawMessage `json:"avro_json_workflow_task_responses_v1"`
+				AvroJSONResponses   json.RawMessage `json:"avro_json_workflow_task_responses_v1"`
+				AvroJSONResponsesV2 json.RawMessage `json:"avro_json_workflow_task_responses_v2"`
 			} `json:"server_capabilities"`
 		} `json:"worker_protocol"`
 	}
@@ -495,10 +499,12 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		request.Capabilities = append(request.Capabilities, "lease_registration_token")
 	}
 	// Ask for Avro JSON workflow-task responses only where the Server
-	// advertises them. The worker reads them as canonical binary.
-	offerAvroJSON := workflowSlots > 0 && httpClient.AvroJSON() && transport.AvroJSONAdvertised(ad.ServerCapabilities.AvroJSONResponses)
-	if offerAvroJSON {
-		request.Capabilities = append(request.Capabilities, transport.AvroJSONWorkflowTaskResponses)
+	// advertises them, preferring version 2. The worker converts them back
+	// to the stored binary frames.
+	avroJSONFlag := avroJSONResponsesFlag(workflowSlots > 0 && httpClient.AvroJSON(),
+		ad.ServerCapabilities.AvroJSONResponses, ad.ServerCapabilities.AvroJSONResponsesV2)
+	if avroJSONFlag.name != "" {
+		request.Capabilities = append(request.Capabilities, avroJSONFlag.name)
 	}
 	offerTurns := workflowSlots > 0 && ad.ServerCapabilities.WorkflowTurns.supportsWorkflowTurns()
 	if offerTurns {
@@ -541,6 +547,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 			ProtectedUpdates bool                  `json:"protected_update_tasks_v1"`
 			FailureCauses    json.RawMessage       `json:"activity_failure_cause_chain"`
 			AvroJSON         json.RawMessage       `json:"avro_json_workflow_task_responses_v1"`
+			AvroJSONV2       json.RawMessage       `json:"avro_json_workflow_task_responses_v2"`
 		} `json:"server_capabilities"`
 	}
 	if err := httpClient.Request(ctx, operation, http.MethodPost, "/api/worker/register", protocolHeader, protocolVersion, request, &response); err != nil {
@@ -554,9 +561,9 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		httpClient.SetLeaseRegistrationToken(response.Token)
 	}
 	// Keep the Avro JSON responses token only when the reply confirms the
-	// flag. A reply that lists its capabilities must list it.
-	if offerAvroJSON && transport.AvroJSONAdvertised(response.ServerCapabilities.AvroJSON) &&
-		(response.Capabilities == nil || slices.Contains(response.Capabilities, transport.AvroJSONWorkflowTaskResponses)) {
+	// offered flag with its version. A reply that lists its capabilities
+	// must list it.
+	if avroJSONFlag.confirmed(response.ServerCapabilities.AvroJSON, response.ServerCapabilities.AvroJSONV2, response.Capabilities) {
 		httpClient.SetAvroJSONResponseToken(response.Token)
 	}
 	// An older receipt can omit the cadence. Start a heartbeat only when

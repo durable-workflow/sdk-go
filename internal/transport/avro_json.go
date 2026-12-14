@@ -15,8 +15,14 @@ import (
 
 // Avro JSON discovery members (server#1598). The ingress members are listed
 // under the top-level capabilities of GET /api/cluster/info. The workflow-task
-// responses descriptor is listed under worker_protocol.server_capabilities and
-// in registration replies.
+// responses descriptors are listed under worker_protocol.server_capabilities
+// and in registration replies.
+//
+// Version 2 of the responses descriptor (server#1794) promises each map in
+// its stored order both ways: the Server stores an Avro JSON map in member
+// order and projects it in entry order. A Server that lists only version 1 is
+// Native 3.56.0 or older, which stored Avro JSON input maps in UTF-8 key
+// order.
 const (
 	AvroJSONSignalInput            = "avro_json_signal_input_v1"
 	AvroJSONSelectedRunSignalInput = "avro_json_selected_run_signal_input_v1"
@@ -26,6 +32,9 @@ const (
 	AvroJSONActivityWorkerInput    = "avro_json_activity_worker_input_v1"
 	AvroJSONWorkflowWorkerInput    = "avro_json_workflow_worker_input_v1"
 	AvroJSONWorkflowTaskResponses  = "avro_json_workflow_task_responses_v1"
+	// AvroJSONWorkflowTaskResponsesV2 is advertised with {"supported": true,
+	// "version": 2}.
+	AvroJSONWorkflowTaskResponsesV2 = "avro_json_workflow_task_responses_v2"
 )
 
 // AvroJSONDiscoveryTTL is how long the transport trusts the Avro JSON members
@@ -160,11 +169,18 @@ func commandSlots(raw json.RawMessage, prefix []step) [][]step {
 // AvroJSONAdvertised reports whether a discovery member is exactly
 // {"supported": true, "version": 1}. Anything else means binary.
 func AvroJSONAdvertised(raw json.RawMessage) bool {
+	return AvroJSONAdvertisedVersion(raw, 1)
+}
+
+// AvroJSONAdvertisedVersion reports whether a discovery member is exactly
+// {"supported": true, "version": version}.
+func AvroJSONAdvertisedVersion(raw json.RawMessage, version int) bool {
 	var descriptor struct {
 		Supported json.RawMessage `json:"supported"`
 		Version   json.RawMessage `json:"version"`
 	}
-	return json.Unmarshal(raw, &descriptor) == nil && string(descriptor.Supported) == "true" && string(descriptor.Version) == "1"
+	return json.Unmarshal(raw, &descriptor) == nil && string(descriptor.Supported) == "true" &&
+		string(descriptor.Version) == strconv.Itoa(version)
 }
 
 // avroJSONState is shared by every copy of one transport.
