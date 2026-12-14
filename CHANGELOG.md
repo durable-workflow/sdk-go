@@ -38,6 +38,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`query_rejected`, or a failed validation) unless the history used staged
   patches, plain child inputs, SDK behavior flags or parallel waits. It now
   replays such a history without a turn plan, as its workflow tasks do.
+- Queries and update validators no longer fail with
+  `side_effect_result_missing` when the run's snapshot ends at a wake that no
+  workflow task has processed yet
+  ([#339](https://github.com/durable-workflow/sdk-go/issues/339)), for
+  example a `TimerFired` followed by `workflow.SideEffect`. Their replay now
+  stops at a side effect past the recorded history, as it does at a new timer
+  or activity, and reads the state from that point without running the
+  callback. Replay of an exported history still reports
+  `side_effect_result_missing`.
 
 ## [workflowtest 1.5.0] - 2026-12-14
 
