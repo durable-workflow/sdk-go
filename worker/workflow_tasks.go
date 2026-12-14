@@ -233,6 +233,9 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 				Exception:     &report,
 				updateCommand: updateCommand{NonRetryable: &report.NonRetryable},
 			}
+			if boundary := replay.failedActivity; boundary != nil {
+				replay.command.FailedStep, replay.command.FailedActivity = boundary.sequence, boundary.executionID
+			}
 			return true, errors.Join(replay.err, r.completeWorkflowTask(reportContext, path, claim, replay))
 		}
 		return true, errors.Join(replay.err, r.failWorkflowTask(reportContext, path, claim, replay.err))

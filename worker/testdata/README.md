@@ -186,3 +186,17 @@ the only input of its own turn.
 | --- | --- | --- |
 | `native-3.57.0-signal-delivery-inbox-turns-export.json` | `bfc3db9669cfddeba546b5b0d38054d1ea2ddfcbf082575d75aee60550728a1e` | `live306.inbox`, as above. |
 | `native-3.57.0-signal-delivery-phases-turns-export.json` | `badd2947dfe6ef34c8899032a4e9b1b92ed4c0da5b7b2d37c9998573864914a3` | `live306.phases`, as above. |
+
+## Native redrive
+
+Native 3.57.0 (default settings) recorded these two exports of `live286.order`,
+which calls `live286.reserve` and then `live286.charge`, each with one
+attempt, under revision `r1`. The source run failed when `live286.charge`
+returned a non-retryable `CardDeclined`, and its `WorkflowFailed` names step 2.
+`Handle.Redrive` started the successor, which reused the reservation as a
+bare `ActivityCompleted` and completed with `reserved-o1+charged-o1`.
+
+| File | SHA-256 | Run |
+| --- | --- | --- |
+| `native-3.57.0-redrive-source-export.json` | `05dd91fb7c043b97767fd67b9683a31abb793df919adbe58b26ec4be632c13bc` | The failed source run. |
+| `native-3.57.0-redrive-successor-export.json` | `144acd6e92e8621a8915ff2c8999ce4d3888535cbfa0d779ae163d828413cded` | The redriven run. |

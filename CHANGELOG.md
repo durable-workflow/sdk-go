@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `Handle.Redrive` continues a failed run in a new run that reuses its
+  completed activity results, and returns a handle to the new run
+  ([#286](https://github.com/durable-workflow/sdk-go/issues/286)). A
+  workflow that returns an activity failure now names the failed step on its
+  `fail_workflow` command, so Native records it and can redrive the run. The
+  workflow needs a registered `Revision`.
+- `Client.WorkflowVersionUsage` reads Native's open-run version usage report
+  for one workflow type and change ID
+  ([#286](https://github.com/durable-workflow/sdk-go/issues/286)).
+
 ### Fixed
 
 - A declared signal that arrives while the workflow waits on an activity,
@@ -18,6 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which returns it without opening a wait. Before, the worker reported
   `signal claim does not match the received input for its wait`, and the task
   failed again on each retry until the activity, timer or child finished.
+- A worker replays the run that a Native redrive starts. Before, it refused
+  the redrive's copy of each completed activity, which has no schedule
+  event, with `workflow event has no matching schedule`, and the new run
+  never progressed.
 - A condition wait whose signal claim arrived after an update was applied in
   the same wait no longer fails its workflow task on every attempt. The claim
   closed the wait at the signal's receipt, so the update seemed to belong to
