@@ -81,8 +81,8 @@ func (receipt cancellationDeliveryReceipt) check(claim *workflowClaim, requestID
 			receipt.Span == nil && receipt.Member == nil && receipt.MemberSpan == nil {
 			return nil
 		}
-	} else if !receipt.Released && receipt.Reason == "" && receipt.RequestID == requestID &&
-		receipt.cancellationBoundary == intent && receipt.Span != nil && *receipt.Span == 1 &&
+	} else if boundary, ok := receipt.cancellationBoundary.withSpan(receipt.Span); ok && !receipt.Released &&
+		receipt.Reason == "" && receipt.RequestID == requestID && boundary == intent &&
 		receipt.Member == nil && receipt.MemberSpan != nil && *receipt.MemberSpan == 1 {
 		return nil
 	}

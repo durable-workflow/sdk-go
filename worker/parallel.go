@@ -122,8 +122,8 @@ func (r *workflowReplay) parallel(parent workflowcontext.Context, callbacks []fu
 	if err := r.canRun(); err != nil {
 		return err
 	}
-	if r.cancellation != nil || len(r.updateHandlers) != 0 || r.claimedUpdate != nil {
-		r.fault = errors.New("parallel branches require a workflow without update handlers or cancellation delivery")
+	if len(r.updateHandlers) != 0 || r.claimedUpdate != nil {
+		r.fault = errors.New("parallel branches require a workflow without update handlers")
 		return r.fault
 	}
 	if len(callbacks) > parallelBatchLimit {
@@ -175,6 +175,11 @@ func (r *workflowReplay) parallel(parent workflowcontext.Context, callbacks []fu
 		return r.fault
 	}
 	var outcomes []replayStep
+	if len(conditions) != 0 && r.cancellation != nil {
+		// Native delivers cancellation to activity and timer groups only.
+		r.fault = errors.New("parallel condition groups require a workflow without cancellation delivery")
+		return r.fault
+	}
 	if len(conditions) != 0 {
 		if err := r.parallelConditions(parent.ReadOnly(), conditions, source); err != nil {
 			return err
@@ -224,7 +229,13 @@ func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, source wor
 		}
 	}
 	base := r.nextSequence()
+	if cancelled, err := r.groupCancellation(base, count, waits[0].wait.source); cancelled {
+		return nil, err
+	}
 	if r.cursor == len(r.steps) {
+		if err := r.requestGroupCancellation(base, count); err != nil {
+			return nil, err
+		}
 		if len(r.prefix)+count > parallelBatchLimit {
 			r.fault = errors.New("workflow parallel barrier exceeds the command batch limit")
 			return nil, r.fault
@@ -261,6 +272,10 @@ func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, source wor
 		}
 	}
 	outcome := barrierOutcome(steps)
+	if cancel := r.cancellation; cancel != nil && cancel.delivery == 0 &&
+		(outcome.sequence == 0 || outcome.sequence >= cancel.request) {
+		return nil, r.requestGroupCancellation(base, count)
+	}
 	if outcome.sequence == 0 {
 		return nil, r.yield(nil)
 	}

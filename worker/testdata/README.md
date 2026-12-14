@@ -200,3 +200,32 @@ bare `ActivityCompleted` and completed with `reserved-o1+charged-o1`.
 | --- | --- | --- |
 | `native-3.57.0-redrive-source-export.json` | `05dd91fb7c043b97767fd67b9683a31abb793df919adbe58b26ec4be632c13bc` | The failed source run. |
 | `native-3.57.0-redrive-successor-export.json` | `144acd6e92e8621a8915ff2c8999ce4d3888535cbfa0d779ae163d828413cded` | The redriven run. |
+## Native group cancellation
+
+Native 3.57.0 recorded these exports of the `live285.*` workflows (default
+settings, plus two with `DW_WORKFLOW_TURN_ENROLLMENT=true`). A client
+requested cooperative cancellation about four seconds after each start, or at
+once for `before-group`. The worker asked for delivery at the open group, and
+each cancelled run then called `live285.cleanup`.
+
+| Case | Delivery |
+| --- | --- |
+| `par-activities` | `parallel` 1+2; both running activities cancelled |
+| `par-partial` | `parallel` 1+2; member 1 had completed, member 2 cancelled |
+| `par-timers` | `parallel` 1+2; both timers cancelled |
+| `select` | `parallel` 1+2 over the activity/timer selection; both members cancelled |
+| `before-group` | `parallel` 1+2 before the group was scheduled |
+| `after-group` | `timer` 3; the group completed before the request |
+| `after-select` | `activity` 3; the selection resolved and its loser was cancelled before the request |
+
+| File | SHA-256 |
+| --- | --- |
+| `native-3.57.0-group-cancellation-after-group-export.json` | `6f36d437181b5d4a234eb7e74fa88978a13df33d355773f27c9e97c31e1ddb96` |
+| `native-3.57.0-group-cancellation-after-select-export.json` | `231daf627d96c9b1fc22209995604535c8fa9a56f0d3d54c456093f8420e73e1` |
+| `native-3.57.0-group-cancellation-before-group-export.json` | `fd6124a452baf3a9bacc7ca1f029e1f8bb524077a3168f864a4b5b9eb4334000` |
+| `native-3.57.0-group-cancellation-par-activities-export.json` | `052eb71c0d2eeb8d9d8c34a57255996ce30d0140b8cf805ff1d01c07eba36d65` |
+| `native-3.57.0-group-cancellation-par-activities-turns-export.json` | `7103c41414f3f354298108d3b271bbe73cf7b6c1513c89c8705772e26ca7a063` |
+| `native-3.57.0-group-cancellation-par-partial-export.json` | `33ecdecfdc9fccf062d025628b5382a278f6a584670ae47621ce7017c80774d3` |
+| `native-3.57.0-group-cancellation-par-timers-export.json` | `8e80853c255077d486ed438d63278dc18ca0f4764e92b2512da744a448e5afae` |
+| `native-3.57.0-group-cancellation-select-export.json` | `274ddcefc8ee26e20a7f04e1cf76e21c2f7796a97007826dde50295dbae1304a` |
+| `native-3.57.0-group-cancellation-select-turns-export.json` | `2f1ac6b337faaa692949d4a56be82bcf78da9ba61690b509040a32146a6645db` |

@@ -31,9 +31,11 @@ func recordActivityStop(event historyEvent, payload stepEvent, steps []replaySte
 		if attempt == "" {
 			attempt = activity.previousAttempt
 		}
-		if activity.stop != nil || !step.resolved.IsZero() || payload.Index != len(steps) ||
-			(cancel.delivery != 0 && (event.Sequence >= cancel.delivery || payload.Index != cancel.Operation ||
-				cancel.Kind != "activity" || event.Recorded.After(cancel.at))) ||
+		single := payload.Index == len(steps) &&
+			(cancel.delivery == 0 || (payload.Index == cancel.Operation && cancel.Kind == "activity"))
+		member := cancel.delivery != 0 && cancel.covers(payload.Index) && len(steps) == cancel.Operation+cancel.Span-1
+		if activity.stop != nil || !step.resolved.IsZero() || (!single && !member) ||
+			(cancel.delivery != 0 && (event.Sequence >= cancel.delivery || event.Recorded.After(cancel.at))) ||
 			payload.Activity != activity.name || payload.AttemptID != attempt || activity.schedule.CancellationPolicy == "abandon" {
 			return errors.New("activity stop does not match the pending attempt")
 		}

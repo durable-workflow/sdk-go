@@ -17,6 +17,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Client.WorkflowVersionUsage` reads Native's open-run version usage report
   for one workflow type and change ID
   ([#286](https://github.com/durable-workflow/sdk-go/issues/286)).
+- Cooperative cancellation reaches `workflow.Parallel`, `workflow.All` and
+  `workflow.Select` ([#285](https://github.com/durable-workflow/sdk-go/issues/285)).
+  When a run receives a cancellation request while a group of activities or
+  timers waits, the worker asks Native to deliver it at the whole group
+  (`call_kind` `parallel`). Native cancels each open member under the
+  request, and the group returns the `*workflow.CancellationError`. A group
+  that finished before the request returns its results, and the
+  cancellation reaches the next wait. Before, any workflow that used a group
+  failed every workflow task once it received a cancellation request, even
+  for a group that had finished earlier. Groups of condition waits still
+  can't take cancellation delivery, and groups still need a workflow without
+  update handlers.
 
 ### Fixed
 

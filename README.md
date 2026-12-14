@@ -461,6 +461,24 @@ under the parent's cancellation lineage. `ParentCloseRequestCancel` cancels it
 at once, and `ParentCloseTerminate` terminates it. The Server applies the policy
 and records `ParentClosePolicyApplied` after the parent's outcome.
 
+`workflow.Parallel`, `workflow.All` and `workflow.Select` take cancellation
+too. When the request arrives while a group of activities or timers waits,
+the Server cancels every open member under the request, and the group returns
+the `*workflow.CancellationError`. A group that finished before the request
+returns its results, and the cancellation reaches the next wait. Groups of
+condition waits can't take cancellation delivery, which Native refuses, and
+groups still need a workflow without update handlers
+([#285](https://github.com/durable-workflow/sdk-go/issues/285)).
+
+```go
+_, err := workflow.Parallel(ctx, reserveStock, chargeCard)
+var cancelled *workflow.CancellationError
+if errors.As(err, &cancelled) {
+	_, _ = workflow.CallActivity(ctx, releaseHold, order) // cleanup still runs
+	return "", err
+}
+```
+
 Use `handle.Terminate(ctx, client.TerminationOptions{Reason: "..."})` to
 close the selected run at once with status `terminated`. No workflow cleanup
 runs, and `Result` returns a `*client.Error` with `Code` `terminated`. A run
@@ -571,9 +589,9 @@ loser keeps its outcome.
 
 This release selects between one activity future followed by one timer future.
 Live workers require the Server's `activity_timer_selection` version 1
-capability (Native 3.49.0). Use selection in workflows without update handlers
-or cooperative cancellation delivery. Later releases accept more kinds of
-members without changing these signatures.
+capability (Native 3.49.0). Use selection in workflows without update
+handlers. Later releases accept more kinds of members without changing these
+signatures.
 
 ## Worker slots
 
