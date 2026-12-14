@@ -289,3 +289,46 @@ protected frame (server#1802).
 | --- | --- |
 | `native-3.57.0-payload-offload-export.json` | `2e1c8f348154be4e354ed77cecaff2a5624773f464fb745d73cce16006da62fd` |
 | `native-3.57.0-payload-offload-turns-export.json` | `3e7f7f6a8cdc2059ab92a2b354fd7fdcc270cd0126e1c8e40bf8cb8892e8b957` |
+
+## Native cancellation scopes
+
+The `native-e36ddb448-scope-*-export.json` files are unmodified responses from
+Native's `/api/workflows/{workflow_id}/runs/{run_id}/history/export`, recorded
+for [#284](https://github.com/durable-workflow/sdk-go/issues/284) by the Go
+worker of this change (branched from `4d2be1e668f9bb9590c5610809c85f37a0e9a5af`).
+
+- Native built from server `main` at
+  `e36ddb4489673920caae063ba8b2ce2910987f46` (`3.58.0-dev.e36ddb448`,
+  image `sha256:9f15b1cf2a9b921bb516a268ad859d4c67add3e1abbb0d9c008115b1d451cc93`),
+  SQLite, which advertises `cancellation_scopes` version 1
+- Worker protocol 1.20, cooperative workflow cancellation negotiated
+
+Each export is one branch of `scopeLiveScoped` in
+`native_cancellation_scope_test.go`, workflow `scope284.scoped`:
+
+| Export | What the run recorded | SHA-256 |
+| --- | --- | --- |
+| `child` | A scope runs an activity, a timer and a `try_cancel` child. The `cancel-scope` update cancels the scope while the child runs. The preparation freezes the child, the parent records `ChildCancellationRequested` and `CancellationScopeDelivered` at the child, the body gets a `*workflow.CancellationError` with its scope ID, and the run calls one more activity and completes. The child's later close is skipped on replay. | `a8a6eca8276fea223164226f19b9897a7304dd8a5c22db5e3c96d871c4af828b` |
+| `activity` | The same scope, cancelled by the update while its activity runs. The activity is fenced with a scoped `ActivityCancelled`. | `480a51b62d4e96405e6d99f89b257af12540e604b0cdde5fb794b803b17a5553` |
+| `timer` | The same scope, cancelled while its 60-second timer is open. The timer is fenced with a scoped `TimerCancelled`. | `c828186c74fd655e7fcd3daa3e920f34b1c7d1bac585f15fe5e461e0d6d92d84` |
+| `self` | The body cancels its own scope with `scope.Cancel`. The request commits with the task, and the delivery lands at the unscheduled timer that follows. | `96c289acc77a8bc894776f380b22b57a49917b05aca68dd8478f74d4625cd407` |
+| `nested` | An inner scope cancels its outer scope. The inner scope's request is inherited from the outer one, and a shielded scope then runs a cleanup activity. | `125fcaf404375e3a87eb6f112feab858a692528b567e1ebbdc0e5723f39102ad` |
+| `run` | Run cancellation reaches the scope's timer through a scope delivery, then the run's own delivery reaches the next activity outside the scope. A late scope opening is refused with `cancellation_scope_run_not_active`, a cleanup activity runs, and the run closes cancelled. | `51677a5a7e62fc9a211e33ae1030a83deb22e028da6fe86e36878e6c54b19d97` |
+| `shielded` | Run cancellation leaves a shielded scope's 8-second timer running. It fires, and the run's cancellation reaches the activity after it. | `a0dbfb8ec5cea852b6f162e9c7ae923ab03e7b01f5d1ab6c5462e57da02a932c` |
+| `can` | The successor of a run that completed a scope and continued as new. It opens its own scope at sequence 1. | `e7527c4808771e005589b3987cc38f16142cf5c4673497b099058fcb03c4a89e` |
+| `refused-signal` | `workflow.AwaitSignal` inside a scope returns `cancellation_scope_member_not_supported`, and the run returns that reason. | `70c5c4e3d04b7011f4d77da862a44b2eb7120fbf2d25dbdc5f4ce66a7d8e661b` |
+| `refused-abandon` | A scoped activity with `ActivityCancellationAbandon` returns `cancellation_scope_activity_abandon_not_supported`. | `e0d1a14eabc12168ef39f8c69f1520f738a47303310fe3bab394ccb0b80c4c49` |
+
+`native-3.57.0-scope-unsupported-export.json` (SHA-256
+`8d666629965a83a3b11b8681a0724df3c656a613cc3ba2bab9a5f367e74e5fb0`) was
+recorded the same way on the published `durableworkflow/server:3.57.0`
+(`sha256:50e353f1dc3b243867200b2573fffe047c2b567655e2dc2e57d8ab94175fd3ac`),
+which has no `cancellation_scopes` block. Opening a scope returns
+`cancellation_scope_execution_not_supported`, nothing is recorded, and the run
+completes with that reason.
+
+`TestNativeCancellationScopeExportsReplay` and
+`TestNative357CancellationScopeRefusalReplays` replay them. Changed workflows
+and changed histories are refused by
+`TestCancellationScopeReplayRefusesAChangedWorkflow` and
+`TestCancellationScopeReplayRefusesChangedHistory`.

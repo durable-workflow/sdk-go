@@ -63,6 +63,9 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 	if err := r.canRun(); err != nil {
 		return false, err
 	}
+	if err := r.scopeMember(r.takeScope(), "a condition wait"); err != nil {
+		return false, err
+	}
 	ordinal := r.nextCondition
 	fields, err := makeCondition(options, conditionOccurrence(nil, ordinal))
 	if predicate == nil {

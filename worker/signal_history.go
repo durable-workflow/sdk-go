@@ -114,6 +114,9 @@ func (r *workflowReplay) awaitSignal(name string, destination any, source workfl
 	if err := r.canRun(); err != nil {
 		return err
 	}
+	if err := r.scopeMember(r.takeScope(), "a signal wait"); err != nil {
+		return err
+	}
 	if err := r.cancellationBeforeSchedule("signal", source); err != nil {
 		return err
 	}

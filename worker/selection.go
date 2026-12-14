@@ -14,6 +14,9 @@ func (r *workflowReplay) selectActivityTimer(name, arguments string, options wor
 	if err := r.canRun(); err != nil {
 		return result, err
 	}
+	if err := r.scopeMember(r.takeScope(), "a selection"); err != nil {
+		return result, err
+	}
 	delay, err := r.timerDelay(duration)
 	if err != nil {
 		r.fault = err

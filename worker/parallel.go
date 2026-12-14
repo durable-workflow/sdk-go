@@ -122,6 +122,9 @@ func (r *workflowReplay) parallel(parent workflowcontext.Context, callbacks []fu
 	if err := r.canRun(); err != nil {
 		return err
 	}
+	if err := r.scopeMember(workflowcontext.ScopeID(parent), "a parallel group"); err != nil {
+		return err
+	}
 	if len(callbacks) > parallelBatchLimit {
 		r.fault = errors.New("workflow parallel branch count exceeds the command batch limit")
 		return r.fault

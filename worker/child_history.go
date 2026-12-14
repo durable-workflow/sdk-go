@@ -141,7 +141,14 @@ func (r *workflowReplay) callChildWorkflow(name, arguments string, options workf
 	if err := r.canRun(); err != nil {
 		return err
 	}
-	if err := r.cancellationBeforeSchedule("child", source); err != nil {
+	scope := r.takeScope()
+	if err := r.scopeMember(scope, "child_workflow"); err != nil {
+		return err
+	}
+	if err := r.scopePolicy(scope, "child", options.CancellationPolicy); err != nil {
+		return err
+	}
+	if err := r.beforeSchedule("child", scope, source); err != nil {
 		return err
 	}
 	if r.cursor == len(r.steps) {
@@ -154,12 +161,15 @@ func (r *workflowReplay) callChildWorkflow(name, arguments string, options workf
 		return r.yield(&workflowCommand{
 			Type: "start_child_workflow", Sequence: r.nextSequence(), WorkflowType: name,
 			Arguments: &avroEnvelope{Codec: "avro", Blob: arguments}, CancellationPolicy: options.CancellationPolicy,
-			ParentClosePolicy: options.ParentClosePolicy, source: source,
+			ParentClosePolicy: options.ParentClosePolicy, source: source, scopeCommand: memberScope(scope),
 		})
 	}
 	step := r.steps[r.cursor]
 	if step.child == nil {
 		return r.wrongCommand("child workflow", step.kind(), source)
+	}
+	if err := r.sameScope(step, scope, "child workflow", source); err != nil {
+		return err
 	}
 	child := step.child
 	identity := child.identity
@@ -170,7 +180,7 @@ func (r *workflowReplay) callChildWorkflow(name, arguments string, options workf
 			"workflow changed the child type or options", source)
 		return r.fault
 	}
-	if err := r.cancellationAtWait(step); err != nil {
+	if err := r.atWait(step, "child", source); err != nil {
 		return err
 	}
 	if step.resolved.IsZero() {

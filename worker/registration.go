@@ -225,6 +225,9 @@ type Registration struct {
 	// Keep the registration offer off until all supported waits and tracked
 	// claims can replay cooperative cancellation.
 	workflowCancellation bool
+	// cancellationScopes is the Server's scope capability when this
+	// cooperative registration can use it, and nil otherwise.
+	cancellationScopes *cancellationScopeCapability
 }
 
 type workerCancellationCapabilities struct {
@@ -376,11 +379,12 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 					Supported bool   `json:"supported"`
 					Field     string `json:"field"`
 				} `json:"lease_registration_token"`
-				AvroJSONResponses   json.RawMessage `json:"avro_json_workflow_task_responses_v1"`
-				AvroJSONResponsesV2 json.RawMessage `json:"avro_json_workflow_task_responses_v2"`
-				ActivityDelivery    json.RawMessage `json:"activity_delivery_release_v1"`
-				AvroJSONArguments   json.RawMessage `json:"avro_json_activity_arguments_v1"`
-				AvroJSONArgumentsV2 json.RawMessage `json:"avro_json_activity_arguments_v2"`
+				AvroJSONResponses   json.RawMessage              `json:"avro_json_workflow_task_responses_v1"`
+				AvroJSONResponsesV2 json.RawMessage              `json:"avro_json_workflow_task_responses_v2"`
+				ActivityDelivery    json.RawMessage              `json:"activity_delivery_release_v1"`
+				AvroJSONArguments   json.RawMessage              `json:"avro_json_activity_arguments_v1"`
+				AvroJSONArgumentsV2 json.RawMessage              `json:"avro_json_activity_arguments_v2"`
+				CancellationScopes  *cancellationScopeCapability `json:"cancellation_scopes"`
 			} `json:"server_capabilities"`
 		} `json:"worker_protocol"`
 	}
@@ -656,6 +660,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		offloadResults:       config.OffloadLargePayloads,
 		observeActivity:      activitySlots > 0 && (cooperativeActivity || cooperativeWorkflow),
 		workflowCancellation: cooperativeWorkflow,
+		cancellationScopes:   cancellationScopes(cooperativeWorkflow, ad.ServerCapabilities.CancellationScopes),
 		renewActivity:        activitySlots > 0 && ad.ServerCapabilities.ActivityLeaseRenewal,
 		activityDelivery:     deliveryConfirmed,
 		avroJSONArguments: deliveryConfirmed && argumentsFlag.confirmed(response.ServerCapabilities.ArgumentsV1,
@@ -818,4 +823,14 @@ func enterSlot(ctx context.Context, slot chan struct{}) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// cancellationScopes keeps the Server's cancellation_scopes block when the
+// registration negotiated cooperative workflow cancellation and the block
+// is the version 1 contract.
+func cancellationScopes(cooperative bool, capability *cancellationScopeCapability) *cancellationScopeCapability {
+	if !cooperative || !capability.usable() {
+		return nil
+	}
+	return capability
 }
