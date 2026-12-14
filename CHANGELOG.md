@@ -6,6 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-14
+
+Adds `Handle.Redrive` and `Client.WorkflowVersionUsage`, and delivers
+cooperative cancellation at `workflow.Parallel`, `workflow.All` and
+`workflow.Select` groups. A workflow that returns an activity failure now
+names the failed step, so Native can redrive the run. It also fixes the
+workflow task failure when a declared signal arrives while the workflow waits
+on something else. Histories recorded by v1.4.0 replay unchanged. It passed
+cross-release replay against v1.4.0 in both directions before tagging.
+
 ### Added
 
 - `Handle.Redrive` continues a failed run in a new run that reuses its
@@ -54,7 +64,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Histories recorded before this release replay unchanged. A v1.4.0 or earlier
 worker can't replay a history in which Native delivered a signal without a
-wait, so finish a rolling upgrade before rolling back.
+wait, delivered cancellation at a group, or started a redrive successor, so
+finish a rolling upgrade before rolling back.
 
 ## [1.4.0] - 2026-12-14
 
@@ -1205,7 +1216,8 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/durable-workflow/sdk-go/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/durable-workflow/sdk-go/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/durable-workflow/sdk-go/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/durable-workflow/sdk-go/compare/v1.1.0...v1.2.0
