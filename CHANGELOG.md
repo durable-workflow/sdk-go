@@ -6,6 +6,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A declared signal that arrives while the workflow waits on an activity,
+  timer or child no longer fails a workflow task
+  ([#306](https://github.com/durable-workflow/sdk-go/issues/306)). Native
+  offers such a signal on its own workflow task and records its application
+  when the task completes. Go now completes that task and keeps the signal
+  until the next `workflow.AwaitCondition`, which runs its handler before it
+  first checks the predicate, or the next `workflow.AwaitSignal` for its name,
+  which returns it without opening a wait. Before, the worker reported
+  `signal claim does not match the received input for its wait`, and the task
+  failed again on each retry until the activity, timer or child finished.
+- A condition wait whose signal claim arrived after an update was applied in
+  the same wait no longer fails its workflow task on every attempt. The claim
+  closed the wait at the signal's receipt, so the update seemed to belong to
+  no open wait (`workflow update application does not belong to an open
+  durable wait`), and the run never closed.
+
+Histories recorded before this release replay unchanged. A v1.4.0 or earlier
+worker can't replay a history in which Native delivered a signal without a
+wait, so finish a rolling upgrade before rolling back.
+
 ## [1.4.0] - 2026-12-14
 
 Adds provisional activity delivery, on by default where the Server offers it

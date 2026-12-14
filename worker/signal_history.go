@@ -117,6 +117,22 @@ func (r *workflowReplay) awaitSignal(name string, destination any, source workfl
 	if err := r.cancellationBeforeSchedule("signal", source); err != nil {
 		return err
 	}
+	if delivery := r.takeDeliveredSignal(name); delivery != nil {
+		arguments, err := r.deliveryArguments(delivery)
+		if err == nil && len(arguments) != 1 {
+			err = errors.New("Go signals require exactly one input argument")
+		}
+		if err == nil {
+			err = arguments[0].Decode(destination)
+		}
+		if err != nil {
+			r.fault = &workflowHistoryDecodeError{
+				event: "SignalReceived", sequence: delivery.receiptSequence, reason: "payload_type_mismatch", cause: err,
+			}
+			return r.fault
+		}
+		return nil
+	}
 	if r.cursor == len(r.steps) {
 		return r.yield(&workflowCommand{
 			Type: "open_signal_wait", Sequence: r.nextSequence(), SignalName: name, source: source,

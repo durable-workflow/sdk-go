@@ -159,3 +159,30 @@ It then sleeps one second and returns the outcomes.
 | --- | --- | --- |
 | `native-3.56.0-external-signal-export.json` | `98618e2de95a60fd642c1915cd731420dc2ce438b21a5a053e458ae06d17703a` | Default settings (schema version 2) |
 | `native-3.56.0-external-signal-turns-export.json` | `5178a8758b0afb99d120df117f822739817e80fb83c8ea62ab78de8427d4c34c` | `DW_WORKFLOW_TURN_ENROLLMENT=true`, exported with `schema_version=3`. Each external signal resumes on the turn after its command's turn, with no recorded input application. |
+## Native signal delivery without a wait
+
+These four files are unmodified portable history exports
+(`client.Handle.ExportPortableHistory`) from Native 3.57.0 (published index
+`sha256:50e353f1dc3b243867200b2573fffe047c2b567655e2dc2e57d8ab94175fd3ac`,
+SQLite, default settings) for
+[#306](https://github.com/durable-workflow/sdk-go/issues/306).
+`native_signal_delivery_test.go` defines the same workflows. It replays each
+export, and replays every recorded signal application as the live workflow
+task that claimed it.
+
+| File | SHA-256 | Run |
+| --- | --- | --- |
+| `native-3.57.0-signal-delivery-flow-export.json` | `f4b0538cc16158aa6bf8bd10475401e5faacb85a37673d5b3a26b2c04bc14c25` | `live306.flow` calls an activity, then waits for four `note` handler calls or `bump` updates. Two signals and an update arrive during the first task. Native delivers the first signal at events 9 and 10 with no open wait, and `AwaitCondition` runs its handler before opening its wait. |
+| `native-3.57.0-signal-delivery-inbox-export.json` | `e329b58f14967c687af95c9e4bbc3fcabcf1c5809f9c5ba8c4aef06055fed042` | `live306.inbox` sleeps two seconds, then calls `AwaitSignal` for `mail` three times. All three signals are delivered during the timer (events 7 to 12), and each `AwaitSignal` returns one without opening a wait. The result is `m1,m2,m3`. |
+| `native-3.57.0-signal-delivery-phases-export.json` | `aeaa354de1621acde11ab6c886723e01e02bebbf2c6ef6f971c2618b53b7fda2` | `live306.phases` waits for one signal, calls a three-second activity, then waits for three. Two signals are delivered during the activity (events 12 to 15), and the second `AwaitCondition` is satisfied without a wait. The result is `p1,p2,p3`. |
+| `native-3.57.0-claimed-condition-signal-update-export.json` | `dacc3e5913c29afdd68d098d1bdf239d288732c8a04b01d17ba3a8c2df4dbbd3` | `live306.flow` run by a v1.3.0 worker until the third condition wait, then finished by this release. The signal received at event 10 is claimed after update `bump` was applied inside the wait opened at event 18. v1.3.0 failed that task on every attempt; the run completed only after the worker was replaced. |
+
+Two more exports of the same workflows come from Native 3.57.0 with
+`DW_WORKFLOW_TURN_ENROLLMENT=true`. Their portable bodies carry
+`workflow_task_turns` and `workflow_task_turn_inputs`, and each delivery is
+the only input of its own turn.
+
+| File | SHA-256 | Run |
+| --- | --- | --- |
+| `native-3.57.0-signal-delivery-inbox-turns-export.json` | `bfc3db9669cfddeba546b5b0d38054d1ea2ddfcbf082575d75aee60550728a1e` | `live306.inbox`, as above. |
+| `native-3.57.0-signal-delivery-phases-turns-export.json` | `badd2947dfe6ef34c8899032a4e9b1b92ed4c0da5b7b2d37c9998573864914a3` | `live306.phases`, as above. |

@@ -112,6 +112,12 @@ func bindWorkflowUpdates(ctx context.Context, history []historyEvent, steps []re
 				// until the Server records its application.
 				waitClosedAt = 0
 			}
+			if step.condition != nil && step.condition.signal != nil && !step.condition.signal.applied {
+				// The same holds for a condition wait that a live signal
+				// claim resolves: until Native records the application, an
+				// update applied after the receipt still belongs to it.
+				waitClosedAt = 0
+			}
 			if waitClosedAt == 0 || waitClosedAt >= update.appliedAt {
 				break
 			}

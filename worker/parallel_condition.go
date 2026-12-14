@@ -65,6 +65,9 @@ func (r *workflowReplay) scheduleParallelCondition(wait *parallelConditionWait) 
 }
 
 func (r *workflowReplay) parallelConditions(parent workflowcontext.ReadOnlyContext, waits []*parallelConditionWait, source workflowcontext.Source) error {
+	if err := r.applyDeliveredSignals(parent); err != nil {
+		return err
+	}
 	base := r.nextSequence()
 	fresh := r.cursor == len(r.steps)
 	for index, wait := range waits {

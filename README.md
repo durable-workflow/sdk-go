@@ -163,6 +163,20 @@ repair.
 [Prototype qualification on Native 3.33.2](https://github.com/durable-workflow/sdk-go/pull/44#issuecomment-7372306827)
 · [Shared recovery fixture](https://github.com/durable-workflow/.github/blob/afec7cb95c7221f576f566da006c22a60ac82bdb/conformance/payloads/update-argument-decode-recovery-v1.json)
 
+### Signals that arrive between waits
+
+The Server delivers a declared signal as soon as it arrives, even while the
+workflow waits on an activity, timer or child. Go keeps such a signal until
+the workflow's next `workflow.AwaitCondition`, which runs its handler before
+first checking the predicate, or the next `workflow.AwaitSignal` for its name,
+which returns it at once. Both take signals in arrival order. Earlier releases
+failed the delivering workflow task, and v1.3.0 could also fail a condition
+wait's task forever when an update applied inside the wait came between the
+signal's receipt and its delivery
+([#306](https://github.com/durable-workflow/sdk-go/issues/306)). Older
+workers can't replay a history with such a delivery, so finish a rolling
+upgrade before rolling back.
+
 ### Offline condition replay
 
 The offline replayer uses the recorded task-start resolution time after a
