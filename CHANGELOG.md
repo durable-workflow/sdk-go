@@ -28,6 +28,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ActivityCancellationAbandon` are refused inside a scope with their own
   reasons. Recorded scopes replay offline.
 
+### Fixed
+
+- Queries and update validators work on runs that Native enrolled in logical
+  turns (`DW_WORKFLOW_TURN_ENROLLMENT=true`)
+  ([#334](https://github.com/durable-workflow/sdk-go/issues/334)). Native
+  adds the run's turns to every query and validation task once the run has
+  recorded a turn. The worker refused those tasks
+  (`query_rejected`, or a failed validation) unless the history used staged
+  patches, plain child inputs, SDK behavior flags or parallel waits. It now
+  replays such a history without a turn plan, as its workflow tasks do.
+
 ## [workflowtest 1.5.0] - 2026-12-14
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.5.0,

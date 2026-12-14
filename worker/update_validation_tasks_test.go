@@ -252,3 +252,70 @@ func TestRunOneUpdateValidationUsesFrozenStateAndFencesVerdict(t *testing.T) {
 		})
 	}
 }
+
+// #334: Native projects turns onto validation tasks for any flag reader once
+// the run has a turn row. A history that needs no turn plan must replay plain,
+// as its workflow tasks do, so the validator still runs.
+func TestUpdateValidationReplaysPlainHistoryUnderAnUnneededTurnProjection(t *testing.T) {
+	type stateKey struct{}
+	type input struct{ Value int64 }
+	base := newWorkflowClaimFixture(t)
+	flow := durableworkflow.Workflow[durableworkflow.Unit, durableworkflow.Unit](base.Type)
+	update := durableworkflow.Update[input, durableworkflow.Unit]("change")
+	var registry Registry
+	if err := RegisterWorkflow(&registry, flow, func(ctx workflow.Context, _ durableworkflow.Unit) (durableworkflow.Unit, error) {
+		ctx = workflow.WithValue(ctx, stateKey{}, int64(10))
+		return durableworkflow.Unit{}, workflow.Sleep(ctx, time.Second)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := RegisterUpdate(&registry, flow, update, func(workflow.Context, input) (durableworkflow.Unit, error) {
+		return durableworkflow.Unit{}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var callbacks atomic.Int32
+	if err := RegisterUpdateValidator(&registry, flow, update, func(ctx workflow.ReadOnlyContext, in input) error {
+		callbacks.Add(1)
+		if limit, _ := ctx.Value(stateKey{}).(int64); in.Value <= limit {
+			return errors.New("value must exceed 10")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	declaration, err := registry.declaration()
+	if err != nil {
+		t.Fatal(err)
+	}
+	registration := Registration{
+		updates: declaration.UpdateHandlers, workflows: declaration.WorkflowHandlers, validators: declaration.UpdateValidators,
+		turnHistory: true, flagReader: true, childTurnInputs: true,
+	}
+	end := base.LastSequence
+	for _, test := range []struct {
+		value   int64
+		message string
+	}{{value: 20}, {value: 7, message: "value must exceed 10"}} {
+		claim := updateValidationClaim{
+			workflowObservation: workflowObservation{Run: base.RunID, Workflow: base.Type, Codec: base.PayloadCodec,
+				WorkflowArguments: base.Arguments, History: base.Events, LastSequence: base.LastSequence, Clock: base.Clock,
+				workflowTurnProjection: workflowTurnProjection{
+					Turns:  []workflowTaskTurn{{Sequence: 1, HistoryStart: 2, HistoryEnd: &end}},
+					Inputs: []workflowTaskTurnInput{},
+				}},
+			ID: "validation-1", UpdateID: "validation-1", Kind: "update_validation", Name: update.Name(),
+			Arguments: json.RawMessage(`"` + encodeHistoryValue(t, []any{input{Value: test.value}}) + `"`),
+		}
+		failure, fault, abandoned := registration.executeUpdateValidation(t.Context(), &claim)
+		if fault != nil || abandoned {
+			t.Fatalf("validation refused a turn projection it does not need: %v, abandoned=%t", fault, abandoned)
+		}
+		if (test.message == "") != (failure == nil) || (failure != nil && failure.Message != test.message) {
+			t.Fatalf("value %d: validation failure = %+v, want %q", test.value, failure, test.message)
+		}
+	}
+	if callbacks.Load() != 2 {
+		t.Fatalf("validator ran %d times, want 2", callbacks.Load())
+	}
+}

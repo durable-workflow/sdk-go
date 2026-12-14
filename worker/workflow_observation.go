@@ -50,10 +50,15 @@ func (r *Registration) replayObservation(ctx context.Context, task *workflowObse
 	flagSnapshot := r.flagReader && slices.ContainsFunc(prefix, func(event historyEvent) bool {
 		return event.Kind == sdkBehaviorFlagActivation
 	})
-	if task.Turns != nil || task.Inputs != nil || flagSnapshot {
-		childInputs := r.childTurnInputs && task.workflowTurnProjection.hasChildInputs(prefix, nil)
-		parallelInputs := r.turnHistory && hasParallelWaits(prefix)
-		if (!r.stagedPatches && !childInputs && !flagSnapshot && !parallelInputs) || len(task.Turns) == 0 || task.Inputs == nil {
+	// The Server projects turns onto any read-only task once the run has a
+	// turn row and the registration reads flags, children, groups or staged
+	// patches. Like claimReplayOptions, replay under a turn plan only when
+	// the history needs one, and otherwise replay plain history (#334).
+	childInputs := r.childTurnInputs && task.workflowTurnProjection.hasChildInputs(prefix, nil)
+	parallelInputs := r.turnHistory && hasParallelWaits(prefix)
+	needsTurnPlan := r.stagedPatches || childInputs || flagSnapshot || parallelInputs
+	if (task.Turns != nil || task.Inputs != nil || flagSnapshot) && needsTurnPlan {
+		if len(task.Turns) == 0 || task.Inputs == nil {
 			return workflow.ReadOnlyContext{}, errors.New("observation requires a negotiated logical turn snapshot"), false
 		}
 		if err := r.checkRecordedStagedPatches(prefix); err != nil {
