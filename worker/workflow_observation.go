@@ -44,28 +44,13 @@ func (r *Registration) replayObservation(ctx context.Context, task *workflowObse
 		return workflow.ReadOnlyContext{}, errors.New("history does not match its canonical replay clock"), false
 	}
 	prefix = withoutParentCloseRecords(prefix, func(event historyEvent) string { return event.Kind })
-	var turns *replayTurnPlan
-	var flags *replayBehaviorFlags
 	tail := prefix[len(prefix)-1]
-	flagSnapshot := r.flagReader && slices.ContainsFunc(prefix, func(event historyEvent) bool {
-		return event.Kind == sdkBehaviorFlagActivation
-	})
-	if task.Turns != nil || task.Inputs != nil || flagSnapshot {
-		childInputs := r.childTurnInputs && task.workflowTurnProjection.hasChildInputs(prefix, nil)
-		parallelInputs := r.turnHistory && hasParallelWaits(prefix)
-		if (!r.stagedPatches && !childInputs && !flagSnapshot && !parallelInputs) || len(task.Turns) == 0 || task.Inputs == nil {
-			return workflow.ReadOnlyContext{}, errors.New("observation requires a negotiated logical turn snapshot"), false
-		}
-		if err := r.checkRecordedStagedPatches(prefix); err != nil {
-			return workflow.ReadOnlyContext{}, err, false
-		}
-		flags, err = task.workflowTurnProjection.snapshotBehaviorFlags(prefix, true)
-		if err != nil {
-			return workflow.ReadOnlyContext{}, err, false
-		}
-		turns = &replayTurnPlan{projection: task.workflowTurnProjection, readOnly: true}
-	} else {
-		switch prefix[len(prefix)-1].Kind {
+	turns, flags, err := r.observationTurnPlan(task, prefix)
+	if err != nil {
+		return workflow.ReadOnlyContext{}, err, false
+	}
+	if turns == nil {
+		switch tail.Kind {
 		case "WorkflowCompleted", "WorkflowFailed", "WorkflowContinuedAsNew", "WorkflowTerminated", "WorkflowTimedOut", "WorkflowCancelled":
 			prefix = prefix[:len(prefix)-1]
 		}
@@ -81,4 +66,32 @@ func (r *Registration) replayObservation(ctx context.Context, task *workflowObse
 		closingTask:    workflowClosingTask(tail.Kind, tail.TaskID),
 	})
 	return replay.observation, replay.err, abandoned
+}
+
+// observationTurnPlan returns the read-only turn plan for an observation, or
+// nil for plain replay. The Server projects turns onto any read-only task once
+// the run has a turn row and the registration reads flags, children, groups
+// or staged patches. Like claimReplayOptions, use a turn plan only when the
+// history needs one (#334).
+func (r *Registration) observationTurnPlan(task *workflowObservation, prefix []historyEvent) (*replayTurnPlan, *replayBehaviorFlags, error) {
+	flagSnapshot := r.flagReader && slices.ContainsFunc(prefix, func(event historyEvent) bool {
+		return event.Kind == sdkBehaviorFlagActivation
+	})
+	childInputs := r.childTurnInputs && task.workflowTurnProjection.hasChildInputs(prefix, nil)
+	parallelInputs := r.turnHistory && hasParallelWaits(prefix)
+	needsTurnPlan := r.stagedPatches || childInputs || flagSnapshot || parallelInputs
+	if !needsTurnPlan || (task.Turns == nil && task.Inputs == nil && !flagSnapshot) {
+		return nil, nil, nil
+	}
+	if len(task.Turns) == 0 || task.Inputs == nil {
+		return nil, nil, errors.New("observation requires a negotiated logical turn snapshot")
+	}
+	if err := r.checkRecordedStagedPatches(prefix); err != nil {
+		return nil, nil, err
+	}
+	flags, err := task.workflowTurnProjection.snapshotBehaviorFlags(prefix, true)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &replayTurnPlan{projection: task.workflowTurnProjection, readOnly: true}, flags, nil
 }

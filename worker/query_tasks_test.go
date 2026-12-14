@@ -149,6 +149,28 @@ func TestQueryReadsWorkflowContextAtItsHistoryCut(t *testing.T) {
 			t.Fatalf("changed fingerprint entered a protected query: %v", fault)
 		}
 	})
+	t.Run("turn projection without turn features replays plain history", func(t *testing.T) {
+		// #334: Native projects turns onto queries for any flag reader once
+		// the run has a turn row. Workflow tasks replay this history without
+		// a turn plan, so the query must too, and not refuse it.
+		reader := Registration{queries: decl.QueryHandlers, workflows: decl.WorkflowHandlers,
+			turnHistory: true, flagReader: true, childTurnInputs: true}
+		end := 3
+		for _, terminal := range []string{"", "WorkflowCompleted"} {
+			claim := *task
+			claim.Turns = []workflowTaskTurn{{Sequence: 1, HistoryStart: 2, HistoryEnd: &end}, {Sequence: 2, HistoryStart: 4}}
+			claim.Inputs = []workflowTaskTurnInput{}
+			if terminal != "" {
+				claim.LastSequence++
+				claim.History = append(slices.Clone(claim.History), historyEvent{Sequence: claim.LastSequence, Kind: terminal, Recorded: wake.Add(time.Second)})
+			}
+			frame, fault, abandoned := reader.executeQuery(ctx, &claim)
+			if fault != nil || abandoned {
+				t.Fatalf("query refused a turn projection it does not need (%q): %v, abandoned=%t", terminal, fault, abandoned)
+			}
+			checkObservation(t, frame, wake, "resumed")
+		}
+	})
 	t.Run("tracked timer receipt awaiting application", func(t *testing.T) {
 		claim := *task
 		end := 3
