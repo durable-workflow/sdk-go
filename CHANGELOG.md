@@ -6,6 +6,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [workflowtest 1.4.0] - 2026-12-14
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.4.0,
+tagged `workflowtest/v1.4.0`.
+
+### Changed
+
+- `workflowtest` requires Go SDK v1.5.0 (was v1.0.0).
+
+### Added
+
+- Live dev-server tests, run with `DW_TEST_DEV_SERVER=1`, for
+  `workflow.Saga` compensation (v1.2.0), `Handle.Redrive` (a successor that
+  reuses the completed activity and replays offline),
+  `Client.WorkflowVersionUsage`, and cooperative cancellation delivered at a
+  `workflow.Parallel` group and a `workflow.Select` selection.
+
 ## [1.5.0] - 2026-12-14
 
 Adds `Handle.Redrive` and `Client.WorkflowVersionUsage`, and delivers
