@@ -35,6 +35,13 @@ func (r *workflowReplay) sideEffect(callback func() (avro.Value, error), destina
 		return err
 	}
 	if r.cursor == len(r.steps) {
+		if r.observing {
+			// A query or update validation reads a committed snapshot, which
+			// can end at a wake no workflow task has consumed yet (#339). The
+			// side effect is the frontier: stop here, as a new timer or
+			// activity does, without running its callback.
+			return r.yield(nil)
+		}
 		if r.offline {
 			r.fault = shapeMismatch(r.cursor+1, "side effect", "recorded completion",
 				"side_effect_result_missing", "workflow authored a side effect beyond its recorded history", source)

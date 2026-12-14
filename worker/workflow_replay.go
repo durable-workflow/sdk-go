@@ -234,6 +234,7 @@ type workflowReplay struct {
 	unwind              chan struct{}
 	watch               *workflowWatch
 	offline             bool
+	observing           bool
 	embeddedHistory     bool
 	payloadLimits       workerPayloadLimits
 	reader              replayPayloadReader
@@ -365,7 +366,8 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 	r := workflowReplay{
 		taskContext: ctx, steps: steps, now: start, historySize: len(commands),
 		yielded: make(chan *workflowCommand), unwind: make(chan struct{}),
-		watch: options.watch, offline: options.offline, payloadLimits: options.payloadLimits, reader: options.reader,
+		watch: options.watch, offline: options.offline, observing: options.observeContext,
+		payloadLimits: options.payloadLimits, reader: options.reader,
 		behaviorFlags:   options.behaviorFlags,
 		embeddedHistory: options.embeddedHistory,
 		updateHandlers:  options.updateHandlers, claimedUpdate: update,
@@ -411,7 +413,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 			r.stopWorkflowLogging()
 			done <- result
 		}()
-		result = r.invoke(input, handler, options.observeContext)
+		result = r.invoke(input, handler)
 	}()
 
 	select {
@@ -440,7 +442,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 	}
 }
 
-func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow.Context], observeContext bool) replayResult {
+func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow.Context]) replayResult {
 	ctx := workflowcontext.WithRuntime(func() time.Time { return r.now }, r.sleep, r.callActivity, r.continueAsNew, r.sideEffect, r.awaitSignal, r.watch.pause)
 	ctx = workflowcontext.WithOfflineReplay(ctx, r.offline)
 	ctx = workflowcontext.WithInterruption(ctx, func() bool { return r.suspended || r.fault != nil })
@@ -463,7 +465,7 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 	if r.offline && len(r.turns) == 0 {
 		ctx = workflowcontext.WithVersionReader(ctx, r.readRecordedVersion)
 	}
-	if observeContext || len(r.updateHandlers) != 0 || r.claimedUpdate != nil {
+	if r.observing || len(r.updateHandlers) != 0 || r.claimedUpdate != nil {
 		ctx = workflowcontext.ObserveOperations(ctx, func(view workflowcontext.ReadOnlyContext) {
 			// Deferred workflow code may still try to call SDK operations while unwinding.
 			if !r.suspended {
