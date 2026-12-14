@@ -6,6 +6,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- An Avro JSON worker (`worker.Config.AvroJSON`) registers
+  `avro_json_workflow_task_responses_v2` when the Server advertises it with
+  version 2 (Native 3.57.0 and later,
+  [server#1794](https://github.com/durable-workflow/server/issues/1794)), and
+  `avro_json_workflow_task_responses_v1` only when a Server advertises version
+  1 alone. It keeps the registration token only when the reply confirms the
+  flag it offered with the same version. Go writes every map in UTF-8 key
+  order, so the older Servers' sorting of Avro JSON input never changed a Go
+  value, and the fallback is kept.
+
+### Fixed
+
+- Avro JSON answers convert back to binary with each map's entries in the
+  order they arrive, which is the stored order, instead of UTF-8 key order.
+  A map that a PHP or Python writer stored out of key order now reaches the
+  worker with the same blob bytes as with Avro JSON off, so byte comparisons
+  between a poll and a history page, such as a claimed signal's arguments,
+  agree whichever encoding each answer used. Payloads the Go SDK sends as
+  Avro JSON keep their frame's entry order too. The codec is checked byte for
+  byte against the Server's v2 vectors (`avro-json-value-v2.json`, vendored
+  next to v1).
+
 ## [1.2.0] - 2026-12-13
 
 Adds the saga compensation helper from the
