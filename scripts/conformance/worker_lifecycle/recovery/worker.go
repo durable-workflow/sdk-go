@@ -28,6 +28,9 @@ type heldClaim struct {
 	Owner      string    `json:"lease_owner"`
 	RunID      string    `json:"workflow_run_id"`
 	Expires    time.Time `json:"lease_expires_at"`
+	Number     int       `json:"attempt_number"`
+	// AdmissionRequired marks a provisional delivery.
+	AdmissionRequired bool `json:"admission_required"`
 }
 
 type workerEvent struct {
@@ -35,6 +38,8 @@ type workerEvent struct {
 	Claim     heldClaim `json:"claim,omitempty"`
 	Callbacks int64     `json:"callbacks,omitempty"`
 	Recorded  bool      `json:"recorded,omitempty"`
+	// Release is the Server's acknowledgement of a provisional release.
+	Release *provisionalRelease `json:"release,omitempty"`
 }
 
 type pollHolder struct {
@@ -54,6 +59,27 @@ func (holder *pollHolder) RoundTrip(req *http.Request) (*http.Response, error) {
 			response.Body.Close()
 			return nil, err
 		}
+	}
+	if req.Method == http.MethodPost && strings.HasPrefix(path, "/api/worker/activity-tasks/") && strings.HasSuffix(path, "/release") {
+		body, err := io.ReadAll(io.LimitReader(response.Body, 1<<20))
+		closeErr := response.Body.Close()
+		if err != nil || closeErr != nil {
+			return nil, errors.Join(err, closeErr)
+		}
+		response.Body = io.NopCloser(bytes.NewReader(body))
+		var receipt struct {
+			AttemptID string `json:"activity_attempt_id"`
+			Owner     string `json:"lease_owner"`
+			Outcome   string `json:"outcome"`
+		}
+		if err := json.Unmarshal(body, &receipt); err != nil {
+			return nil, err
+		}
+		release := provisionalRelease{AttemptID: receipt.AttemptID, Owner: receipt.Owner, Outcome: receipt.Outcome}
+		if err := holder.emit(workerEvent{Kind: "release_acknowledged", Release: &release}); err != nil {
+			return nil, err
+		}
+		return response, nil
 	}
 	activityPoll := path == "/api/worker/activity-tasks/poll"
 	failureReport := holder.release == nil && strings.HasPrefix(path, "/api/worker/activity-tasks/") && strings.HasSuffix(path, "/fail")

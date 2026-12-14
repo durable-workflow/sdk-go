@@ -44,8 +44,13 @@ func main() {
 		err = qualify(endpoint, token, os.Args[1])
 	case len(os.Args) == 2 && os.Args[1] == cancellationCase:
 		err = qualifyCancellation(endpoint, token)
+	case len(os.Args) == 2 && os.Args[1] == negotiationCase:
+		err = qualifyNegotiation(endpoint, token)
+	case len(os.Args) == 2 && (os.Args[1] == provisionalCase || os.Args[1] == provisionalExpiryCase):
+		err = qualifyProvisional(endpoint, token, os.Args[1])
 	default:
-		err = errors.New("expected shutdown_deregistration, shutdown_expiry, fenced_worker_release, stale_report or cancellation_latency")
+		err = errors.New("expected shutdown_deregistration, shutdown_expiry, shutdown_provisional_delivery, " +
+			"shutdown_provisional_expiry, fenced_worker_release, stale_report, cancellation_latency or negotiation")
 	}
 	if err != nil {
 		log.Fatal(err)

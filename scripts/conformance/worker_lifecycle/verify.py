@@ -12,17 +12,17 @@ import sys
 import tempfile
 
 MODULE = "go.durable-workflow.com/sdk"
-CONTRACT_COMMIT = "fe82fd46f1c8b10652d28a1e067d2f2a67995631"
+CONTRACT_COMMIT = "6a0e1b21c558ef14ea3f81d8cd3ac66f1867955e"
 VERIFIER = Path("conformance/lifecycle/check_receipts.py")
 CONTRACT_FILES = {
-    VERIFIER: "a70dc7cd792ec57326079ebbbc50df6d004dc60e9d3e465ffbef86e5add6ce75",
-    VERIFIER.with_name("worker-lifecycle-v1.json"): "349d5e891c1735e37450e1e6c9ab955952737e520841443259d81a3d8465f8d8",
+    VERIFIER: "e8f655e993301a9fb29bee268322e29123c9e3ecda59738a2f5b1957f1a6990c",
+    VERIFIER.with_name("worker-lifecycle-v1.json"): "22ccc7cb685e8a329e386f491cb2502c4a99806dedb7b64409a83d3c60b85897",
     Path("conformance/failures/failure-envelope-v1.json"): "20d4d01945448d890cac9a6761251fd304ef3fc2e095200396300bf83cb3780b",
 }
 NATIVE = {
     "name": "durable-workflow/server",
-    "version": "3.53.0",
-    "sha256": "99ade010fea78b0d7110270597c0546fd6b257d8e315f0aa684114c27c1925c8",
+    "version": "3.57.0",
+    "sha256": "50e353f1dc3b243867200b2573fffe047c2b567655e2dc2e57d8ab94175fd3ac",
 }
 CASES = (
     "cancellation_latency",
@@ -33,7 +33,10 @@ CASES = (
     "stale_report",
     "terminal_report",
 )
-CASE_ARGUMENTS = {case: ("--case", case) for case in CASES}
+# A worker that negotiates provisional activity delivery runs these two cells
+# in place of shutdown_deregistration and shutdown_expiry.
+PROVISIONAL_CASES = ("shutdown_provisional_delivery", "shutdown_provisional_expiry")
+CASE_ARGUMENTS = {case: ("--case", case) for case in (*CASES, *PROVISIONAL_CASES)}
 VERSION = re.compile(
     r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
     r"(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
@@ -157,6 +160,8 @@ def check_receipt(corpus, receipt, sdk, module_version, checksum, cases):
             target.write_bytes(contents)
         (root / "receipt.json").write_bytes(receipt)
         arguments = [argument for case in cases for argument in CASE_ARGUMENTS[case]]
+        if not cases and any(case in document["cases"] for case in PROVISIONAL_CASES):
+            arguments = ["--provisional-matrix"]
         subprocess.run(
             [sys.executable, "-I", str(VERIFIER), "receipt.json", *arguments],
             cwd=root,
@@ -172,7 +177,7 @@ def main():
     parser.add_argument("version")
     parser.add_argument("--corpus", type=Path)
     parser.add_argument("--receipt", type=argparse.FileType("rb"))
-    parser.add_argument("--case", action="append", choices=CASES, default=[])
+    parser.add_argument("--case", action="append", choices=sorted(CASE_ARGUMENTS), default=[])
     args = parser.parse_args()
     if (args.corpus is None) != (args.receipt is None):
         parser.error("--corpus and --receipt must be supplied together")

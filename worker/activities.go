@@ -36,10 +36,15 @@ type activityClaim struct {
 	ReadyAgeMS    json.RawMessage `json:"ready_age_ms"`
 	TraceOrigin   json.RawMessage `json:"observability_context"`
 	traceParent   string
-	Deadlines     struct {
-		StartToClose    time.Time `json:"start_to_close"`
-		ScheduleToClose time.Time `json:"schedule_to_close"`
-	} `json:"deadlines"`
+	Deadlines     activityDeadlines `json:"deadlines"`
+	// AdmissionRequired marks a provisional delivery, which the worker
+	// admits before the callback runs (activity_delivery_release_v1).
+	AdmissionRequired bool `json:"admission_required"`
+}
+
+type activityDeadlines struct {
+	StartToClose    time.Time `json:"start_to_close"`
+	ScheduleToClose time.Time `json:"schedule_to_close"`
 }
 
 var errActivityLeaseExpiredBeforeReport = errors.New("activity lease expired before reporting")
@@ -52,6 +57,13 @@ type avroEnvelope struct {
 
 // RunOneActivity polls for one activity and records its result. It returns
 // false when the poll is empty.
+//
+// When the registration negotiated provisional delivery
+// (activity_delivery_release_v1), the Server reserves the activity for this
+// worker and the callback runs only after the worker admits it. If ctx ends
+// before the reply arrives, the worker releases the delivery and returns an
+// error wrapping ErrActivityDeliveryAbandoned, and the activity goes back to
+// its queue without an attempt or a retry.
 func (r *Registration) RunOneActivity(ctx context.Context) (bool, error) {
 	return r.runOneActivity(ctx, ctx, nil, nil)
 }
@@ -84,6 +96,11 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 		poll.RegistrationToken = r.token
 		headers = append(headers, transport.Header{Name: tracewire.PollHeader, Value: tracewire.PollValue})
 	}
+	if r.avroJSONArguments {
+		// The token proves the registration that negotiated Avro JSON
+		// arguments; the transport converts them back to binary.
+		poll.RegistrationToken = r.token
+	}
 	var response struct {
 		Task *activityClaim `json:"task"`
 	}
@@ -107,7 +124,14 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	if claim.TaskID == "" || claim.AttemptID == "" || claim.LeaseOwner != r.workerID || claim.LeaseExpires.IsZero() {
 		return true, &transport.Error{Operation: "poll activity", Endpoint: r.http.Endpoint(), Code: "invalid_activity_claim"}
 	}
-	if err := pollContext.Err(); err != nil {
+	if claim.AdmissionRequired {
+		// A provisional delivery runs only after admission. A stopping
+		// worker releases it instead. Once admitted, it runs even if the
+		// worker began stopping meanwhile, like any claimed attempt.
+		if err := r.settleActivityDelivery(pollContext, taskContext, claim); err != nil {
+			return true, err
+		}
+	} else if err := pollContext.Err(); err != nil {
 		return true, err
 	}
 	if !time.Now().Before(claim.LeaseExpires) {

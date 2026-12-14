@@ -9,8 +9,8 @@ import (
 	"os"
 )
 
-// worker-lifecycle-v1.json at durable-workflow/.github@fe82fd46f1c8b10652d28a1e067d2f2a67995631.
-const lifecycleFixtureSHA = "349d5e891c1735e37450e1e6c9ab955952737e520841443259d81a3d8465f8d8"
+// worker-lifecycle-v1.json at durable-workflow/.github@6a0e1b21c558ef14ea3f81d8cd3ac66f1867955e.
+const lifecycleFixtureSHA = "22ccc7cb685e8a329e386f491cb2502c4a99806dedb7b64409a83d3c60b85897"
 
 type lifecycleFixture struct {
 	SIGTERM struct {

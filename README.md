@@ -284,9 +284,19 @@ registration reply confirms it, and then sends its registration token on
 polls, history pages and completions. Every Avro JSON payload in an answer is
 converted back to canonical binary before the worker reads it, so workflow
 code, replay and history checks see binary Avro only. The Server can still
-answer any response in binary, which the worker always accepts. Activity
-arguments stay binary: the Go SDK doesn't implement provisional activity
-delivery, which `avro_json_activity_arguments_v1` needs.
+answer any response in binary, which the worker always accepts.
+
+A worker that has activities and negotiated provisional activity delivery (see
+[Activity delivery](#activity-delivery)) also asks for Avro JSON activity
+arguments: `avro_json_activity_arguments_v2` when the Server advertises it
+(Native 3.57.0 and later), or else `avro_json_activity_arguments_v1`. It keeps
+the flag only when the registration reply confirms it, and then sends its
+registration token on activity polls. The arguments are converted back to the
+stored binary frame byte for byte, with each map's members in the order they
+arrive, which is the order the workflow wrote. The activity then decodes that
+frame into its Go input type, exactly as a binary worker does. Go maps and
+`avro.Value` maps have no member order, so the callback sees the same values
+in either encoding but never a member order.
 
 Strict JSON-only mode isn't exposed. The SDK always ships a binary codec, so
 SDK workers use the negotiated mode with binary fallback. See
@@ -516,6 +526,32 @@ concurrent use. Queries and update validation run one at a time.
 
 On `Stop`, the worker stops polling, waits up to `ShutdownTimeout` for every
 running task, then cancels the rest and deregisters after their reports.
+
+### Activity delivery
+
+When the Server advertises `activity_delivery_release_v1` (Native 3.39.0 and
+later), a worker with activities negotiates provisional delivery at
+registration. It is on by default: polls from a registration without the flag
+keep the earlier protocol, and the worker uses it only when the registration
+reply confirms the descriptor. The Server then reserves an activity for the
+worker, and the worker admits the delivery before the callback runs.
+Admission starts the attempt and its timeouts, and its grant sets the lease
+and deadlines the callback sees.
+
+- An admit that gets no answer, a 5xx or a 429 is retried once with the same
+  reservation. A 409 means the reservation ended: it expired, the run was
+  cancelled, a deadline passed, or the registration was replaced. The worker
+  drops the delivery without running it.
+- A worker that is stopping when a poll reply arrives releases the delivery
+  instead of admitting it, so the activity goes straight back to its queue.
+  The same happens when `RunOneActivity`'s context ends first.
+- A worker that dies holding a delivery sends nothing. When the reservation
+  expires, the Server returns the activity to its queue.
+
+None of these record an attempt or a retry, and the next worker runs the
+activity as attempt 1. `RunOneActivity` returns an error wrapping
+`ErrActivityDeliveryAbandoned` when it gives a delivery back without running
+it.
 
 A managed worker running through `Worker.Run` reports free workflow and
 activity slots at the heartbeat interval returned by Server. Query workers

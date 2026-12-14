@@ -6,6 +6,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Provisional activity delivery
+  ([sdk-go#318](https://github.com/durable-workflow/sdk-go/issues/318)). A
+  worker with activities registers `activity_delivery_release_v1` when the
+  Server advertises it (Native 3.39.0 and later). Once the registration reply
+  confirms it, each activity is reserved for the worker and admitted before its
+  callback runs. A worker that is stopping releases the delivery instead, and a
+  reservation that expires goes back to the queue. Neither records an attempt
+  or a retry. Polls from registrations without the flag keep the earlier
+  protocol, so it is on by default. `RunOneActivity` returns an error wrapping
+  the new `ErrActivityDeliveryAbandoned` when it gives a delivery back.
+- Avro JSON activity arguments. An Avro JSON worker (`worker.Config.AvroJSON`)
+  that negotiated provisional delivery registers
+  `avro_json_activity_arguments_v2` when advertised (Native 3.57.0 and later),
+  or else `_v1`, and converts the arguments back to the stored binary frame in
+  member order. Activities see the same values as on a binary worker.
+
 ## [1.3.0] - 2026-12-14
 
 Opts Avro JSON workers into the version 2 workflow-task responses of Native
