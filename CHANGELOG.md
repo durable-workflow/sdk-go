@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-14
+
+Lets `workflow.Parallel`, `workflow.All` and `workflow.Select` over
+activities and timers run in workflows with update handlers, and adds
+automatic external payload storage behind `client.Config` and
+`worker.Config` `OffloadLargePayloads`, off unless configured. Histories
+recorded by v1.5.0 replay unchanged. It passed cross-release replay against
+v1.5.0 in both directions before tagging.
+
+A v1.5.0 or earlier worker can't replay a history in which an update was
+applied at a group, so finish a rolling upgrade before rolling back.
+
 ### Added
 
 - Automatic external payload storage, off unless configured
