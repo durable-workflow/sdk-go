@@ -381,6 +381,16 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			}
 			step.resolvedAt = event.Sequence
 		case "ActivityStarted", "ActivityHeartbeatRecorded", "ActivityRetryScheduled", "ActivityCompleted", "ActivityFailed", "ActivityTimedOut":
+			if event.Kind == "ActivityCompleted" && payload.ReusedFromRunID != "" {
+				// A redrive copies each completed activity before the failed
+				// step as one ActivityCompleted, without its schedule.
+				step, err := reusedActivityStep(ctx, event, payload, steps, options.reader)
+				if err != nil {
+					return nil, nil, err
+				}
+				steps = append(steps, step)
+				continue
+			}
 			if payload.Index < 1 || payload.Index > len(steps) {
 				return nil, nil, errors.New("workflow event has no matching schedule")
 			}
@@ -806,5 +816,30 @@ func recordedApplicationFailure(event historyEvent, payload stepEvent, operation
 	}
 	return &dw.ApplicationError{
 		Type: kind, Message: payload.Message, NonRetryable: payload.NonRetryable, Details: details,
+	}, nil
+}
+
+// reusedActivityStep reads an activity completion that a redrive copied from
+// the failed run. The copy names the activity and its result but not its
+// arguments or options, so replay matches it by activity type.
+func reusedActivityStep(ctx context.Context, event historyEvent, payload stepEvent, steps []replayStep, reader replayPayloadReader) (replayStep, error) {
+	if payload.Index != len(steps)+1 || !acceptsNextSchedule(steps, parallelBarrierMember{}) ||
+		payload.ActivityID == "" || payload.Activity == "" || payload.parallelGroup.Path != nil ||
+		payload.parallelGroup.parallelGroupFrame != (parallelGroupFrame{}) {
+		return replayStep{}, errors.New("reused activity is outside sequential replay order")
+	}
+	if reader.codec.Protector != nil {
+		if err := checkProtectedActivityMode(event, payload); err != nil {
+			return replayStep{}, err
+		}
+	}
+	result, err := reader.readEnvelope(ctx, payloadcodec.ActivityResult, payload.Result)
+	if err != nil {
+		return replayStep{}, &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence, reason: "payload_type_mismatch", cause: err}
+	}
+	return replayStep{
+		id: payload.ActivityID, historySeq: event.Sequence, openedAt: event.Sequence, resolvedAt: event.Sequence,
+		resolved: event.Recorded,
+		activity: &activityStep{name: payload.Activity, reused: true, result: result, resultSequence: event.Sequence},
 	}, nil
 }

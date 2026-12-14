@@ -129,6 +129,53 @@ with `worker.Config.BuildID`
 ([server#1791](https://github.com/durable-workflow/server/issues/1791)).
 `ListRuns` still lists such runs and reports their `BuildID`.
 
+### Redrive a failed run
+
+`handle.Redrive` continues a failed run in a new run of the same workflow. The
+new run reuses the failed run's completed activity results, timers, side
+effects and version markers, then runs the failed activity again:
+
+```go
+next, receipt, err := handle.Redrive(ctx, client.RedriveOptions{RequestID: "after-fix-42"})
+if err != nil {
+	return err
+}
+result, err := next.Result(ctx) // receipt.ResumeStepSequence is the step that runs again
+```
+
+The Server redrives a run that failed because the workflow returned an
+activity failure, alone or wrapped. It compares workflow definitions by
+revision, so register the workflow with
+`worker.WorkflowRegistrationOptions.Revision` and keep that revision on the
+queue's workers. Otherwise the refusal's `Code` is
+`workflow_definition_unavailable_or_changed`. Redriving a run again returns
+its existing successor. A run that didn't fail is refused with
+`run_not_failed`. A run that applied a signal or update, or completed a child
+workflow, before it failed is refused with
+`service_redrive_history_not_qualified`. Runs that failed on a worker before
+this release record no failed step, so they are refused with
+`unrecorded_failure_boundary`.
+
+### Version usage
+
+`sdk.WorkflowVersionUsage` reports which open runs of a workflow type still
+recorded a version of one change point below a proposed minimum. Use it to
+decide when you can remove an old branch:
+
+```go
+page, err := sdk.WorkflowVersionUsage(ctx, client.VersionUsageOptions{
+	WorkflowType: "orders.approval", ChangeID: "pricing", MinVersion: 1,
+})
+// page.Counts.Legacy and page.Counts.Unknown runs may still need the old branch.
+```
+
+Each run is `legacy` (below the minimum), `current`, or `unknown` with an
+`UnknownReason` (`marker_absent`, `history_unavailable` or `history_invalid`).
+Treat an unknown run as one that may still need the old branch. The report is
+a live read, paged with `NextPageToken`, and it needs a Server that advertises
+`workflow_version_usage` (Native 3.12.0 and later) and an operator or admin
+token.
+
 ### Update input and replay failures
 
 Register an optional admission check with `worker.RegisterUpdateValidator`

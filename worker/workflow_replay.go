@@ -147,7 +147,11 @@ type workflowCommand struct {
 	TargetRunID        string                               `json:"run_id,omitempty"`
 	Result             *avroEnvelope                        `json:"result,omitempty"`
 	Exception          *failure.Application                 `json:"exception,omitempty"`
-	source             workflowcontext.Source
+	// FailedStep and FailedActivity name the activity whose failure a
+	// fail_workflow command reports, so the Server can redrive the run.
+	FailedStep     int    `json:"failed_step_sequence,omitempty"`
+	FailedActivity string `json:"failed_activity_execution_id,omitempty"`
+	source         workflowcontext.Source
 }
 
 type replayStep struct {
@@ -189,6 +193,9 @@ type activityStep struct {
 	resultSequence    int
 	failure           *durableworkflow.ActivityError
 	stop              *activityStopHistory
+	// reused marks a completion a redrive copied without its arguments or
+	// options.
+	reused bool
 }
 
 type replayResult struct {
@@ -196,9 +203,12 @@ type replayResult struct {
 	prefix                []workflowCommand
 	err                   error
 	workflowReturnedError bool
-	cancellationIntent    *cancellationBoundary
-	skipReport            bool
-	observation           workflow.ReadOnlyContext
+	// failedActivity is the step whose activity failure the workflow
+	// returned, when it returned one.
+	failedActivity     *activityFailureBoundary
+	cancellationIntent *cancellationBoundary
+	skipReport         bool
+	observation        workflow.ReadOnlyContext
 }
 
 type workflowReplay struct {
@@ -450,7 +460,11 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 		var inputError *handlerInputError
 		var outputError *handlerOutputError
 		returned := !errors.As(err, &inputError) && !errors.As(err, &outputError)
-		return replayResult{err: err, workflowReturnedError: returned && r.cursor == len(r.steps) && r.claimedUpdate == nil}
+		result := replayResult{err: err, workflowReturnedError: returned && r.cursor == len(r.steps) && r.claimedUpdate == nil}
+		if result.workflowReturnedError {
+			result.failedActivity = r.failedActivity(err)
+		}
+		return result
 	}
 	if r.cursor != len(r.steps) {
 		site := workflowcontext.Source{File: handler.site.File, Line: handler.site.Line}
@@ -577,6 +591,9 @@ func activityCommand(name, arguments string, options workflowcontext.ActivityOpt
 }
 
 func (activity *activityStep) matches(name, arguments string, options workflowcontext.ActivityOptions) bool {
+	if activity.reused {
+		return activity.name == name
+	}
 	if activity.name != name || !activity.schedule.matches(options) {
 		return false
 	}
@@ -737,4 +754,27 @@ func (r *workflowReplay) yieldAfterUpdates(command *workflowCommand) error {
 	case <-r.unwind:
 	}
 	return errWorkflowSuspended
+}
+
+// activityFailureBoundary identifies the activity step whose recorded
+// failure the workflow returned.
+type activityFailureBoundary struct {
+	sequence    int
+	executionID string
+}
+
+// failedActivity finds the step whose recorded activity failure err holds.
+// Native records the step on WorkflowFailed only when that failure is the
+// run's last event, which makes the run redrivable from it.
+func (r *workflowReplay) failedActivity(err error) *activityFailureBoundary {
+	var failure *durableworkflow.ActivityError
+	if !errors.As(err, &failure) || failure.ActivityExecutionID == "" {
+		return nil
+	}
+	for index := r.cursor - 1; index >= 0; index-- {
+		if activity := r.steps[index].activity; activity != nil && activity.failure == failure {
+			return &activityFailureBoundary{sequence: index + 1, executionID: failure.ActivityExecutionID}
+		}
+	}
+	return nil
 }
