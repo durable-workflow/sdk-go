@@ -7,6 +7,9 @@ server's loopback URL and put its fixture token in `DW_AUTH_TOKEN`.
 ```sh
 go run ./scripts/conformance/worker_lifecycle/recovery shutdown_deregistration
 go run ./scripts/conformance/worker_lifecycle/recovery shutdown_expiry
+go run ./scripts/conformance/worker_lifecycle/recovery shutdown_provisional_delivery
+go run ./scripts/conformance/worker_lifecycle/recovery shutdown_provisional_expiry
+go run ./scripts/conformance/worker_lifecycle/recovery negotiation
 go run ./scripts/conformance/worker_lifecycle/recovery fenced_worker_release
 go run ./scripts/conformance/worker_lifecycle/recovery stale_report
 go run ./scripts/conformance/worker_lifecycle/recovery cancellation_latency
@@ -19,6 +22,17 @@ driver stops that worker process before releasing the response and waits out
 the initial lease. For the fenced release case, the callback starts, SIGTERM
 begins a bounded drain, and the server must accept the worker's own
 `worker_lost` report under the original attempt.
+
+A worker that negotiates provisional activity delivery admits each delivery
+before its callback runs, so a held delivery never starts an attempt. In the
+provisional delivery case, SIGTERM arrives while the reply is held, and the
+draining worker releases the delivery when the reply arrives. The driver
+records the Server's release receipt, the worker's exit and a replacement
+that runs the activity as attempt 1, with one `ActivityStarted` and no
+`ActivityRetryScheduled`. The provisional expiry case kills the worker with
+the reply still held; the reservation expires and the replacement runs the
+activity as attempt 1. `negotiation` prints whether a registration offered the
+capability and the Server confirmed it, which selects the matrix.
 
 For the stale report case, the driver relays the original worker through a
 loopback proxy that holds its first completion. Once the worker has selected

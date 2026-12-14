@@ -8,6 +8,7 @@ on:
       - scripts/conformance/worker_lifecycle/run-lifecycle.sh
       - scripts/conformance/worker_lifecycle/sigterm/**
       - scripts/conformance/worker_lifecycle/recovery/**
+      - scripts/conformance/worker_lifecycle/verify.py
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+', 'v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+']
   workflow_dispatch:
@@ -33,7 +34,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: durable-workflow/.github
-          ref: fe82fd46f1c8b10652d28a1e067d2f2a67995631
+          ref: 6a0e1b21c558ef14ea3f81d8cd3ac66f1867955e
           path: .lifecycle-corpus
           sparse-checkout: |
             conformance/lifecycle
@@ -41,9 +42,9 @@ jobs:
           persist-credentials: false
       - name: Run all seven cases against the published module
         env:
-          SDK_TAG: ${{ inputs.sdk_tag || (github.ref_type == 'tag' && github.ref_name) || 'v1.0.0' }}
+          SDK_TAG: ${{ inputs.sdk_tag || (github.ref_type == 'tag' && github.ref_name) || 'v1.3.0' }}
         run: |
-          test "$(git -C .lifecycle-corpus rev-parse HEAD)" = fe82fd46f1c8b10652d28a1e067d2f2a67995631
+          test "$(git -C .lifecycle-corpus rev-parse HEAD)" = 6a0e1b21c558ef14ea3f81d8cd3ac66f1867955e
           bash scripts/conformance/worker_lifecycle/run-lifecycle.sh \
             "$RUNNER_TEMP/go-worker-lifecycle.json" .lifecycle-corpus "$SDK_TAG"
       - name: Retain the checked receipt
@@ -52,3 +53,55 @@ jobs:
           archive: false
           if-no-files-found: error
           path: ${{ runner.temp }}/go-worker-lifecycle.json
+
+  source:
+    # The pull request's own commit, through the public module proxy as a
+    # pseudo-version. A worker that negotiates provisional activity delivery
+    # runs the provisional matrix.
+    name: Qualify every worker lifecycle case on the source candidate
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: durable-workflow/.github
+          ref: 6a0e1b21c558ef14ea3f81d8cd3ac66f1867955e
+          path: .lifecycle-corpus
+          sparse-checkout: |
+            conformance/lifecycle
+            conformance/failures
+          persist-credentials: false
+      - name: Resolve the candidate's pseudo-version
+        id: candidate
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          # The public proxy may need a moment to see a new commit.
+          for attempt in 1 2 3 4 5 6; do
+            if version=$(docker run --rm -e HEAD_SHA -e GOPROXY=https://proxy.golang.org -e GOSUMDB=sum.golang.org \
+                -e GOFLAGS=-mod=mod -e GOWORK=off -e GOTOOLCHAIN=local \
+                golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 \
+                go list -m -f '{{.Version}}' "go.durable-workflow.com/sdk@$HEAD_SHA") && [[ -n $version ]]; then
+              echo "version=$version" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 20
+          done
+          exit 1
+      - name: Run all seven cases against the source candidate
+        env:
+          SDK_VERSION: ${{ steps.candidate.outputs.version }}
+        run: |
+          test "$(git -C .lifecycle-corpus rev-parse HEAD)" = 6a0e1b21c558ef14ea3f81d8cd3ac66f1867955e
+          bash scripts/conformance/worker_lifecycle/run-lifecycle.sh \
+            "$RUNNER_TEMP/go-worker-lifecycle-source.json" .lifecycle-corpus "$SDK_VERSION"
+      - name: Retain the checked receipt
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          archive: false
+          if-no-files-found: error
+          path: ${{ runner.temp }}/go-worker-lifecycle-source.json

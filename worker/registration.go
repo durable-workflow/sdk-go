@@ -124,10 +124,15 @@ type Config struct {
 	// worker_protocol.server_capabilities with version 2, or else
 	// avro_json_workflow_task_responses_v1 when that is advertised with
 	// version 1, and keeps using the flag only when the registration reply
-	// confirms it. Every Avro JSON payload in an answer is converted back to
-	// binary with each map's entries in the order they arrive, which is the
-	// stored frame byte for byte, so workflow code, replay and history checks
-	// see exactly what a binary worker sees. Activity arguments stay binary.
+	// confirms it. A worker with activities whose registration negotiated
+	// provisional activity delivery (activity_delivery_release_v1) registers
+	// avro_json_activity_arguments_v2 when advertised with version 2, or else
+	// avro_json_activity_arguments_v1, on the same terms, and its activity
+	// polls then carry the registration token. Every Avro JSON payload in an
+	// answer is converted back to binary with each map's entries in the order
+	// they arrive, which is the stored frame byte for byte, so workflow code,
+	// activities, replay and history checks see exactly what a binary worker
+	// sees.
 	// Strict JSON-only mode is not exposed: SDK workers use the negotiated
 	// mode with binary fallback.
 	AvroJSON bool
@@ -167,25 +172,31 @@ type Registration struct {
 	payloadStorage  transport.ExternalPayloadNamespace
 	observeActivity bool
 	renewActivity   bool
-	failureCauses   failure.Bounds
-	activitySlot    chan struct{}
-	workflowSlot    chan struct{}
-	activityPoll    chan struct{}
-	workflowPoll    chan struct{}
-	querySlot       chan struct{}
-	sendQuerySlots  bool
-	closing         atomic.Bool
-	activityBusy    atomic.Int32
-	workflowBusy    atomic.Int32
-	queryBusy       atomic.Bool
-	activityRetired atomic.Bool
-	workflowRetired atomic.Int32
-	queryRetired    bool
-	warningAfter    time.Duration
-	logger          *slog.Logger
-	workflowTrace   func(context.Context, WorkflowTrace) func()
-	activityTrace   bool
-	traceCapability tracewire.Capability
+	// activityDelivery is set when the registration reply confirmed
+	// activity_delivery_release_v1, so provisional deliveries are admitted.
+	activityDelivery bool
+	// avroJSONArguments is set when the reply also confirmed Avro JSON
+	// activity arguments; activity polls then carry the registration token.
+	avroJSONArguments bool
+	failureCauses     failure.Bounds
+	activitySlot      chan struct{}
+	workflowSlot      chan struct{}
+	activityPoll      chan struct{}
+	workflowPoll      chan struct{}
+	querySlot         chan struct{}
+	sendQuerySlots    bool
+	closing           atomic.Bool
+	activityBusy      atomic.Int32
+	workflowBusy      atomic.Int32
+	queryBusy         atomic.Bool
+	activityRetired   atomic.Bool
+	workflowRetired   atomic.Int32
+	queryRetired      bool
+	warningAfter      time.Duration
+	logger            *slog.Logger
+	workflowTrace     func(context.Context, WorkflowTrace) func()
+	activityTrace     bool
+	traceCapability   tracewire.Capability
 
 	validationSlot    chan struct{}
 	validationRetired bool
@@ -351,6 +362,9 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 				} `json:"lease_registration_token"`
 				AvroJSONResponses   json.RawMessage `json:"avro_json_workflow_task_responses_v1"`
 				AvroJSONResponsesV2 json.RawMessage `json:"avro_json_workflow_task_responses_v2"`
+				ActivityDelivery    json.RawMessage `json:"activity_delivery_release_v1"`
+				AvroJSONArguments   json.RawMessage `json:"avro_json_activity_arguments_v1"`
+				AvroJSONArgumentsV2 json.RawMessage `json:"avro_json_activity_arguments_v2"`
 			} `json:"server_capabilities"`
 		} `json:"worker_protocol"`
 	}
@@ -506,6 +520,20 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 	if avroJSONFlag.name != "" {
 		request.Capabilities = append(request.Capabilities, avroJSONFlag.name)
 	}
+	// Provisional activity delivery: the Server reserves an activity and
+	// the worker admits it before the callback runs, or releases it while
+	// stopping. Polls of registrations without the flag keep the claimed
+	// attempt protocol, so it is offered wherever discovery advertises it.
+	offerDelivery := activitySlots > 0 && activityDeliveryDescriptor(ad.ServerCapabilities.ActivityDelivery)
+	if offerDelivery {
+		request.Capabilities = append(request.Capabilities, activityDeliveryCapability)
+	}
+	// Avro JSON activity arguments exist only on provisional deliveries.
+	argumentsFlag := avroJSONArgumentsFlag(offerDelivery && httpClient.AvroJSON(),
+		ad.ServerCapabilities.AvroJSONArguments, ad.ServerCapabilities.AvroJSONArgumentsV2)
+	if argumentsFlag.name != "" {
+		request.Capabilities = append(request.Capabilities, argumentsFlag.name)
+	}
 	offerTurns := workflowSlots > 0 && ad.ServerCapabilities.WorkflowTurns.supportsWorkflowTurns()
 	if offerTurns {
 		request.CapabilityManifest[workflowTurnsCapability] = capabilityDeclaration{Supported: true, MinimumProtocolVersion: workflowTurnsProtocol}
@@ -548,6 +576,9 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 			FailureCauses    json.RawMessage       `json:"activity_failure_cause_chain"`
 			AvroJSON         json.RawMessage       `json:"avro_json_workflow_task_responses_v1"`
 			AvroJSONV2       json.RawMessage       `json:"avro_json_workflow_task_responses_v2"`
+			ActivityDelivery json.RawMessage       `json:"activity_delivery_release_v1"`
+			ArgumentsV1      json.RawMessage       `json:"avro_json_activity_arguments_v1"`
+			ArgumentsV2      json.RawMessage       `json:"avro_json_activity_arguments_v2"`
 		} `json:"server_capabilities"`
 	}
 	if err := httpClient.Request(ctx, operation, http.MethodPost, "/api/worker/register", protocolHeader, protocolVersion, request, &response); err != nil {
@@ -573,6 +604,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		heartbeatEvery = time.Duration(response.HeartbeatSeconds) * time.Second
 	}
 
+	deliveryConfirmed := activityDeliveryConfirmed(offerDelivery, response.ServerCapabilities.ActivityDelivery, response.Capabilities)
 	turnHistory := offerTurns && response.ProtocolVersion == workflowTurnsProtocol && response.ServerCapabilities.WorkflowTurns.supportsWorkflowTurns()
 	registered := &Registration{
 		http: httpClient, workerID: response.WorkerID, taskQueue: response.TaskQueue, pollTimeout: pollTimeout, token: response.Token,
@@ -608,8 +640,11 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		observeActivity:      activitySlots > 0 && (cooperativeActivity || cooperativeWorkflow),
 		workflowCancellation: cooperativeWorkflow,
 		renewActivity:        activitySlots > 0 && ad.ServerCapabilities.ActivityLeaseRenewal,
-		failureCauses:        activityFailureCauses(activitySlots, protected, response.ServerCapabilities.FailureCauses),
-		activitySlot:         make(chan struct{}, activityCapacity), workflowSlot: make(chan struct{}, workflowCapacity),
+		activityDelivery:     deliveryConfirmed,
+		avroJSONArguments: deliveryConfirmed && argumentsFlag.confirmed(response.ServerCapabilities.ArgumentsV1,
+			response.ServerCapabilities.ArgumentsV2, response.Capabilities),
+		failureCauses: activityFailureCauses(activitySlots, protected, response.ServerCapabilities.FailureCauses),
+		activitySlot:  make(chan struct{}, activityCapacity), workflowSlot: make(chan struct{}, workflowCapacity),
 		activityPoll: make(chan struct{}, 1), workflowPoll: make(chan struct{}, 1),
 		querySlot:      querySlot,
 		validationSlot: make(chan struct{}, 1),

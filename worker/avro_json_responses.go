@@ -7,9 +7,9 @@ import (
 	"go.durable-workflow.com/sdk/internal/transport"
 )
 
-// avroJSONResponses is the Avro JSON workflow-task responses flag a worker
-// offers at registration, or none.
-type avroJSONResponses struct {
+// avroJSONProjection is the Avro JSON projection flag a worker offers at
+// registration, or none: workflow-task responses or activity arguments.
+type avroJSONProjection struct {
 	name    string
 	version int
 }
@@ -26,22 +26,37 @@ type avroJSONResponses struct {
 // back to binary in member order, so a v1 answer gives the worker the same
 // frames as a binary answer. The SDKs that stopped listing v1 (PHP and
 // Python) write maps in insertion order, which that ingress sort changed.
-func avroJSONResponsesFlag(eligible bool, v1, v2 json.RawMessage) avroJSONResponses {
+func avroJSONResponsesFlag(eligible bool, v1, v2 json.RawMessage) avroJSONProjection {
+	return preferredAvroJSONFlag(eligible, v1, v2, transport.AvroJSONWorkflowTaskResponses, transport.AvroJSONWorkflowTaskResponsesV2)
+}
+
+// avroJSONArgumentsFlag picks the activity-arguments flag to offer, again
+// preferring version 2. A Server that advertises only version 1 (Native
+// 3.43.0 to 3.56.0) already projected each argument map in the order of the
+// stored binary, and the worker converts the arguments back to binary in
+// member order, so either version gives the callback the stored frame. The
+// projection applies only to provisional deliveries, so the caller offers
+// it only alongside activity_delivery_release_v1.
+func avroJSONArgumentsFlag(eligible bool, v1, v2 json.RawMessage) avroJSONProjection {
+	return preferredAvroJSONFlag(eligible, v1, v2, transport.AvroJSONActivityArguments, transport.AvroJSONActivityArgumentsV2)
+}
+
+func preferredAvroJSONFlag(eligible bool, v1, v2 json.RawMessage, nameV1, nameV2 string) avroJSONProjection {
 	switch {
 	case !eligible:
-		return avroJSONResponses{}
+		return avroJSONProjection{}
 	case transport.AvroJSONAdvertisedVersion(v2, 2):
-		return avroJSONResponses{name: transport.AvroJSONWorkflowTaskResponsesV2, version: 2}
+		return avroJSONProjection{name: nameV2, version: 2}
 	case transport.AvroJSONAdvertisedVersion(v1, 1):
-		return avroJSONResponses{name: transport.AvroJSONWorkflowTaskResponses, version: 1}
+		return avroJSONProjection{name: nameV1, version: 1}
 	}
-	return avroJSONResponses{}
+	return avroJSONProjection{}
 }
 
 // confirmed reports whether a registration reply confirms the offered flag:
 // its descriptor with the same version, and the flag itself when the reply
 // lists its capabilities.
-func (flag avroJSONResponses) confirmed(v1, v2 json.RawMessage, capabilities []string) bool {
+func (flag avroJSONProjection) confirmed(v1, v2 json.RawMessage, capabilities []string) bool {
 	descriptor := v1
 	if flag.version == 2 {
 		descriptor = v2

@@ -35,6 +35,13 @@ const (
 	// AvroJSONWorkflowTaskResponsesV2 is advertised with {"supported": true,
 	// "version": 2}.
 	AvroJSONWorkflowTaskResponsesV2 = "avro_json_workflow_task_responses_v2"
+	// AvroJSONActivityArguments and AvroJSONActivityArgumentsV2 request Avro
+	// JSON arguments on provisional activity polls, advertised with versions
+	// 1 and 2 in the same places as the responses descriptors. Both name the
+	// same projection, which has always written maps in stored order;
+	// version 2 records that promise.
+	AvroJSONActivityArguments   = "avro_json_activity_arguments_v1"
+	AvroJSONActivityArgumentsV2 = "avro_json_activity_arguments_v2"
 )
 
 // AvroJSONDiscoveryTTL is how long the transport trusts the Avro JSON members

@@ -12,7 +12,7 @@ local module replacement or workspace build.
 
 For a published tag, check the final seven-cell receipt
 against the shared corpus checkout at
-`fe82fd46f1c8b10652d28a1e067d2f2a67995631`.
+`6a0e1b21c558ef14ea3f81d8cd3ac66f1867955e`.
 
 ```sh
 python3 scripts/conformance/worker_lifecycle/verify.py published "$GO_RELEASE_TAG" \
@@ -28,18 +28,29 @@ python3 scripts/conformance/worker_lifecycle/verify.py source-preflight "$GO_PSE
 ```
 
 Either mode can print the module identity before a receipt exists. Validation
-of a finished published receipt always requires all seven cells. The worker
+of a finished published receipt always requires all seven cells. A receipt
+with the provisional delivery cells is checked as the provisional matrix
+(`check_receipts.py --provisional-matrix`). The worker
 scenarios and the first published repeat are tracked in Go #7 and #1.
 
 The [installed lifecycle workflow](../../../.github/workflows/worker-drain.yml)
 runs all seven cases on each core version tag and on pull requests that
-change these drivers. You can also dispatch it from main with a published SDK
-tag. It retains `go-worker-lifecycle.json` after the shared checker accepts all
-seven cases. The receipt identifies the public module ZIP, the compiled SDK
-dependency and the Native 3.53.0 index
-`sha256:99ade010fea78b0d7110270597c0546fd6b257d8e315f0aa684114c27c1925c8`,
+change these drivers. A pull request also runs them on its own commit, which
+`run-lifecycle.sh` takes as a public Go pseudo-version and records as
+`source-<pseudo-version>`. You can also dispatch it from main with a published
+SDK tag. It retains `go-worker-lifecycle.json` after the shared checker
+accepts all seven cases. The receipt identifies the public module ZIP, the
+compiled SDK dependency and the Native 3.57.0 index
+`sha256:50e353f1dc3b243867200b2573fffe047c2b567655e2dc2e57d8ab94175fd3ac`,
 which runs with its default lease credential setting and a 4-second activity
 lease so the recovery cases wait out one lease.
+
+Before the cases, the recovery driver registers an activity worker and reads
+whether it negotiated provisional activity delivery
+(`activity_delivery_release_v1`, Go v1.4.0 and later). Such a worker never
+starts an attempt for a held delivery, so its matrix replaces
+`shutdown_deregistration` and `shutdown_expiry` with the two provisional cells
+below, and the receipt is checked with `--provisional-matrix`.
 
 | Case | Driver | What it proves |
 | --- | --- | --- |
@@ -47,6 +58,8 @@ lease so the recovery cases wait out one lease.
 | `terminal_report` | `sigterm` | A non-retryable failure selected before SIGTERM is recorded once and not retried. |
 | `shutdown_deregistration` | `recovery` | A claim held across SIGTERM never runs; deregistration retries it with `worker_deregistered`. |
 | `shutdown_expiry` | `recovery` | A claim held by a killed worker is retried after `lease_expired`. |
+| `shutdown_provisional_delivery` | `recovery` | A provisional delivery held across SIGTERM is released, never admitted; the replacement runs it as attempt 1 with one `ActivityStarted` and no retry. |
+| `shutdown_provisional_expiry` | `recovery` | A provisional delivery held by a killed worker expires back to the queue; the replacement runs it as attempt 1 with no retry. |
 | `fenced_worker_release` | `recovery` | A bounded drain releases a running callback as `worker_lost` under its own fence. |
 | `stale_report` | `recovery` | A completion delayed past lease expiry and the retry is refused (`409 stale_attempt`, `recorded: false`); the replacement's outcome stands. |
 | `cancellation_latency` | `recovery` | After canonical cancellation delivery, the callback stops within the SDK's observation interval, status request timeout and stop grace. |

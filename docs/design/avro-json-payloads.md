@@ -145,8 +145,13 @@ It then sends the token on the workflow, query and update-validation polls,
 `…/workflow-tasks/{id}/history`, and the workflow-task, activity-task and
 continuation completions and continuation history. Go sends no
 `accept_history_encoding`, so it never receives `history_events_compressed`.
-It lists neither `avro_json_activity_arguments_v1` nor `_v2`, which need
-provisional activity delivery, so activity arguments stay binary.
+A worker with activities that offers provisional activity delivery
+(`activity_delivery_release_v1`) also offers `avro_json_activity_arguments_v2`,
+or `_v1` when only version 1 is advertised. It keeps it only when the reply
+confirms both the delivery descriptor and the arguments descriptor with the
+offered version, and then sends the token on activity polls. The projection
+has always written each map in the stored binary's order, so either version
+converts back to the stored frame.
 
 ### Map order and the v1 fallback (server#1794)
 

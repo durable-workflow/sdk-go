@@ -166,6 +166,20 @@ class LifecycleVerifierTests(unittest.TestCase):
             pinned.assert_called_once_with(Path("/fixture"))
         run.assert_called_once()
 
+    def test_a_provisional_receipt_is_checked_as_the_provisional_matrix(self):
+        document = example()
+        document["cases"]["shutdown_provisional_delivery"] = {}
+        receipt = json.dumps(document).encode()
+
+        def check(command, **_):
+            self.assertEqual(command[1:], ["-I", str(verify.VERIFIER), "receipt.json", "--provisional-matrix"])
+
+        with patch.object(
+            verify, "pinned_corpus", return_value={verify.VERIFIER: b"tracked verifier"},
+        ), patch.object(verify.subprocess, "run", side_effect=check) as run:
+            verify.check_receipt(Path("/fixture"), receipt, SDK, SOURCE, SUM, [])
+        run.assert_called_once()
+
     @unittest.skipUnless(os.environ.get("DW_GO_LIFECYCLE_TEST_CORPUS"), "provide the exact shared checkout")
     def test_real_pinned_verifier_accepts_only_valid_observations(self):
         corpus = Path(os.environ["DW_GO_LIFECYCLE_TEST_CORPUS"])

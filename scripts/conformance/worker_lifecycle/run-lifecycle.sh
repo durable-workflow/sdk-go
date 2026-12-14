@@ -1,24 +1,30 @@
 #!/usr/bin/env bash
 # Run every shared worker lifecycle case with the exact published Go SDK
 # against a digest-pinned Native server, assemble one receipt and check it
-# with the shared lifecycle checker.
+# with the shared lifecycle checker. A worker that negotiates provisional
+# activity delivery runs the provisional matrix. A Go pseudo-version runs a
+# source preflight of that commit through the public module proxy.
 set -euo pipefail
 umask 077
 
-if [[ $# != 3 || ! $3 =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]]; then
-    printf 'Usage: bash run-lifecycle.sh NEW_RECEIPT CORPUS_CHECKOUT GO_SDK_TAG\n' >&2
+tag_pattern='^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$'
+pseudo_pattern='^v[0-9]+\.[0-9]+\.[0-9]+-(0\.)?[0-9]{14}-[0-9a-f]{12}$'
+if [[ $# != 3 || ! ( $3 =~ $tag_pattern || $3 =~ $pseudo_pattern ) ]]; then
+    printf 'Usage: bash run-lifecycle.sh NEW_RECEIPT CORPUS_CHECKOUT GO_SDK_TAG_OR_PSEUDO_VERSION\n' >&2
     exit 2
 fi
 
 receipt=$1
 corpus=$(cd -- "$2" && pwd -P)
 tag=$3
+receipt_version=$tag
+if [[ $tag =~ $pseudo_pattern ]]; then receipt_version=source-$tag; fi
 here=$(cd -- "$(dirname -- "$0")" && pwd -P)
 module=go.durable-workflow.com/sdk
 go_image=golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5
-native_index=sha256:99ade010fea78b0d7110270597c0546fd6b257d8e315f0aa684114c27c1925c8
+native_index=sha256:50e353f1dc3b243867200b2573fffe047c2b567655e2dc2e57d8ab94175fd3ac
 native=ghcr.io/durable-workflow/server@$native_index
-native_version=3.53.0
+native_version=3.57.0
 fixture=/corpus/conformance/lifecycle/worker-lifecycle-v1.json
 test ! -e "$receipt"
 
@@ -34,7 +40,7 @@ trap cleanup EXIT
 
 mkdir "$scratch/sigterm" "$scratch/recovery"
 cp "$here"/sigterm/{main,fixture,terminal,build_info,api_v0,api_v1}.go "$scratch/sigterm/"
-cp "$here"/recovery/{main,worker,history,stale,cancellation,api_v0,api_v1}.go "$scratch/recovery/"
+cp "$here"/recovery/{main,worker,history,stale,cancellation,provisional,api_v0,api_v1}.go "$scratch/recovery/"
 docker run --rm --init --name "$prefix-build" --cpus 2 --memory 1536m --pids-limit 180 \
     --user "$(id -u):$(id -g)" -w /work \
     --mount "type=bind,src=$scratch,dst=/work" \
@@ -76,9 +82,16 @@ docker run --rm --init --name "$prefix-cases" --network "container:$server" --cp
         sleep .2
     done
     ./drain --sdk-build-info > sdk-build.json
+    # A worker that negotiates provisional delivery never starts an attempt
+    # for a held delivery; its matrix replaces the two v1 delivery cells.
+    ./recovery-driver negotiation > negotiation.json
+    delivery=(shutdown_deregistration shutdown_expiry)
+    if [[ $(cat negotiation.json) == "{\"activity_delivery_release_v1\":true}" ]]; then
+        delivery=(shutdown_provisional_delivery shutdown_provisional_expiry)
+    fi
     ./drain > sigterm_drain.json
     ./drain terminal-report > terminal_report.json
-    for case in shutdown_deregistration shutdown_expiry fenced_worker_release stale_report cancellation_latency; do
+    for case in "${delivery[@]}" fenced_worker_release stale_report cancellation_latency; do
         ./recovery-driver "$case" > "$case.json"
     done
 '
@@ -89,10 +102,20 @@ jq -e --arg name "$module" --arg tag "$tag" --slurpfile package "$scratch/module
     $package[0].Path == $name and $package[0].Version == $tag
 ' "$scratch/sdk-build.json" >/dev/null
 
-cases=(sigterm_drain terminal_report shutdown_deregistration shutdown_expiry fenced_worker_release stale_report cancellation_latency)
+matrix=()
+delivery=(shutdown_deregistration shutdown_expiry)
+if jq -e '.activity_delivery_release_v1 == true' "$scratch/negotiation.json" >/dev/null; then
+    matrix=(--provisional-matrix)
+    delivery=(shutdown_provisional_delivery shutdown_provisional_expiry)
+fi
+cases=(sigterm_drain terminal_report "${delivery[@]}" fenced_worker_release stale_report cancellation_latency)
 args=()
-for name in "${cases[@]}"; do args+=(--slurpfile "$name" "$scratch/$name.json"); done
-jq -n --arg module "$module" --arg tag "$tag" --arg package "$(cat "$scratch/package.sha256")" \
+selected=
+for name in "${cases[@]}"; do
+    args+=(--slurpfile "$name" "$scratch/$name.json")
+    selected+="${selected:+, }$name: \$$name[0]"
+done
+jq -n --arg module "$module" --arg tag "$receipt_version" --arg package "$(cat "$scratch/package.sha256")" \
     --arg index "$native_index" --arg version "$native_version" \
     --slurpfile build "$scratch/sdk-build.json" "${args[@]}" '
     {
@@ -100,13 +123,8 @@ jq -n --arg module "$module" --arg tag "$tag" --arg package "$(cat "$scratch/pac
         sdk: {name: $module, version: $tag, sha256: $package},
         sdk_build: $build[0],
         runtime: {name: "durable-workflow/server", version: $version, sha256: ($index | split(":")[1])},
-        cases: {
-            sigterm_drain: $sigterm_drain[0], terminal_report: $terminal_report[0],
-            shutdown_deregistration: $shutdown_deregistration[0], shutdown_expiry: $shutdown_expiry[0],
-            fenced_worker_release: $fenced_worker_release[0], stale_report: $stale_report[0],
-            cancellation_latency: $cancellation_latency[0]
-        }
+        cases: {'"$selected"'}
     }
 ' > "$scratch/receipt.json"
-python3 -I "$corpus/conformance/lifecycle/check_receipts.py" "$scratch/receipt.json"
+python3 -I "$corpus/conformance/lifecycle/check_receipts.py" "$scratch/receipt.json" "${matrix[@]}"
 (set -o noclobber; cat -- "$scratch/receipt.json" > "$receipt")

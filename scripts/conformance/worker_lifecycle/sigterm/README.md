@@ -4,7 +4,7 @@ Run this scenario on Linux with a disposable Native Server using SQLite and a
 loopback endpoint. Set `DW_ENDPOINT` to the Server URL and supply its development
 credential through `DW_AUTH_TOKEN` when authentication is enabled. Set
 `DW_LIFECYCLE_FIXTURE` to the local `worker-lifecycle-v1.json` from the pinned
-[shared lifecycle contract](https://github.com/durable-workflow/.github/tree/fe82fd46f1c8b10652d28a1e067d2f2a67995631/conformance/lifecycle).
+[shared lifecycle contract](https://github.com/durable-workflow/.github/tree/6a0e1b21c558ef14ea3f81d8cd3ac66f1867955e/conformance/lifecycle).
 The driver verifies the fixture digest before reading the exit limit.
 
 ```sh
