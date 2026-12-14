@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-14
+
+Adds provisional activity delivery, on by default where the Server offers it
+(Native 3.39.0 and later), and Avro JSON activity arguments for Avro JSON
+workers. A stopping worker now gives back an activity it has yet to start
+instead of leaving it to deregistration, so the next worker runs it as attempt
+1 with no retry. Histories recorded by v1.3.0 replay unchanged. It passed
+cross-release replay against v1.3.0 in both directions before tagging.
+
 ### Added
 
 - Provisional activity delivery
@@ -1146,7 +1155,8 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/durable-workflow/sdk-go/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/durable-workflow/sdk-go/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/durable-workflow/sdk-go/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/durable-workflow/sdk-go/compare/v1.0.0...v1.1.0
