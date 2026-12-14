@@ -267,3 +267,25 @@ cancellation at 3.5 s, after the update.
 | `native-3.57.0-group-update-select-two-updates-export.json` | `322c646994495d81c5c7465654e8362801257959cd40a16fe02c96e505839861` |
 | `native-3.57.0-group-update-select-two-updates-turns-export.json` | `3a865cb60a3af5d89680af48a4c3eba95228fd435fdcf79b6a393f36dc02d417` |
 | `native-3.57.0-group-update-select-update-then-cancel-export.json` | `e0505f794c1a5aebf3960f529db5e0ade668943877e0361c54264f823cd1c0f6` |
+
+## Native payload offload
+
+Native 3.57.0 (`sha256:50e353f1dc3b243867200b2573fffe047c2b567655e2dc2e57d8ab94175fd3ac`)
+recorded these runs of `offload.flow` (#287), with default settings and, for
+the `-turns` file, `DW_WORKFLOW_TURN_ENROLLMENT=true`. The `default`
+namespace had local external payload storage with `threshold_bytes: 4096`,
+and the client and the worker ran with `OffloadLargePayloads`. Each file is
+`{"export": …, "objects": …}`: the unmodified export, and the stored bytes of
+each referenced object, read from `GET /api/external-payloads/v1/{id}`.
+
+The run's references are the 6,000-character start input, the 12,000-character
+update input and the 14,000-character signal input (all stored by the client),
+and the 10,000-character activity result and the workflow result (stored by
+the worker). The 6,000-character side-effect result and the update result stay
+inline: Native 3.57.0 accepts an unprotected reference there only for a
+protected frame (server#1802).
+
+| File | SHA-256 |
+| --- | --- |
+| `native-3.57.0-payload-offload-export.json` | `2e1c8f348154be4e354ed77cecaff2a5624773f464fb745d73cce16006da62fd` |
+| `native-3.57.0-payload-offload-turns-export.json` | `3e7f7f6a8cdc2059ab92a2b354fd7fdcc270cd0126e1c8e40bf8cb8892e8b957` |

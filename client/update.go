@@ -282,6 +282,9 @@ func submitUpdate[Out any](ctx context.Context, c *Client, workflowID, runID, na
 		Input     payloadEnvelope     `json:"input"`
 		Trace     *tracewire.Envelope `json:"observability_context,omitempty"`
 	}{RequestID: requestID, Input: arguments, Trace: c.traceContext(ctx, "update")}
+	if err := c.offloadInputs(ctx, operation, &body, &body.Input); err != nil {
+		return nil, &UpdateRequestError{RequestID: requestID, cause: err}
+	}
 	path := "/api/workflows/" + url.PathEscape(workflowID) + "/runs/" + url.PathEscape(runID) +
 		"/update/" + url.PathEscape(name)
 	var receipt updateReceipt

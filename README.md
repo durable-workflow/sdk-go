@@ -302,6 +302,52 @@ The Go codec in the `avro` package is hand-written, matches the shared golden
 vectors and malformed frames byte for byte, and maps Go values to and from the
 eight schema branches. See the [mapping design note](docs/design/avro-value-mapping.md).
 
+### Large payloads
+
+Native Server stores large payloads outside history when the namespace has
+external payload storage. The client and the worker opt in to storing large
+inputs and results there automatically
+([#287](https://github.com/durable-workflow/sdk-go/issues/287)):
+
+```go
+c, err := client.New(client.Config{Endpoint: endpoint, Token: token, OffloadLargePayloads: true})
+w := worker.New(&registry, worker.Config{Endpoint: endpoint, Token: token, TaskQueue: "orders", OffloadLargePayloads: true})
+```
+
+With `client.Config{OffloadLargePayloads: true}`, the inputs of `Start`,
+`StartNamed`, `Signal`, `SignalWithRequestID`, `SignalWithStart`, `Query` and
+updates, including `PreparedSignal.Submit` and `PreparedUpdate.Submit`, follow
+the namespace policy in `GET /api/cluster/info`. The rules are the same as in
+the PHP, Python and Rust clients:
+
+- An encoded input larger than `threshold_bytes` is uploaded to the Server
+  and sent as a reference. The size is the encoded blob, after any
+  `PayloadCodec` protection. An input exactly at the threshold stays inline.
+- While the request body is still larger than `limits.max_payload_bytes`,
+  the largest remaining input is uploaded too.
+- Nothing is sent, and the call returns a `*client.Error`, when an input is
+  larger than the storage maximum (`external_payload_oversized`), when the
+  body can't fit (`payload_too_large`), or when an input must be stored but
+  the namespace's storage isn't available (`external_payload_unavailable`).
+  The client never falls back to inline. When storage isn't configured at
+  all, a body that fits is sent inline.
+
+The client reads the policy at most once a minute. Keep the setting the same
+across retries of one keyed command. `Result`, update results and `Query`
+results read a reference whichever way the option is set.
+
+With `worker.Config{OffloadLargePayloads: true}`, an activity result or a
+workflow result is stored by reference when it is larger than
+`threshold_bytes`, or when its request would exceed the payload limit. The
+worker reads the policy at registration. Update and side-effect results,
+command arguments and query results stay inline, because Native 3.57.0
+accepts an unprotected reference there only for a protected frame
+([server#1802](https://github.com/durable-workflow/server/issues/1802)).
+Protected results are offloaded as before, without the option.
+
+To replay a history that holds references offline, pass the stored bytes in
+`worker.ReplayOptions.ExternalPayloads`.
+
 ### Avro JSON payloads
 
 Binary Avro stays the default. `client.Config{AvroJSON: true}` lets the client

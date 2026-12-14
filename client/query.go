@@ -30,6 +30,9 @@ func Query[In, Out, RunOut any](ctx context.Context, h *Handle[RunOut], ref dura
 	request := struct {
 		Input payloadEnvelope `json:"input"`
 	}{Input: arguments}
+	if err := h.client.offloadInputs(ctx, operation, &request, &request.Input); err != nil {
+		return result, err
+	}
 	path := "/api/workflows/" + url.PathEscape(h.WorkflowID) + "/runs/" + url.PathEscape(h.RunID) + "/query/" + url.PathEscape(name)
 	var response struct {
 		WorkflowID string          `json:"workflow_id"`
@@ -43,9 +46,21 @@ func Query[In, Out, RunOut any](ctx context.Context, h *Handle[RunOut], ref dura
 	if response.WorkflowID != h.WorkflowID || response.RunID != h.RunID || response.QueryName != name {
 		return result, &Error{Operation: operation, Endpoint: h.client.http.Endpoint(), Code: "invalid_query_receipt"}
 	}
+	if response.Result.ExternalStorage != nil || response.Result.referenceError != nil {
+		return result, wrapError(h.client.http, operation, "external_payload_unsupported", response.Result.referenceError)
+	}
 	if response.Result.Codec != "avro" {
 		return result, &Error{Operation: operation, Endpoint: h.client.http.Endpoint(), Code: "unsupported_payload_codec"}
 	}
-	err = h.client.decodePayload(operation, "invalid_query_result", payload.QueryResult, response.Result.Blob, &result)
+	blob := response.Result.Blob
+	if response.Result.External != nil {
+		// A worker can store a large query result by reference.
+		data, err := h.client.fetchExternalPayload(ctx, response.Result.reference)
+		if err != nil {
+			return result, err
+		}
+		blob = string(data)
+	}
+	err = h.client.decodePayload(operation, "invalid_query_result", payload.QueryResult, blob, &result)
 	return result, err
 }

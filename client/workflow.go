@@ -118,6 +118,9 @@ func start[Out any](ctx context.Context, c *Client, name string, options StartOp
 		Input:        input,
 		Trace:        c.traceContext(ctx, "start"),
 	}
+	if err := c.offloadInputs(ctx, "start workflow", &body, &body.Input); err != nil {
+		return nil, err
+	}
 
 	var result struct {
 		WorkflowID string `json:"workflow_id"`

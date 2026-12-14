@@ -8,6 +8,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Automatic external payload storage, off unless configured
+  ([#287](https://github.com/durable-workflow/sdk-go/issues/287)).
+  - `client.Config.OffloadLargePayloads` stores the inputs of `Start`,
+    `StartNamed`, `Signal`, `SignalWithRequestID`, `SignalWithStart`,
+    `Query` and updates by reference when they are larger than the
+    namespace's `threshold_bytes`, or when the request would exceed the
+    Server's payload limit. The thresholds, the order and the refusals
+    (`external_payload_oversized`, `payload_too_large`,
+    `external_payload_unavailable`) are the PHP, Python and Rust clients'.
+    Nothing falls back to inline.
+  - `worker.Config.OffloadLargePayloads` does the same for unprotected
+    activity and workflow results, as a `Protector` already did for
+    protected ones. Update and side-effect results stay inline until Native
+    accepts unprotected references there
+    ([server#1802](https://github.com/durable-workflow/server/issues/1802)).
+  - `client.Query` reads a result that a worker stored by reference.
 - `workflow.Parallel`, `workflow.All` and `workflow.Select` over activities
   and timers work in workflows with update handlers
   ([#325](https://github.com/durable-workflow/sdk-go/issues/325)).

@@ -136,6 +136,19 @@ type Config struct {
 	// Strict JSON-only mode is not exposed: SDK workers use the negotiated
 	// mode with binary fallback.
 	AvroJSON bool
+
+	// OffloadLargePayloads opts in to external payload storage for the
+	// worker's unprotected results (#287), as a PayloadCodec with a
+	// Protector already does for protected ones. It defaults to false.
+	// When true, an activity result or a workflow result is uploaded and
+	// sent as a reference when its encoded blob is larger than the
+	// namespace's threshold_bytes or its request would exceed
+	// limits.max_payload_bytes. The worker reads the policy once, at
+	// registration, and offloads only while the namespace's storage is
+	// available. Update and side-effect results, command arguments and
+	// query results stay inline: Native admits an unprotected reference
+	// there only for a protected frame.
+	OffloadLargePayloads bool
 }
 
 // Registration holds the Server's fence for one worker incarnation.
@@ -170,6 +183,9 @@ type Registration struct {
 	namespace       string
 	externalPayload transport.ExternalPayloadTransport
 	payloadStorage  transport.ExternalPayloadNamespace
+	// offloadResults extends result offload to unprotected payloads.
+	// Protected results are always eligible; see offloadsResults.
+	offloadResults  bool
 	observeActivity bool
 	renewActivity   bool
 	// activityDelivery is set when the registration reply confirmed
@@ -637,6 +653,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		namespace:            response.Namespace,
 		externalPayload:      ad.ServerCapabilities.ExternalPayload,
 		payloadStorage:       discovery.Namespace,
+		offloadResults:       config.OffloadLargePayloads,
 		observeActivity:      activitySlots > 0 && (cooperativeActivity || cooperativeWorkflow),
 		workflowCancellation: cooperativeWorkflow,
 		renewActivity:        activitySlots > 0 && ad.ServerCapabilities.ActivityLeaseRenewal,

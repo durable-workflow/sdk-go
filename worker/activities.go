@@ -251,13 +251,17 @@ func (r *Registration) completeActivity(ctx context.Context, claim *activityClai
 		AttemptID: claim.AttemptID, LeaseOwner: claim.LeaseOwner,
 		Result: envelope,
 	}
-	if r.payloadCodec.Protector == nil {
+	if !r.offloadsResults() {
 		return r.recordActivity(ctx, claim, "complete", "completed", request)
 	}
 
-	sealed, err := r.payloadCodec.Commit(payload.Context{Namespace: r.namespace, Boundary: payload.ActivityResult}, envelope.Blob)
-	if err != nil {
-		return err
+	sealed := envelope.Blob
+	if r.payloadCodec.Protector != nil {
+		var err error
+		sealed, err = r.payloadCodec.Commit(payload.Context{Namespace: r.namespace, Boundary: payload.ActivityResult}, envelope.Blob)
+		if err != nil {
+			return err
+		}
 	}
 	request.Result = avroEnvelope{Codec: envelope.Codec, Blob: sealed}
 	body, err := json.Marshal(request)
