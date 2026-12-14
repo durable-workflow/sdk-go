@@ -13,6 +13,9 @@ import (
 // promptly so the worker can join the coroutine at a task boundary.
 // Declare the signal with worker.RegisterSignal before starting the worker so
 // the Server can admit it. The sequential worker delivers input through this call.
+// A signal the Server delivered earlier, while the workflow waited on an
+// activity, timer or child, returns at once in arrival order without opening
+// a wait.
 func AwaitSignal[In any](ctx Context, ref durableworkflow.SignalRef[In]) (In, error) {
 	defer workflowcontext.Pause(ctx.state())()
 	var input In

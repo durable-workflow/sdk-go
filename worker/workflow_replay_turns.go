@@ -43,7 +43,7 @@ func (projection workflowTurnProjection) commandTurn(sequence int) int {
 
 // bind ties each potential yield to the turn that applies its
 // outcome. An inline command leaves the workflow in the same turn.
-func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep) error {
+func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep, deliveries ...*signalDelivery) error {
 	projection := plan.projection
 	grouped, err := projection.groupInputs(history)
 	if err != nil {
@@ -86,6 +86,9 @@ func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep) erro
 			}
 		}
 		applications[pending.HistorySequence] = lastTurn
+	}
+	if err := plan.bindSignalDeliveries(deliveries, applications); err != nil {
+		return err
 	}
 
 	turnIndex := 0
@@ -229,6 +232,27 @@ func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep) erro
 	}
 	if len(applications) != 0 || (turnIndex != lastTurn && !waiting) {
 		return errors.New("tracked workflow replay did not reach its final turn through recorded input applications")
+	}
+	return nil
+}
+
+// bindSignalDeliveries consumes the input application of each signal Native
+// delivered while no wait could take it. Such a turn applies the signal and
+// leaves the workflow where it was, so no command resumes on it. The signal
+// the live claim delivers is its pending input.
+func (plan replayTurnPlan) bindSignalDeliveries(deliveries []*signalDelivery, applications map[int]int) error {
+	for _, delivery := range deliveries {
+		sequence := delivery.applied
+		if sequence == 0 {
+			if plan.pending == nil || plan.pending.HistorySequence != delivery.receiptSequence {
+				continue
+			}
+			sequence = delivery.receiptSequence
+		}
+		if _, recorded := applications[sequence]; !recorded {
+			return fmt.Errorf("signal delivered at sequence %d has no input application", sequence)
+		}
+		delete(applications, sequence)
 	}
 	return nil
 }

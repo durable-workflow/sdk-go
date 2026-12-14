@@ -73,6 +73,9 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 		return false, err
 	}
 	r.nextCondition++
+	if err := r.applyDeliveredSignals(view); err != nil {
+		return false, err
+	}
 	var deadline time.Time
 	var wakeClock time.Time
 	first := true

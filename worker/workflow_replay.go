@@ -230,6 +230,7 @@ type workflowReplay struct {
 	prefix              []workflowCommand
 	updateHandlers      map[string]registeredHandler[workflow.Context]
 	signalHandlers      map[string]registeredHandler[workflow.Context]
+	deliveries          []*signalDelivery
 	claimedUpdate       *acceptedWorkflowUpdate
 	operationContext    workflow.ReadOnlyContext
 	turns               []workflowTaskTurn
@@ -314,10 +315,11 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 			return replayResult{err: errors.New("tracked workflow replay requires a recorded outcome")}, false
 		}
 	}
-	steps, err := collectWorkflowSteps(ctx, commands, options)
+	recorded, err := collectWorkflowHistory(ctx, commands, options)
 	if err != nil {
 		return replayResult{err: err}, false
 	}
+	steps := recorded.steps
 	update, err := bindWorkflowUpdates(ctx, commands, steps, options.runID, options.updateID, options.reader)
 	if err != nil {
 		return replayResult{err: err}, false
@@ -332,7 +334,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		behaviorFlags:   options.behaviorFlags,
 		embeddedHistory: options.embeddedHistory,
 		updateHandlers:  options.updateHandlers, claimedUpdate: update,
-		signalHandlers: options.signalHandlers, anchorConditions: options.anchorConditions,
+		signalHandlers: options.signalHandlers, deliveries: recorded.deliveries, anchorConditions: options.anchorConditions,
 		conditionUpdateWait: options.conditionUpdateWait, conditionBindings: options.conditionBindings,
 		cancellation: options.cancellation, cooperativeCancellation: options.cooperativeCancellation,
 		timerSelection: options.timerSelection, externalSignals: options.externalSignals,
@@ -343,7 +345,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		}
 	}
 	if options.turnPlan != nil {
-		if err := options.turnPlan.bind(history, steps); err != nil {
+		if err := options.turnPlan.bind(history, steps, recorded.deliveries...); err != nil {
 			return replayResult{err: err}, false
 		}
 		r.turns = options.turnPlan.projection.Turns

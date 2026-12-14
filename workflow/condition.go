@@ -18,7 +18,9 @@ type ConditionOptions struct {
 }
 
 // AwaitCondition re-evaluates predicate when a declared signal handler returns
-// or the condition timer fires. Return its error from the workflow to let the
+// or the condition timer fires. Before it first checks predicate, it runs the
+// handlers of signals the Server delivered while the workflow waited on
+// something else, such as an activity or timer, in arrival order. Return its error from the workflow to let the
 // runtime suspend execution. The boolean is false if the timeout expires while
 // the predicate remains false.
 // Predicate must be deterministic and read only workflow state.

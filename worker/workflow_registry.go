@@ -116,6 +116,8 @@ func registerWorkflow[In, Out any](
 // RegisterSignal binds a signal to a registered workflow. An AwaitCondition
 // applies the handler synchronously with workflow-scoped values. The handler
 // cannot issue durable operations. AwaitSignal binds its own input directly.
+// A signal that arrives while no wait can take it is kept for the workflow's
+// next AwaitCondition or AwaitSignal.
 func RegisterSignal[WI, WO, In any](registry *Registry, target durableworkflow.WorkflowRef[WI, WO], ref durableworkflow.SignalRef[In], handler func(workflow.Context, In) error) error {
 	_, file, line, _ := runtime.Caller(1)
 	var callback func(workflow.Context, In) (durableworkflow.Unit, error)
