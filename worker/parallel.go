@@ -122,10 +122,6 @@ func (r *workflowReplay) parallel(parent workflowcontext.Context, callbacks []fu
 	if err := r.canRun(); err != nil {
 		return err
 	}
-	if len(r.updateHandlers) != 0 || r.claimedUpdate != nil {
-		r.fault = errors.New("parallel branches require a workflow without update handlers")
-		return r.fault
-	}
 	if len(callbacks) > parallelBatchLimit {
 		r.fault = errors.New("workflow parallel branch count exceeds the command batch limit")
 		return r.fault
@@ -175,6 +171,12 @@ func (r *workflowReplay) parallel(parent workflowcontext.Context, callbacks []fu
 		return r.fault
 	}
 	var outcomes []replayStep
+	if len(conditions) != 0 && (len(r.updateHandlers) != 0 || r.claimedUpdate != nil) {
+		// An update can change what a sibling predicate reads. Native has
+		// no group-level condition re-evaluation after an update yet.
+		r.fault = errors.New("parallel condition groups require a workflow without update handlers")
+		return r.fault
+	}
 	if len(conditions) != 0 && r.cancellation != nil {
 		// Native delivers cancellation to activity and timer groups only.
 		r.fault = errors.New("parallel condition groups require a workflow without cancellation delivery")

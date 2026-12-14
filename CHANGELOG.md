@@ -6,6 +6,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `workflow.Parallel`, `workflow.All` and `workflow.Select` over activities
+  and timers work in workflows with update handlers
+  ([#325](https://github.com/durable-workflow/sdk-go/issues/325)).
+  - An update that Native applies while the group waits runs at the group.
+    The handler sees the workflow state from before the group returns.
+  - Replay binds each such update to the whole group, even after a member
+    has resolved, so a later update sees the earlier ones.
+  - With `DW_WORKFLOW_TURN_ENROLLMENT=true`, each update applies on its own
+    turn before the group's wake or cancellation.
+  - Groups of condition waits still refuse update handlers.
+
 ## [workflowtest 1.4.0] - 2026-12-14
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.4.0,

@@ -20,8 +20,13 @@ import (
 // the *CancellationError without continuing the parked branches. A group
 // that finished before the request returns its results, and the
 // cancellation reaches the next wait. Groups of condition waits can't take
-// cancellation delivery, and no group can be used in a workflow with update
-// handlers. Use the branch context supplied to each callback.
+// cancellation delivery.
+//
+// An update that arrives while a group of activities or timers waits runs
+// at the group: its handler sees the workflow state from before the group
+// returns, and the branches resume after it. Groups of condition waits
+// can't be used in a workflow with update handlers. Use the branch context
+// supplied to each callback.
 func Parallel[T any](ctx Context, branches ...func(Context) (T, error)) ([]T, error) {
 	return parallel(ctx, workflowcontext.Caller(), branches)
 }

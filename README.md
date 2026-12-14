@@ -466,9 +466,15 @@ too. When the request arrives while a group of activities or timers waits,
 the Server cancels every open member under the request, and the group returns
 the `*workflow.CancellationError`. A group that finished before the request
 returns its results, and the cancellation reaches the next wait. Groups of
-condition waits can't take cancellation delivery, which Native refuses, and
-groups still need a workflow without update handlers
+condition waits can't take cancellation delivery, which Native refuses
 ([#285](https://github.com/durable-workflow/sdk-go/issues/285)).
+
+A workflow with update handlers can use `workflow.Parallel`, `workflow.All`
+and `workflow.Select` over activities and timers. An update that arrives
+while the group waits runs at the group, before it returns, and replay
+applies it there again. Groups of condition waits still need a workflow
+without update handlers
+([#325](https://github.com/durable-workflow/sdk-go/issues/325)).
 
 ```go
 _, err := workflow.Parallel(ctx, reserveStock, chargeCard)

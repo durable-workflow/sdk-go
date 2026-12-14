@@ -8,6 +8,10 @@ func (plan replayTurnPlan) bindSelection(pair []replayStep, applications map[int
 			return 0, false, errors.New("selection members were not opened on the same logical turn")
 		}
 	}
+	updateTurn, err := bindGroupUpdates(pair[0], applications, opened)
+	if err != nil {
+		return 0, false, err
+	}
 	group := pair[0].selectionHistory
 	if group.resolvedAt == 0 {
 		if mayWait {
@@ -29,7 +33,7 @@ func (plan replayTurnPlan) bindSelection(pair []replayStep, applications map[int
 		}
 		return 0, false, errors.New("selection winner has no applying logical turn")
 	}
-	if resume <= opened || group.resolvedAt > plan.projection.Turns[resume].HistoryStart {
+	if resume <= opened || resume < updateTurn || group.resolvedAt > plan.projection.Turns[resume].HistoryStart {
 		return 0, false, errors.New("selection resolved outside its applying logical turn")
 	}
 	delete(applications, physical)

@@ -14,10 +14,6 @@ func (r *workflowReplay) selectActivityTimer(name, arguments string, options wor
 	if err := r.canRun(); err != nil {
 		return result, err
 	}
-	if len(r.updateHandlers) != 0 || r.claimedUpdate != nil {
-		r.fault = errors.New("activity/timer selection requires a workflow without update handlers")
-		return result, r.fault
-	}
 	delay, err := r.timerDelay(duration)
 	if err != nil {
 		r.fault = err
