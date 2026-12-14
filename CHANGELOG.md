@@ -196,6 +196,22 @@ directions before tagging.
 - Replay accepts the `StartAccepted` event, with outcome
   `returned_existing_active`, that signal-with-start records on an open run
   it reuses (#299).
+
+## [workflowtest 1.3.0] - 2026-12-14
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.3.0,
+tagged `workflowtest/v1.3.0`.
+
+### Changed
+
+- `StartDevServer` runs [CLI 2.21.0](https://github.com/durable-workflow/cli/releases/tag/2.21.0)
+  (was 2.20.0), whose development server embeds
+  [Native Server 3.57.0](https://github.com/durable-workflow/server/releases/tag/3.57.0)
+  (was 3.56.0). Each platform's size and SHA-256 come from the release
+  `SHA256SUMS`. 3.57.0 keeps the writer's map order for Avro JSON input and
+  turns on SDK behavior flag authoring in release builds; Avro JSON stays off
+  by default, and the API is unchanged.
+
 ## [workflowtest 1.2.0] - 2026-12-13
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.2.0,
