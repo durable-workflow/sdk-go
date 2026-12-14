@@ -14,8 +14,8 @@ func (r *workflowReplay) selectActivityTimer(name, arguments string, options wor
 	if err := r.canRun(); err != nil {
 		return result, err
 	}
-	if r.cancellation != nil || len(r.updateHandlers) != 0 || r.claimedUpdate != nil {
-		r.fault = errors.New("activity/timer selection requires a workflow without update handlers or cancellation delivery")
+	if len(r.updateHandlers) != 0 || r.claimedUpdate != nil {
+		r.fault = errors.New("activity/timer selection requires a workflow without update handlers")
 		return result, r.fault
 	}
 	delay, err := r.timerDelay(duration)
@@ -26,9 +26,15 @@ func (r *workflowReplay) selectActivityTimer(name, arguments string, options wor
 	base := r.nextSequence()
 	activity := selectionMember{base: base, index: 0, key: `"activity"`, kind: "activity"}
 	timer := selectionMember{base: base, index: 1, key: `"timer"`, kind: "timer"}
+	if cancelled, err := r.groupCancellation(base, selectionSize, source); cancelled {
+		return result, err
+	}
 	if r.cursor == len(r.steps) {
 		if r.offline {
 			return result, r.yield(nil)
+		}
+		if err := r.requestGroupCancellation(base, selectionSize); err != nil {
+			return result, err
 		}
 		if !r.timerSelection || len(r.prefix)+selectionSize > parallelBatchLimit ||
 			options.CancellationPolicy != "" {
@@ -49,6 +55,10 @@ func (r *workflowReplay) selectActivityTimer(name, arguments string, options wor
 		return result, r.wrongCommand("recorded activity/timer selection", r.steps[r.cursor].kind(), source)
 	}
 	group := pair[0].selectionHistory
+	if cancel := r.cancellation; cancel != nil && cancel.delivery == 0 &&
+		(group.resolvedAt == 0 || group.resolvedAt >= cancel.request) {
+		return result, r.requestGroupCancellation(base, selectionSize)
+	}
 	if group.resolvedAt == 0 || (len(r.turns) != 0 && !group.applied) {
 		return result, r.yield(nil)
 	}

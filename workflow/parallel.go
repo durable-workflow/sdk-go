@@ -15,8 +15,13 @@ import (
 // immediately. All waits in a group must be of the same kind. Activity retries
 // stay inside the barrier. A terminal activity failure returns the first
 // recorded activity error without continuing the parked branches.
-// Parallel groups require a workflow without update handlers or cancellation
-// delivery. Use the branch context supplied to each callback.
+// When the run receives cooperative cancellation while a group of activities
+// or timers waits, the Server cancels every open member and Parallel returns
+// the *CancellationError without continuing the parked branches. A group
+// that finished before the request returns its results, and the
+// cancellation reaches the next wait. Groups of condition waits can't take
+// cancellation delivery, and no group can be used in a workflow with update
+// handlers. Use the branch context supplied to each callback.
 func Parallel[T any](ctx Context, branches ...func(Context) (T, error)) ([]T, error) {
 	return parallel(ctx, workflowcontext.Caller(), branches)
 }

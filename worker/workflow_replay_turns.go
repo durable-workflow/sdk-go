@@ -97,6 +97,13 @@ func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep, deli
 		step := &steps[i]
 		if end := parallelTurnGroupEnd(steps, i); end > i {
 			mayWait := end == len(steps) && (plan.current != nil || plan.readOnly)
+			if step.cancellation != nil {
+				if turnIndex, err = plan.bindGroupCancellation(steps[i:end], applications, turnIndex); err != nil {
+					return err
+				}
+				i = end - 1
+				continue
+			}
 			if step.parallelBarrier.base != 0 || step.selectionHistory != nil {
 				nextCommand := 0
 				if end < len(steps) {
@@ -300,4 +307,29 @@ func (plan replayTurnPlan) bindPendingCancellationSignal(step *replayStep, appli
 	}
 	delete(applications, pending.HistorySequence)
 	return nil
+}
+
+// bindGroupCancellation resumes a parallel group or selection on the turn
+// that applies its cancellation delivery. Members that settled before the
+// delivery don't wake the group on their own.
+func (plan replayTurnPlan) bindGroupCancellation(steps []replayStep, applications map[int]int, turnIndex int) (int, error) {
+	for _, step := range steps {
+		if !opensOnTurn(step, plan.projection.Turns[turnIndex]) {
+			return 0, errors.New("cancelled group members were not opened on the same logical turn")
+		}
+	}
+	resume := plan.projection.commandTurn(steps[0].cancellation.delivery)
+	if resume <= turnIndex {
+		return 0, errors.New("workflow cancellation delivery is outside its applying turn")
+	}
+	for i := range steps {
+		if sequence := steps[i].resolvedAt; sequence != 0 {
+			if applied, recorded := applications[sequence]; recorded && applied > resume {
+				return 0, errors.New("cancelled group member applies after its cancellation")
+			}
+			delete(applications, sequence)
+		}
+		steps[i].resumeTurn = resume
+	}
+	return resume, nil
 }

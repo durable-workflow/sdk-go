@@ -39,11 +39,16 @@ func (selection Selection) CancelLosers() error {
 // retry keeps the selection open. Return a suspension error promptly so the
 // worker can join the workflow coroutine at the task boundary.
 //
+// When the run receives cooperative cancellation while the selection waits,
+// the Server cancels both members and Select returns the
+// *CancellationError. A selection that resolved before the request returns
+// its winner, and the cancellation reaches the next wait.
+//
 // This release selects between one activity future followed by one timer
 // future, needs Native 3.49.0 or later, and can't be used in a workflow
-// with update handlers or cancellation delivery. Other combinations return
-// an error before any operation starts. Later releases accept more members
-// without changing this signature.
+// with update handlers. Other combinations return an error before any
+// operation starts. Later releases accept more members without changing
+// this signature.
 func Select(ctx Context, futures ...Awaitable) (Selection, error) {
 	defer workflowcontext.Pause(ctx.state())()
 	if len(futures) != 2 || futures[0] == nil || futures[1] == nil ||

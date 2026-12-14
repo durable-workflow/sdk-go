@@ -107,6 +107,7 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 	var deliveries []*signalDelivery
 	deliveryCursor := 0
 	var timerCancelled bool
+	groupTimers := make(map[int]bool)
 	conditionSignals := make(map[string]*conditionSignal)
 	var buffered []bufferedSignal
 	var conditionGroup *conditionGroupHistory
@@ -155,14 +156,24 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			case cancellation.request:
 				continue
 			case cancellation.delivery:
-				steps, err = cancellation.bind(steps, timerCancelled)
+				steps, err = cancellation.bind(steps, timerCancelled, groupTimers)
 				if err != nil {
 					return nil, nil, err
 				}
 				continue
 			}
-			if event.Kind == "TimerCancelled" && (payload.TimerKind == "" ||
-				(payload.TimerKind == "condition_timeout" && event.CommandID == cancellation.cause.RequestID)) {
+			underRequest := event.CommandID == cancellation.cause.RequestID
+			if event.Kind == "TimerCancelled" && payload.TimerKind == "" && underRequest && cancellation.Kind == "parallel" {
+				if err := cancellation.checkGroupTimer(event, payload, steps, groupTimers); err != nil {
+					return nil, nil, err
+				}
+				groupTimers[payload.Index] = true
+				continue
+			}
+			if event.Kind == "TimerFired" && groupTimers[payload.Index] {
+				return nil, nil, errors.New("workflow timer fired after its recorded group cancellation")
+			}
+			if event.Kind == "TimerCancelled" && underRequest && (payload.TimerKind == "" || payload.TimerKind == "condition_timeout") {
 				if timerCancelled {
 					return nil, nil, errors.New("workflow cancellation repeats its recorded timer cancellation")
 				}
@@ -292,15 +303,13 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 						return nil, nil, err
 					}
 				}
-				if (member.base != 0 || selected.base != 0) && options.cancellation != nil {
-					return nil, nil, errors.New("parallel barrier replay does not support cancellation delivery")
-				}
 			}
 			if len(steps) != 0 {
 				previous := &steps[len(steps)-1]
 				// A cancelled wait can be followed by durable cleanup work.
 				// Keep the wait open until then to validate a coalesced signal.
-				if previous.cancellation != nil && previous.resolved.IsZero() {
+				if previous.cancellation != nil && previous.resolved.IsZero() &&
+					previous.parallelBarrier.base == 0 && previous.selectionHistory == nil {
 					previous.resolved, previous.resolvedAt = previous.cancellation.at, previous.cancellation.delivery
 				}
 			}
@@ -335,7 +344,9 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			}
 			steps = append(steps, step)
 		case "ActivityCancelled", "TimerCancelled":
-			if payload.Index >= 1 && payload.Index <= len(steps) && steps[payload.Index-1].selectionHistory != nil {
+			groupStop := options.cancellation != nil && event.CommandID == options.cancellation.cause.RequestID &&
+				options.cancellation.covers(payload.Index)
+			if !groupStop && payload.Index >= 1 && payload.Index <= len(steps) && steps[payload.Index-1].selectionHistory != nil {
 				if err := recordSelectionStop(event, payload, steps, i >= closeCleanup); err != nil {
 					return nil, nil, err
 				}

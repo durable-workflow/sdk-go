@@ -19,15 +19,39 @@ const (
 type cancellationBoundary struct {
 	Operation int    `json:"sequence"`
 	Kind      string `json:"call_kind"`
+	// Span is the size of a parallel group boundary. It is zero for a
+	// single operation, which the wire spells as an omitted span or 1.
+	Span int `json:"sequence_span,omitempty"`
 }
 
 func (boundary cancellationBoundary) supported() bool {
 	switch boundary.Kind {
 	case "timer", "signal", "activity", "condition", "child":
-		return boundary.Operation > 0
+		return boundary.Operation > 0 && boundary.Span == 0
+	case "parallel":
+		return boundary.Operation > 0 && boundary.Span >= 1 && boundary.Span <= parallelBatchLimit
 	default:
 		return false
 	}
+}
+
+// withSpan reads the recorded or acknowledged span of a boundary. A single
+// operation has none or 1. A parallel group names its size.
+func (boundary cancellationBoundary) withSpan(span *int) (cancellationBoundary, bool) {
+	if boundary.Kind == "parallel" {
+		if span == nil {
+			return boundary, false
+		}
+		boundary.Span = *span
+		return boundary, boundary.supported()
+	}
+	boundary.Span = 0
+	return boundary, (span == nil || *span == 1) && boundary.supported()
+}
+
+// covers reports whether a delivered parallel boundary spans sequence.
+func (boundary cancellationBoundary) covers(sequence int) bool {
+	return boundary.Kind == "parallel" && sequence >= boundary.Operation && sequence < boundary.Operation+boundary.Span
 }
 
 type cancellationReplay struct {
@@ -135,15 +159,15 @@ func readCancellationHistory(history []historyEvent, runID string) (*cancellatio
 			if err != nil || payload.CommandID != cancel.cause.RequestID || !reflect.DeepEqual(requestContext, context) {
 				return nil, errors.New("workflow cancellation context changed at delivery")
 			}
-			if !payload.supported() || (payload.Span != nil && *payload.Span != 1) ||
-				payload.Member != nil || (payload.MemberSpan != nil && *payload.MemberSpan != 1) {
+			boundary, supported := payload.cancellationBoundary.withSpan(payload.Span)
+			if !supported || payload.Member != nil || (payload.MemberSpan != nil && *payload.MemberSpan != 1) {
 				return nil, errors.New("workflow cancellation has an unsupported operation boundary")
 			}
 			if event.Recorded.Before(requestRecorded) || !event.Recorded.Before(cancel.cause.CleanupDeadline) {
 				return nil, errors.New("workflow cancellation delivery is outside its recorded budget")
 			}
 			cancel.delivery, cancel.deliveryID, cancel.at = event.Sequence, event.ID, event.Recorded
-			cancel.cancellationBoundary = payload.cancellationBoundary
+			cancel.cancellationBoundary = boundary
 			cancel.deliveryTask = payload.Task
 		}
 	}
@@ -203,7 +227,13 @@ func readCancellationRequest(payload cancellationHistoryEvent, event historyEven
 	return &cancellationReplay{cause: cause, rootID: context.RootID, request: event.Sequence, requestAcceptedAt: acceptedAt}, nil
 }
 
-func (cancel *cancellationReplay) bind(steps []replayStep, timerCancelled bool) ([]replayStep, error) {
+func (cancel *cancellationReplay) bind(steps []replayStep, timerCancelled bool, groupTimers map[int]bool) ([]replayStep, error) {
+	if cancel.Kind == "parallel" {
+		return cancel.bindGroup(steps, groupTimers)
+	}
+	if len(groupTimers) != 0 {
+		return nil, errors.New("workflow cancellation cancelled a timer outside its recorded boundary")
+	}
 	if len(steps)+1 == cancel.Operation && !timerCancelled {
 		if len(steps) != 0 && steps[len(steps)-1].resolved.IsZero() {
 			return nil, errors.New("workflow cancellation skipped an earlier pending operation")
@@ -238,6 +268,91 @@ func (cancel *cancellationReplay) bind(steps []replayStep, timerCancelled bool) 
 	}
 	step.cancellation = cancel
 	return steps, nil
+}
+
+// bindGroup binds a delivery at a parallel group or activity/timer
+// selection. Native cancels each open member under the request before it
+// records the delivery, and the group's wait returns the cancellation.
+func (cancel *cancellationReplay) bindGroup(steps []replayStep, groupTimers map[int]bool) ([]replayStep, error) {
+	if len(steps)+1 == cancel.Operation {
+		if len(groupTimers) != 0 || (len(steps) != 0 && !settledBeforeGroup(steps)) {
+			return nil, errors.New("workflow cancellation skipped an earlier pending operation")
+		}
+		return append(steps, replayStep{
+			cancellation: cancel, cancelledBeforeSchedule: true,
+			openedAt: cancel.delivery, resolvedAt: cancel.delivery, resolved: cancel.at,
+		}), nil
+	}
+	end := cancel.Operation + cancel.Span - 1
+	if len(steps) != end {
+		return nil, errors.New("workflow cancellation does not follow the recorded command order")
+	}
+	members := steps[cancel.Operation-1 : end]
+	first := members[0]
+	group := first.selectionHistory
+	allResolved := true
+	for index := range members {
+		step := &members[index]
+		member := step.parallelBarrier
+		inGroup := member.base == cancel.Operation && member.size == cancel.Span && member.index == index
+		if group != nil {
+			inGroup = cancel.Span == selectionSize && step.selectionHistory == group &&
+				step.selection.base == cancel.Operation && step.selection.index == index
+		}
+		if !inGroup || step.cancellation != nil {
+			return nil, errors.New("workflow cancellation delivery does not match its pending group")
+		}
+		before := step.resolvedAt != 0 && step.resolvedAt < cancel.request
+		allResolved = allResolved && before
+		if before && step.activity != nil && step.activity.failure != nil {
+			return nil, errors.New("workflow cancellation was delivered to a group that had already failed")
+		}
+		switch {
+		case step.resolvedAt != 0:
+			if groupTimers[cancel.Operation+index] {
+				return nil, errors.New("workflow cancellation cancelled a timer that had fired")
+			}
+		case step.activity != nil:
+			if err := step.validateActivityStop(); err != nil {
+				return nil, err
+			}
+		case !groupTimers[cancel.Operation+index]:
+			return nil, errors.New("workflow cancellation did not settle its recorded group timer")
+		}
+	}
+	if allResolved || (group != nil && group.resolvedAt != 0 && group.resolvedAt < cancel.request) {
+		return nil, errors.New("workflow cancellation was delivered to a group that resolved before the request")
+	}
+	for index := range members {
+		members[index].cancellation = cancel
+	}
+	return steps, nil
+}
+
+// settledBeforeGroup reports whether the last recorded operation finished
+// before a group that a cancellation delivery stopped before it scheduled.
+func settledBeforeGroup(steps []replayStep) bool {
+	return acceptsNextSchedule(steps, parallelBarrierMember{})
+}
+
+// checkGroupTimer validates a timer member that Native cancelled under the
+// request while delivering at its parallel group or selection.
+func (cancel *cancellationReplay) checkGroupTimer(event historyEvent, payload stepEvent, steps []replayStep, cancelled map[int]bool) error {
+	if event.Sequence <= cancel.request || cancel.delivery == 0 || event.Sequence >= cancel.delivery ||
+		event.CommandID != cancel.cause.RequestID || !cancel.covers(payload.Index) ||
+		len(steps) != cancel.Operation+cancel.Span-1 || cancelled[payload.Index] ||
+		event.Recorded.IsZero() || event.Recorded.After(cancel.at) {
+		return errors.New("group timer cancellation is outside its recorded delivery boundary")
+	}
+	if _, err := decodeHistoryJSON(event.Payload); err != nil {
+		return err
+	}
+	step := steps[payload.Index-1]
+	if step.kind() != "timer" || step.id != payload.TimerID || step.delay != payload.Delay ||
+		step.timerFireAt.IsZero() || !step.timerFireAt.Equal(payload.FireAt) || step.resolvedAt != 0 {
+		return errors.New("group timer cancellation differs from its recorded schedule")
+	}
+	return nil
 }
 
 func (cancel *cancellationReplay) checkTimer(event historyEvent, payload stepEvent, steps []replayStep) error {
@@ -304,6 +419,47 @@ func (r *workflowReplay) requestCancellation(kind string) error {
 		r.cancellationIntent = &cancellationBoundary{Operation: r.nextSequence(), Kind: kind}
 	}
 	return r.yield(nil)
+}
+
+// requestGroupCancellation asks the Server to deliver a pending
+// cancellation at a parallel group or selection that starts at base.
+func (r *workflowReplay) requestGroupCancellation(base, span int) error {
+	if r.cancellation == nil || r.cancellation.delivery != 0 {
+		return nil
+	}
+	if len(r.prefix) == 0 {
+		r.cancellationIntent = &cancellationBoundary{Operation: base, Kind: "parallel", Span: span}
+	}
+	return r.yield(nil)
+}
+
+// groupCancellation replays a delivery recorded at the group that starts at
+// base, or reports that none was recorded there.
+func (r *workflowReplay) groupCancellation(base, span int, source workflowcontext.Source) (bool, error) {
+	if r.cursor >= len(r.steps) {
+		return false, nil
+	}
+	cancel := r.steps[r.cursor].cancellation
+	if cancel == nil {
+		return false, nil
+	}
+	if cancel.Kind != "parallel" || cancel.Operation != base || cancel.Span != span {
+		mismatch := shapeMismatch(base, "cancelled group", "different cancellation boundary",
+			"recorded_command_mismatch", "workflow changed the group its cancellation was delivered to", source)
+		r.fault = mismatch
+		return true, mismatch
+	}
+	steps := span
+	if r.steps[r.cursor].cancelledBeforeSchedule {
+		steps = 1
+	}
+	for range steps {
+		if err := r.advance(cancel.at); err != nil {
+			return true, err
+		}
+	}
+	r.cancellationApplied = true
+	return true, cancel.cause
 }
 
 func (r *workflowReplay) replayCancellation(cancel *cancellationReplay) error {
