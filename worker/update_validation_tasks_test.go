@@ -3,6 +3,7 @@ package worker
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -277,10 +278,8 @@ func TestUpdateValidationReplaysPlainHistoryUnderAnUnneededTurnProjection(t *tes
 	var callbacks atomic.Int32
 	if err := RegisterUpdateValidator(&registry, flow, update, func(ctx workflow.ReadOnlyContext, in input) error {
 		callbacks.Add(1)
-		if limit, _ := ctx.Value(stateKey{}).(int64); in.Value <= limit {
-			return errors.New("value must exceed 10")
-		}
-		return nil
+		limit, _ := ctx.Value(stateKey{}).(int64)
+		return validateAbove(in.Value, limit)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -294,9 +293,9 @@ func TestUpdateValidationReplaysPlainHistoryUnderAnUnneededTurnProjection(t *tes
 	}
 	end := base.LastSequence
 	for _, test := range []struct {
-		value   int64
-		message string
-	}{{value: 20}, {value: 7, message: "value must exceed 10"}} {
+		value int64
+		want  string
+	}{{value: 20, want: "approved"}, {value: 7, want: "value must exceed 10"}} {
 		claim := updateValidationClaim{
 			workflowObservation: workflowObservation{Run: base.RunID, Workflow: base.Type, Codec: base.PayloadCodec,
 				WorkflowArguments: base.Arguments, History: base.Events, LastSequence: base.LastSequence, Clock: base.Clock,
@@ -311,11 +310,22 @@ func TestUpdateValidationReplaysPlainHistoryUnderAnUnneededTurnProjection(t *tes
 		if fault != nil || abandoned {
 			t.Fatalf("validation refused a turn projection it does not need: %v, abandoned=%t", fault, abandoned)
 		}
-		if (test.message == "") != (failure == nil) || (failure != nil && failure.Message != test.message) {
-			t.Fatalf("value %d: validation failure = %+v, want %q", test.value, failure, test.message)
+		got := "approved"
+		if failure != nil {
+			got = failure.Message
+		}
+		if got != test.want {
+			t.Fatalf("value %d: validation verdict = %q, want %q", test.value, got, test.want)
 		}
 	}
 	if callbacks.Load() != 2 {
 		t.Fatalf("validator ran %d times, want 2", callbacks.Load())
 	}
+}
+
+func validateAbove(value, limit int64) error {
+	if value <= limit {
+		return fmt.Errorf("value must exceed %d", limit)
+	}
+	return nil
 }
