@@ -7,19 +7,54 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"math"
 	"os"
+	"path"
+	"slices"
 	"strings"
 	"testing"
 
 	"go.durable-workflow.com/sdk/avro"
 )
 
-const (
-	vectorFile   = "testdata/avro-json-value-v1.json"
-	vectorSource = "dadc8e016634b5acc52d6dfe80f44b8ab234a5e8"
-	vectorSHA256 = "4e92cd40b63e946b6761ea5ca8fc85257ebe92df7af665e1e52f803b1e7e606f"
+// vectorSet is one vendored copy of the Server's shared vectors.
+type vectorSet struct {
+	file, source, sha256, schema string
+	valid                        int
+}
+
+var (
+	vectorsV1 = vectorSet{
+		file:   "testdata/avro-json-value-v1.json",
+		source: "dadc8e016634b5acc52d6dfe80f44b8ab234a5e8",
+		sha256: "4e92cd40b63e946b6761ea5ca8fc85257ebe92df7af665e1e52f803b1e7e606f",
+		schema: "durable-workflow.server-parity-avro-json-value/v1",
+		valid:  26,
+	}
+	vectorsV2 = vectorSet{
+		file:   "testdata/avro-json-value-v2.json",
+		source: "e40083a24c2a14d204fa54ec99d879b805beec06",
+		sha256: "974c20d169f5c5927df2ef8f7da0d8cb62e35c403a589b6d3329d467e5361626",
+		schema: "durable-workflow.server-parity-avro-json-value/v2",
+		valid:  28,
+	}
+	vectorSets = []vectorSet{vectorsV1, vectorsV2}
 )
+
+// memberOrderV2 lists the v2 vectors whose bytes keep a map's members in an
+// order other than UTF-8 key order, with the v2 vector that holds the same
+// Value in key order.
+var memberOrderV2 = map[string]string{
+	"nested-map-reversed":   "nested-map-alternate-spelling",
+	"map-member-order-kept": "map-sorted-members",
+}
+
+type vectorCase struct {
+	ID       string `json:"id"`
+	AvroJSON string `json:"avro_json"`
+	Wire     string `json:"wire_base64"`
+}
 
 type vectorDocument struct {
 	Schema   string `json:"fixture_schema"`
@@ -27,11 +62,7 @@ type vectorDocument struct {
 		Codec       string `json:"codec"`
 		Fingerprint string `json:"fingerprint"`
 	} `json:"protocol"`
-	Valid []struct {
-		ID       string `json:"id"`
-		AvroJSON string `json:"avro_json"`
-		Wire     string `json:"wire_base64"`
-	} `json:"valid"`
+	Valid   []vectorCase `json:"valid"`
 	Invalid []struct {
 		ID       string `json:"id"`
 		AvroJSON string `json:"avro_json"`
@@ -39,9 +70,9 @@ type vectorDocument struct {
 	} `json:"invalid"`
 }
 
-func readVectors(t *testing.T) vectorDocument {
+func readVectors(t *testing.T, set vectorSet) vectorDocument {
 	t.Helper()
-	raw, err := os.ReadFile(vectorFile)
+	raw, err := os.ReadFile(set.file)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,64 +83,178 @@ func readVectors(t *testing.T) vectorDocument {
 	return document
 }
 
+func validVector(t *testing.T, set vectorSet, id string) vectorCase {
+	t.Helper()
+	for _, vector := range readVectors(t, set).Valid {
+		if vector.ID == id {
+			return vector
+		}
+	}
+	t.Fatalf("%s has no valid vector %s", set.file, id)
+	return vectorCase{}
+}
+
 func TestVendoredVectorsArePinned(t *testing.T) {
-	raw, err := os.ReadFile(vectorFile)
+	readme, err := os.ReadFile("testdata/README.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	sum := sha256.Sum256(raw)
-	if got := hex.EncodeToString(sum[:]); got != vectorSHA256 || len(vectorSource) != 40 {
-		t.Fatalf("vendored vectors sha256 = %s, want %s from server %s", got, vectorSHA256, vectorSource)
-	}
-	readme, err := os.ReadFile("testdata/README.md")
-	if err != nil || !bytes.Contains(readme, []byte(vectorSHA256)) || !bytes.Contains(readme, []byte(vectorSource)) {
-		t.Fatalf("testdata/README.md must record the source commit and digest: %v", err)
-	}
-	document := readVectors(t)
-	if document.Schema != "durable-workflow.server-parity-avro-json-value/v1" || document.Protocol.Codec != "avro" ||
-		document.Protocol.Fingerprint != hex.EncodeToString(avro.SchemaFingerprint[:]) {
-		t.Fatalf("unexpected vector identity: %+v", document.Protocol)
-	}
-	if len(document.Valid) != 26 || len(document.Invalid) != 40 {
-		t.Fatalf("vectors = %d valid, %d invalid; want 26 and 40", len(document.Valid), len(document.Invalid))
+	for _, set := range vectorSets {
+		raw, err := os.ReadFile(set.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(raw)
+		if got := hex.EncodeToString(sum[:]); got != set.sha256 || len(set.source) != 40 {
+			t.Fatalf("vendored %s sha256 = %s, want %s from server %s", set.file, got, set.sha256, set.source)
+		}
+		if !bytes.Contains(readme, []byte(set.sha256)) || !bytes.Contains(readme, []byte(set.source)) {
+			t.Fatalf("testdata/README.md must record the source commit and digest of %s", set.file)
+		}
+		document := readVectors(t, set)
+		if document.Schema != set.schema || document.Protocol.Codec != "avro" ||
+			document.Protocol.Fingerprint != hex.EncodeToString(avro.SchemaFingerprint[:]) {
+			t.Fatalf("unexpected vector identity in %s: %s %+v", set.file, document.Schema, document.Protocol)
+		}
+		if len(document.Valid) != set.valid || len(document.Invalid) != 40 {
+			t.Fatalf("%s = %d valid, %d invalid; want %d and 40", set.file, len(document.Valid), len(document.Invalid), set.valid)
+		}
 	}
 }
 
-func TestValidVectorsConvertBothWays(t *testing.T) {
-	for _, vector := range readVectors(t).Valid {
+// TestV2VectorsConvertBothWaysByteForByte checks the codec against the
+// member-order vectors in both directions: every datum reads to its exact
+// wire bytes, and every frame writes a datum in its own entry order that
+// reads back to the same bytes.
+func TestV2VectorsConvertBothWaysByteForByte(t *testing.T) {
+	for _, vector := range readVectors(t, vectorsV2).Valid {
 		t.Run(vector.ID, func(t *testing.T) {
-			// Avro JSON text -> the exact canonical wire bytes, as the Server reads it.
-			blob, err := Transcode([]byte(vector.AvroJSON), 0)
-			if err != nil || blob != vector.Wire {
-				t.Fatalf("Transcode = %q, %v; want %q", blob, err, vector.Wire)
-			}
-			// Wire bytes -> a datum with the same structure, which reads back
-			// to the same bytes.
-			datum, err := Datum(vector.Wire)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !sameDatum(t, datum, []byte(vector.AvroJSON)) {
-				t.Fatalf("Datum = %s; want the structure of %s", datum, vector.AvroJSON)
-			}
-			for _, c := range datum {
-				if c >= 0x80 {
-					t.Fatalf("Datum wrote a non-ASCII byte: %s", datum)
-				}
-			}
-			again, err := Transcode(datum, 0)
-			if err != nil || again != vector.Wire {
-				t.Fatalf("Transcode(Datum) = %q, %v; want %q", again, err, vector.Wire)
-			}
-			// The Value codec agrees: the vector is the SDK's own canonical frame.
+			checkVectorBothWays(t, vector)
+			// The Value codec agrees on the Value. It writes Go's own map
+			// order, UTF-8 key order, which is the vector's bytes unless the
+			// vector pins another member order.
 			value, err := avro.DecodeBlob(vector.Wire)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if encoded, err := avro.EncodeBlob(value); err != nil || encoded != vector.Wire {
-				t.Fatalf("avro.EncodeBlob = %q, %v; want %q", encoded, err, vector.Wire)
+			want := vector.Wire
+			if sorted, ok := memberOrderV2[vector.ID]; ok {
+				want = validVector(t, vectorsV2, sorted).Wire
+				if want == vector.Wire {
+					t.Fatalf("%s pins the same bytes as %s", vector.ID, sorted)
+				}
+				if other, err := avro.DecodeBlob(want); err != nil || !other.Equal(value) {
+					t.Fatalf("%s and %s hold different Values: %v", vector.ID, sorted, err)
+				}
+			}
+			if encoded, err := avro.EncodeBlob(value); err != nil || encoded != want {
+				t.Fatalf("avro.EncodeBlob = %q, %v; want %q", encoded, err, want)
 			}
 		})
+	}
+}
+
+// TestV1VectorsStillDecodeEqual keeps the v1 file: every valid datum reads to
+// its v1 bytes, except nested-map-reversed. v1 pins UTF-8 key order bytes for
+// members sent in another order; the codec keeps member order, so that one
+// case compares decoded Values and reads to v2's member-order bytes.
+func TestV1VectorsStillDecodeEqual(t *testing.T) {
+	for _, vector := range readVectors(t, vectorsV1).Valid {
+		t.Run(vector.ID, func(t *testing.T) {
+			if vector.ID != "nested-map-reversed" {
+				checkVectorBothWays(t, vector)
+				return
+			}
+			blob, err := Transcode([]byte(vector.AvroJSON), 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if blob == vector.Wire {
+				t.Fatal("v1 nested-map-reversed read to its key-order bytes")
+			}
+			if v2 := validVector(t, vectorsV2, vector.ID); blob != v2.Wire {
+				t.Fatalf("Transcode = %q; want v2's member-order bytes %q", blob, v2.Wire)
+			}
+			got, err := avro.DecodeBlob(blob)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := avro.DecodeBlob(vector.Wire)
+			if err != nil || !got.Equal(want) {
+				t.Fatalf("decoded Value differs from v1's: %v", err)
+			}
+			if encoded, err := avro.EncodeBlob(got); err != nil || encoded != vector.Wire {
+				t.Fatalf("avro.EncodeBlob = %q, %v; want v1's key-order bytes %q", encoded, err, vector.Wire)
+			}
+		})
+	}
+}
+
+func checkVectorBothWays(t *testing.T, vector vectorCase) {
+	t.Helper()
+	// Avro JSON text -> the exact wire bytes, as the Server reads it.
+	blob, err := Transcode([]byte(vector.AvroJSON), 0)
+	if err != nil || blob != vector.Wire {
+		t.Fatalf("Transcode = %q, %v; want %q", blob, err, vector.Wire)
+	}
+	// Wire bytes -> a datum with the same structure and member order,
+	// which reads back to the same bytes.
+	datum, err := Datum(vector.Wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameDatum(t, datum, []byte(vector.AvroJSON)) {
+		t.Fatalf("Datum = %s; want the structure of %s", datum, vector.AvroJSON)
+	}
+	if got, want := memberOrder(t, datum), memberOrder(t, []byte(vector.AvroJSON)); !slices.Equal(got, want) {
+		t.Fatalf("Datum member order = %q; want %q", got, want)
+	}
+	for _, c := range datum {
+		if c >= 0x80 {
+			t.Fatalf("Datum wrote a non-ASCII byte: %s", datum)
+		}
+	}
+	again, err := Transcode(datum, 0)
+	if err != nil || again != vector.Wire {
+		t.Fatalf("Transcode(Datum) = %q, %v; want %q", again, err, vector.Wire)
+	}
+}
+
+// memberOrder lists every object member name of a JSON text in document
+// order.
+func memberOrder(t *testing.T, raw []byte) []string {
+	t.Helper()
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	var names []string
+	var inObject []bool
+	expectName := false
+	for {
+		token, err := decoder.Token()
+		if err == io.EOF {
+			return names
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch token {
+		case json.Delim('{'):
+			inObject = append(inObject, true)
+			expectName = true
+			continue
+		case json.Delim('['):
+			inObject = append(inObject, false)
+			expectName = false
+			continue
+		case json.Delim('}'), json.Delim(']'):
+			inObject = inObject[:len(inObject)-1]
+		default:
+			if expectName {
+				names = append(names, token.(string))
+				expectName = false
+				continue
+			}
+		}
+		expectName = len(inObject) > 0 && inObject[len(inObject)-1]
 	}
 }
 
@@ -171,14 +316,16 @@ func sameJSON(left, right any, field string) bool {
 }
 
 func TestInvalidVectorsAreRefusedWithTheServersError(t *testing.T) {
-	for _, vector := range readVectors(t).Invalid {
-		t.Run(vector.ID, func(t *testing.T) {
-			_, err := Transcode([]byte(vector.AvroJSON), 0)
-			var refusal *Error
-			if !errors.As(err, &refusal) || refusal.Code != vector.Error {
-				t.Fatalf("Transcode error = %v; want %s", err, vector.Error)
-			}
-		})
+	for _, set := range vectorSets {
+		for _, vector := range readVectors(t, set).Invalid {
+			t.Run(path.Base(set.file)+"/"+vector.ID, func(t *testing.T) {
+				_, err := Transcode([]byte(vector.AvroJSON), 0)
+				var refusal *Error
+				if !errors.As(err, &refusal) || refusal.Code != vector.Error {
+					t.Fatalf("Transcode error = %v; want %s", err, vector.Error)
+				}
+			})
+		}
 	}
 }
 
@@ -260,7 +407,9 @@ func TestFramesThatAreNotOnePlainValueAreRefused(t *testing.T) {
 	}
 }
 
-func TestMapsAreWrittenInUTF8KeyOrder(t *testing.T) {
+func TestGoMapsAreWrittenInUTF8KeyOrder(t *testing.T) {
+	// A Go map Value holds its entries in UTF-8 key order, so its frame and
+	// datum do too.
 	value := avro.Map(map[string]avro.Value{
 		"é": avro.Long(1), "b": avro.Array(avro.Null(), avro.Map(nil)), "01": avro.Double(2.5),
 		"a": avro.Bytes([]byte{0, 0xff}), "😀": avro.String("<&>"),
@@ -278,15 +427,93 @@ func TestMapsAreWrittenInUTF8KeyOrder(t *testing.T) {
 	if string(datum) != want {
 		t.Fatalf("Datum =\n%s\nwant\n%s", datum, want)
 	}
-	// Any member order reads back to the one canonical frame.
+	if blob, err := Transcode(datum, 0); err != nil || blob != blobOf(t, value) {
+		t.Fatalf("Transcode(Datum) = %q, %v", blob, err)
+	}
+}
+
+func TestMapsKeepTheirMemberOrderBothWays(t *testing.T) {
+	// Another writer, such as a Python or PHP worker, sends the members in
+	// its own order, and the Server stores and projects them in that order.
 	reordered := `{"value":{"durable_workflow.protocol.MapValue":{"entries":{` +
 		`"😀":{"value":{"durable_workflow.protocol.StringValue":{"string":"<&>"}}},` +
 		`"é":{"value":{"durable_workflow.protocol.LongValue":{"long":1}}},` +
-		`"b":{"value":{"durable_workflow.protocol.ArrayValue":{"items":[{"value":null},{"value":{"durable_workflow.protocol.MapValue":{"entries":{}}}}]}}},` +
+		`"b":{"value":{"durable_workflow.protocol.ArrayValue":{"items":[{"value":null},{"value":{"durable_workflow.protocol.MapValue":{"entries":{` +
+		`"z":{"value":null},"y":{"value":null}}}}}]}}},` +
 		`"a":{"value":{"durable_workflow.protocol.BytesValue":{"bytes":"\u0000ÿ"}}},` +
 		`"01":{"value":{"durable_workflow.protocol.DoubleValue":{"double":25e-1}}}}}}}`
-	if blob, err := Transcode([]byte(reordered), 0); err != nil || blob != blobOf(t, value) {
-		t.Fatalf("Transcode(reordered) = %q, %v", blob, err)
+	blob, err := Transcode([]byte(reordered), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame, err := base64.StdEncoding.DecodeString(blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The frame holds the entries in member order, at every depth.
+	keys := []string{"😀", "é", "b", "z", "y", "a", "01"}
+	at := 0
+	for _, key := range keys {
+		next := bytes.Index(frame[at:], []byte(key))
+		if next < 0 {
+			t.Fatalf("frame %x lacks %q after offset %d", frame, key, at)
+		}
+		at += next + len(key)
+	}
+	decoded, err := avro.DecodeValue(frame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nestedMap := avro.Map(map[string]avro.Value{"z": avro.Null(), "y": avro.Null()})
+	want := avro.Map(map[string]avro.Value{
+		"é": avro.Long(1), "b": avro.Array(avro.Null(), nestedMap), "01": avro.Double(2.5),
+		"a": avro.Bytes([]byte{0, 0xff}), "😀": avro.String("<&>"),
+	})
+	if !decoded.Equal(want) || blob == blobOf(t, want) {
+		t.Fatalf("Transcode(reordered) = %q; want %v in member order", blob, want)
+	}
+	// The datum of that frame keeps the order and reads back to the bytes.
+	datum, err := Datum(blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := memberOrder(t, datum); !slices.Equal(got, memberOrder(t, []byte(reordered))) {
+		t.Fatalf("Datum member order = %q", got)
+	}
+	if again, err := Transcode(datum, 0); err != nil || again != blob {
+		t.Fatalf("Transcode(Datum) = %q, %v; want %q", again, err, blob)
+	}
+}
+
+func TestFramesThatRepeatAMapKeyStayBinary(t *testing.T) {
+	// One block with the key "a" twice: the Value codec keeps the last value,
+	// but no Avro JSON datum can hold the repeated member.
+	frame := append(append([]byte{0xc3, 0x01}, avro.SchemaFingerprint[:]...), 0x0e, 0x04, 0x02, 'a', 0x00, 0x02, 'a', 0x00, 0x00)
+	blob := base64.StdEncoding.EncodeToString(frame)
+	if _, err := avro.DecodeBlob(blob); err != nil {
+		t.Fatalf("the Value codec refused the frame: %v", err)
+	}
+	if datum, err := Datum(blob); refusalCode(err) != "duplicate_map_key" {
+		t.Fatalf("Datum = %s, %v; want duplicate_map_key", datum, err)
+	}
+}
+
+func TestFramesWithSizedBlocksConvert(t *testing.T) {
+	// A negative block count carries the block's byte size, as the Avro
+	// specification allows; the datum does not depend on the block layout.
+	entry := []byte{0x02, 'b', 0x04, 0x02}
+	frame := append(append([]byte{0xc3, 0x01}, avro.SchemaFingerprint[:]...), 0x0e, 0x01, byte(len(entry)<<1))
+	frame = append(append(frame, entry...), 0x02, 0x02, 'a', 0x04, 0x04, 0x00)
+	datum, err := Datum(base64.StdEncoding.EncodeToString(frame))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := validVector(t, vectorsV2, "map-member-order-kept")
+	if string(datum) != want.AvroJSON {
+		t.Fatalf("Datum = %s; want %s", datum, want.AvroJSON)
+	}
+	if blob, err := Transcode(datum, 0); err != nil || blob != want.Wire {
+		t.Fatalf("Transcode(Datum) = %q, %v; want %q", blob, err, want.Wire)
 	}
 }
 

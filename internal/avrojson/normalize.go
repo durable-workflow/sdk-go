@@ -15,15 +15,16 @@ var marker = []byte(Codec)
 type span struct{ start, end int }
 
 // Normalize replaces each {"codec":"avro-json","value":…} envelope in a
-// Server answer with the canonical binary envelope {"codec":"avro","blob":…}.
-// Every other byte of the answer is kept, so binary envelopes and all other
-// members reach the SDK exactly as the Server sent them. It reports how many
+// Server answer with the binary envelope {"codec":"avro","blob":…}. Every
+// other byte of the answer is kept, so binary envelopes and all other members
+// reach the SDK exactly as the Server sent them. It reports how many
 // envelopes it replaced.
 //
-// The Server writes map entries in UTF-8 key order, as Transcode does, so the
-// blob is the frame the Server stores for a canonically written payload. An
-// envelope that is not exactly codec and value, or whose datum is not one
-// valid Value, is an error.
+// The Server projects each map's members in the stored frame's entry order,
+// and Transcode writes the entries in the order the members arrive, so the
+// blob is the stored frame byte for byte: the same blob a binary answer
+// carries, whichever SDK wrote the map. An envelope that is not exactly codec
+// and value, or whose datum is not one valid Value, is an error.
 func Normalize(body []byte) ([]byte, int, error) {
 	if !bytes.Contains(body, marker) {
 		return body, 0, nil
@@ -137,7 +138,7 @@ func skip(decoder *json.Decoder) error {
 	return nil
 }
 
-// envelopeBlob converts one Avro JSON envelope to its canonical base64 frame.
+// envelopeBlob converts one Avro JSON envelope to its base64 frame.
 func envelopeBlob(raw []byte) (string, error) {
 	var members map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &members); err != nil {

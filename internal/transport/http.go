@@ -379,7 +379,7 @@ func (c *HTTP) decodeResponse(operation, method, path string, status int, reply 
 		if method == http.MethodGet && path == discoveryPath {
 			c.observeDiscovery(method, path, body)
 		} else {
-			// Every Avro JSON payload reaches the SDK as canonical binary, so
+			// Every Avro JSON payload reaches the SDK as the stored binary, so
 			// replay, history checks and payload decoders see binary Avro only.
 			normalized, _, err := avrojson.Normalize(body)
 			if err != nil {

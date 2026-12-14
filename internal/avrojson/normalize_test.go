@@ -73,3 +73,23 @@ func TestNormalizeRefusesInvalidEnvelopes(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeGivesTheStoredFrames(t *testing.T) {
+	// The Server projects each stored frame with its maps in entry order. A
+	// map another SDK wrote out of key order converts back to that frame, so
+	// the normalized answer is the binary answer byte for byte.
+	for _, set := range vectorSets {
+		for _, vector := range readVectors(t, set).Valid {
+			if set == vectorsV1 && vector.ID == "nested-map-reversed" {
+				// v1 pins key-order bytes for members sent in another order.
+				continue
+			}
+			projected := `{"task":{"signal_arguments":{"codec":"avro-json","value":` + vector.AvroJSON + `},"n":1}}`
+			binary := `{"task":{"signal_arguments":{"codec":"avro","blob":"` + vector.Wire + `"},"n":1}}`
+			normalized, count, err := Normalize([]byte(projected))
+			if err != nil || count != 1 || string(normalized) != binary {
+				t.Fatalf("%s %s: Normalize = %s, %d, %v; want %s", set.file, vector.ID, normalized, count, err, binary)
+			}
+		}
+	}
+}

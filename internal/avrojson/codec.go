@@ -7,16 +7,22 @@
 //
 //   - [Datum] turns a base64 binary frame into an Avro JSON datum;
 //   - [Transcode] reads Avro JSON text the way the Server does and returns
-//     the canonical base64 frame;
+//     the base64 frame;
 //   - [Normalize] replaces every Avro JSON envelope in a Server answer with
-//     its canonical binary envelope.
+//     its binary envelope.
 //
-// The canonical frame writes map entries in UTF-8 key order, an exact signed
-// 64-bit long, a finite double that keeps -0.0, and bytes as code points
-// U+0000 to U+00FF. It is checked against the Server's shared vectors.
+// Both directions keep each map's entries in the order they arrive, as the
+// Server does from version 2 of its projection descriptors (server#1794), so
+// a frame converted to Avro JSON and back is the same bytes. Values keep an
+// exact signed 64-bit long, a finite double that keeps -0.0, and bytes as
+// code points U+0000 to U+00FF. The codec is checked against the Server's
+// shared vectors.
 package avrojson
 
 import (
+	"encoding/base64"
+	"encoding/binary"
+	"math"
 	"regexp"
 	"strconv"
 	"unicode/utf16"
@@ -37,6 +43,28 @@ const (
 )
 
 const namespace = "durable_workflow.protocol."
+
+// The single-object frame: the magic, the Value schema fingerprint, then the
+// datum, whose union branches follow the schema order.
+var singleObjectMagic = [2]byte{0xc3, 0x01}
+
+const frameHeaderLen = len(singleObjectMagic) + len(avro.SchemaFingerprint)
+
+const (
+	branchNull = iota
+	branchBoolean
+	branchLong
+	branchDouble
+	branchBytes
+	branchString
+	branchArray
+	branchMap
+)
+
+// appendLong appends the zig-zag variable-length encoding of an Avro long.
+func appendLong(buf []byte, n int64) []byte {
+	return binary.AppendUvarint(buf, uint64(n<<1)^uint64(n>>63))
+}
 
 // branchFields maps each fully qualified union branch to its record field.
 var branchFields = map[string]string{
@@ -70,27 +98,39 @@ func refuse(code string) error { return &Error{Code: code} }
 // text escapes every non-ASCII character, so its length bounds every JSON
 // encoder's.
 //
-// It fails for a frame that is not one complete plain Value (a protected
-// frame included), a non-finite double, or a Value over the Server's depth
-// or count bounds. A caller then keeps the binary envelope.
+// Map members are written in the frame's entry order, so [Transcode] of the
+// datum gives back the same frame byte for byte, whatever order its writer
+// chose. It fails for a frame that is not one complete plain Value (a
+// protected frame included), a non-finite double, a map that repeats a key,
+// or a Value over the Server's depth or count bounds. A caller then keeps the
+// binary envelope.
 func Datum(blob string) ([]byte, error) {
-	value, err := avro.DecodeBlob(blob)
-	if err != nil {
+	// The Value codec checks the frame: magic, fingerprint, lengths, block
+	// sizes, UTF-8, finite doubles and no trailing bytes.
+	if _, err := avro.DecodeBlob(blob); err != nil {
 		return nil, err
 	}
-	writer := datumWriter{left: MaxValues, buf: make([]byte, 0, len(blob))}
-	if err := writer.value(value, 0); err != nil {
+	frame, err := base64.StdEncoding.Strict().DecodeString(blob)
+	if err != nil || len(frame) < frameHeaderLen {
+		return nil, refuse("invalid_datum")
+	}
+	writer := datumWriter{data: frame[frameHeaderLen:], left: MaxValues, buf: make([]byte, 0, len(blob))}
+	if err := writer.value(0); err != nil {
 		return nil, err
 	}
 	return writer.buf, nil
 }
 
+// datumWriter reads a checked binary datum and writes its Avro JSON form in
+// the datum's own order.
 type datumWriter struct {
+	data []byte
+	pos  int
 	buf  []byte
 	left int
 }
 
-func (w *datumWriter) value(v avro.Value, depth int) error {
+func (w *datumWriter) value(depth int) error {
 	if depth > MaxDepth {
 		return refuse("depth_limit")
 	}
@@ -98,61 +138,92 @@ func (w *datumWriter) value(v avro.Value, depth int) error {
 	if w.left < 0 {
 		return refuse("value_limit")
 	}
-	switch v.Kind() {
-	case avro.KindNull:
+	branch, err := w.long()
+	if err != nil {
+		return err
+	}
+	switch branch {
+	case branchNull:
 		w.buf = append(w.buf, `{"value":null}`...)
 		return nil
-	case avro.KindBoolean:
-		b, _ := v.AsBool()
+	case branchBoolean:
+		octet, err := w.take(1)
+		if err != nil {
+			return err
+		}
 		w.open("BooleanValue", "boolean")
-		w.buf = strconv.AppendBool(w.buf, b)
-	case avro.KindLong:
-		n, _ := v.AsLong()
+		w.buf = strconv.AppendBool(w.buf, octet[0] == 1)
+	case branchLong:
+		n, err := w.long()
+		if err != nil {
+			return err
+		}
 		w.open("LongValue", "long")
 		w.buf = strconv.AppendInt(w.buf, n, 10)
-	case avro.KindDouble:
-		f, _ := v.AsDouble()
+	case branchDouble:
+		octets, err := w.take(8)
+		if err != nil {
+			return err
+		}
 		w.open("DoubleValue", "double")
-		w.buf = appendDouble(w.buf, f)
-	case avro.KindBytes:
-		b, _ := v.AsBytes()
+		w.buf = appendDouble(w.buf, math.Float64frombits(binary.LittleEndian.Uint64(octets)))
+	case branchBytes:
+		octets, err := w.text()
+		if err != nil {
+			return err
+		}
 		w.open("BytesValue", "bytes")
-		runes := make([]rune, len(b))
-		for i, octet := range b {
+		runes := make([]rune, len(octets))
+		for i, octet := range octets {
 			runes[i] = rune(octet)
 		}
 		w.buf = appendString(w.buf, string(runes))
-	case avro.KindString:
-		s, _ := v.AsString()
+	case branchString:
+		text, err := w.text()
+		if err != nil {
+			return err
+		}
 		w.open("StringValue", "string")
-		w.buf = appendString(w.buf, s)
-	case avro.KindArray:
-		items, _ := v.Items()
+		w.buf = appendString(w.buf, string(text))
+	case branchArray:
 		w.open("ArrayValue", "items")
 		w.buf = append(w.buf, '[')
-		for i, item := range items {
-			if i > 0 {
+		first := true
+		err := w.blocks(func() error {
+			if !first {
 				w.buf = append(w.buf, ',')
 			}
-			if err := w.value(item, depth+1); err != nil {
-				return err
-			}
+			first = false
+			return w.value(depth + 1)
+		})
+		if err != nil {
+			return err
 		}
 		w.buf = append(w.buf, ']')
-	case avro.KindMap:
-		// Entries are held in byte order, which is UTF-8 key order.
-		entries, _ := v.Entries()
+	case branchMap:
 		w.open("MapValue", "entries")
 		w.buf = append(w.buf, '{')
-		for i, entry := range entries {
-			if i > 0 {
-				w.buf = append(w.buf, ',')
-			}
-			w.buf = appendString(w.buf, entry.Key)
-			w.buf = append(w.buf, ':')
-			if err := w.value(entry.Value, depth+1); err != nil {
+		seen := map[string]bool{}
+		err := w.blocks(func() error {
+			key, err := w.text()
+			if err != nil {
 				return err
 			}
+			if seen[string(key)] {
+				// The Value codec keeps the last value; JSON cannot hold
+				// the repeated member, so the frame stays binary.
+				return refuse("duplicate_map_key")
+			}
+			if len(seen) > 0 {
+				w.buf = append(w.buf, ',')
+			}
+			seen[string(key)] = true
+			w.buf = appendString(w.buf, string(key))
+			w.buf = append(w.buf, ':')
+			return w.value(depth + 1)
+		})
+		if err != nil {
+			return err
 		}
 		w.buf = append(w.buf, '}')
 	default:
@@ -160,6 +231,61 @@ func (w *datumWriter) value(v avro.Value, depth int) error {
 	}
 	w.buf = append(w.buf, "}}}"...)
 	return nil
+}
+
+// blocks calls item once for each item of an array or map, across every
+// block. A negative block count is followed by the block's byte size.
+func (w *datumWriter) blocks(item func() error) error {
+	for {
+		count, err := w.long()
+		if err != nil {
+			return err
+		}
+		if count == 0 {
+			return nil
+		}
+		if count < 0 {
+			if count == math.MinInt64 {
+				return refuse("invalid_datum")
+			}
+			count = -count
+			if _, err := w.long(); err != nil {
+				return err
+			}
+		}
+		for range count {
+			if err := item(); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+func (w *datumWriter) long() (int64, error) {
+	n, size := binary.Uvarint(w.data[w.pos:])
+	if size <= 0 {
+		return 0, refuse("invalid_datum")
+	}
+	w.pos += size
+	return int64(n>>1) ^ -int64(n&1), nil
+}
+
+func (w *datumWriter) take(n int) ([]byte, error) {
+	if n < 0 || n > len(w.data)-w.pos {
+		return nil, refuse("invalid_datum")
+	}
+	out := w.data[w.pos : w.pos+n]
+	w.pos += n
+	return out, nil
+}
+
+// text reads a length-prefixed bytes, string or map key.
+func (w *datumWriter) text() ([]byte, error) {
+	n, err := w.long()
+	if err != nil || n < 0 || n > int64(len(w.data)-w.pos) {
+		return nil, refuse("invalid_datum")
+	}
+	return w.take(int(n))
 }
 
 func (w *datumWriter) open(branch, field string) {
@@ -212,27 +338,36 @@ func appendEscape(buf []byte, r rune) []byte {
 	return append(buf, '\\', 'u', hexDigits[r>>12&0xf], hexDigits[r>>8&0xf], hexDigits[r>>4&0xf], hexDigits[r&0xf])
 }
 
-// Transcode reads one Avro JSON Value datum and returns its canonical base64
-// frame. It follows the Server's reader: one fixed-shape datum, JSON
-// whitespace only, duplicate names refused, an exact decimal long, a finite
-// double and bytes code points up to U+00FF. A positive maxPayloadBytes
-// bounds the datum text and the base64 frame.
+// Transcode reads one Avro JSON Value datum and returns its base64 frame. It
+// follows the Server's reader: one fixed-shape datum, JSON whitespace only,
+// duplicate names refused, an exact decimal long, a finite double and bytes
+// code points up to U+00FF. A positive maxPayloadBytes bounds the datum text
+// and the base64 frame.
+//
+// Each map's entries are written in the order its JSON members arrive, as
+// the Server stores an Avro JSON map, so a datum projected from a stored
+// frame converts back to that frame byte for byte. Maps written in UTF-8 key
+// order give the frame [avro.EncodeBlob] writes.
 func Transcode(text []byte, maxPayloadBytes int) (string, error) {
 	if maxPayloadBytes > 0 && len(text) > maxPayloadBytes {
 		return "", refuse("input_size")
 	}
 	r := reader{text: text, left: MaxValues}
-	value, err := r.value(0)
+	frame := make([]byte, 0, frameHeaderLen+len(text)/4)
+	frame = append(frame, singleObjectMagic[:]...)
+	frame = append(frame, avro.SchemaFingerprint[:]...)
+	frame, err := r.value(frame, 0)
 	if err != nil {
 		return "", err
 	}
 	if _, more := r.peek(); more {
 		return "", refuse("invalid_datum")
 	}
-	blob, err := avro.EncodeBlob(value)
-	if err != nil {
+	// The Value codec reads the frame back, as every reader will.
+	if _, err := avro.DecodeValue(frame); err != nil {
 		return "", refuse("invalid_datum")
 	}
+	blob := base64.StdEncoding.EncodeToString(frame)
 	if maxPayloadBytes > 0 && len(blob) > maxPayloadBytes {
 		return "", refuse("output_size")
 	}
@@ -240,182 +375,196 @@ func Transcode(text []byte, maxPayloadBytes int) (string, error) {
 }
 
 // reader is a fixed-shape cursor with one recursion step per Value, as the
-// Server reads.
+// Server reads. It appends each Value's binary datum as it reads it.
 type reader struct {
 	text []byte
 	pos  int
 	left int
 }
 
-func (r *reader) value(depth int) (avro.Value, error) {
+func (r *reader) value(out []byte, depth int) ([]byte, error) {
 	if depth > MaxDepth {
-		return avro.Value{}, refuse("depth_limit")
+		return nil, refuse("depth_limit")
 	}
 	if r.left == 0 {
-		return avro.Value{}, refuse("value_limit")
+		return nil, refuse("value_limit")
 	}
 	r.left--
 	if err := r.expect('{'); err != nil {
-		return avro.Value{}, err
+		return nil, err
 	}
 	if err := r.field("value"); err != nil {
-		return avro.Value{}, err
+		return nil, err
 	}
-	value := avro.Null()
-	if !r.literal("null") {
+	if r.literal("null") {
+		out = appendLong(out, branchNull)
+	} else {
 		var err error
-		if value, err = r.branch(depth); err != nil {
-			return avro.Value{}, err
+		if out, err = r.branch(out, depth); err != nil {
+			return nil, err
 		}
 		if err := r.expect('}'); err != nil {
-			return avro.Value{}, err
+			return nil, err
 		}
 	}
 	if err := r.expect('}'); err != nil {
-		return avro.Value{}, err
+		return nil, err
 	}
-	return value, nil
+	return out, nil
 }
 
-func (r *reader) branch(depth int) (avro.Value, error) {
+func (r *reader) branch(out []byte, depth int) ([]byte, error) {
 	if err := r.expect('{'); err != nil {
-		return avro.Value{}, err
+		return nil, err
 	}
 	name, err := r.string()
 	if err != nil {
-		return avro.Value{}, err
+		return nil, err
 	}
 	field, known := branchFields[name]
 	if !known {
-		return avro.Value{}, refuse("invalid_datum")
+		return nil, refuse("invalid_datum")
 	}
 	if err := r.expect(':'); err != nil {
-		return avro.Value{}, err
+		return nil, err
 	}
 	if err := r.expect('{'); err != nil {
-		return avro.Value{}, err
+		return nil, err
 	}
 	if err := r.field(field); err != nil {
-		return avro.Value{}, err
+		return nil, err
 	}
-	var value avro.Value
 	switch field {
 	case "boolean":
 		switch {
 		case r.literal("true"):
-			value = avro.Bool(true)
+			out = append(appendLong(out, branchBoolean), 1)
 		case r.literal("false"):
-			value = avro.Bool(false)
+			out = append(appendLong(out, branchBoolean), 0)
 		default:
-			return avro.Value{}, refuse("invalid_datum")
+			return nil, refuse("invalid_datum")
 		}
 	case "long":
 		token := r.number()
 		if !jsonLong.Match(token) {
-			return avro.Value{}, refuse("invalid_long")
+			return nil, refuse("invalid_long")
 		}
 		n, err := strconv.ParseInt(string(token), 10, 64)
 		if err != nil {
-			return avro.Value{}, refuse("invalid_long")
+			return nil, refuse("invalid_long")
 		}
-		value = avro.Long(n)
+		out = appendLong(appendLong(out, branchLong), n)
 	case "double":
 		token := r.number()
 		if !jsonNumber.Match(token) {
-			return avro.Value{}, refuse("invalid_double")
+			return nil, refuse("invalid_double")
 		}
 		// An underflow reads as a signed zero without an error.
 		f, err := strconv.ParseFloat(string(token), 64)
 		if err != nil {
-			return avro.Value{}, refuse("invalid_double")
+			return nil, refuse("invalid_double")
 		}
-		value = avro.Double(f)
+		out = binary.LittleEndian.AppendUint64(appendLong(out, branchDouble), math.Float64bits(f))
 	case "bytes":
 		text, err := r.string()
 		if err != nil {
-			return avro.Value{}, err
+			return nil, err
 		}
 		octets := make([]byte, 0, len(text))
 		for _, c := range text {
 			if c > 0xff {
-				return avro.Value{}, refuse("invalid_bytes")
+				return nil, refuse("invalid_bytes")
 			}
 			octets = append(octets, byte(c))
 		}
-		value = avro.Bytes(octets)
+		out = append(appendLong(appendLong(out, branchBytes), int64(len(octets))), octets...)
 	case "string":
 		text, err := r.string()
 		if err != nil {
-			return avro.Value{}, err
+			return nil, err
 		}
-		value = avro.String(text)
+		out = append(appendLong(appendLong(out, branchString), int64(len(text))), text...)
 	case "items":
-		if value, err = r.array(depth + 1); err != nil {
-			return avro.Value{}, err
+		if out, err = r.array(appendLong(out, branchArray), depth+1); err != nil {
+			return nil, err
 		}
 	default:
-		if value, err = r.mapValue(depth + 1); err != nil {
-			return avro.Value{}, err
+		if out, err = r.mapValue(appendLong(out, branchMap), depth+1); err != nil {
+			return nil, err
 		}
 	}
 	if err := r.expect('}'); err != nil {
-		return avro.Value{}, err
+		return nil, err
 	}
-	return value, nil
+	return out, nil
 }
 
-func (r *reader) array(depth int) (avro.Value, error) {
-	if err := r.expect('['); err != nil {
-		return avro.Value{}, err
+// block appends one Avro block of count items held in body, then the end
+// marker. An empty array or map is the end marker alone.
+func block(out []byte, count int, body []byte) []byte {
+	if count > 0 {
+		out = append(appendLong(out, int64(count)), body...)
 	}
-	items := []avro.Value{}
+	return append(out, 0)
+}
+
+func (r *reader) array(out []byte, depth int) ([]byte, error) {
+	if err := r.expect('['); err != nil {
+		return nil, err
+	}
+	var body []byte
+	count := 0
 	if !r.take(']') {
 		for {
-			item, err := r.value(depth)
-			if err != nil {
-				return avro.Value{}, err
+			var err error
+			if body, err = r.value(body, depth); err != nil {
+				return nil, err
 			}
-			items = append(items, item)
+			count++
 			if r.take(']') {
 				break
 			}
 			if err := r.expect(','); err != nil {
-				return avro.Value{}, err
+				return nil, err
 			}
 		}
 	}
-	return avro.Array(items...), nil
+	return block(out, count, body), nil
 }
 
-func (r *reader) mapValue(depth int) (avro.Value, error) {
+// mapValue writes the map's entries in member order.
+func (r *reader) mapValue(out []byte, depth int) ([]byte, error) {
 	if err := r.expect('{'); err != nil {
-		return avro.Value{}, err
+		return nil, err
 	}
-	entries := map[string]avro.Value{}
+	var body []byte
+	keys := map[string]bool{}
 	if !r.take('}') {
 		for {
 			key, err := r.string()
 			if err != nil {
-				return avro.Value{}, err
+				return nil, err
 			}
-			if _, duplicate := entries[key]; duplicate {
-				return avro.Value{}, refuse("duplicate_map_key")
+			if keys[key] {
+				return nil, refuse("duplicate_map_key")
 			}
+			keys[key] = true
 			if err := r.expect(':'); err != nil {
-				return avro.Value{}, err
+				return nil, err
 			}
-			if entries[key], err = r.value(depth); err != nil {
-				return avro.Value{}, err
+			body = append(appendLong(body, int64(len(key))), key...)
+			if body, err = r.value(body, depth); err != nil {
+				return nil, err
 			}
 			if r.take('}') {
 				break
 			}
 			if err := r.expect(','); err != nil {
-				return avro.Value{}, err
+				return nil, err
 			}
 		}
 	}
-	return avro.Map(entries), nil
+	return block(out, len(keys), body), nil
 }
 
 func (r *reader) field(expected string) error {
