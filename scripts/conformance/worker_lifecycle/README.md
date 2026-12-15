@@ -40,8 +40,8 @@ change these drivers. A pull request also runs them on its own commit, which
 `source-<pseudo-version>`. You can also dispatch it from main with a published
 SDK tag. It retains `go-worker-lifecycle.json` after the shared checker
 accepts all seven cases. The receipt identifies the public module ZIP, the
-compiled SDK dependency and the Native 3.57.0 index
-`sha256:50e353f1dc3b243867200b2573fffe047c2b567655e2dc2e57d8ab94175fd3ac`,
+compiled SDK dependency and the Native 3.58.0 index
+`sha256:fed9099ad2d2afb8c91ba89d6915397df998f946259d12d254dcc7e2c92ee39f`,
 which runs with its default lease credential setting and a 4-second activity
 lease so the recovery cases wait out one lease.
 
