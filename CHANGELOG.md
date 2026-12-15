@@ -6,6 +6,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A query or update validation on a run that a terminate or an immediate
+  cancel closed no longer fails with `workflow history event
+  "TerminateRequested" is unsupported by sequential replay`
+  ([#341](https://github.com/durable-workflow/sdk-go/issues/341)). The Server
+  closes the run in one transaction: the request, the stops of the run's open
+  work, and the terminal event, all bound to one workflow command. The
+  observation now reads the workflow state before that request, as the Python
+  and Rust SDKs do.
+
 ## [1.7.0] - 2026-12-15
 
 Adds cancellation scopes on Native 3.58.0 and later, which advertise

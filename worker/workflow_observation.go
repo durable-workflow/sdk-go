@@ -44,6 +44,7 @@ func (r *Registration) replayObservation(ctx context.Context, task *workflowObse
 		return workflow.ReadOnlyContext{}, errors.New("history does not match its canonical replay clock"), false
 	}
 	prefix = withoutParentCloseRecords(prefix, func(event historyEvent) string { return event.Kind })
+	prefix = withoutServerClose(prefix)
 	tail := prefix[len(prefix)-1]
 	turns, flags, err := r.observationTurnPlan(task, prefix)
 	if err != nil {
@@ -94,4 +95,46 @@ func (r *Registration) observationTurnPlan(task *workflowObservation, prefix []h
 		return nil, nil, err
 	}
 	return &replayTurnPlan{projection: task.workflowTurnProjection, readOnly: true}, flags, nil
+}
+
+// withoutServerClose drops a terminate or an immediate cancel from the end of
+// an observed history (#341). The Server closes the run in one transaction:
+// the request, the stops of the run's open work, and the terminal event, all
+// bound to one workflow command. Workflow code authored none of it, so a
+// query or update validation reads the state before the request, as the
+// Python and Rust SDKs do.
+func withoutServerClose(history []historyEvent) []historyEvent {
+	if len(history) < 2 {
+		return history
+	}
+	tail := history[len(history)-1]
+	var requested string
+	switch tail.Kind {
+	case "WorkflowTerminated":
+		requested = "TerminateRequested"
+	case "WorkflowCancelled":
+		requested = "CancelRequested"
+	default:
+		return history
+	}
+	command := closeCommandID(tail)
+	if command == "" {
+		return history
+	}
+	for i := len(history) - 2; i > 0; i-- {
+		if history[i].Kind == requested && closeCommandID(history[i]) == command {
+			return history[:i]
+		}
+	}
+	return history
+}
+
+func closeCommandID(event historyEvent) string {
+	var command struct {
+		ID string `json:"workflow_command_id"`
+	}
+	if json.Unmarshal(event.Payload, &command) != nil {
+		return ""
+	}
+	return command.ID
 }
