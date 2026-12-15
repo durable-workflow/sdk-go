@@ -5,7 +5,7 @@ Runs the five cases of the shared
 with the installed Go SDK this module requires and a published Native image:
 
 ```sh
-scripts/conformance/decode_recovery/run.sh durableworkflow/server:3.50.1 /tmp/decode-recovery
+scripts/conformance/decode_recovery/run.sh ghcr.io/durable-workflow/server:3.50.1 /tmp/decode-recovery
 ```
 
 Each case writes one JSON report. A case passes when:
