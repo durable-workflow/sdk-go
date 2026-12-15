@@ -145,9 +145,10 @@ type Config struct {
 	// namespace's threshold_bytes or its request would exceed
 	// limits.max_payload_bytes. The worker reads the policy once, at
 	// registration, and offloads only while the namespace's storage is
-	// available. Update and side-effect results, command arguments and
-	// query results stay inline: Native admits an unprotected reference
-	// there only for a protected frame.
+	// available. On a Server that reports Native 3.58.0 or later, update
+	// and side-effect results are offloaded the same way. Older servers
+	// admit an unprotected reference there only for a protected frame, so
+	// they stay inline. Command arguments and query results stay inline.
 	OffloadLargePayloads bool
 }
 
@@ -185,9 +186,13 @@ type Registration struct {
 	payloadStorage  transport.ExternalPayloadNamespace
 	// offloadResults extends result offload to unprotected payloads.
 	// Protected results are always eligible; see offloadsResults.
-	offloadResults  bool
-	observeActivity bool
-	renewActivity   bool
+	offloadResults bool
+	// resultReferences is set when the Server reports Native 3.58.0 or
+	// later, which stores an unprotected update or side-effect result by
+	// reference (server#1805).
+	resultReferences bool
+	observeActivity  bool
+	renewActivity    bool
 	// activityDelivery is set when the registration reply confirmed
 	// activity_delivery_release_v1, so provisional deliveries are admitted.
 	activityDelivery bool
@@ -349,6 +354,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		return nil, err
 	}
 	var discovery struct {
+		Version        string                             `json:"version"`
 		Limits         workerPayloadLimits                `json:"limits"`
 		Namespace      transport.ExternalPayloadNamespace `json:"namespace"`
 		WorkerProtocol struct {
@@ -658,6 +664,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		externalPayload:      ad.ServerCapabilities.ExternalPayload,
 		payloadStorage:       discovery.Namespace,
 		offloadResults:       config.OffloadLargePayloads,
+		resultReferences:     serverAtLeast(discovery.Version, unprotectedResultReferences),
 		observeActivity:      activitySlots > 0 && (cooperativeActivity || cooperativeWorkflow),
 		workflowCancellation: cooperativeWorkflow,
 		cancellationScopes:   cancellationScopes(cooperativeWorkflow, ad.ServerCapabilities.CancellationScopes),

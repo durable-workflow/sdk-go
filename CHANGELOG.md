@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- With `worker.Config{OffloadLargePayloads: true}`, the worker now offloads a
+  large update result or side-effect result on a Server that reports Native
+  3.58.0 or later, as it already does for activity and workflow results
+  ([#343](https://github.com/durable-workflow/sdk-go/issues/343)). Native
+  3.58.0 stores an unprotected reference on `complete_update` and
+  `record_side_effect`
+  ([server#1805](https://github.com/durable-workflow/server/pull/1805)). On
+  older servers those results stay inline, as before. The PHP, Python and Rust
+  SDKs already offload them.
+
 ### Fixed
 
 - A query or update validation on a run that a terminate or an immediate
