@@ -6,6 +6,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [workflowtest 1.7.0] - 2026-12-15
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.7.0,
+tagged `workflowtest/v1.7.0`.
+
+### Changed
+
+- `workflowtest` requires Go SDK v1.8.0 (was v1.6.0).
+
+### Added
+
+- A live dev-server test, run with `DW_TEST_DEV_SERVER=1`, that a worker with
+  `OffloadLargePayloads` stores a large update result and a large side-effect
+  result by reference, and that the history replays offline with the stored
+  objects ([#343](https://github.com/durable-workflow/sdk-go/issues/343)). It
+  skips while the dev server reports a version below Native 3.58.0. The CLI
+  2.22.0 dev server reports `0.0.0`
+  ([cli#202](https://github.com/durable-workflow/cli/issues/202)).
+
 ## [1.8.0] - 2026-12-15
 
 Offloads large update and side-effect results on Native 3.58.0 and later
