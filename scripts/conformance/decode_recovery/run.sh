@@ -7,7 +7,7 @@
 # Containers and the network are named after DR_CONTAINER_PREFIX and removed on exit.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-image=${1:-durableworkflow/server:3.50.1}
+image=${1:-ghcr.io/durable-workflow/server:3.50.1}
 results=${2:-$here/results}
 prefix=${DR_CONTAINER_PREFIX:-decode-recovery}
 go_image=${DR_GO_IMAGE:-golang:1.26}
