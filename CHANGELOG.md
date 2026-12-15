@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-15
+
+Adds cancellation scopes on Native 3.58.0 and later, which advertise
+`cancellation_scopes` version 1. It also fixes two ways a query or update
+validator could fail on a running workflow: under workflow turn enrollment,
+and when the run's snapshot ends at a wake that no workflow task has
+processed. Histories recorded by v1.6.0 replay unchanged. It passed
+cross-release replay against v1.6.0 in both directions before tagging.
+
+A v1.6.0 or earlier worker can't replay a history that opened a
+cancellation scope, so finish a rolling upgrade before rolling back.
+
 ### Added
 
 - Cancellation scopes ([#284](https://github.com/durable-workflow/sdk-go/issues/284)).
@@ -1350,7 +1362,9 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.7.0...HEAD
+[1.7.0]: https://github.com/durable-workflow/sdk-go/compare/v1.6.0...v1.7.0
+[1.6.0]: https://github.com/durable-workflow/sdk-go/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/durable-workflow/sdk-go/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/durable-workflow/sdk-go/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/durable-workflow/sdk-go/compare/v1.2.0...v1.3.0

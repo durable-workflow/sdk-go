@@ -53,7 +53,7 @@ into an empty directory to run the sample with the installed Go SDK.
 
 ```sh
 go mod init hello-workflow
-go get go.durable-workflow.com/sdk@v1.6.0
+go get go.durable-workflow.com/sdk@v1.7.0
 DURABLE_WORKFLOW_SERVER_URL="http://127.0.0.1:PORT" DURABLE_WORKFLOW_AUTH_TOKEN="$(cat /path/to/workdir/token)" go run .
 ```
 
@@ -586,11 +586,12 @@ A scope's members run one at a time. Signal waits, condition waits,
 policy.
 
 Scopes need a Server that advertises `cancellation_scopes` version 1 to a
-worker that negotiated cooperative workflow cancellation. With an older
-Server, opening a scope returns a `*workflow.CancellationScopeError` with
-reason `cancellation_scope_execution_not_supported`. Recorded scopes replay
-offline with `worker.ReplayExport`. `workflowtest` doesn't run scopes yet,
-because its dev server is pinned to a released Native without them.
+worker that negotiated cooperative workflow cancellation. Native 3.58.0 is
+the first release that does. With an older Server, opening a scope returns a
+`*workflow.CancellationScopeError` with reason
+`cancellation_scope_execution_not_supported`. Recorded scopes replay offline
+with `worker.ReplayExport`. `workflowtest` v1.6.0 and later run Native 3.58.0,
+so they run scopes.
 
 ## Signal another workflow
 
