@@ -105,3 +105,61 @@ func TestUnprotectedActivityResultOffloadIsOptIn(t *testing.T) {
 		})
 	}
 }
+
+// #343: Native 3.58.0 (server#1805) stores an unprotected update or
+// side-effect result by reference, so OffloadLargePayloads offloads them
+// there. An older Server refuses that reference, so they stay inline.
+func TestUnprotectedUpdateAndSideEffectResultsOffloadFromNative358(t *testing.T) {
+	t.Parallel()
+	large := &avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, strings.Repeat("large result ", 8))}
+	small := &avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, "s")}
+	// The small result is exactly at the threshold.
+	storage := fmt.Sprintf(`{"name":"fixture","exists":true,"external_payload_storage":{
+		"schema":"durable-workflow.v2.runtime-external-payload-reference.v1","version":1,"configured":true,"enabled":true,
+		"threshold_bytes":%d,"status":"available","transport":{
+			"schema":"durable-workflow.v2.runtime-external-payload-transport.v1","version":1,
+			"reference_schema":"durable-workflow.v2.runtime-external-payload-reference.v1",
+			"upload":{"method":"POST","path":"/api/external-payloads/v1","content_type":"application/octet-stream"},
+			"limits":{"max_payload_bytes":4096,"request_timeout_seconds":2}}}}`, len(small.Blob))
+	for _, tc := range []struct {
+		version string
+		newer   bool
+	}{
+		{version: "3.57.0"},
+		{version: "3.57.9"},
+		{version: "3.58.0-rc.1"},
+		{version: ""},
+		{version: "3.58"},
+		{version: "v3.58.0"},
+		{version: "3.058.0"},
+		{version: "3.58.0", newer: true},
+		{version: "3.58.0+build.7", newer: true},
+		{version: "3.58.1", newer: true},
+		{version: "3.60.0", newer: true},
+		{version: "4.0.0", newer: true},
+	} {
+		if got := serverAtLeast(tc.version, unprotectedResultReferences); got != tc.newer {
+			t.Errorf("serverAtLeast(%q) = %t", tc.version, got)
+		}
+		for _, opted := range []bool{false, true} {
+			r := Registration{namespace: "fixture", offloadResults: opted,
+				resultReferences: serverAtLeast(tc.version, unprotectedResultReferences)}
+			if err := json.Unmarshal([]byte(storage), &r.payloadStorage); err != nil {
+				t.Fatal(err)
+			}
+			for kind, want := range map[string]bool{
+				"complete_workflow":  opted,
+				"complete_update":    opted && tc.newer,
+				"record_side_effect": opted && tc.newer,
+				"schedule_activity":  false,
+			} {
+				if got := r.offloadsWorkflowResult(kind, large); got != want {
+					t.Errorf("version %q opted=%t: offloads %s = %t, want %t", tc.version, opted, kind, got, want)
+				}
+				if r.offloadsWorkflowResult(kind, small) {
+					t.Errorf("version %q: %s at or below the threshold is offloaded", tc.version, kind)
+				}
+			}
+		}
+	}
+}

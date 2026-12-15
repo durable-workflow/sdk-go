@@ -12,7 +12,8 @@ import (
 	"go.durable-workflow.com/sdk/workflow"
 )
 
-// The workflow that recorded the Native 3.57.0 offload exports (#287). The
+// The workflow that recorded the Native 3.57.0 and 3.58.0 offload exports
+// (#287, #343). The
 // client and the worker ran with OffloadLargePayloads against a namespace
 // with local external storage and a 4096-byte threshold. See
 // testdata/README.md.
@@ -77,7 +78,15 @@ func offloadRegistry(t *testing.T) *Registry {
 
 func TestNativeOffloadedPayloadsReplay(t *testing.T) {
 	registry := offloadRegistry(t)
-	for _, name := range []string{"native-3.57.0-payload-offload-export.json", "native-3.57.0-payload-offload-turns-export.json"} {
+	// Native 3.57.0 keeps the update and side-effect results inline. From
+	// Native 3.58.0 (server#1805) the worker stores them by reference too
+	// (#343).
+	for name, references := range map[string]int{
+		"native-3.57.0-payload-offload-export.json":       5,
+		"native-3.57.0-payload-offload-turns-export.json": 5,
+		"native-3.58.0-payload-offload-export.json":       7,
+		"native-3.58.0-payload-offload-turns-export.json": 7,
+	} {
 		t.Run(name, func(t *testing.T) {
 			raw, err := os.ReadFile("testdata/" + name)
 			if err != nil {
@@ -91,9 +100,29 @@ func TestNativeOffloadedPayloadsReplay(t *testing.T) {
 				t.Fatal(err)
 			}
 			// The start input, the signal input, the update input, the
-			// activity result and the workflow result are references.
-			if len(fixture.Objects) != 5 {
-				t.Fatalf("fixture has %d referenced objects, want 5", len(fixture.Objects))
+			// activity result and the workflow result are references, and
+			// from 3.58.0 the side-effect and update results too.
+			if len(fixture.Objects) != references {
+				t.Fatalf("fixture has %d referenced objects, want %d", len(fixture.Objects), references)
+			}
+			var export struct {
+				Body struct {
+					Events []struct {
+						Type    string          `json:"type"`
+						Payload json.RawMessage `json:"payload"`
+					} `json:"history_events"`
+				} `json:"replay_body"`
+			}
+			if err := json.Unmarshal(fixture.Export, &export); err != nil {
+				t.Fatal(err)
+			}
+			for _, event := range export.Body.Events {
+				if event.Type != "SideEffectRecorded" && event.Type != "UpdateCompleted" {
+					continue
+				}
+				if stored := strings.Contains(string(event.Payload), `"external_payload"`); stored != (references == 7) {
+					t.Fatalf("%s stored by reference = %t", event.Type, stored)
+				}
 			}
 			objects := func() map[string][]byte {
 				out := make(map[string][]byte, len(fixture.Objects))

@@ -339,10 +339,12 @@ results read a reference whichever way the option is set.
 With `worker.Config{OffloadLargePayloads: true}`, an activity result or a
 workflow result is stored by reference when it is larger than
 `threshold_bytes`, or when its request would exceed the payload limit. The
-worker reads the policy at registration. Update and side-effect results,
-command arguments and query results stay inline, because Native 3.57.0
-accepts an unprotected reference there only for a protected frame
-([server#1802](https://github.com/durable-workflow/server/issues/1802)).
+worker reads the policy at registration. On a Server that reports Native
+3.58.0 or later, update and side-effect results are stored the same way
+([server#1805](https://github.com/durable-workflow/server/pull/1805)). Older
+servers accept an unprotected reference there only for a protected frame
+([server#1802](https://github.com/durable-workflow/server/issues/1802)), so
+those results stay inline. Command arguments and query results stay inline.
 Protected results are offloaded as before, without the option.
 
 To replay a history that holds references offline, pass the stored bytes in

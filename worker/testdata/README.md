@@ -290,6 +290,21 @@ protected frame (server#1802).
 | `native-3.57.0-payload-offload-export.json` | `2e1c8f348154be4e354ed77cecaff2a5624773f464fb745d73cce16006da62fd` |
 | `native-3.57.0-payload-offload-turns-export.json` | `3e7f7f6a8cdc2059ab92a2b354fd7fdcc270cd0126e1c8e40bf8cb8892e8b957` |
 
+Native 3.58.0 (`sha256:fed9099ad2d2afb8c91ba89d6915397df998f946259d12d254dcc7e2c92ee39f`)
+recorded the same run of `offload.flow` (#343), on SQLite with default
+settings and, for the `-turns` file, `DW_WORKFLOW_TURN_ENROLLMENT=true`. The
+storage, threshold and options are the same, and each export is the portable
+history envelope (`ExportPortableHistory`). Native 3.58.0 stores an
+unprotected update or side-effect result by reference (server#1805), so the
+worker also offloads the 6,000-character side-effect result and the
+12,200-character update result: seven references in all. The same worker on
+Native 3.57.0 kept both inline and the run completed.
+
+| File | SHA-256 |
+| --- | --- |
+| `native-3.58.0-payload-offload-export.json` | `9bf05d0486a96306bd1f22b38ad2781b4834536aa882422600aa2801cf52580d` |
+| `native-3.58.0-payload-offload-turns-export.json` | `49dbd4d22258efdd4cc9fa41cee365e4ea5856815cd31e058fe1c6ac303243b7` |
+
 ## Native cancellation scopes
 
 The `native-e36ddb448-scope-*-export.json` files are unmodified responses from
