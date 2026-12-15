@@ -180,12 +180,15 @@ func (s *DevServer) ready(ctx context.Context) bool {
 		return false
 	}
 	defer response.Body.Close()
+	// From CLI 2.22.1 the dev server identifies as its embedded Native
+	// release (durable-workflow/cli#202), so readiness is the ready status,
+	// not a development build flag.
 	var state struct {
-		Development bool `json:"development"`
+		Status string `json:"status"`
 	}
 	return response.StatusCode == http.StatusOK &&
 		json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&state) == nil &&
-		state.Development
+		state.Status == "ready"
 }
 
 // ExportHistory returns the version-2 history bundle for a selected run.
