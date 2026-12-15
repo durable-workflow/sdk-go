@@ -22,9 +22,9 @@ if [[ $tag =~ $pseudo_pattern ]]; then receipt_version=source-$tag; fi
 here=$(cd -- "$(dirname -- "$0")" && pwd -P)
 module=go.durable-workflow.com/sdk
 go_image=golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5
-native_index=sha256:50e353f1dc3b243867200b2573fffe047c2b567655e2dc2e57d8ab94175fd3ac
+native_index=sha256:fed9099ad2d2afb8c91ba89d6915397df998f946259d12d254dcc7e2c92ee39f
 native=ghcr.io/durable-workflow/server@$native_index
-native_version=3.57.0
+native_version=3.58.0
 fixture=/corpus/conformance/lifecycle/worker-lifecycle-v1.json
 test ! -e "$receipt"
 
