@@ -146,7 +146,7 @@ func TestWaitUntilReadyRetriesAndObservesCancellation(t *testing.T) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		_, _ = fmt.Fprint(w, `{"development":true}`)
+		_, _ = fmt.Fprint(w, `{"status":"ready","development":false}`)
 	}))
 	defer endpoint.Close()
 	server := DevServer{endpoint: endpoint.URL, client: endpoint.Client()}

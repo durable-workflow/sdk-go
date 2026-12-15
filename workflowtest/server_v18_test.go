@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -25,11 +26,10 @@ type offloadedStateKey struct{}
 func TestPublishedDevServerOffloadsUpdateAndSideEffectResults(t *testing.T) {
 	server, _, ctx := requireDevServer(t)
 	// The worker stores these results by reference only on a Server that
-	// reports Native 3.58.0 or later. The CLI 2.22.0 dev server reports
-	// version 0.0.0 (durable-workflow/cli#202), so the results stay inline
-	// there.
+	// reports Native 3.58.0 or later. From CLI 2.22.1 the dev server reports
+	// its embedded release (durable-workflow/cli#202).
 	if version := clusterVersion(ctx, t, server); !nativeAtLeast358(version) {
-		t.Skipf("dev server reports Native version %q; update and side-effect results stay inline before 3.58.0 (durable-workflow/cli#202)", version)
+		t.Fatalf("dev server reports Native version %q, want 3.58.0 or later (durable-workflow/cli#202)", version)
 	}
 	enableLocalPayloadStorage(ctx, t, server, 4096)
 	sdk, err := client.New(client.Config{Endpoint: server.Endpoint(), Token: server.Token(), OffloadLargePayloads: true})
@@ -102,7 +102,9 @@ func TestPublishedDevServerOffloadsUpdateAndSideEffectResults(t *testing.T) {
 			t.Fatalf("history holds no %s event", kind)
 		}
 		for _, event := range events {
-			if !payloadReference.MatchString(event) {
+			// historyEvents re-encodes each event with sorted keys, so match
+			// the reference itself rather than payloadReference's field order.
+			if !storedReference.MatchString(event) {
 				t.Fatalf("%s result is not stored by reference: %.300s", kind, event)
 			}
 		}
@@ -124,37 +126,32 @@ func TestPublishedDevServerOffloadsUpdateAndSideEffectResults(t *testing.T) {
 	}
 }
 
-// historyEvents returns each object in the export whose event type is kind,
-// re-encoded as JSON.
+// storedReference matches an external payload reference in an event that
+// historyEvents re-encoded.
+var storedReference = regexp.MustCompile(`"reference_id":"ep_[0-9A-Z]{26}"`)
+
+// historyEvents returns each history event in the export whose type is
+// kind, re-encoded as JSON. Only history_events count: other sections, such
+// as the timeline, summarize the same events without their payloads.
 func historyEvents(t *testing.T, export []byte, kind string) []string {
 	t.Helper()
-	var root any
+	var root struct {
+		HistoryEvents []map[string]any `json:"history_events"`
+	}
 	if err := json.Unmarshal(export, &root); err != nil {
 		t.Fatal(err)
 	}
 	var found []string
-	var walk func(any)
-	walk = func(node any) {
-		switch value := node.(type) {
-		case map[string]any:
-			if value["event_type"] == kind || value["type"] == kind {
-				encoded, err := json.Marshal(value)
-				if err != nil {
-					t.Fatal(err)
-				}
-				found = append(found, string(encoded))
-				return
-			}
-			for _, child := range value {
-				walk(child)
-			}
-		case []any:
-			for _, child := range value {
-				walk(child)
-			}
+	for _, event := range root.HistoryEvents {
+		if event["type"] != kind && event["event_type"] != kind {
+			continue
 		}
+		encoded, err := json.Marshal(event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found = append(found, string(encoded))
 	}
-	walk(root)
 	return found
 }
 
