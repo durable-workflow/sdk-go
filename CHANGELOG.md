@@ -48,6 +48,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   callback. Replay of an exported history still reports
   `side_effect_result_missing`.
 
+## [workflowtest 1.6.0] - 2026-12-15
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.6.0,
+tagged `workflowtest/v1.6.0`.
+
+### Changed
+
+- `StartDevServer` runs [CLI 2.22.0](https://github.com/durable-workflow/cli/releases/tag/2.22.0)
+  (was 2.21.0), whose development server embeds
+  [Native Server 3.58.0](https://github.com/durable-workflow/server/releases/tag/3.58.0)
+  (was 3.57.0). Each platform's size and SHA-256 come from the release
+  `SHA256SUMS`. 3.58.0 advertises `cancellation_scopes` version 1, no longer
+  records an update after a wait its worker never saw
+  (`409 update_queued_behind_wake`), and accepts offloaded update and
+  side-effect results without payload protection. The API is unchanged.
+
 ## [workflowtest 1.5.0] - 2026-12-14
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.5.0,
