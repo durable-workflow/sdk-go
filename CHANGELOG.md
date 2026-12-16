@@ -6,6 +6,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [workflowtest 1.10.0] - 2026-12-16
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.10.0,
+tagged `workflowtest/v1.10.0`.
+
+### Changed
+
+- `workflowtest` downloads CLI 2.24.0 (was 2.23.0). Its development server
+  embeds Native Server 3.60.1. A child workflow awaited in a mixed `all()`
+  group with an activity or timer now runs, and the server serves prepared
+  local activities. A cached 2.23.0 executable is left alone, and 2.24.0
+  caches separately.
+
 ## [Laravel Go integration 0.13.1] - 2026-12-16
 
 These entries ship in `go.durable-workflow.com/sdk/integrations/laravel`
