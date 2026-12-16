@@ -39,4 +39,39 @@ Run `go test -race ./...` in this module to verify instrument registration
 and context propagation. See the
 [OpenTelemetry Go instrumentation guide](https://opentelemetry.io/docs/languages/go/instrumentation/).
 
-The adapter depends on the published Go SDK `v1.0.0`.
+## Tracing
+
+`NewTracingInterceptor` starts a span for each workflow task and activity
+attempt. Put it first in `worker.Config.Interceptors`, so its spans wrap any
+other interceptors:
+
+```go
+tracing, err := dwotel.NewTracingInterceptor(tracerProvider.Tracer("durable-workflow"))
+if err != nil {
+    return err
+}
+workerConfig.Interceptors = []worker.Interceptor{tracing}
+```
+
+| Span | Wraps | Attributes |
+| --- | --- | --- |
+| `durable.workflow.task` | one workflow task: replay plus new workflow code | `namespace`, `worker_id`, `task_queue`, `workflow_run_id`, `task_id`, `workflow_type`, `workflow_task_attempt` |
+| `durable.activity.attempt` | one activity attempt: argument decoding and the callback | `namespace`, `worker_id`, `task_queue`, `workflow_run_id`, `activity_id`, `task_id`, `activity_type`, `activity_attempt_id`, `activity_attempt_number` |
+
+The span names and attributes match the PHP, Python and Rust SDKs.
+
+- **Parent:** the run's W3C trace parent when the Server supplied one for the
+  claim (`DW_OBSERVABILITY_CONTEXT_ENABLED` on Native). Otherwise each span
+  starts a new trace; the worker's own polling context never parents durable
+  work.
+- **Activity callback context:** it carries the attempt span, so the
+  callback's HTTP and database spans become its children.
+- **Attributes:** identifiers only, never arguments, results or error
+  messages. An empty identifier is left out.
+- **Failures:** a failed task or attempt sets `error.type` to
+  `durable.execution.failed` and an error status whose description is fixed
+  text.
+
+The application owns the tracer provider, sampling, propagators and exporter.
+
+The adapter depends on the published Go SDK `v1.9.0`.

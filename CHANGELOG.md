@@ -6,6 +6,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [otel 0.4.0] - 2026-12-16
+
+These entries ship in `go.durable-workflow.com/sdk/otel` v0.4.0, tagged
+`otel/v0.4.0`.
+
+### Added
+
+- `NewTracingInterceptor` reports the shared `durable.workflow.task` and
+  `durable.activity.attempt` spans through a `worker.Interceptor`
+  (sdk-go#288). A span's parent is the run's W3C trace parent when the Server
+  supplied one, and a new root otherwise. Attributes are identifiers only.
+  Failures set `error.type` to `durable.execution.failed`.
+
+### Changed
+
+- The module requires Go SDK v1.9.0 (was v1.0.0), which adds
+  `worker.Config.Interceptors`.
+
 ## [1.9.0] - 2026-12-16
 
 Adds worker interceptors around workflow tasks and activity attempts, the
