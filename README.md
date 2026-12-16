@@ -446,6 +446,39 @@ Return a function to end the trace when the task finishes. Live workflow logs
 include the origin's trace and parent span identifiers. Keep the callback short
 and use it to report telemetry through the application's tracing library.
 
+### Worker interceptors
+
+Set `worker.Config.Interceptors` to wrap each workflow task and activity
+attempt, for example to start spans or record application metrics. The first
+interceptor is outermost. Embed `worker.InterceptorBase` and override only the
+hooks you need:
+
+```go
+type timing struct{ worker.InterceptorBase }
+
+func (timing) ExecuteActivity(ctx context.Context, info worker.ActivityAttemptInfo, next func(context.Context) error) error {
+    start := time.Now()
+    err := next(ctx)
+    slog.InfoContext(ctx, "activity attempt", "activity_type", info.ActivityType,
+        "attempt", info.AttemptNumber, "duration", time.Since(start), "failed", err != nil)
+    return err
+}
+```
+
+- `ExecuteWorkflowTask` wraps one workflow task: the replay of committed history
+  plus the workflow code it runs. It can't change what the workflow records. If
+  it returns an error after `next` succeeded, or returns without calling `next`,
+  the worker fails the task: nothing is recorded and the Server retries it.
+- `ExecuteActivity` wraps argument decoding and the callback. Pass `next` the
+  context it received, or one derived from it, so the attempt keeps its
+  deadline, heartbeats and cancellation. An error the interceptor returns fails
+  the attempt. Returning nil keeps the callback's own outcome, so an interceptor
+  can't hide a failure. A callback panic reaches the interceptor as a
+  `GoActivityPanic` error.
+- The info values carry identifiers only: namespace, task queue, worker, task,
+  run, type and attempt, plus the W3C trace parent when the Server supplied one.
+  They never carry arguments, results or headers.
+
 ### Activity failure causes
 
 An activity can attach portable causes below the `ApplicationError` it

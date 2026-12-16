@@ -204,7 +204,7 @@ func (history *inProcessHistory) runActivity(ctx context.Context, at time.Time, 
 		"attempts": []map[string]any{attempt},
 	}
 	history.activities = append(history.activities, activity)
-	result, err := invokeActivity(ctx, handler, &activityClaim{PayloadCodec: "avro", Arguments: arguments}, replayPayloadReader{})
+	result, err := invokeActivity(ctx, handler, &activityClaim{PayloadCodec: "avro", Arguments: arguments}, replayPayloadReader{}, nil, ActivityAttemptInfo{})
 	if err != nil {
 		return fmt.Errorf("in-process activity fake %q returned an error: %w", command.ActivityType, err)
 	}

@@ -185,7 +185,7 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 			stopObservation = r.watchActivity(activityContext, claim, cancelActivity, heartbeats)
 		}
 		var stopped bool
-		result, failed, stopped = waitForActivityCallback(activityContext, handler, claim, r.payloadReader(), abandon)
+		result, failed, stopped = waitForActivityCallback(activityContext, handler, claim, r.payloadReader(), abandon, r.interceptors, r.activityAttemptInfo(claim))
 		var observed activityStop
 		if stopObservation != nil {
 			watch := stopObservation()
@@ -295,9 +295,10 @@ func (r *Registration) completeActivity(ctx context.Context, claim *activityClai
 	return r.recordActivity(ctx, claim, "complete", "completed", json.RawMessage(body))
 }
 
-func waitForActivityCallback(ctx context.Context, handler registeredHandler[context.Context], claim *activityClaim, reader replayPayloadReader, abandon <-chan struct{}) ([]byte, error, bool) {
+func waitForActivityCallback(ctx context.Context, handler registeredHandler[context.Context], claim *activityClaim, reader replayPayloadReader, abandon <-chan struct{},
+	chain []Interceptor, info ActivityAttemptInfo) ([]byte, error, bool) {
 	if abandon == nil {
-		result, err := invokeActivity(ctx, handler, claim, reader)
+		result, err := invokeActivity(ctx, handler, claim, reader, chain, info)
 		return result, err, true
 	}
 	type outcome struct {
@@ -306,7 +307,7 @@ func waitForActivityCallback(ctx context.Context, handler registeredHandler[cont
 	}
 	done := make(chan outcome, 1)
 	go func() {
-		result, err := invokeActivity(ctx, handler, claim, reader)
+		result, err := invokeActivity(ctx, handler, claim, reader, chain, info)
 		done <- outcome{result: result, err: err}
 	}()
 	select {
@@ -322,24 +323,53 @@ func waitForActivityCallback(ctx context.Context, handler registeredHandler[cont
 	}
 }
 
-func invokeActivity(ctx context.Context, handler registeredHandler[context.Context], claim *activityClaim, reader replayPayloadReader) (result []byte, err error) {
+func invokeActivity(ctx context.Context, handler registeredHandler[context.Context], claim *activityClaim, reader replayPayloadReader,
+	chain []Interceptor, info ActivityAttemptInfo) (result []byte, err error) {
 	defer func() {
 		if value := recover(); value != nil {
-			message := fmt.Sprint(value)
-			if strings.TrimSpace(message) == "" {
-				message = "Go activity panicked"
-			}
-			err = &durableworkflow.ApplicationError{
-				Type: "GoActivityPanic", Message: message,
-				Details: map[string]string{"stack": string(debug.Stack())},
-			}
+			result, err = nil, activityPanic(value)
 		}
 	}()
-	argument, err := reader.handlerArgument(ctx, payload.ActivityInput, claim.PayloadCodec, claim.Arguments, false)
+	err = interceptedActivity(ctx, chain, info, func(ctx context.Context) (err error) {
+		// Interceptors see a callback panic as the attempt's failure.
+		defer func() {
+			if value := recover(); value != nil {
+				err = activityPanic(value)
+			}
+		}()
+		argument, err := reader.handlerArgument(ctx, payload.ActivityInput, claim.PayloadCodec, claim.Arguments, false)
+		if err != nil {
+			return &handlerInputError{cause: err}
+		}
+		result, err = handler.call(ctx, argument)
+		return err
+	})
 	if err != nil {
-		return nil, &handlerInputError{cause: err}
+		return nil, err
 	}
-	return handler.call(ctx, argument)
+	return result, nil
+}
+
+func activityPanic(value any) error {
+	message := fmt.Sprint(value)
+	if strings.TrimSpace(message) == "" {
+		message = "Go activity panicked"
+	}
+	return &durableworkflow.ApplicationError{
+		Type: "GoActivityPanic", Message: message,
+		Details: map[string]string{"stack": string(debug.Stack())},
+	}
+}
+
+func (r *Registration) activityAttemptInfo(claim *activityClaim) ActivityAttemptInfo {
+	return ActivityAttemptInfo{
+		ActivityInfo: ActivityInfo{
+			TaskID: claim.TaskID, ExecutionID: claim.ExecutionID, AttemptID: claim.AttemptID,
+			AttemptNumber: claim.AttemptNumber, RunID: claim.RunID, WorkerID: claim.LeaseOwner,
+		},
+		Namespace: r.http.Namespace(), TaskQueue: r.taskQueue, ActivityType: claim.Type,
+		WorkflowType: claim.WorkflowType, TraceParent: claim.traceParent,
+	}
 }
 
 // classifyActivityFailure also reports whether the failure's own

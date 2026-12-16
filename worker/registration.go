@@ -102,6 +102,11 @@ type Config struct {
 	// hook in a v1 minor release.
 	StartWorkflowTrace func(context.Context, WorkflowTrace) func()
 
+	// Interceptors wrap each workflow task and activity attempt, outermost
+	// first (see Interceptor). The otel module's NewTracingInterceptor adds
+	// the shared durable.workflow.task and durable.activity.attempt spans.
+	Interceptors []Interceptor
+
 	// PayloadCodec opens protected inputs and seals new business payloads.
 	// Its zero value uses ordinary Avro. With a Protector, Namespace must
 	// use the exact spelling returned by the Server.
@@ -216,6 +221,7 @@ type Registration struct {
 	warningAfter      time.Duration
 	logger            *slog.Logger
 	workflowTrace     func(context.Context, WorkflowTrace) func()
+	interceptors      []Interceptor
 	activityTrace     bool
 	traceCapability   tracewire.Capability
 
@@ -683,6 +689,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 	if pollTimeout != nil {
 		registered.pollHTTP = httpClient.WithMinimumTimeout(time.Duration(*pollTimeout)*time.Second + workerPollResponseBudget)
 	}
+	registered.interceptors = slices.Clone(config.Interceptors)
 	var capability tracewire.Capability
 	if json.Unmarshal(ad.ServerCapabilities.Observability, &capability) == nil {
 		if config.StartWorkflowTrace != nil && workflowSlots > 0 && capability.SupportsWorkflowClaims() {
