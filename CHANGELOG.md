@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Laravel Go integration 0.13.1] - 2026-12-16
+
+These entries ship in `go.durable-workflow.com/sdk/integrations/laravel`
+v0.13.1, tagged `integrations/laravel/v0.13.1`.
+
+### Security
+
+- The module requires `golang.org/x/net` 0.64.0 (was 0.62.0), which fixes
+  GO-2026-7051, excessive CPU in IDNA processing. govulncheck found it
+  reachable from `worker.Worker.Run`. `golang.org/x/crypto` follows to 0.60.0.
+  The integration's API is unchanged.
+
 ## [workflowtest 1.9.0] - 2026-12-16
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.9.0,
@@ -1455,6 +1467,7 @@ no environment variables.
 [1.3.0]: https://github.com/durable-workflow/sdk-go/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/durable-workflow/sdk-go/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/durable-workflow/sdk-go/compare/v1.0.0...v1.1.0
+[Laravel Go integration 0.13.1]: https://github.com/durable-workflow/sdk-go/compare/integrations/laravel/v0.13.0...integrations/laravel/v0.13.1
 [Laravel Go integration 0.13.0]: https://github.com/durable-workflow/sdk-go/compare/integrations/laravel/v0.12.0...integrations/laravel/v0.13.0
 [workflowtest 1.0.0]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v0.4.0...workflowtest/v1.0.0
 [payloadcrypto 0.3.0]: https://github.com/durable-workflow/sdk-go/compare/payloadcrypto/v0.2.0...payloadcrypto/v0.3.0
