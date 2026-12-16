@@ -185,7 +185,20 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 		defer func() { r.recordTask(taskContext, "workflow", taskStart, "completed", err) }()
 	}
 	path := workflowTaskPath + "/" + url.PathEscape(claim.TaskID)
-	replay, abandoned := r.replayClaim(taskContext, path, claim)
+	var replay replayResult
+	var abandoned bool
+	intercepted := interceptedWorkflowTask(taskContext, r.interceptors, r.workflowTaskInfo(claim), func() error {
+		replay, abandoned = r.replayClaim(taskContext, path, claim)
+		if replay.err != nil && !replay.workflowReturnedError {
+			return replay.err
+		}
+		return nil
+	})
+	if intercepted != nil && (replay.err == nil || replay.workflowReturnedError) {
+		// An interceptor failed after the core succeeded, or skipped it:
+		// record nothing and let the Server retry the task.
+		replay = replayResult{err: intercepted}
+	}
 	if abandoned {
 		// The user callback may still be running. No further workflow tasks
 		// can use this slot while activity polling and deregistration continue.
@@ -248,6 +261,13 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 		})
 	}
 	return true, r.completeWorkflowTask(reportContext, path, claim, replay)
+}
+
+func (r *Registration) workflowTaskInfo(claim *workflowClaim) WorkflowTaskInfo {
+	return WorkflowTaskInfo{
+		Namespace: r.http.Namespace(), TaskQueue: r.taskQueue, WorkerID: r.workerID, TaskID: claim.TaskID,
+		RunID: claim.RunID, WorkflowType: claim.Type, Attempt: claim.Attempt, TraceParent: claim.traceParent,
+	}
 }
 
 func (r *Registration) replayClaim(ctx context.Context, path string, claim *workflowClaim) (replayResult, bool) {

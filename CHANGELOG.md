@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Worker interceptors (sdk-go#288). `worker.Config.Interceptors` wraps each
+  workflow task and activity attempt, outermost first, through
+  `worker.Interceptor` (embed `worker.InterceptorBase` for passthrough hooks).
+  `WorkflowTaskInfo` and `ActivityAttemptInfo` carry identifiers and the trace
+  parent only. A workflow-task interceptor can't change what the workflow
+  records: an error after `next`, or a skipped `next`, fails the task. An
+  activity interceptor can fail an attempt but can't hide a callback failure.
+  `ErrInterceptorSkippedNext` reports a skipped `next`. The OpenTelemetry
+  spans that build on this ship in the `otel` module after this release.
+
 ## [workflowtest 1.10.0] - 2026-12-16
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.10.0,
