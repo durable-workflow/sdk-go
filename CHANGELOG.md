@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-16
+
+Adds worker interceptors around workflow tasks and activity attempts, the
+base for the OpenTelemetry spans the PHP, Python and Rust SDKs have. The
+`otel` module's tracing interceptor follows on this release. Histories
+recorded by v1.8.0 replay unchanged. It passed cross-release replay against
+v1.8.0 in both directions before tagging.
+
 ### Added
 
 - Worker interceptors (sdk-go#288). `worker.Config.Interceptors` wraps each
@@ -1483,7 +1491,8 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.8.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.9.0...HEAD
+[1.9.0]: https://github.com/durable-workflow/sdk-go/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/durable-workflow/sdk-go/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/durable-workflow/sdk-go/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/durable-workflow/sdk-go/compare/v1.5.0...v1.6.0
