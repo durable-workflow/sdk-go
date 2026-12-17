@@ -44,6 +44,20 @@ v1.8.0 in both directions before tagging.
   `ErrInterceptorSkippedNext` reports a skipped `next`. The OpenTelemetry
   spans that build on this ship in the `otel` module after this release.
 
+## [workflowtest 1.12.0] - 2026-12-17
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.12.0,
+tagged `workflowtest/v1.12.0`.
+
+### Added
+
+- The published development server now covers cancellation scopes
+  (sdk-go#337): an update handler cancels a scope holding an activity, a
+  timer and a child while the parent continues; cancelling an outer scope
+  reaches a nested scope, and a shielded scope then runs cleanup; run
+  cancellation leaves a shielded scope's timer running; and the worker
+  refuses a signal wait or an abandoned activity inside a scope.
+
 ## [workflowtest 1.11.0] - 2026-12-17
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.11.0,
