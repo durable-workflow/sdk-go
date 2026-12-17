@@ -678,6 +678,46 @@ ordinary signal. It needs Native 3.56.0 or later, which advertises the
 `signal_external_workflow` command, and isn't available with payload
 protection.
 
+## Workflow streams
+
+A run can carry named output streams, such as `tokens` or `progress`, that
+readers follow by offset. `Client.WorkflowStream` addresses one stream of a
+run, and `Client.ListWorkflowStreams` lists the streams a run has opened:
+
+```go
+tokens, err := sdk.WorkflowStream(handle.WorkflowID, handle.RunID, "tokens")
+
+// Producer: a stable idempotency key keeps a retried item at its offset.
+_, err = tokens.Append(ctx, client.WorkflowStreamAppendOptions{},
+	client.WorkflowStreamAppendItem{Payload: token, ItemType: "token", IdempotencyKey: "reply-1:0"})
+
+// Reader: wait up to 30 seconds for items from the stored offset.
+page, err := tokens.Read(ctx, next, client.WorkflowStreamReadOptions{Wait: 30 * time.Second})
+for _, item := range page.Items {
+	var t Token
+	if err := item.Decode(&t); err != nil { /* … */ }
+}
+next = page.NextOffset // store this after the page's effects are durable
+```
+
+- Offsets start at 0, and delivery is at least once. A reader that stores
+  `NextOffset` before its effects are durable can miss items; one that
+  stores it after can see a page again.
+- The first append opens a stream. Until then a read answers
+  `stream_not_found`. `Close` ends a stream, `Fail` ends it with an error
+  reason, and readers can read either until its retention passes (one hour
+  by default, at most 30 days). `Terminal` on a page means the stream ended
+  and the read reached its end.
+- `MaxPendingItems` on an append refuses it with `stream_full` once the
+  stream's unread backlog would pass the limit, before any item is written.
+- An item carries an Avro payload, or a `PayloadReference` to an object in
+  the namespace's external payload storage, which the SDK does not open.
+  A client with a payload `Protector` refuses appends.
+
+Workflow code cannot emit to a stream yet. The Server records the
+`record_side_effect` stream directive without applying it (server#1870), so
+the Go SDK adds workflow-side emit after the Native release that fixes it.
+
 ## Saga compensation
 
 `workflow.Saga` undoes completed steps when a later step fails. Register a
