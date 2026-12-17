@@ -27,6 +27,7 @@ func testGracefulActivityDrain(t *testing.T, cancelRun bool) {
 	t.Helper()
 	argument := encodeHistoryValue(t, []any{durableworkflow.Unit{}})
 	var reports, deregistrations atomic.Int32
+	var delivered atomic.Bool
 	workflowPolling := make(chan struct{}, 1)
 	activityCalled := make(chan struct{})
 	release := make(chan struct{})
@@ -44,6 +45,14 @@ func testGracefulActivityDrain(t *testing.T, cancelRun bool) {
 			}
 			<-r.Context().Done()
 		case "/api/worker/activity-tasks/poll":
+			// A leased task is delivered once; later polls wait like an empty
+			// long poll, as the Server does. Redelivering it would run the
+			// callback again in another of the worker's free slots.
+			if !delivered.CompareAndSwap(false, true) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				<-r.Context().Done()
+				return
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"task": map[string]any{
 				"task_id": "task-1", "activity_attempt_id": "attempt-1", "lease_owner": "owner",
 				"lease_expires_at": time.Now().Add(time.Minute), "activity_type": "fixture.activity",
@@ -156,6 +165,7 @@ func TestManagedActivityDrainCancelsOnlyAtTheDeadline(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			argument := encodeHistoryValue(t, []any{durableworkflow.Unit{}})
 			var failures, deregistrations atomic.Int32
+			var delivered atomic.Bool
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/cluster/info":
@@ -165,6 +175,14 @@ func TestManagedActivityDrainCancelsOnlyAtTheDeadline(t *testing.T) {
 					receipt["worker_id"] = "owner"
 					_ = json.NewEncoder(w).Encode(receipt)
 				case "/api/worker/activity-tasks/poll":
+					// A leased task is delivered once; later polls wait like an empty
+					// long poll, as the Server does. Redelivering it would run the
+					// callback again in another of the worker's free slots.
+					if !delivered.CompareAndSwap(false, true) {
+						_, _ = io.Copy(io.Discard, r.Body)
+						<-r.Context().Done()
+						return
+					}
 					_ = json.NewEncoder(w).Encode(map[string]any{"task": map[string]any{
 						"task_id": "task-1", "activity_attempt_id": "attempt-1", "lease_owner": "owner",
 						"lease_expires_at": time.Now().Add(time.Minute), "activity_type": "fixture.activity",
