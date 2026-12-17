@@ -19,11 +19,16 @@ func Parallel(ctx Context, branches []func(Context) error, source Source) error 
 }
 
 // ParallelBranch shares the parent observations. Its dispatcher owns the wait.
+// A nil localActivity refuses local activities in the branch.
 func ParallelBranch(parent Context, sleep func(time.Duration, Source) error, activity func(string, string, ActivityOptions, any, Source) error,
+	localActivity func(string, string, ActivityOptions, any, Source) error,
 	child func(string, string, ChildWorkflowOptions, any, Source) error, condition func(Condition, func() bool, ReadOnlyContext, Source) (bool, error),
 	nested func(Context, []func(Context) error, Source) error) Context {
+	if localActivity == nil {
+		localActivity = refuseParallelLocalActivity
+	}
 	return Context{view: parent.view, logger: parent.logger, offline: parent.offline, sleep: sleep, activity: activity,
-		localActivity: refuseParallelLocalActivity, child: child, condition: condition, parallel: nested, scopes: parent.scopes}
+		localActivity: localActivity, child: child, condition: condition, parallel: nested, scopes: parent.scopes}
 }
 
 func refuseParallelLocalActivity(string, string, ActivityOptions, any, Source) error {

@@ -164,6 +164,12 @@ type Config struct {
 	// advertises local_activities, and no payload Protector: a protected
 	// workflow refuses local calls. The activity must be registered on this
 	// worker.
+	//
+	// When the worker also negotiates cooperative cancellation and the
+	// Server advertises prepared_local_activities (Native 3.61.0 and
+	// later), local activities run inside cancellation scopes, and with
+	// prepared_local_activity_groups inside Parallel branches. The Server
+	// then admits each of those attempts before its callback runs.
 	LocalActivities bool
 }
 
@@ -254,6 +260,9 @@ type Registration struct {
 	// cancellationScopes is the Server's scope capability when this
 	// cooperative registration can use it, and nil otherwise.
 	cancellationScopes *cancellationScopeCapability
+	// preparedLocal is what this registration negotiated for prepared
+	// local activities, or nil.
+	preparedLocal *preparedLocalSupport
 }
 
 type workerCancellationCapabilities struct {
@@ -418,6 +427,9 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 				LocalActivities     struct {
 					Supported bool `json:"supported"`
 				} `json:"local_activities"`
+				PreparedLocal         bool     `json:"prepared_local_activities"`
+				PreparedLocalGroups   bool     `json:"prepared_local_activity_groups"`
+				PreparedLocalPolicies []string `json:"prepared_local_activity_cancellation_policies"`
 			} `json:"server_capabilities"`
 		} `json:"worker_protocol"`
 	}
@@ -560,6 +572,23 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 	if cooperativeActivity || cooperativeWorkflow {
 		request.Capabilities = append(request.Capabilities, "cooperative_cancellation")
 	}
+	// Prepared local activities need a cooperative claim. The Server admits
+	// each attempt before its callback runs, so a local activity can join a
+	// cancellation scope or a parallel group.
+	prepared := preparedLocalOffer(localActivities && cooperativeWorkflow, ad.ServerCapabilities.PreparedLocal,
+		ad.ServerCapabilities.PreparedLocalGroups, ad.ServerCapabilities.PreparedLocalPolicies)
+	if prepared != nil {
+		request.Capabilities = append(request.Capabilities, preparedLocalCapability)
+		request.CapabilityManifest[preparedLocalCapability] = capabilityDeclaration{Supported: true, MinimumProtocolVersion: protocolVersion}
+		if prepared.groups {
+			request.Capabilities = append(request.Capabilities, preparedLocalGroupsCapability)
+			request.CapabilityManifest[preparedLocalGroupsCapability] = capabilityDeclaration{Supported: true, MinimumProtocolVersion: protocolVersion}
+		}
+		if len(prepared.policies) != 0 {
+			request.Capabilities = append(request.Capabilities, preparedLocalPoliciesCapability)
+			request.CapabilityManifest[preparedLocalPoliciesCapability] = capabilityDeclaration{Supported: true, MinimumProtocolVersion: protocolVersion}
+		}
+	}
 	if workflowSlots > 0 {
 		// Workflow replay keeps exception.causes on ActivityRetryScheduled
 		// and ActivityFailed and presents it as ActivityError.Causes.
@@ -699,6 +728,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		payloadStorage:       discovery.Namespace,
 		offloadResults:       config.OffloadLargePayloads,
 		localActivities:      localActivities,
+		preparedLocal:        prepared,
 		streamDirectives:     discovery.Capabilities.StreamDirectives,
 		resultReferences:     serverAtLeast(discovery.Version, unprotectedResultReferences),
 		observeActivity:      activitySlots > 0 && (cooperativeActivity || cooperativeWorkflow),

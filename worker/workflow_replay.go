@@ -211,6 +211,8 @@ type activityStep struct {
 	// local marks an activity the workflow worker ran and recorded with its
 	// task (execution_mode local).
 	local bool
+	// started counts the attempts history records as started.
+	started int
 }
 
 type replayResult struct {
@@ -223,6 +225,7 @@ type replayResult struct {
 	failedActivity     *activityFailureBoundary
 	cancellationIntent *cancellationBoundary
 	scopeIntent        *scopeIntent
+	preparedIntent     *preparedIntent
 	skipReport         bool
 	observation        workflow.ReadOnlyContext
 }
@@ -286,6 +289,10 @@ type workflowReplay struct {
 	// local runs local activities at the frontier. It is nil when the worker
 	// did not opt in, and in offline and observing replays.
 	local localRunner
+	// prepared is the claim's prepared local support, or nil, and
+	// preparedIntent the prepared local work the claim must do next.
+	prepared       *preparedLocalSupport
+	preparedIntent *preparedIntent
 	// streamIdentity is the claim's durable command identity, from which
 	// stream items derive idempotency keys. streamOrdinal counts the run's
 	// stream directives in this replay.
@@ -328,6 +335,7 @@ type replayOptions struct {
 	scopeDelivery      bool
 	scopeHistory       *scopeHistory
 	local              localRunner
+	prepared           *preparedLocalSupport
 	streamIdentity     string
 	streamDirectives   bool
 }
@@ -394,7 +402,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		cancellation: options.cancellation, cooperativeCancellation: options.cooperativeCancellation,
 		timerSelection: options.timerSelection, externalSignals: options.externalSignals,
 		scopes: recorded.scopes, cancellationScopes: options.cancellationScopes, scopeDelivery: options.scopeDelivery,
-		local: options.local, streamIdentity: options.streamIdentity, streamDirectives: options.streamDirectives,
+		local: options.local, prepared: options.prepared, streamIdentity: options.streamIdentity, streamDirectives: options.streamDirectives,
 	}
 	if origin, ok := scheduleOrigin(commands); ok {
 		r.scheduleOrigin = &origin
@@ -453,7 +461,8 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 			}
 			return replayResult{
 				command: command, prefix: r.prefix, cancellationIntent: r.cancellationIntent, scopeIntent: r.scopeIntent,
-				observation: workflow.ReadOnlyContext(workflowcontext.Snapshot(workflowcontext.ReadOnlyContext(r.operationContext), r.now)),
+				preparedIntent: r.preparedIntent,
+				observation:    workflow.ReadOnlyContext(workflowcontext.Snapshot(workflowcontext.ReadOnlyContext(r.operationContext), r.now)),
 			}, false
 		case <-ctx.Done():
 			return replayResult{err: ctx.Err()}, true

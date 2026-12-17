@@ -57,6 +57,8 @@ type HTTP struct {
 // with the owner's registration token.
 var leaseRequestPath = regexp.MustCompile(`^/api/worker/(?:workflow|activity|query|update-validation)-tasks/[^/]+/` +
 	`(?:complete|fail|heartbeat|history|deliver-cancellation|cancellation-scopes/(?:open|prepare|deliver|checkpoint)` +
+	`|local-activities/(?:checkpoint|checkpoint-group|prepare|recover)` +
+	`|local-activities/[^/]+/(?:control|heartbeat|outcome|acknowledge-cancellation)` +
 	`|renew-lease|acknowledge-cancellation|continuation/(?:history|complete)|approve|reject)$`)
 
 // workerHeartbeatPath is the fleet heartbeat, which proves the worker's

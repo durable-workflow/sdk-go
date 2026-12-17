@@ -6,6 +6,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Local activities run inside a cancellation scope and inside
+  `workflow.Parallel`, on Native's prepared path (sdk-go#290). A worker with
+  `LocalActivities` and cooperative cancellation registers
+  `prepared_local_activities`, `prepared_local_activity_groups` and
+  `prepared_local_activity_cancellation_policies` when the Server
+  advertises them (Native 3.61.0 and later).
+  - The Server admits each attempt before its callback runs and records
+    its heartbeats and outcome as they happen. A retry ends the workflow
+    task, and the retry's task runs the next attempt after its backoff. An
+    attempt that a stopped or lost worker left running is recorded as
+    interrupted by the next task once its lease runs out, and retried if
+    attempts remain. Replay reads the recorded outcome without running the
+    activity again.
+  - `workflow.LocalActivityOptions.CancellationPolicy` sets what a scope's
+    cancellation does to a running local activity:
+    `ActivityCancellationTryCancel` (the default) cancels the callback's
+    context and doesn't wait, and `ActivityCancellationWaitForStop` delivers
+    the scope's cancellation after the callback returns.
+  - In `workflow.Parallel`, Native admits a group's local members with its
+    other members. The worker runs the local members together, and a group
+    may mix them with remote activities and timers.
+  - Local activities at the root, outside every scope and group, keep the
+    `record_local_activity` path. A scope opening, a scoped local activity or
+    a group with local members that follows one in the same workflow task
+    fails the task, because Native can't commit that command before the task
+    completes. Local activities still can't run in a `workflow.Select`.
+
+### Fixed
+
+- A run cancellation delivered before a local activity now names the
+  `local_activity` call kind, which Native accepts, instead of
+  `local activity`.
+
 ## [workflowtest 1.15.0] - 2026-12-17
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.15.0,

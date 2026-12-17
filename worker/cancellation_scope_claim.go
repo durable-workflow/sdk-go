@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"go.durable-workflow.com/sdk/internal/transport"
@@ -41,29 +42,65 @@ type scopeCheckpointReceipt struct {
 // close. The child's close wakes the run again.
 var errScopeWaiting = errors.New("cancellation scope delivery waits for its members")
 
-// replayScopes runs the replay and makes the scope protocol calls it asks
-// for, replaying again on the refreshed history after each one.
+// replayScopes runs the replay and makes the scope and prepared local
+// activity calls it asks for, replaying again on the refreshed history
+// after each one.
 func (r *Registration) replayScopes(ctx context.Context, path string, claim *workflowClaim, history workflowHistoryPage,
-	cancel *cancellationReplay, replay func(workflowHistoryPage, *cancellationReplay) (replayResult, bool),
+	cancel *cancellationReplay, local *localActivities, replay func(workflowHistoryPage, *cancellationReplay) (replayResult, bool),
 ) (replayResult, bool) {
 	result, abandoned := replay(history, cancel)
-	for calls := 0; result.scopeIntent != nil && !abandoned; calls++ {
+	scopeCalls, preparedCalls := 0, 0
+	for (result.scopeIntent != nil || result.preparedIntent != nil) && !abandoned {
 		if result.err != nil {
 			return result, abandoned
 		}
-		if calls == scopeClaimLimit {
-			return replayResult{err: errors.New("workflow task exceeded its cancellation scope calls")}, false
+		var refreshed workflowHistoryPage
+		var err error
+		if intent := result.preparedIntent; intent != nil {
+			if preparedCalls == preparedClaimLimit {
+				return replayResult{err: errors.New("workflow task exceeded its prepared local activity calls")}, false
+			}
+			preparedCalls++
+			refreshed, err = r.runPrepared(ctx, path, claim, history, intent, local)
+		} else {
+			if scopeCalls == scopeClaimLimit {
+				return replayResult{err: errors.New("workflow task exceeded its cancellation scope calls")}, false
+			}
+			scopeCalls++
+			refreshed, err = r.callScopeRoute(ctx, path, claim, history, result.scopeIntent)
 		}
-		intent := result.scopeIntent
-		refreshed, err := r.callScopeRoute(ctx, path, claim, history, intent)
-		if errors.Is(err, errScopeWaiting) {
+		if errors.Is(err, errScopeWaiting) || errors.Is(err, errPreparedWaiting) {
 			// The claim ends without commands, as at any open wait.
 			return replayResult{}, false
+		}
+		if errors.Is(err, errPreparedReleased) {
+			// Native completed the claim when it scheduled the retry.
+			return replayResult{skipReport: true}, false
+		}
+		if errors.Is(err, errLocalClaimLost) {
+			// The Server's repair reclaims the task; report nothing.
+			return replayResult{err: err, skipReport: true}, false
 		}
 		if err != nil {
 			return replayResult{err: err}, false
 		}
 		history = refreshed
+		if cancel == nil && local != nil && slices.ContainsFunc(history.Events, func(event historyEvent) bool {
+			return event.Kind == cancellationRequestedEvent
+		}) {
+			// The run's cancellation arrived while the claim held a prepared
+			// local activity, and reached it through its scope. The claim
+			// continues as a cancellation claim, as a new claim would.
+			observation, err := local.cancellationRequest()
+			if err != nil {
+				return replayResult{err: err, skipReport: true}, false
+			}
+			claim.Cancellation = observation
+			return r.replayCancellationClaim(ctx, path, claim, history,
+				func(history workflowHistoryPage, cancel *cancellationReplay) (replayResult, bool) {
+					return r.replayScopes(ctx, path, claim, history, cancel, local, replay)
+				})
+		}
 		result, abandoned = replay(history, cancel)
 	}
 	return result, abandoned

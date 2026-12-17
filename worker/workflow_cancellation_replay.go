@@ -382,6 +382,9 @@ func (step replayStep) cancellationKind() string {
 	if step.condition != nil {
 		return "condition"
 	}
+	if step.activity != nil && step.activity.local {
+		return localActivityKind
+	}
 	return step.kind()
 }
 
