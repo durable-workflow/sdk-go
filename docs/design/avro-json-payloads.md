@@ -228,5 +228,7 @@ differently. The audit looked for comparisons of raw blob bytes:
   key-order normalizer, one Avro JSON copy and one binary copy of that signal
   would differ.
 
-The Go worker keeps no sticky history cache between tasks, so a cached prefix
-can't disagree with a later page.
+With `worker.Config.StickyExecution`, the worker keeps a run's history
+between tasks and joins it to the next claim's newer events. The cache holds
+events as the normalizer left them, the stored frames, so a cached prefix
+compares with a later page exactly as two pages of one read do.

@@ -171,6 +171,30 @@ type Config struct {
 	// prepared_local_activity_groups inside Parallel branches. The Server
 	// then admits each of those attempts before its callback runs.
 	LocalActivities bool
+
+	// StickyExecution turns on the sticky history cache (sdk-go#293). It
+	// defaults to false. When the Server advertises sticky_execution and
+	// sticky_history_suffix version 1 (Native 3.62.0 and later), the worker
+	// registers both. After each workflow task it keeps the run's history
+	// in process memory and reports how far it reaches. The Server then
+	// sends the run's next task to this worker with only the newer events,
+	// and the worker replays the cached events and the new ones from the
+	// start, as it replays any task. Without the Server's support the
+	// worker registers as before and logs that the cache is off.
+	//
+	// The worker reads the whole history again whenever the cached events
+	// don't end exactly where the new ones start, when the Server replays
+	// the run cold because another worker took it or the claim expired,
+	// and after the run's entry was evicted. A run's entry is dropped when
+	// the run closes, when a task does not complete, and when the worker
+	// stops. Workflow code must not rely on the cache: it holds history,
+	// not workflow state.
+	StickyExecution bool
+	// StickyCacheSize is the most runs the sticky cache keeps, least
+	// recently used first out. Zero uses 100, Native's default capacity. The
+	// cache also keeps at most 16 MiB of history in total. It is ignored
+	// unless StickyExecution is set.
+	StickyCacheSize int
 }
 
 // Registration holds the Server's fence for one worker incarnation.
@@ -210,6 +234,11 @@ type Registration struct {
 	offloadResults bool
 	// localActivities runs workflow.CallLocalActivity inline.
 	localActivities bool
+	// sticky is the sticky history cache when the registration negotiated
+	// sticky execution with history suffixes, and nil otherwise.
+	// stickyBuild is the build identity in its keys and claims.
+	sticky      *stickyHistoryCache
+	stickyBuild string
 	// streamDirectives records that the Server applies workflow stream
 	// directives (server#1870); earlier Servers drop them.
 	streamDirectives bool
@@ -312,6 +341,24 @@ func (capabilities workerCancellationCapabilities) supportsWorkflowCancellation(
 type capabilityDeclaration struct {
 	Supported              bool   `json:"supported"`
 	MinimumProtocolVersion string `json:"minimum_protocol_version"`
+	Version                int    `json:"version,omitempty"`
+}
+
+// stickyCapabilities are the Server's sticky_execution and
+// sticky_history_suffix descriptors. The worker uses the cache only with
+// both: version 1 suffixes are what make it useful.
+type stickyCapabilities struct {
+	Execution struct {
+		Supported bool `json:"supported"`
+	} `json:"sticky_execution"`
+	Suffix struct {
+		Supported bool `json:"supported"`
+		Version   int  `json:"version"`
+	} `json:"sticky_history_suffix"`
+}
+
+func (capabilities stickyCapabilities) supported() bool {
+	return capabilities.Execution.Supported && capabilities.Suffix.Supported && capabilities.Suffix.Version == 1
 }
 
 func (declaration capabilityDeclaration) supportsWorkflowTurns() bool {
@@ -346,6 +393,9 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 	}
 	if config.MaxConcurrentWorkflowTasks < 0 || config.MaxConcurrentActivityTasks < 0 {
 		return nil, errors.New("worker task concurrency cannot be negative")
+	}
+	if config.StickyCacheSize < 0 {
+		return nil, errors.New("sticky cache size cannot be negative")
 	}
 	var pollTimeout *int
 	if timeout := config.PollTimeout; timeout != 0 {
@@ -395,6 +445,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 			ServerCapabilities struct {
 				workerCancellationCapabilities
 				workerSelectionCapabilities
+				stickyCapabilities
 				QueryTasks                bool                               `json:"query_tasks"`
 				QueryTaskSlots            bool                               `json:"query_task_slot_reporting"`
 				WorkflowUpdates           bool                               `json:"workflow_updates"`
@@ -521,6 +572,17 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 	}
 	if localActivities {
 		request.Capabilities = append(request.Capabilities, "local_activities")
+	}
+	offerSticky := config.StickyExecution && workflowSlots > 0 && ad.ServerCapabilities.stickyCapabilities.supported()
+	if offerSticky {
+		request.Capabilities = append(request.Capabilities, stickyCapability, stickySuffixCapability)
+		request.CapabilityManifest[stickyCapability] = capabilityDeclaration{Supported: true, MinimumProtocolVersion: stickyProtocolFloor}
+		request.CapabilityManifest[stickySuffixCapability] = capabilityDeclaration{
+			Supported: true, MinimumProtocolVersion: stickyProtocolFloor, Version: 1,
+		}
+	} else if config.StickyExecution && workflowSlots > 0 {
+		logger.InfoContext(ctx, "Sticky execution is off: the Server does not advertise sticky_execution with sticky_history_suffix version 1",
+			"worker_id", config.WorkerID)
 	}
 	if len(declaration.QueryHandlers) > 0 {
 		request.Capabilities = append(request.Capabilities, "query_tasks")
@@ -653,6 +715,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		ServerCapabilities struct {
 			workerCancellationCapabilities
 			workerSelectionCapabilities
+			stickyCapabilities
 			WorkflowTurns    capabilityDeclaration `json:"workflow_task_turns"`
 			FlagReader       capabilityDeclaration `json:"sdk_behavior_flags_reader"`
 			ChildTurnInputs  capabilityDeclaration `json:"plain_child_turn_inputs"`
@@ -750,6 +813,26 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		registered.pollHTTP = httpClient.WithMinimumTimeout(time.Duration(*pollTimeout)*time.Second + workerPollResponseBudget)
 	}
 	registered.interceptors = slices.Clone(config.Interceptors)
+	if offerSticky {
+		// Use the cache only when the reply confirms both capabilities.
+		// Without it the worker sends no sticky claim, so the Server never
+		// routes the run's history as a suffix.
+		if slices.Contains(response.Capabilities, stickyCapability) && slices.Contains(response.Capabilities, stickySuffixCapability) &&
+			response.ServerCapabilities.stickyCapabilities.supported() {
+			size := config.StickyCacheSize
+			if size == 0 {
+				size = defaultStickyCacheSize
+			}
+			registered.stickyBuild = config.BuildID
+			if registered.stickyBuild == "" {
+				// Native checks an unversioned worker's claims against its SDK version.
+				registered.stickyBuild = sdkVersion()
+			}
+			registered.sticky = newStickyHistoryCache(size, registered.observeSticky)
+		} else {
+			logger.InfoContext(ctx, "Sticky execution is off: the registration reply did not confirm it", "worker_id", response.WorkerID)
+		}
+	}
 	var capability tracewire.Capability
 	if json.Unmarshal(ad.ServerCapabilities.Observability, &capability) == nil {
 		if config.StartWorkflowTrace != nil && workflowSlots > 0 && capability.SupportsWorkflowClaims() {
@@ -853,6 +936,10 @@ func (r *Registration) Deregister(ctx context.Context) error {
 			}
 			defer func() { <-slots }()
 		}
+	}
+	if r.sticky != nil {
+		// No workflow task runs now, and a stopping worker keeps no history.
+		r.sticky.clear("worker_shutdown")
 	}
 	if err := enterSlot(ctx, r.querySlot); err != nil {
 		return err
