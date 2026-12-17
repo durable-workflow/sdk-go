@@ -15,7 +15,10 @@ import (
 // the Server can admit it. The sequential worker delivers input through this call.
 // A signal the Server delivered earlier, while the workflow waited on an
 // activity, timer or child, returns at once in arrival order without opening
-// a wait.
+// a wait. Inside a cancellation scope the wait joins the scope, which needs
+// a Server that lists signal_wait as a scope member (Native 3.63.0 and
+// later). The scope's cancellation returns a *CancellationError. See
+// WithCancellationScope.
 func AwaitSignal[In any](ctx Context, ref durableworkflow.SignalRef[In]) (In, error) {
 	defer workflowcontext.Pause(ctx.state())()
 	var input In

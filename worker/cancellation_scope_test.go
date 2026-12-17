@@ -144,7 +144,7 @@ func TestCancellationScopeRefusesUnsupportedMembers(t *testing.T) {
 			return err
 		}, workflow.CancellationScopeMemberNotSupported},
 		"condition wait": {func(ctx workflow.Context) error {
-			_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "ready"}, func() bool { return false })
+			_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "ready", Revision: "v1"}, func() bool { return false })
 			return err
 		}, workflow.CancellationScopeMemberNotSupported},
 		"parallel": {func(ctx workflow.Context) error {

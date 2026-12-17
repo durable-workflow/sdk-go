@@ -666,11 +666,49 @@ normally, and returning that error closes the run as cancelled. Once the
 run's cancellation is requested no new scope opens, and
 `WithCancellationScope` returns reason `cancellation_scope_run_not_active`.
 
-A scope's members run one at a time. Signal waits, condition waits,
-`workflow.Parallel`, `workflow.All`, `workflow.Select`, and activities with
-`ActivityCancellationAbandon` are refused inside a scope with a
-`*workflow.CancellationScopeError`. Child workflows take any cancellation
-policy.
+A scope's members run one at a time. `workflow.Parallel`, `workflow.All`,
+`workflow.Select`, and activities with `ActivityCancellationAbandon` are
+refused inside a scope with a `*workflow.CancellationScopeError`. Child
+workflows take any cancellation policy.
+
+### Signal and condition waits in scopes
+
+With Native 3.63.0 and later, which lists `signal_wait` and `condition_wait`
+as scope members, `workflow.AwaitSignal`, `workflow.AwaitCondition`, and the
+`Get` of a prepared signal or condition join the scope they run in. A
+condition's timeout belongs to its wait.
+
+```go
+err := workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
+	_, err := workflow.AwaitSignal(ctx, approve) // an update handler may cancel the scope
+	return err
+})
+var cancelled *workflow.CancellationError
+if errors.As(err, &cancelled) && cancelled.ScopeID != "" {
+	return workflow.CallActivity(ctx, escalate, order)
+}
+```
+
+- When the scope is cancelled, the Server cancels each open wait and its
+  pending timeout together, and the wait returns the scope's
+  `*workflow.CancellationError`.
+- A wait that returned before the cancellation, with its signal or its
+  timeout, keeps that result.
+- A signal received just before the cancellation reached its wait is that
+  wait's outcome on the Server. The wait still returns the
+  `*workflow.CancellationError`, and the signal goes to the next
+  `AwaitSignal` of its name.
+- A signal that arrives after the cancellation is buffered for the next
+  `AwaitSignal` of its name, as when no wait is open.
+- Update handlers don't settle a scoped condition wait. Signals, its
+  timeout, or the scope's cancellation do.
+
+With an older Server, a wait that would open inside a scope returns a
+`*workflow.CancellationScopeError` with reason
+`cancellation_scope_member_not_supported`. A condition that already holds,
+or a signal delivered earlier, opens no wait and returns as before. Replay
+recomputes each scope preparation's `wait_members` from history, and refuses
+a workflow whose wait moved into, out of, or between scopes.
 
 Scopes need a Server that advertises `cancellation_scopes` version 1 to a
 worker that negotiated cooperative workflow cancellation. Native 3.58.0 is

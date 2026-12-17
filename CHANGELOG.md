@@ -8,6 +8,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Signal and condition waits join cancellation scopes when the Server lists
+  `signal_wait` and `condition_wait` as scope members (Native 3.63.0,
+  sdk-go#393). `workflow.AwaitSignal`, `workflow.AwaitCondition`, and the
+  `Get` of a prepared signal or condition inside a scope record the scope
+  with the wait, and a condition's timeout joins it too.
+  - The scope's cancellation cancels an open wait and its pending timeout,
+    and the wait returns the scope's `*workflow.CancellationError`. A wait
+    that returned first keeps its result. A signal that arrives after the
+    cancellation is buffered for the next `AwaitSignal` of its name.
+  - A signal received just before the cancellation reached its wait still
+    makes the wait return the `*workflow.CancellationError`. The worker
+    then applies the signal for the next `AwaitSignal` of its name when the
+    Server offers it.
+  - Update handlers don't settle a scoped condition wait, since Native
+    refuses that settlement.
+  - The worker checks the delivery's `wait_cancellations` receipts against
+    history. Replay checks each preparation's `wait_members`, including
+    their descriptor hashes, and the scope of each wait, its timeout and its
+    cancellation.
+  - With an older Server, a wait that would open in a scope still returns a
+    `*workflow.CancellationScopeError` with reason
+    `cancellation_scope_member_not_supported`, and recorded refusals replay
+    as before.
+
 - Worker sessions route a series of activities to one worker (sdk-go#294).
   Set `workflow.ActivityOptions.WorkerSession` to a
   `*workflow.WorkerSessionOptions` on each activity that must run on the

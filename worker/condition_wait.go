@@ -63,9 +63,7 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 	if err := r.canRun(); err != nil {
 		return false, err
 	}
-	if err := r.scopeMember(r.takeScope(), "a condition wait"); err != nil {
-		return false, err
-	}
+	scope := r.takeScope()
 	ordinal := r.nextCondition
 	fields, err := makeCondition(options, conditionOccurrence(nil, ordinal))
 	if predicate == nil {
@@ -129,7 +127,14 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 			}
 			return true, nil
 		}
-		if err := r.cancellationBeforeSchedule("condition", source); err != nil {
+		if scope != rootScope {
+			// A predicate that already holds opens no wait, so it needs no
+			// member.
+			if err := r.scopeMember(scope, conditionWaitMember); err != nil {
+				return false, err
+			}
+		}
+		if err := r.beforeSchedule("condition", scope, source); err != nil {
 			return false, err
 		}
 		if r.cursor == len(r.steps) {
@@ -142,6 +147,7 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 			}
 			return false, r.yield(&workflowCommand{
 				Type: "open_condition_wait", Sequence: r.nextSequence(), conditionFields: fields, source: source,
+				scopeCommand: memberScope(scope),
 			})
 		}
 		if recorded == nil {
@@ -156,10 +162,19 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 			}
 		}
 		step := r.steps[r.cursor]
-		if err := r.cancellationAtWait(step); err != nil {
+		if err := r.sameScope(step, scope, "condition wait", source); err != nil {
 			return false, err
 		}
-		if recorded.updateReceipt != 0 || (step.resolved.IsZero() && step.id == r.conditionUpdateWait) {
+		if err := r.atWait(step, "condition", source); err != nil {
+			return false, err
+		}
+		if step.waitStop != nil {
+			return false, r.raiseStoppedWait(step)
+		}
+		// Native settles only a condition wait outside every scope from an
+		// update. A scoped wait stays open until a signal, its timeout or
+		// its scope's cancellation.
+		if recorded.updateReceipt != 0 || (step.resolved.IsZero() && step.id == r.conditionUpdateWait && step.scope == "") {
 			if len(step.updates) == 0 {
 				return false, r.conditionMismatch("recorded_command_detail_mismatch", "condition wake has no committed update for this wait", source)
 			}

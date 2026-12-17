@@ -126,8 +126,8 @@ func PrepareChildWorkflowWithOptions[In, Out any](ref durableworkflow.WorkflowRe
 }
 
 // PrepareSignal prepares a wait for the next input of a signal, for Select.
-// Get waits for the signal as AwaitSignal does. All does not take signal
-// futures.
+// Get waits for the signal as AwaitSignal does, including in a cancellation
+// scope. All does not take signal futures.
 func PrepareSignal[In any](ref durableworkflow.SignalRef[In]) (*Future[In], error) {
 	name := names.TrimWire(ref.Name())
 	if !names.Valid(name) || reflect.TypeFor[In]().Kind() != reflect.Struct {
@@ -138,7 +138,8 @@ func PrepareSignal[In any](ref durableworkflow.SignalRef[In]) (*Future[In], erro
 
 // PrepareCondition prepares a durable condition wait, for Select. Get waits
 // for the predicate as AwaitCondition does: it returns true when the
-// predicate holds and false when the timeout expires first. All does not
+// predicate holds and false when the timeout expires first. Like
+// AwaitCondition, Get in a cancellation scope joins the scope. All does not
 // take condition futures.
 func PrepareCondition(options ConditionOptions, predicate func() bool) (*Future[bool], error) {
 	if predicate == nil {
