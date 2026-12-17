@@ -13,7 +13,8 @@ import (
 )
 
 // The workflow that recorded the Native 3.63.0 scoped wait exports in
-// testdata (#393). See testdata/README.md.
+// testdata (#393), and the Native 3.63.2 kept signal exports (#402). See
+// testdata/README.md.
 type scopeWaitInput struct {
 	Case  string
 	Value string
@@ -31,6 +32,7 @@ var (
 	scopeWaitEcho     = durableworkflow.Activity[scopeWaitInput, string]("scope393.echo")
 	scopeWaitApprove  = durableworkflow.Signal[scopeWaitInput]("approve")
 	scopeWaitReady    = durableworkflow.Signal[scopeWaitInput]("ready")
+	scopeWaitGo       = durableworkflow.Signal[scopeWaitInput]("go")
 	scopeWaitCancel   = durableworkflow.Update[scopeWaitInput, string]("cancel-scope")
 	scopeWaitOptions  = workflow.ConditionOptions{Key: "ready", Revision: "v1", Timeout: time.Hour}
 )
@@ -104,6 +106,31 @@ func scopeWaitScoped(ctx workflow.Context, in scopeWaitInput) (string, error) {
 			return "", err
 		}
 		return "late got=" + signal.Value, nil
+	case "kept", "kept-next":
+		// A go signal is received for the scope's wait just before the
+		// update cancels the scope (#402). The wait returns the
+		// cancellation and keeps the signal, so the next wait of its name
+		// takes the next signal. kept-next waits once more.
+		err := scoped(func(ctx workflow.Context, _ *workflow.CancellationScope) error {
+			_, err := workflow.AwaitSignal(ctx, scopeWaitGo)
+			return err
+		})
+		var cancelled *workflow.CancellationError
+		if !errors.As(err, &cancelled) || cancelled.ScopeID == "" {
+			return "", fmt.Errorf("kept: scope returned %v", err)
+		}
+		signal, err := workflow.AwaitSignal(ctx, scopeWaitGo)
+		if err != nil {
+			return "", err
+		}
+		if in.Case == "kept" {
+			return "kept reason=" + cancelled.Reason + " got=" + signal.Value, nil
+		}
+		next, err := workflow.AwaitSignal(ctx, scopeWaitGo)
+		if err != nil {
+			return "", err
+		}
+		return "kept-next reason=" + cancelled.Reason + " got=" + signal.Value + " next=" + next.Value, nil
 	case "self":
 		// The body cancels its own scope before its signal wait opens.
 		err := scoped(func(ctx workflow.Context, scope *workflow.CancellationScope) error {
@@ -185,6 +212,7 @@ func scopeWaitRegistry(t *testing.T, scoped func(workflow.Context, scopeWaitInpu
 		ctx.Value(scopeWaitStateKey{}).(*scopeWaitState).ready = true
 		return nil
 	}))
+	must(RegisterSignal(&registry, scopeWaitWorkflow, scopeWaitGo, func(workflow.Context, scopeWaitInput) error { return nil }))
 	must(RegisterUpdate(&registry, scopeWaitWorkflow, scopeWaitCancel, func(ctx workflow.Context, in scopeWaitInput) (string, error) {
 		scope := workflow.CurrentCancellationScope(ctx)
 		if state, _ := ctx.Value(scopeWaitStateKey{}).(*scopeWaitState); state != nil && state.outer != nil {
@@ -201,7 +229,13 @@ func scopeWaitRegistry(t *testing.T, scoped func(workflow.Context, scopeWaitInpu
 
 func scopeWaitExport(t *testing.T, name string) []byte {
 	t.Helper()
-	export, err := os.ReadFile("testdata/native-3.63.0-scope-wait-" + name + "-export.json")
+	return scopeWaitExportAt(t, "3.63.0", name)
+}
+
+// scopeWaitExportAt reads the scoped wait export of a Native release.
+func scopeWaitExportAt(t *testing.T, release, name string) []byte {
+	t.Helper()
+	export, err := os.ReadFile("testdata/native-" + release + "-scope-wait-" + name + "-export.json")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -49,6 +50,83 @@ func TestNativeScopedWaitExportsReplay(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+// A signal received for a scoped wait just before the scope's fence stays
+// that wait's on Native 3.63.2 (#402): the wait returns the cancellation,
+// and Native applies the signal to the same wait on its own task. The next
+// AwaitSignal of its name waits for the next signal, and in kept-next the
+// one after it too, rather than taking the kept signal.
+func TestNativeKeptScopedSignalExportsReplay(t *testing.T) {
+	registry := scopeWaitRegistry(t, scopeWaitScoped)
+	for name, waits := range map[string]int{"kept": 2, "kept-next": 3} {
+		t.Run(name, func(t *testing.T) {
+			export := scopeWaitExportAt(t, "3.63.2", name)
+			var bundle struct {
+				Events []struct {
+					Type    string `json:"type"`
+					Payload struct {
+						Sequence int    `json:"sequence"`
+						WaitID   string `json:"signal_wait_id"`
+					} `json:"payload"`
+				} `json:"history_events"`
+			}
+			if err := json.Unmarshal(export, &bundle); err != nil {
+				t.Fatal(err)
+			}
+			// Each wait opens and takes one signal. The first one's is
+			// applied after its scope's delivery, without a cancellation.
+			var opened, applied []string
+			delivered := false
+			for _, event := range bundle.Events {
+				switch event.Type {
+				case "SignalWaitOpened":
+					opened = append(opened, event.Payload.WaitID)
+				case "SignalApplied":
+					applied = append(applied, event.Payload.WaitID)
+					if len(applied) == 1 && (!delivered || event.Payload.Sequence != 2) {
+						t.Fatalf("the kept signal was applied at sequence %d, delivered=%t", event.Payload.Sequence, delivered)
+					}
+				case "CancellationScopeDelivered":
+					delivered = true
+				case "SignalWaitCancelled":
+					t.Fatal("the kept wait was cancelled")
+				}
+			}
+			if len(opened) != waits || !slices.Equal(applied, opened) {
+				t.Fatalf("opened waits %v, applied signals to %v", opened, applied)
+			}
+			if err := ReplayExport(t.Context(), registry, export); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// The task that applies a kept signal claims it for its cancelled wait. The
+// claim matches that wait's receipt, and no later AwaitSignal can take it.
+func TestClaimedKeptSignalStaysWithItsWait(t *testing.T) {
+	arguments := json.RawMessage(`{"codec":"avro","blob":"AA=="}`)
+	steps := []replayStep{{
+		id:            "wait-1",
+		scopeDelivery: &scopeRecord{},
+		signal: &signalStep{name: "go", received: time.Unix(1, 0), event: signalPayload{
+			SignalName: "go", SignalID: "signal-1", CommandID: "command-1", RunID: "run-1", Arguments: arguments,
+		}},
+	}}
+	claim := &claimedSignal{Name: "go", ID: "signal-1", Command: "command-1", Run: "run-1", Arguments: arguments}
+	delivery, err := claimKeptSignal(steps, claim)
+	if err != nil || delivery == nil {
+		t.Fatalf("claim = %+v, %v", delivery, err)
+	}
+	replay := &workflowReplay{deliveries: []*signalDelivery{delivery}}
+	if !delivery.consumed || delivery.applied != 0 || replay.hasDeliveredSignal("go") || replay.takeDeliveredSignal("go") != nil {
+		t.Fatalf("a later wait can take the kept signal: %+v", delivery)
+	}
+	claim.Run = "run-2"
+	if _, err := claimKeptSignal(steps, claim); err == nil {
+		t.Fatal("a claim for another run matched the kept signal")
 	}
 }
 

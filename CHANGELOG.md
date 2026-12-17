@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A signal received just before a scope's cancellation reached its signal
+  wait now stays that wait's, as Native 3.63.1 and later record it
+  (durable-workflow/server#1883, sdk-go#402). The wait still returns the
+  scope's `*workflow.CancellationError`. v1.14.0 handed the signal to the
+  next `AwaitSignal` of its name once Native applied it, so a later wait
+  returned it again instead of waiting for the next signal. Now each later
+  wait opens and takes a later signal, as in Native's history. A v1.14.0
+  history in which a later `AwaitSignal` took the kept signal no longer
+  replays.
+
 ## [1.14.0] - 2026-12-17
 
 Adds worker sessions (sdk-go#294), and lets signal and condition waits join

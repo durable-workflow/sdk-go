@@ -615,7 +615,7 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 					return nil, nil, err
 				}
 				if event.Kind == "SignalApplied" {
-					deliveries = append(deliveries, steps[target].signal.delivery(event.Sequence))
+					deliveries = append(deliveries, steps[target].signal.keptDelivery(event.Sequence))
 				}
 				continue
 			}
