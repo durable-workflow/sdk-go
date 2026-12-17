@@ -15,8 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   have. `Client.WorkflowStream` returns a handle that describes, reads with
   an optional long poll, appends with idempotency keys and a backlog limit,
   closes and fails one of a run's output streams, and
-  `Client.ListWorkflowStreams` lists them. Workflow-side emit waits on
-  server#1870.
+  `Client.ListWorkflowStreams` lists them.
+- Workflow code emits to the run's streams with `workflow.AppendStream`,
+  `AppendStreamWithOptions`, `CloseStream` and `FailStream` (sdk-go#291).
+  Each call is recorded with the workflow task and not emitted again on
+  replay. It needs a Server that advertises `workflow_stream_directives`
+  (Native 3.62.0); on an earlier Server, which dropped the directive
+  (server#1870), the call fails the task with
+  `workflow_stream_directives_unavailable`.
 - `workflow.Parallel` and `workflow.All` accept a group that mixes
   activities and timers (sdk-go#292), as the PHP, Python and Rust SDKs do.
   The worker records it as one `parallel-calls` group of kind `mixed`. A

@@ -24,9 +24,12 @@ type localInput struct {
 
 // localServer serves one workflow claim and records the worker's requests.
 type localServer struct {
-	t            *testing.T
-	claim        workflowClaim
-	unsupported  bool
+	t           *testing.T
+	claim       workflowClaim
+	unsupported bool
+	// dropsStreams answers as a Server before server#1870, which does not
+	// advertise workflow_stream_directives.
+	dropsStreams bool
 	refuseRenew  atomic.Bool
 	renewals     atomic.Int32
 	mu           sync.Mutex
@@ -50,7 +53,11 @@ func (server *localServer) ServeHTTP(w http.ResponseWriter, request *http.Reques
 		if !server.unsupported {
 			capabilities += `,"local_activities":{"supported":true,"command_type":"record_local_activity"}`
 		}
-		_, _ = io.WriteString(w, `{"worker_protocol":{"version":"1.20","server_capabilities":{`+capabilities+`}}}`)
+		top := `{"workflow_stream_directives":true}`
+		if server.dropsStreams {
+			top = `{"workflow_streams":true}`
+		}
+		_, _ = io.WriteString(w, `{"capabilities":`+top+`,"worker_protocol":{"version":"1.20","server_capabilities":{`+capabilities+`}}}`)
 	case "/api/worker/register":
 		server.mu.Lock()
 		server.registration = decode()

@@ -204,6 +204,9 @@ type Registration struct {
 	offloadResults bool
 	// localActivities runs workflow.CallLocalActivity inline.
 	localActivities bool
+	// streamDirectives records that the Server applies workflow stream
+	// directives (server#1870); earlier Servers drop them.
+	streamDirectives bool
 	// resultReferences is set when the Server reports Native 3.58.0 or
 	// later, which stores an unprotected update or side-effect result by
 	// reference (server#1805).
@@ -372,9 +375,12 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		return nil, err
 	}
 	var discovery struct {
-		Version        string                             `json:"version"`
-		Limits         workerPayloadLimits                `json:"limits"`
-		Namespace      transport.ExternalPayloadNamespace `json:"namespace"`
+		Version      string                             `json:"version"`
+		Limits       workerPayloadLimits                `json:"limits"`
+		Namespace    transport.ExternalPayloadNamespace `json:"namespace"`
+		Capabilities struct {
+			StreamDirectives bool `json:"workflow_stream_directives"`
+		} `json:"capabilities"`
 		WorkerProtocol struct {
 			Version            string `json:"version"`
 			ServerCapabilities struct {
@@ -693,6 +699,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		payloadStorage:       discovery.Namespace,
 		offloadResults:       config.OffloadLargePayloads,
 		localActivities:      localActivities,
+		streamDirectives:     discovery.Capabilities.StreamDirectives,
 		resultReferences:     serverAtLeast(discovery.Version, unprotectedResultReferences),
 		observeActivity:      activitySlots > 0 && (cooperativeActivity || cooperativeWorkflow),
 		workflowCancellation: cooperativeWorkflow,

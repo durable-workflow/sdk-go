@@ -314,6 +314,12 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 			return replayResult{err: err, skipReport: hasCancellation}, false
 		}
 		options.watch = newWorkflowWatch(ctx, r.logger, r.warningAfter, claim.Type, claim.RunID)
+		options.streamDirectives = r.streamDirectives
+		// claimedSignal decodes the claim's workflow_command_id.
+		options.streamIdentity = claim.Command
+		if options.streamIdentity == "" {
+			options.streamIdentity = claim.TaskID
+		}
 		if lease != nil {
 			options.local = &localActivities{registration: r, ctx: ctx, lease: lease, claim: claim, path: path}
 		}
