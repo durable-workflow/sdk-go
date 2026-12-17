@@ -15,6 +15,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Client.ListWorkflowStreams` lists them. Workflow-side emit waits on
   server#1870.
 
+## [workflowtest 1.13.0] - 2026-12-17
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.13.0,
+tagged `workflowtest/v1.13.0`.
+
+### Added
+
+- The published development server now covers schedules (sdk-go#289).
+  - It creates a paused schedule, then describes, lists, updates and resumes
+    it.
+  - It triggers a run that reads its `ScheduleOriginOf`, and backfills two
+    fires.
+  - It pauses and deletes the schedule and pages its audit history.
+- The published development server now covers local activities
+  (sdk-go#290). A local activity fails once, heartbeats and then completes.
+  A second fails non-retryably with details, and the workflow catches it.
+  The next task replays both without running them again, and history marks
+  every activity event local.
+
+### Changed
+
+- `workflowtest` requires Go SDK v1.10.0 (was v1.8.0).
+
 ## [1.10.0] - 2026-12-17
 
 Adds a schedules client, the schedule origin of a run, and local
