@@ -6,6 +6,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [workflowtest 1.15.0] - 2026-12-17
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.15.0,
+tagged `workflowtest/v1.15.0`.
+
+### Added
+
+- The published development server now covers `Select` over a condition and
+  a child workflow or child group, and over a child group and a signal
+  (sdk-go#292). The eight cases cover each winner, a false condition wake
+  that reopens the member, a condition timeout, and a group that wins at a
+  child failure. Each run's exported history replays.
+
+### Changed
+
+- `workflowtest` requires Go SDK v1.12.0 (was v1.11.0).
+
 ## [1.12.0] - 2026-12-17
 
 Widens `workflow.Select` to conditions and child groups, completing
