@@ -44,6 +44,19 @@ v1.8.0 in both directions before tagging.
   `ErrInterceptorSkippedNext` reports a skipped `next`. The OpenTelemetry
   spans that build on this ship in the `otel` module after this release.
 
+## [workflowtest 1.11.0] - 2026-12-17
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.11.0,
+tagged `workflowtest/v1.11.0`.
+
+### Changed
+
+- `workflowtest` downloads CLI 2.25.0 (was 2.24.0). Its development server
+  embeds Native Server 3.61.0, which serves groups of prepared local
+  activities and no longer drops the connection on a list query with some
+  non-ASCII text. A cached 2.24.0 executable is left alone, and 2.25.0
+  caches separately.
+
 ## [workflowtest 1.10.0] - 2026-12-16
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.10.0,
