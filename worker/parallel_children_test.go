@@ -104,6 +104,24 @@ func TestParallelChildrenReplayAsOneBarrier(t *testing.T) {
 	if err := decodeTestResult(done.command.Result.Blob, &values); err != nil || !slices.Equal(values, []string{"child left", "child right"}) {
 		t.Fatalf("values = %v, %v", values, err)
 	}
+	// All over prepared child futures records the same group.
+	all := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ dw.Unit) ([]string, error) {
+		left, err := workflow.PrepareChildWorkflow(child, item292{Name: "left"})
+		if err != nil {
+			return nil, err
+		}
+		right, err := workflow.PrepareChildWorkflow(child, item292{Name: "right"})
+		if err != nil {
+			return nil, err
+		}
+		return workflow.All(ctx, left, right)
+	})
+	allDone, _ := runWorkflowReplay(t.Context(), closed, start, input, all, replayOptions{})
+	values = nil
+	if allDone.err != nil || allDone.command == nil || decodeTestResult(allDone.command.Result.Blob, &values) != nil ||
+		!slices.Equal(values, []string{"child left", "child right"}) {
+		t.Fatalf("All over child futures = %+v (%v)", allDone, values)
+	}
 	// A failed child resumes the group at once, before its sibling closes.
 	early := replay(failed)
 	var cause *dw.ChildWorkflowError

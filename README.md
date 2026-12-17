@@ -783,10 +783,11 @@ run the remaining compensations after it.
 
 ## Futures and selection
 
-`workflow.PrepareActivity` and `workflow.PrepareTimer` return a typed
-`*workflow.Future`. Its `Get` starts the operation and waits for it.
-`workflow.All(ctx, futures...)` starts a group of activity futures or a group
-of timer futures together and returns their results in order.
+`workflow.PrepareActivity`, `workflow.PrepareChildWorkflow` and
+`workflow.PrepareTimer` return a typed `*workflow.Future`. Its `Get` starts
+the operation and waits for it. `workflow.All(ctx, futures...)` starts a group
+of futures of one result type together, with the group rules of
+`workflow.Parallel`, and returns their results in order.
 
 `workflow.Select(ctx, futures...)` starts its futures together and returns the
 first one the Server records as finished. A retry keeps the selection open,
