@@ -26,7 +26,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `*dw.ChildWorkflowError`. Updates run at the group. Native refuses
   cancellation delivery at a group that holds a child, so the worker fails
   that workflow task, and a grouped child takes no explicit cancellation
-  policy. Nested groups follow.
+  policy.
+- A `workflow.Parallel` branch can call `workflow.Parallel` once to nest a
+  group (sdk-go#292). Its leaves join the enclosing barrier, each with its
+  full `parallel_group_path`, outermost frame first, as the PHP, Python and
+  Rust SDKs record them, and its results return to the branch. A nested
+  group can't hold condition waits.
 
 ## [workflowtest 1.13.0] - 2026-12-17
 

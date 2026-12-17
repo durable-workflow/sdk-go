@@ -33,6 +33,7 @@ type parallelPosition struct {
 type parallelBarrierMember struct {
 	parallelPosition
 	kind string
+	nest string
 }
 
 func (member parallelBarrierMember) wire() parallelGroup {
@@ -65,21 +66,59 @@ func (member parallelPosition) wireWithKind(kind, id string) parallelGroup {
 	return parallelGroup{parallelGroupFrame: frame, Path: []parallelGroupFrame{frame}}
 }
 
-// barrier reads a leaf's group membership. kind is the leaf's own kind; the
-// member takes its group's kind, which is "mixed" for a group of
-// activities and timers.
+// barrier reads a leaf's group membership. kind is the leaf's own kind. The
+// member is keyed by the outermost frame of the leaf's path, which is the
+// barrier every leaf of a nested group shares; nest records the inner
+// frames. The top-level fields repeat the innermost frame (Server
+// parallel-all-groups contract).
 func (group parallelGroup) barrier(sequence int, kind string) (parallelBarrierMember, error) {
-	if group.Kind == "mixed" && (kind == "activity" || kind == "timer" || kind == "child") {
-		kind = "mixed"
+	top := group.parallelGroupFrame
+	if top == (parallelGroupFrame{}) && group.Path == nil {
+		return parallelBarrierMember{}, nil
 	}
-	position, err := group.position(kind, parallelBarrierPrefix(kind))
-	if err != nil || position.base == 0 {
-		return parallelBarrierMember{}, err
+	invalid := errors.New("workflow history has invalid or unsupported parallel group metadata")
+	path := group.Path
+	if len(path) == 0 || len(path) > parallelBatchLimit || top.Index == nil {
+		return parallelBarrierMember{}, invalid
 	}
-	if sequence != position.base+position.index {
-		return parallelBarrierMember{}, errors.New("parallel member sequence does not match its authored position")
+	inner := path[len(path)-1]
+	if inner.Index == nil || top.ID != inner.ID || top.Kind != inner.Kind || top.Base != inner.Base ||
+		top.Size != inner.Size || *top.Index != *inner.Index || top.Mode != inner.Mode || top.Policy != inner.Policy {
+		return parallelBarrierMember{}, invalid
 	}
-	return parallelBarrierMember{parallelPosition: position, kind: kind}, nil
+	for i, frame := range path {
+		if frame.Index == nil || frame.Base < 1 || frame.Size < 1 || frame.Size > parallelBatchLimit ||
+			frame.Base > math.MaxInt-frame.Size || *frame.Index < 0 || *frame.Index >= frame.Size ||
+			(frame.Mode != "" && frame.Mode != "all") || frame.Policy != "" ||
+			(frame.Kind != kind && frame.Kind != "mixed") ||
+			frame.ID != fmt.Sprintf("%s:%d:%d", parallelBarrierPrefix(frame.Kind), frame.Base, frame.Size) {
+			return parallelBarrierMember{}, invalid
+		}
+		if sequence != frame.Base+*frame.Index {
+			return parallelBarrierMember{}, errors.New("parallel member sequence does not match its authored position")
+		}
+		if i > 0 {
+			outer := path[i-1]
+			if frame.Base < outer.Base || frame.Base+frame.Size > outer.Base+outer.Size || frame.Size >= outer.Size {
+				return parallelBarrierMember{}, invalid
+			}
+		}
+	}
+	outer := path[0]
+	return parallelBarrierMember{
+		parallelPosition: parallelPosition{base: outer.Base, size: outer.Size, index: *outer.Index},
+		kind:             outer.Kind, nest: nestKey(path[1:]),
+	}, nil
+}
+
+// nestKey identifies a leaf's inner group frames, so two leaves of one
+// barrier compare equal only with the same nesting.
+func nestKey(frames []parallelGroupFrame) string {
+	key := ""
+	for _, frame := range frames {
+		key += fmt.Sprintf("%s/%d;", frame.ID, *frame.Index)
+	}
+	return key
 }
 
 func (group parallelGroup) position(kind, prefix string) (parallelPosition, error) {
