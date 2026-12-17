@@ -48,6 +48,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   returns an error for child and signal selections, which the Server
   doesn't cancel.
 
+## [workflowtest Unreleased]
+
+### Changed
+
+- `workflowtest` downloads CLI 2.26.0 (was 2.25.0). Its development server
+  embeds Native Server 3.62.0, which applies workflow stream items, closes
+  and errors emitted from workflow code (durable-workflow/server#1870) and
+  advertises `workflow_stream_directives`. A cached 2.25.0 executable is
+  left alone, and 2.26.0 caches separately.
+
 ## [workflowtest 1.13.0] - 2026-12-17
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.13.0,
