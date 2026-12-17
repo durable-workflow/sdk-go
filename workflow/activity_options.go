@@ -27,6 +27,9 @@ type ActivityOptions struct {
 	// CancellationPolicy applies when the workflow cancels this activity.
 	// An empty policy uses the Server's default.
 	CancellationPolicy ActivityCancellationPolicy
+	// WorkerSession runs the activity on the worker that holds the session
+	// (see WorkerSessionOptions). Nil runs it on any worker of its queue.
+	WorkerSession *WorkerSessionOptions
 }
 
 // ActivityCancellationPolicy controls whether workflow cancellation waits for
@@ -94,6 +97,13 @@ func (options ActivityOptions) prepare() (workflowcontext.ActivityOptions, error
 			return workflowcontext.ActivityOptions{}, err
 		}
 		prepared.RetryPolicy = &policy
+	}
+	if options.WorkerSession != nil {
+		session, err := options.WorkerSession.prepare(queue)
+		if err != nil {
+			return workflowcontext.ActivityOptions{}, err
+		}
+		prepared.WorkerSession = session
 	}
 	return prepared, nil
 }

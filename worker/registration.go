@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -195,6 +196,32 @@ type Config struct {
 	// cache also keeps at most 16 MiB of history in total. It is ignored
 	// unless StickyExecution is set.
 	StickyCacheSize int
+
+	// WorkerSessions opts the worker in to worker sessions (sdk-go#294),
+	// which run a series of activities on one worker (see
+	// workflow.WorkerSessionOptions). It defaults to false. It needs a
+	// Server that advertises worker_sessions, and registration fails
+	// without one. Set it on the workflow worker that schedules session
+	// activities, since Native accepts them only from a worker that declares
+	// sessions, and on the activity workers that run them.
+	//
+	// An activity worker holds each session it is admitted to, and renews
+	// its lease at half its length, until the session is closed, its TTL
+	// passes, or the Server says another worker holds it. A worker that
+	// stops (Run returns, or Registration.Deregister) closes the sessions
+	// it holds before it deregisters. A closed session ID can't be used
+	// again. An activity closes its own session with CloseWorkerSession.
+	WorkerSessions bool
+	// MaxConcurrentWorkerSessions is the most sessions the worker holds at
+	// once. Zero uses 10, Native's default. The Server admits no activity
+	// that would open one more.
+	MaxConcurrentWorkerSessions int
+	// SessionCapabilities are what this worker offers sessions, such as
+	// "gpu:l4" or "fs:/mnt/models". A session's Requirements must all be
+	// listed for the worker to hold it. Each is 1 to 255 bytes of UTF-8,
+	// and can't be one of the protocol capability names the worker
+	// declares itself. They are ignored unless WorkerSessions is set.
+	SessionCapabilities []string
 }
 
 // Registration holds the Server's fence for one worker incarnation.
@@ -234,6 +261,9 @@ type Registration struct {
 	offloadResults bool
 	// localActivities runs workflow.CallLocalActivity inline.
 	localActivities bool
+	// sessions are the worker sessions this registration holds, when it
+	// negotiated worker sessions, and nil otherwise.
+	sessions *workerSessions
 	// sticky is the sticky history cache when the registration negotiated
 	// sticky execution with history suffixes, and nil otherwise.
 	// stickyBuild is the build identity in its keys and claims.
@@ -397,6 +427,24 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 	if config.StickyCacheSize < 0 {
 		return nil, errors.New("sticky cache size cannot be negative")
 	}
+	sessionLimit := config.MaxConcurrentWorkerSessions
+	if sessionLimit < 0 {
+		return nil, errors.New("worker session concurrency cannot be negative")
+	}
+	if sessionLimit == 0 {
+		sessionLimit = defaultWorkerSessions
+	}
+	var sessionCapabilities []string
+	if config.WorkerSessions {
+		for _, capability := range config.SessionCapabilities {
+			if !validSessionCapability(capability) {
+				return nil, fmt.Errorf("worker session capability %q must be a 1–255 byte UTF-8 name without surrounding space, and not a protocol capability", capability)
+			}
+			if !slices.Contains(sessionCapabilities, capability) {
+				sessionCapabilities = append(sessionCapabilities, capability)
+			}
+		}
+	}
 	var pollTimeout *int
 	if timeout := config.PollTimeout; timeout != 0 {
 		if timeout > time.Minute || (timeout > 0 && timeout%time.Second != 0) {
@@ -478,6 +526,9 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 				LocalActivities     struct {
 					Supported bool `json:"supported"`
 				} `json:"local_activities"`
+				WorkerSessions struct {
+					Supported bool `json:"supported"`
+				} `json:"worker_sessions"`
 				PreparedLocal         bool     `json:"prepared_local_activities"`
 				PreparedLocalGroups   bool     `json:"prepared_local_activity_groups"`
 				PreparedLocalPolicies []string `json:"prepared_local_activity_cancellation_policies"`
@@ -513,6 +564,9 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 	localActivities := config.LocalActivities && len(declaration.Workflows) != 0
 	if localActivities && !ad.ServerCapabilities.LocalActivities.Supported {
 		return nil, httpClient.WrapError(operation, "local_activities_unavailable", nil)
+	}
+	if config.WorkerSessions && !ad.ServerCapabilities.WorkerSessions.Supported {
+		return nil, httpClient.WrapError(operation, "worker_sessions_unavailable", nil)
 	}
 
 	querySlot := make(chan struct{}, 1)
@@ -552,6 +606,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		WorkflowCommands       map[string]commandContract       `json:"workflow_command_contracts,omitempty"`
 		CapabilityManifest     map[string]capabilityDeclaration `json:"capability_manifest"`
 		SupportedPatchIDs      *[]string                        `json:"supported_patch_ids,omitempty"`
+		WorkerSessions         int                              `json:"max_concurrent_worker_sessions,omitempty"`
 	}{
 		WorkerID:               config.WorkerID,
 		TaskQueue:              config.TaskQueue,
@@ -566,12 +621,17 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		WorkflowCommands:       declaration.Commands,
 		CapabilityManifest: map[string]capabilityDeclaration{
 			"local_activities": {Supported: localActivities, MinimumProtocolVersion: "1.18"},
-			"worker_sessions":  {MinimumProtocolVersion: "1.18"},
+			"worker_sessions":  {Supported: config.WorkerSessions, MinimumProtocolVersion: "1.18"},
 			"sticky_execution": {MinimumProtocolVersion: "1.18"},
 		},
 	}
 	if localActivities {
 		request.Capabilities = append(request.Capabilities, "local_activities")
+	}
+	if config.WorkerSessions {
+		request.Capabilities = append(request.Capabilities, workerSessionsCapability)
+		request.Capabilities = append(request.Capabilities, sessionCapabilities...)
+		request.WorkerSessions = sessionLimit
 	}
 	offerSticky := config.StickyExecution && workflowSlots > 0 && ad.ServerCapabilities.stickyCapabilities.supported()
 	if offerSticky {
@@ -812,6 +872,13 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 	if pollTimeout != nil {
 		registered.pollHTTP = httpClient.WithMinimumTimeout(time.Duration(*pollTimeout)*time.Second + workerPollResponseBudget)
 	}
+	sessionsConfirmed := config.WorkerSessions && slices.Contains(response.Capabilities, workerSessionsCapability)
+	for _, capability := range sessionCapabilities {
+		sessionsConfirmed = sessionsConfirmed && slices.Contains(response.Capabilities, capability)
+	}
+	if sessionsConfirmed {
+		registered.sessions = newWorkerSessions(sessionLimit)
+	}
 	registered.interceptors = slices.Clone(config.Interceptors)
 	if offerSticky {
 		// Use the cache only when the reply confirms both capabilities.
@@ -848,6 +915,8 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		!slices.Contains(response.Capabilities, "cooperative_cancellation") ||
 		!response.ServerCapabilities.supportsWorkflowCancellation(activitySlots > 0)) {
 		registrationErr = &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "workflow_cancellation_registration_mismatch"}
+	} else if config.WorkerSessions && !sessionsConfirmed {
+		registrationErr = httpClient.WrapError(operation, "worker_sessions_registration_mismatch", nil)
 	} else if offerFlagReader && !registered.flagReader {
 		registrationErr = &transport.Error{Operation: operation, Endpoint: httpClient.Endpoint(), Code: "sdk_behavior_flags_reader_registration_mismatch"}
 	} else if protectedSignals && (!response.ServerCapabilities.ProtectedSignals ||
@@ -951,6 +1020,10 @@ func (r *Registration) Deregister(ctx context.Context) error {
 		}
 		defer func() { <-r.validationSlot }()
 	}
+	// No activity runs now. Close the sessions this worker holds, as
+	// Native asks of a planned shutdown, so no activity waits for a holder
+	// that has gone.
+	r.closeWorkerSessions(ctx)
 	path := "/api/worker/registrations/" + url.PathEscape(r.workerID) + "/deregister"
 	body := struct {
 		Token string `json:"registration_token"`

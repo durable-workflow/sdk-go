@@ -116,6 +116,9 @@ func activityStopCause(reason string) error {
 	case "execution_timeout":
 		return &ActivityTimeoutError{Kind: durableworkflow.TimeoutExecution}
 	default:
+		if workerSessionReasons[reason] {
+			return sessionStopCause(reason)
+		}
 		return fmt.Errorf("%w: %s", ErrActivityWorkerLost, reason)
 	}
 }

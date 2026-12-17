@@ -12,6 +12,15 @@ import (
 // prepareWorkflowCommands transforms new commands on the completion request's
 // copy. The replay matcher keeps its original frames for comparing history.
 func (r *Registration) prepareWorkflowCommands(commands []workflowCommand) error {
+	if r.sessions == nil {
+		for _, command := range commands {
+			if command.WorkerSession != nil {
+				// Native accepts session commands only from a worker that
+				// declares worker sessions.
+				return errWorkerSessionsNotNegotiated
+			}
+		}
+	}
 	if r.payloadCodec.Protector == nil {
 		return nil
 	}

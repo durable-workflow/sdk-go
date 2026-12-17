@@ -1094,6 +1094,74 @@ no workflow goroutine or state survives between tasks.
   worker's recorder gets the same counts as
   `durable_workflow_worker_sticky_cache`, and the debug log names each run.
 
+## Worker sessions
+
+A worker session runs a series of activities on one worker, for work that
+shares something a single process holds, such as files on its disk or a
+model in its GPU memory. Workers opt in, and list what they offer:
+
+```go
+running := worker.New(&registry, worker.Config{
+	TaskQueue:           "documents",
+	WorkerSessions:      true,
+	SessionCapabilities: []string{"fs:documents"},
+})
+```
+
+The workflow names the session on each activity that must run there:
+
+```go
+session := &workflow.WorkerSessionOptions{
+	ID:           "documents:" + job.ID, // one session per run
+	Requirements: []string{"fs:documents"},
+}
+options := workflow.ActivityOptions{
+	StartToCloseTimeout:    time.Minute,
+	ScheduleToStartTimeout: 5 * time.Minute,
+	WorkerSession:          session,
+}
+path, err := workflow.CallActivityWithOptions(ctx, download, job, options)
+if err != nil {
+	return "", err
+}
+// Runs on the worker that downloaded the file. It calls
+// worker.CloseWorkerSession(ctx) when the session is no longer needed.
+return workflow.CallActivityWithOptions(ctx, convert, path, options)
+```
+
+Worker sessions need Native 3.62.0 or later. Registration fails when
+`WorkerSessions` is set and the Server doesn't advertise them. Set it on the
+workflow worker too, since Native accepts session activities only from a
+worker that declares sessions.
+
+- The first activity the Server admits creates the session for the worker
+  that polls it. That worker holds the session and renews its lease at half
+  its length (two minutes by default), between activities too, until the
+  session is closed or its TTL (30 minutes by default) passes. The Server
+  gives the session's later activities only to its holder.
+  `MaxConcurrentWorkerSessions` caps how many sessions a worker holds, 10 by
+  default.
+- An activity closes its session with `worker.CloseWorkerSession(ctx)`. The
+  worker closes it when the activity returns, before it reports the
+  outcome. A worker that stops closes the sessions it holds before it
+  deregisters. A closed session ID can't be used again.
+- When the holder is lost, its lease expires, or Native marks the session
+  orphaned once the worker's registration goes stale. The next worker that
+  polls the session's next activity takes it over, unless `NoReacquire` is
+  set, and must rebuild what the lost worker held. A running activity whose
+  session is lost stops with a cause that matches both
+  `worker.ErrActivityWorkerLost` and `worker.ErrWorkerSessionLost`.
+- An activity in a closed session, one past its TTL, or one whose holder
+  was lost with `NoReacquire` set, is never started. It ends at its schedule-to-start or schedule-to-close timeout
+  with a `*durableworkflow.ActivityError`, so give session activities one
+  of those timeouts.
+- Native records each activity's session in its `ActivityScheduled` event.
+  Replay refuses a changed or removed session with
+  `activity_identity_mismatch`, and accepts history written before Native
+  recorded it.
+- `ActivityInfo.WorkerSessionID` names the session an activity runs in.
+  `RunWorkflowInProcess` doesn't run session activities.
+
 ## Metrics
 
 Set `client.Config.Metrics` or `worker.Config.Metrics` to a

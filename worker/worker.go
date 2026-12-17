@@ -164,6 +164,19 @@ func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, s
 		}()
 	}
 
+	if r.sessions != nil {
+		renewalCtx, cancelRenewals := context.WithCancel(taskContext)
+		renewalsDone := make(chan struct{})
+		go func() {
+			defer close(renewalsDone)
+			r.runWorkerSessionRenewals(renewalCtx)
+		}()
+		defer func() {
+			cancelRenewals()
+			<-renewalsDone
+		}()
+	}
+
 	results := make(chan error, cap(r.workflowSlot)+cap(r.activitySlot)+2)
 	pollers := r.startPollers(ctx, taskContext, abandonActivity, results)
 	if pollers == 0 {

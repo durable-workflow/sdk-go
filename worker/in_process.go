@@ -185,7 +185,7 @@ func (history *inProcessHistory) fireTimer(at time.Time, command *workflowComman
 }
 
 func (history *inProcessHistory) runActivity(ctx context.Context, at time.Time, command *workflowCommand, registered registryDeclaration) error {
-	if command.TaskQueue != "" || command.RetryPolicy != nil || command.CancellationPolicy != "" ||
+	if command.TaskQueue != "" || command.RetryPolicy != nil || command.CancellationPolicy != "" || command.WorkerSession != nil ||
 		command.ActivityTimeouts != (workflowcontext.ActivityTimeouts{}) {
 		return fmt.Errorf("in-process workflow does not support activity options for %q", command.ActivityType)
 	}
