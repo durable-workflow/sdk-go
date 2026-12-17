@@ -2,6 +2,7 @@ package worker
 
 import (
 	"errors"
+	"fmt"
 	"runtime/debug"
 	"time"
 
@@ -12,6 +13,7 @@ type parallelBranchEvent struct {
 	wait      *workflowCommand
 	options   workflowcontext.ActivityOptions
 	child     workflowcontext.ChildWorkflowOptions
+	nested    *nestedGroup
 	condition *parallelConditionWait
 	err       error
 }
@@ -20,6 +22,7 @@ type parallelBranchResult struct {
 	satisfied bool
 	activity  *activityStep
 	child     *childStep
+	nested    []replayStep
 	err       error
 }
 
@@ -131,9 +134,172 @@ func (r *workflowReplay) startParallelBranch(parent workflowcontext.Context, cal
 			result := <-branch.resume
 			return result.satisfied, result.err
 		}
-		result.err = callback(workflowcontext.ParallelBranch(parent, sleep, activity, child, condition))
+		nested := func(ctx workflowcontext.Context, callbacks []func(workflowcontext.Context) error, _ workflowcontext.Source) error {
+			if r.evaluatingCondition {
+				r.fault = errors.New("condition predicates cannot issue workflow commands")
+				return r.fault
+			}
+			if waited {
+				invalid = errors.New("a parallel branch can wait only once")
+				return invalid
+			}
+			group, err := r.collectNested(ctx, callbacks)
+			if err != nil || group == nil {
+				return err
+			}
+			waited = true
+			branch.events <- parallelBranchEvent{nested: group}
+			result := <-branch.resume
+			if result.err != nil {
+				group.abandon(result.err)
+				return result.err
+			}
+			return r.resumeBranches(group.parked, group.waits, result.nested)
+		}
+		result.err = callback(workflowcontext.ParallelBranch(parent, sleep, activity, child, condition, nested))
 	}()
 	return branch
+}
+
+// nestedGroup is a Parallel call inside a branch. Its leaves join the
+// enclosing group's barrier, with their full group path.
+type nestedGroup struct {
+	parked []parallelBranch
+	waits  []parallelBranchEvent
+}
+
+func (group *nestedGroup) abandon(err error) {
+	for _, branch := range group.parked {
+		_ = branch.join(parallelBranchResult{err: err})
+	}
+	group.parked = nil
+}
+
+// collectNested runs a nested group's branches to their waits. It returns
+// nil when no branch waits.
+func (r *workflowReplay) collectNested(parent workflowcontext.Context, callbacks []func(workflowcontext.Context) error) (*nestedGroup, error) {
+	if len(callbacks) > parallelBatchLimit {
+		r.fault = errors.New("workflow parallel branch count exceeds the command batch limit")
+		return nil, r.fault
+	}
+	group := &nestedGroup{}
+	for _, callback := range callbacks {
+		select {
+		case <-r.unwind:
+			group.abandon(errWorkflowSuspended)
+			return nil, errWorkflowSuspended
+		default:
+		}
+		branch := r.startParallelBranch(parent, callback, conditionBranch{})
+		event := <-branch.events
+		switch {
+		case event.wait != nil || event.nested != nil:
+			group.parked = append(group.parked, branch)
+			group.waits = append(group.waits, event)
+		case event.condition != nil:
+			group.parked = append(group.parked, branch)
+			group.abandon(errWorkflowSuspended)
+			r.fault = errors.New("nested parallel groups cannot hold condition waits")
+			return nil, r.fault
+		default:
+			<-branch.done
+			if event.err != nil {
+				group.abandon(errWorkflowSuspended)
+				return nil, r.parallelBranchError(event.err)
+			}
+		}
+		if r.fault != nil {
+			group.abandon(errWorkflowSuspended)
+			return nil, r.fault
+		}
+	}
+	if len(group.parked) == 0 {
+		return nil, nil
+	}
+	return group, nil
+}
+
+// resumeBranches gives each parked branch its outcomes, in authored order:
+// one step for a leaf, or the leaves of its nested group.
+func (r *workflowReplay) resumeBranches(parked []parallelBranch, waits []parallelBranchEvent, outcomes []replayStep) error {
+	var first error
+	offset := 0
+	for index, branch := range parked {
+		count := waits[index].leafCount()
+		result := parallelBranchResult{}
+		if waits[index].nested != nil {
+			result.nested = outcomes[offset : offset+count]
+		} else {
+			result.activity, result.child = outcomes[offset].activity, outcomes[offset].child
+		}
+		offset += count
+		if err := r.parallelBranchError(branch.join(result)); first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
+func (event parallelBranchEvent) leafCount() int {
+	if event.nested == nil {
+		return 1
+	}
+	count := 0
+	for _, wait := range event.nested.waits {
+		count += wait.leafCount()
+	}
+	return count
+}
+
+// groupKind is a group's kind: its leaves' one kind, or "mixed".
+func groupKind(waits []parallelBranchEvent) string {
+	kind := ""
+	for _, wait := range waits {
+		next := ""
+		if wait.nested != nil {
+			next = groupKind(wait.nested.waits)
+		} else {
+			next = wait.leafKind()
+		}
+		if kind == "" {
+			kind = next
+		} else if kind != next {
+			return "mixed"
+		}
+	}
+	return kind
+}
+
+// flattenGroup lists a group's leaves in authored order with each leaf's
+// group path, outermost frame first. A nested group starts at its first
+// leaf's sequence, as in the PHP, Python and Rust SDKs.
+func flattenGroup(waits []parallelBranchEvent, base int) ([]parallelBranchEvent, [][]parallelGroupFrame) {
+	size := 0
+	for _, wait := range waits {
+		size += wait.leafCount()
+	}
+	kind := groupKind(waits)
+	frame := func(index int) parallelGroupFrame {
+		return parallelGroupFrame{
+			ID: fmt.Sprintf("%s:%d:%d", parallelBarrierPrefix(kind), base, size), Kind: kind, Base: base, Size: size, Index: &index,
+		}
+	}
+	var leaves []parallelBranchEvent
+	var paths [][]parallelGroupFrame
+	for _, wait := range waits {
+		offset := len(leaves)
+		if wait.nested == nil {
+			leaves = append(leaves, wait)
+			paths = append(paths, []parallelGroupFrame{frame(offset)})
+			continue
+		}
+		inner, innerPaths := flattenGroup(wait.nested.waits, base+offset)
+		for index := range inner {
+			leaves = append(leaves, inner[index])
+			paths = append(paths, append([]parallelGroupFrame{frame(offset + index)}, innerPaths[index]...))
+		}
+	}
+	return leaves, paths
 }
 
 // leafKind is the kind of a branch's durable wait.
@@ -210,7 +376,7 @@ func (r *workflowReplay) parallel(parent workflowcontext.Context, callbacks []fu
 		}
 		branch := r.startParallelBranch(parent, callback, conditionBranch{Group: ordinal, Child: uint64(index)})
 		event := <-branch.events
-		if event.wait != nil {
+		if event.wait != nil || event.nested != nil {
 			parked = append(parked, branch)
 			waits = append(waits, event)
 		} else if event.condition != nil {
@@ -233,7 +399,6 @@ func (r *workflowReplay) parallel(parent workflowcontext.Context, callbacks []fu
 		r.fault = errors.New("parallel groups cannot mix condition waits with activities or timers")
 		return r.fault
 	}
-	var outcomes []replayStep
 	if len(conditions) != 0 && (len(r.updateHandlers) != 0 || r.claimedUpdate != nil) {
 		// An update can change what a sibling predicate reads. Native has
 		// no group-level condition re-evaluation after an update yet.
@@ -250,22 +415,19 @@ func (r *workflowReplay) parallel(parent workflowcontext.Context, callbacks []fu
 			return err
 		}
 	} else {
-		var err error
-		outcomes, err = r.parallelBarrier(waits, source)
+		outcomes, err := r.parallelBarrier(waits, source)
 		if err != nil {
 			return err
 		}
+		resume := parked
+		parked = nil
+		return r.resumeBranches(resume, waits, outcomes)
 	}
 	var first error
 	for index := 0; len(parked) != 0; index++ {
 		branch := parked[0]
 		parked = parked[1:]
-		result := parallelBranchResult{}
-		if len(conditions) != 0 {
-			result.satisfied = conditions[index].satisfied
-		} else {
-			result.activity, result.child = outcomes[index].activity, outcomes[index].child
-		}
+		result := parallelBranchResult{satisfied: conditions[index].satisfied}
 		if err := r.parallelBranchError(branch.join(result)); first == nil {
 			first = err
 		}
@@ -282,17 +444,14 @@ func (r *workflowReplay) parallelBranchError(err error) error {
 }
 
 func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, source workflowcontext.Source) ([]replayStep, error) {
+	base := r.nextSequence()
+	waits, paths := flattenGroup(waits, base)
 	count := len(waits)
-	kind := waits[0].leafKind()
+	kind := paths[0][0].Kind
 	children := false
 	for _, entry := range waits {
-		if entry.leafKind() != kind {
-			kind = "mixed"
-		}
 		children = children || entry.leafKind() == "child"
 	}
-
-	base := r.nextSequence()
 	if cancelled, err := r.groupCancellation(base, count, waits[0].wait.source); cancelled {
 		return nil, err
 	}
@@ -311,9 +470,8 @@ func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, source wor
 		for index, entry := range waits {
 			command := entry.wait
 			command.Sequence = base + index
-			command.parallelGroup = (parallelBarrierMember{
-				parallelPosition: parallelPosition{base: base, size: count, index: index}, kind: kind,
-			}).wire()
+			path := paths[index]
+			command.parallelGroup = parallelGroup{parallelGroupFrame: path[len(path)-1], Path: path}
 			r.prefix = append(r.prefix, *command)
 		}
 		return nil, r.yield(nil)
@@ -324,7 +482,9 @@ func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, source wor
 	steps := r.steps[r.cursor : r.cursor+count]
 	for index, entry := range waits {
 		command, step, leaf := entry.wait, steps[index], entry.leafKind()
-		member := parallelBarrierMember{parallelPosition: parallelPosition{base: base, size: count, index: index}, kind: kind}
+		member := parallelBarrierMember{
+			parallelPosition: parallelPosition{base: base, size: count, index: index}, kind: kind, nest: nestKey(paths[index][1:]),
+		}
 		matches := stepLeafKind(step) == leaf && step.parallelBarrier == member
 		switch leaf {
 		case "activity":

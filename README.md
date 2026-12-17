@@ -587,6 +587,19 @@ delivered while a group that holds a child waits, which Native refuses, so the
 worker fails that workflow task
 ([#292](https://github.com/durable-workflow/sdk-go/issues/292)).
 
+A branch can call `workflow.Parallel` once to nest a group. Its leaves join the
+enclosing barrier, each recorded with its full group path, as the PHP, Python
+and Rust SDKs record them, and its results return to that branch:
+
+```go
+values, err := workflow.Parallel(ctx, reserveStock, func(ctx workflow.Context) (string, error) {
+	labels, err := workflow.Parallel(ctx, printLabel, printInvoice)
+	return strings.Join(labels, "+"), err
+})
+```
+
+A nested group can't hold condition waits.
+
 A workflow with update handlers can use `workflow.Parallel`, `workflow.All`
 and `workflow.Select` over activities and timers. An update that arrives
 while the group waits runs at the group, before it returns, and replay

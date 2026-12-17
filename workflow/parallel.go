@@ -12,7 +12,9 @@ import (
 // can unwind the workflow at a task boundary.
 //
 // Each branch may call one activity, call one child workflow, sleep once, await
-// one condition, or return immediately. A group may mix activities, child
+// one condition, call Parallel once to nest a group, or return immediately. A
+// nested group's leaves join the enclosing group's barrier, and its results
+// return to the branch that called it. A group may mix activities, child
 // workflows and timers; condition waits can't share a group with them.
 // Activity retries stay inside the barrier. The first recorded terminal
 // activity or child failure returns at once, without continuing the parked
