@@ -6,10 +6,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [workflowtest Unreleased]
+## [workflowtest 1.14.0] - 2026-12-17
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.14.0,
+tagged `workflowtest/v1.14.0`.
+
+### Added
+
+- The published development server now covers Go SDK v1.11.0's features
+  (sdk-go#291, sdk-go#292). The group, child and `Select` cases also replay
+  the run's exported history.
+  - Workflow streams: a workflow appends, closes and fails streams that a
+    client reads with a long poll, while an external producer appends and a
+    retried append is deduplicated. The client alone appends with
+    idempotency keys, reads with a long poll, closes, errors and lists a
+    run's streams.
+  - Parallel groups that mix activities and timers, including cancellation
+    of a mixed group, groups of child workflows alone and with activities
+    and timers, and nested groups.
+  - Child workflow futures: one alone with `Get`, then two in an `All`
+    group.
+  - `Select` over a child and a signal, in both orders and with each
+    winner, a losing signal applied after the race, and two signals.
 
 ### Changed
 
+- `workflowtest` requires Go SDK v1.11.0 (was v1.10.0).
 - `workflowtest` downloads CLI 2.26.0 (was 2.25.0). Its development server
   embeds Native Server 3.62.0, which applies workflow stream items, closes
   and errors emitted from workflow code (durable-workflow/server#1870) and
