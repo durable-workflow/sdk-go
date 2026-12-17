@@ -144,8 +144,9 @@ func bindWorkflowUpdates(ctx context.Context, history []historyEvent, steps []re
 // group's first member, which replay reaches before the group returns.
 func updateWaitSpan(steps []replayStep, index int) (closedAt, next int) {
 	step := &steps[index]
-	if group := step.selectionHistory; group != nil && step.selection.index == 0 && index+selectionSize <= len(steps) {
-		return group.resolvedAt, index + selectionSize
+	if group := step.selectionHistory; group != nil && step.selection.index == 0 && !step.selection.reopen &&
+		index+step.selection.size <= len(steps) {
+		return group.resolvedAt, index + selectionSpan(steps, index)
 	}
 	if step.parallelBarrier.base != 0 {
 		end := parallelTurnGroupEnd(steps, index)

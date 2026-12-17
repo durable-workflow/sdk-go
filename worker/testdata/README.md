@@ -365,3 +365,46 @@ sdk-go#292 selection branch.
 
 `TestSelectionPairsReplayNativeExports` replays each one and refuses it when
 the members are authored in the other order.
+
+## Native selections with conditions and child groups
+
+The `native-3.62.0-select-*-export.json` files are unmodified history exports
+from the dev server pinned by CLI 2.26.0 (Native 3.62.0, schema version 2).
+The `-turns-export.json` files come from the
+`ghcr.io/durable-workflow/server:3.62.0` image on SQLite with
+`DW_WORKFLOW_TURN_ENROLLMENT=true`, exported with `schema_version=3`. Both sets
+were recorded with the Go worker of the sdk-go#292 condition and group
+branch. `selectGroupsRegistry` in `selection_groups_test.go` defines the same
+workflows.
+
+A condition member waits for `approved`, which signal `approve` sets. Signal
+`noise` runs a handler that leaves the predicate false. A group member is
+`PrepareChildGroup` over two children. A `slow` child sleeps 30 seconds, a
+`medium` child 3 seconds, a `fast` child returns at once and a `fail` child
+fails.
+
+| Export | Workflow | SHA-256 (default) | SHA-256 (`-turns`) |
+| --- | --- | --- | --- |
+| `child-condition-reopen` | Selects a slow child and an untimed condition. `noise` wakes the condition while it is false, so the task reopens its wait. `approve` then wins it. | `8a574dd286ef20cd479ed62f7fc0e9c596a27fd6555672ebf2f01eff0149271d` | `9a538e72421172f67f5b7843fa9ebe981978aa5fa96855f634af313735dc8504` |
+| `condition-group-reopen` | Selects a condition with a one-minute timeout and a group of two slow children. `noise` reopens the wait with the rest of its timeout, then `approve` wins. | `f0d256e24d6ceefa5ba8e1511ea5164c4028efad2ecdd37cdff6a29a35888946` | `0700d42bdb35c313432a9884b8f06328b9684081c18a4f00f205b292c169e6f8` |
+| `condition-loses-to-child` | Selects an untimed condition and a fast child; the child wins. `approve` arrives during a five-second sleep, and Native satisfies the losing wait. The next `AwaitCondition` runs the handler and returns true. | `1b37cd340dd7788a03de30bc895088cd2062757cb45a399540f1b00aa1b00164` | `928b6db27d71911d0445084eaeed2a0fdbb60bd61010e5494c22d7a4626b7539` |
+| `condition-timeout` | Selects a group of two slow children and a condition with a three-second timeout; the timeout wins and the condition returns false. | `aecacc098a19684c0376d597c65bf1b45df99e8624e9fe895ab88faf85992c19` | `43aa317cece2342c005a4a54992f5381a9060975ba74118973122e9484d467ea` |
+| `group-wins-condition` | Selects a group of a fast and a medium child and a condition; the group wins when the medium child completes. | `3b28557603baa20328065b1e10b1537de1eeeba13faf5e5b8f3a02e02839c446` | `ff95e4f75821b1e3bcebe0824b8fc8fba7139290ccd582bb9c3ca6bc207ef1eb` |
+| `signal-wins-group` | Selects signal `first` and a group of two slow children; the signal wins. | `9d6d42c905e3b568faf011d5720ff962583b72ae7ade733e28f99e6905e46e2b` | `2d34bab346dda90adfcc244da86b0d2b5f9a91ec7e1d508f44035500afa69ea8` |
+| `group-wins-signal` | Selects a group of a fast and a medium child and signal `first`; the group wins, then `AwaitSignal(first)` opens a new wait. | `f23f79cb10887687349f0d282adea890a8ad171f7fbe7620bf0543826eba5a6a` | `c5adfe10ff6298de67bda18925066873f4a5da6ecf2ff431bf06adc186036525` |
+| `group-fails` | Selects signal `first` and a group of a failing and a slow child; the group wins with the child's failure. | `db4dccfe77d9e7b929673dd2c6ed9c69960fa54548d8fb86ff0713e8fbd78ba2` | `d1c4c2f7402ebbadf9e0eedbaeaf826933351bddb3bb592182e1123cd7705722` |
+
+`TestSelectionGroupsReplayNativeExports` replays each one and refuses it when
+the members are authored in the other order.
+`TestSelectionGroupsClaimMatchesRecordedApplication` replays each signal
+application in the default `child-condition-reopen`, `condition-group-reopen`
+and `signal-wins-group` exports as the live task that claimed it.
+
+`native-3.62.0-select-raced-claim-turns-export.json` (SHA-256
+`7ec62c490a88070eabfd669650042c24e1e0da833a1b21d183d7170a60dc916b`) is an
+export of an open `child-condition-reopen` run from the turn-enrolled server.
+Turn 2 opened for `noise` at event 6. An earlier build of the branch failed
+that task on each attempt. Meanwhile the slow child completed (event 8), and
+Native resolved the selection for it (event 9).
+`TestSelectionGroupsClaimAfterARacedChildWin` claims the signal on turn 2 and
+expects the workflow to complete with the child's result.

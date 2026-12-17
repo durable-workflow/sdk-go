@@ -3,6 +3,7 @@ package worker
 import (
 	"encoding/json"
 	"errors"
+	"time"
 
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
@@ -17,7 +18,23 @@ func selectionKeyOf(member workflowcontext.SelectMember) string {
 	return `"` + member.Kind + `"`
 }
 
-func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, source workflowcontext.Source) (workflowcontext.Selection, error) {
+// selectionLeaf is one command sequence of a selection: a member, or one
+// child of a group member.
+type selectionLeaf struct {
+	workflowcontext.SelectMember
+	planned selectionMember
+}
+
+// selectionCondition is a condition member's authored wait.
+type selectionCondition struct {
+	member    int
+	position  int
+	fields    conditionFields
+	predicate func() bool
+	budget    time.Duration
+}
+
+func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, view workflowcontext.ReadOnlyContext, source workflowcontext.Source) (workflowcontext.Selection, error) {
 	var result workflowcontext.Selection
 	if err := r.canRun(); err != nil {
 		return result, err
@@ -25,161 +42,405 @@ func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, s
 	if err := r.scopeMember(r.takeScope(), "a selection"); err != nil {
 		return result, err
 	}
-	group, admitted := selectionPair(members[0].Kind, members[1].Kind)
-	if len(members) != selectionSize || !admitted {
+	if len(members) != selectionSize {
 		r.fault = errors.New("workflow selection has an unsupported member pair")
 		return result, r.fault
 	}
-	delays := make([]int64, len(members))
+	group, admitted := selectionPair(members[0].Kind, members[1].Kind)
+	if !admitted || selectionKeyOf(members[0]) == selectionKeyOf(members[1]) {
+		r.fault = errors.New("workflow selection has an unsupported member pair")
+		return result, r.fault
+	}
+	base := r.nextSequence()
+	var leaves []selectionLeaf
+	var condition *selectionCondition
 	waits := false
 	for index, member := range members {
+		children := []workflowcontext.SelectMember{member}
+		if member.Kind == "group" {
+			children = member.Group
+		}
+		if len(children) == 0 || len(leaves)+len(children) > parallelBatchLimit {
+			r.fault = errors.New("workflow selection group has no children or exceeds the command batch limit")
+			return result, r.fault
+		}
+		memberBase := base + len(leaves)
+		for _, child := range children {
+			if member.Kind == "group" && child.Kind != "child" {
+				r.fault = errors.New("workflow selection group holds a member that is not a child workflow")
+				return result, r.fault
+			}
+			leaves = append(leaves, selectionLeaf{SelectMember: child, planned: selectionMember{
+				base: base, index: len(leaves), member: index, memberBase: memberBase, memberSize: len(children),
+				key: selectionKeyOf(member), kind: member.Kind, group: group,
+			}})
+		}
 		switch member.Kind {
-		case "timer":
-			delay, err := r.timerDelay(member.Delay)
+		case "child", "signal", "group":
+			waits = true
+		case "condition":
+			waits = true
+			condition = &selectionCondition{member: index, position: len(leaves) - 1, predicate: member.Predicate, budget: member.Condition.Timeout}
+		}
+	}
+	for index := range leaves {
+		leaves[index].planned.size = len(leaves)
+	}
+	delays := make([]int64, len(leaves))
+	for index, leaf := range leaves {
+		if leaf.Kind == "timer" {
+			delay, err := r.timerDelay(leaf.Delay)
 			if err != nil {
 				r.fault = err
 				return result, err
 			}
 			delays[index] = delay
-		case "child", "signal":
-			waits = true
 		}
-	}
-	base := r.nextSequence()
-	planned := make([]selectionMember, len(members))
-	for index, member := range members {
-		planned[index] = selectionMember{base: base, index: index, key: selectionKeyOf(member), kind: member.Kind, group: group}
 	}
 	if waits && r.cancellation != nil {
 		// Native delivers cancellation to activity/timer selections only.
-		r.fault = errors.New("child and signal selections require a workflow without cancellation delivery")
+		r.fault = errors.New("child, signal and condition selections require a workflow without cancellation delivery")
 		return result, r.fault
 	}
-	if cancelled, err := r.groupCancellation(base, selectionSize, source); cancelled {
+	if condition != nil {
+		won, err := r.prepareSelectionCondition(condition, members[condition.member], view, base, source)
+		if err != nil || won {
+			result.Winner, result.Satisfied = condition.member, true
+			result.Cancel = func(workflowcontext.Source) error {
+				return errors.New("the selection resolved before its other member started")
+			}
+			return result, err
+		}
+	}
+	if cancelled, err := r.groupCancellation(base, len(leaves), source); cancelled {
 		return result, err
 	}
 	if r.cursor == len(r.steps) {
-		if r.offline {
-			return result, r.yield(nil)
-		}
-		if err := r.requestGroupCancellation(base, selectionSize); err != nil {
-			return result, err
-		}
-		explicitPolicy := false
-		for _, member := range members {
-			explicitPolicy = explicitPolicy || member.Activity.CancellationPolicy != "" || member.Child.CancellationPolicy != ""
-		}
-		if !r.timerSelection || len(r.prefix)+selectionSize > parallelBatchLimit || explicitPolicy {
-			r.fault = errors.New("workflow selection is unavailable for this server, command batch, or cancellation policy")
-			return result, r.fault
-		}
-		for index, member := range members {
-			var command workflowCommand
-			switch member.Kind {
-			case "activity":
-				command = activityCommand(member.Name, member.Arguments, member.Activity, source)
-			case "timer":
-				command = workflowCommand{Type: "start_timer", DelaySeconds: delays[index], source: source}
-			case "child":
-				if member.Child.ParentClosePolicy == "request_cancellation" && !r.cooperativeCancellation {
-					r.fault = errors.New("child workflow cancellation policy requires a negotiated cooperative worker")
-					return result, r.fault
-				}
-				command = workflowCommand{
-					Type: "start_child_workflow", WorkflowType: member.Name, Arguments: &avroEnvelope{Codec: "avro", Blob: member.Arguments},
-					ParentClosePolicy: member.Child.ParentClosePolicy, source: source,
-				}
-			case "signal":
-				command = workflowCommand{Type: "open_signal_wait", SignalName: member.Name, source: source}
-			}
-			command.Sequence, command.parallelGroup = base+index, planned[index].wire()
-			r.prefix = append(r.prefix, command)
-		}
-		return result, r.yield(nil)
+		return result, r.scheduleSelection(leaves, delays, condition, source)
 	}
-	pair, complete := selectionSteps(r.steps, r.cursor+1)
-	matches := complete
-	for index, member := range members {
+	block, complete := selectionSteps(r.steps, r.cursor+1)
+	matches := complete && len(block) == len(leaves)
+	for index, leaf := range leaves {
 		if !matches {
 			break
 		}
-		step := pair[index]
-		matches = step.selection == planned[index]
-		switch member.Kind {
+		step := block[index]
+		matches = step.selection == leaf.planned
+		switch leaf.Kind {
 		case "activity":
-			matches = matches && step.activity != nil && step.activity.matches(member.Name, member.Arguments, member.Activity)
+			matches = matches && step.activity != nil && step.activity.matches(leaf.Name, leaf.Arguments, leaf.Activity)
 		case "timer":
 			matches = matches && step.delay == delays[index]
 		case "child":
-			matches = matches && step.child != nil && step.child.identity.WorkflowType == member.Name &&
+			matches = matches && step.child != nil && step.child.identity.WorkflowType == leaf.Name &&
 				step.child.identity.RequestedID == "" && childPolicy(step.child.identity.Cancellation) == "abandon" &&
-				childPolicy(step.child.identity.ParentClose) == childPolicy(member.Child.ParentClosePolicy)
+				childPolicy(step.child.identity.ParentClose) == childPolicy(leaf.Child.ParentClosePolicy)
 		case "signal":
-			matches = matches && step.signal != nil && step.signal.name == member.Name
+			matches = matches && step.signal != nil && step.signal.name == leaf.Name
+		case "condition":
+			matches = matches && step.condition != nil
+			if matches {
+				// A replay keeps the recorded deadline policy.
+				condition.fields.Policy, condition.fields.Budget = step.condition.Policy, step.condition.Budget
+				if err := r.matchCondition(condition.fields, *step.condition, condition.budget, source); err != nil {
+					return result, err
+				}
+			}
 		}
 	}
 	if !matches {
 		return result, r.wrongCommand("recorded selection", r.steps[r.cursor].kind(), source)
 	}
-	history := pair[0].selectionHistory
+	history := block[0].selectionHistory
 	if cancel := r.cancellation; cancel != nil && cancel.delivery == 0 &&
 		(history.resolvedAt == 0 || history.resolvedAt >= cancel.request) {
-		return result, r.requestGroupCancellation(base, selectionSize)
+		return result, r.requestGroupCancellation(base, len(leaves))
+	}
+	span := len(leaves)
+	liveCondition := false
+	if condition != nil {
+		var err error
+		span, liveCondition, err = r.selectionConditionWakes(condition, history, view, span, source)
+		if err != nil || r.suspended {
+			return result, err
+		}
 	}
 	winnerIndex := history.winner
-	if history.resolvedAt == 0 {
+	if liveCondition {
+		winnerIndex = condition.member
+	} else if history.resolvedAt == 0 {
 		// A claimed signal wins when this task applies it: the Server
 		// records the winner on completion.
 		winnerIndex = -1
-		for index, step := range pair {
-			if step.signal != nil && step.signal.pendingApplication && pair[1-index].resolvedAt == 0 {
-				winnerIndex = index
+		for _, step := range block {
+			if step.signal != nil && step.signal.pendingApplication {
+				winnerIndex = step.selection.member
 			}
 		}
 	}
-	if winnerIndex < 0 || (history.resolvedAt != 0 && len(r.turns) != 0 && !history.applied) {
+	if winnerIndex < 0 || (!liveCondition && history.resolvedAt != 0 && len(r.turns) != 0 && !history.applied) {
 		return result, r.yield(nil)
 	}
 	result.Winner = winnerIndex
-	winner := pair[winnerIndex]
-	destination := members[winnerIndex].Destination
+	clock := r.now
 	switch {
-	case winner.activity != nil:
-		if winner.activity.failure != nil {
-			result.Failure = winner.activity.failure
-		} else if err := r.decodeActivityResult(winner.activity, destination); err != nil {
-			return result, err
-		}
-	case winner.child != nil:
-		if winner.child.failure != nil {
-			result.Failure = winner.child.failure
-		} else if err := r.decodeChildResult(winner.child, destination); err != nil {
-			return result, err
-		}
-	case winner.signal != nil:
-		if err := winner.signal.input.Decode(destination); err != nil {
-			r.fault = &workflowHistoryDecodeError{
-				event: "SignalReceived", sequence: winner.signal.receiptSequence, reason: "payload_type_mismatch", cause: err,
+	case liveCondition:
+		result.Satisfied = true
+	case history.resolvedAt == 0:
+		// A live signal winner.
+		for _, step := range block {
+			if step.selection.member == winnerIndex {
+				clock = step.resolved
+				if err := step.signal.input.Decode(members[winnerIndex].Destination); err != nil {
+					r.fault = &workflowHistoryDecodeError{
+						event: "SignalReceived", sequence: step.signal.receiptSequence, reason: "payload_type_mismatch", cause: err,
+					}
+					return result, r.fault
+				}
 			}
-			return result, r.fault
 		}
-	}
-	for range pair {
-		if err := r.advance(winner.resolved); err != nil {
+	default:
+		var err error
+		clock, err = r.selectionWinnerOutcome(&result, members[winnerIndex], block, history, condition)
+		if err != nil {
 			return result, err
 		}
 	}
-	loser := pair[1-winnerIndex]
+	for range span {
+		if err := r.advance(clock); err != nil {
+			return result, err
+		}
+	}
 	if waits {
 		result.Cancel = func(workflowcontext.Source) error {
 			return errors.New("the Server cancels only activity and timer selection losers")
 		}
 		return result, nil
 	}
+	loser := block[1-winnerIndex]
 	result.Cancel = func(source workflowcontext.Source) error {
 		return r.cancelSelectionLoser(history, loser, source)
 	}
 	return result, nil
+}
+
+// prepareSelectionCondition builds a condition member's wait. It reports
+// true when the predicate already holds, before any member starts.
+func (r *workflowReplay) prepareSelectionCondition(condition *selectionCondition, member workflowcontext.SelectMember, view workflowcontext.ReadOnlyContext, base int, source workflowcontext.Source) (bool, error) {
+	if len(r.updateHandlers) != 0 || r.claimedUpdate != nil {
+		// An update can change what the predicate reads. Native has no
+		// selection-level condition re-evaluation after an update.
+		r.fault = errors.New("selections with a condition member require a workflow without update handlers")
+		return false, r.fault
+	}
+	fields, err := makeCondition(member.Condition, conditionOccurrence(nil, r.nextCondition))
+	if err == nil && member.Predicate == nil {
+		err = errors.New("condition requires a predicate")
+	}
+	if err != nil {
+		r.fault = err
+		return false, err
+	}
+	r.nextCondition++
+	if r.anchorConditions && fields.Timeout != nil {
+		fields.Policy, fields.Budget = "occurrence", fields.Timeout
+	}
+	condition.fields = fields
+	if err := r.applyDeliveredSignals(view); err != nil {
+		return false, err
+	}
+	satisfied := r.evaluateCondition(condition.predicate)
+	if r.fault != nil {
+		return false, r.fault
+	}
+	if satisfied && r.cursor < len(r.steps) && r.steps[r.cursor].selectionHistory != nil && r.steps[r.cursor].selection.base == base {
+		return false, r.conditionMismatch("condition_wait_predicate_mismatch", "predicate resolved before a recorded selection opened", source)
+	}
+	return satisfied, nil
+}
+
+// scheduleSelection sends every member's command in one batch.
+func (r *workflowReplay) scheduleSelection(leaves []selectionLeaf, delays []int64, condition *selectionCondition, source workflowcontext.Source) error {
+	if r.offline {
+		return r.yield(nil)
+	}
+	base := leaves[0].planned.base
+	if err := r.requestGroupCancellation(base, len(leaves)); err != nil {
+		return err
+	}
+	explicitPolicy := false
+	for _, leaf := range leaves {
+		explicitPolicy = explicitPolicy || leaf.Activity.CancellationPolicy != "" || leaf.Child.CancellationPolicy != ""
+	}
+	if !r.timerSelection || len(r.prefix)+len(leaves) > parallelBatchLimit || explicitPolicy {
+		r.fault = errors.New("workflow selection is unavailable for this server, command batch, or cancellation policy")
+		return r.fault
+	}
+	if condition != nil && condition.fields.Policy == "occurrence" && !r.anchorConditions {
+		r.fault = errors.New("condition reopen requires the Server's occurrence deadline support")
+		return r.fault
+	}
+	for index, leaf := range leaves {
+		var command workflowCommand
+		switch leaf.Kind {
+		case "activity":
+			command = activityCommand(leaf.Name, leaf.Arguments, leaf.Activity, source)
+		case "timer":
+			command = workflowCommand{Type: "start_timer", DelaySeconds: delays[index], source: source}
+		case "child":
+			if leaf.Child.ParentClosePolicy == "request_cancellation" && !r.cooperativeCancellation {
+				r.fault = errors.New("child workflow cancellation policy requires a negotiated cooperative worker")
+				return r.fault
+			}
+			command = workflowCommand{
+				Type: "start_child_workflow", WorkflowType: leaf.Name, Arguments: &avroEnvelope{Codec: "avro", Blob: leaf.Arguments},
+				ParentClosePolicy: leaf.Child.ParentClosePolicy, source: source,
+			}
+		case "signal":
+			command = workflowCommand{Type: "open_signal_wait", SignalName: leaf.Name, source: source}
+		case "condition":
+			command = workflowCommand{Type: "open_condition_wait", conditionFields: condition.fields, source: source}
+		}
+		command.Sequence, command.parallelGroup = base+index, leaf.planned.wire()
+		r.prefix = append(r.prefix, command)
+	}
+	return r.yield(nil)
+}
+
+// selectionConditionWakes replays a condition member's wakes that came
+// before the selection resolved. A false wake reopens the member's wait. It
+// returns the selection's step span and whether the condition wins on this
+// live task.
+func (r *workflowReplay) selectionConditionWakes(condition *selectionCondition, history *selectionHistory, view workflowcontext.ReadOnlyContext, span int, source workflowcontext.Source) (int, bool, error) {
+	current := r.cursor + condition.position
+	var deadline time.Time
+	for {
+		step := r.steps[current]
+		wait := step.condition
+		if deadline.IsZero() {
+			deadline = wait.deadline
+		}
+		wake := wait.signal
+		if wake == nil || wait.fired || step.resolved.IsZero() {
+			return span, false, nil
+		}
+		if history.resolvedAt != 0 && history.terminal != current && (wake.application == 0 || wake.application > history.resolvedAt) {
+			// The wake follows another member's win.
+			return span, false, nil
+		}
+		if err := r.applyConditionSignal(wake, view); err != nil {
+			r.fault = err
+			return span, false, err
+		}
+		satisfied := r.evaluateCondition(condition.predicate)
+		if r.fault != nil {
+			return span, false, r.fault
+		}
+		if !wake.applied {
+			if satisfied {
+				return span, true, nil
+			}
+			fields := condition.fields
+			fields.Timeout = remainingConditionTime(deadline, wake.at, condition.budget)
+			condition.fields = fields
+			if len(r.prefix) == parallelBatchLimit {
+				r.fault = errors.New("workflow selection condition reopen exceeds the command batch limit")
+				return span, false, r.fault
+			}
+			planned := step.selection
+			planned.reopen = false
+			r.prefix = append(r.prefix, workflowCommand{
+				Type: "open_condition_wait", Sequence: r.nextSequence() + span,
+				conditionFields: fields, parallelGroup: planned.wire(), source: source,
+			})
+			return span, false, r.yield(nil)
+		}
+		if satisfied != !wait.reopened || (satisfied && (history.resolvedAt == 0 || history.terminal != current)) {
+			return span, false, r.conditionMismatch("condition_wait_predicate_mismatch",
+				"selection condition no longer reproduces its recorded wake", source)
+		}
+		if satisfied {
+			return span, false, nil
+		}
+		next := r.cursor + span
+		if next >= len(r.steps) || !r.steps[next].selection.reopen || r.steps[next].selectionHistory != history {
+			return span, false, r.conditionMismatch("selection_condition_reopen_missing", "recorded false wake is missing its reopened wait", source)
+		}
+		fields := condition.fields
+		fields.Timeout = remainingConditionTime(deadline, wake.at, condition.budget)
+		if fields.Policy == "occurrence" && !deadline.Equal(r.steps[next].condition.deadline) && !r.steps[next].condition.deadline.IsZero() {
+			return span, false, r.conditionMismatch("selection_condition_deadline_mismatch", "condition reopen changed its occurrence deadline", source)
+		}
+		if err := r.matchCondition(fields, *r.steps[next].condition, condition.budget, source); err != nil {
+			return span, false, err
+		}
+		condition.fields = fields
+		current = next
+		span++
+	}
+}
+
+// selectionWinnerOutcome reads the recorded winner's result or failure. It
+// returns the workflow clock after the selection.
+func (r *workflowReplay) selectionWinnerOutcome(result *workflowcontext.Selection, member workflowcontext.SelectMember, block []replayStep, history *selectionHistory, condition *selectionCondition) (time.Time, error) {
+	winner := r.steps[history.terminal]
+	switch member.Kind {
+	case "group":
+		if winner.child.failure != nil {
+			result.Failure = winner.child.failure
+			return winner.resolved, nil
+		}
+		offset := 0
+		for _, step := range block {
+			if step.selection.member != result.Winner {
+				continue
+			}
+			if err := r.decodeChildResult(step.child, member.Group[offset].Destination); err != nil {
+				return time.Time{}, err
+			}
+			offset++
+		}
+		return winner.resolved, nil
+	case "condition":
+		if !winner.condition.fired {
+			// The wake replay evaluated the predicate before the win.
+			result.Satisfied = true
+			if !winner.condition.clock.IsZero() {
+				return winner.condition.clock, nil
+			}
+			return r.now, nil
+		}
+		// A timeout evaluates the predicate at the fired clock.
+		if winner.resolved.Before(r.now) {
+			r.fault = errors.New("command history moved the replay clock backwards")
+			return time.Time{}, r.fault
+		}
+		r.now = winner.resolved
+		result.Satisfied = r.evaluateCondition(condition.predicate)
+		return winner.resolved, r.fault
+	}
+	switch {
+	case winner.activity != nil:
+		if winner.activity.failure != nil {
+			result.Failure = winner.activity.failure
+		} else if err := r.decodeActivityResult(winner.activity, member.Destination); err != nil {
+			return time.Time{}, err
+		}
+	case winner.child != nil:
+		if winner.child.failure != nil {
+			result.Failure = winner.child.failure
+		} else if err := r.decodeChildResult(winner.child, member.Destination); err != nil {
+			return time.Time{}, err
+		}
+	case winner.signal != nil:
+		if err := winner.signal.input.Decode(member.Destination); err != nil {
+			r.fault = &workflowHistoryDecodeError{
+				event: "SignalReceived", sequence: winner.signal.receiptSequence, reason: "payload_type_mismatch", cause: err,
+			}
+			return time.Time{}, r.fault
+		}
+	}
+	return winner.resolved, nil
 }
 
 func (r *workflowReplay) nextSelectionCancellation() *selectionHistory {

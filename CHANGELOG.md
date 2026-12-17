@@ -6,6 +6,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `workflow.Select` accepts a child workflow or a child group with a
+  condition, and a child group with a signal, in either order (sdk-go#292).
+  - `workflow.PrepareCondition(options, predicate)` returns a condition
+    future. Its `Get` works as `AwaitCondition` does. In a selection, a
+    signal that leaves the predicate false reopens the same wait with the
+    rest of its timeout. An already-true predicate wins at once, and the
+    other member doesn't start. A losing condition isn't evaluated again,
+    and later signals still run their handlers.
+  - `workflow.PrepareChildGroup(futures...)` groups child workflow futures
+    into one member. It wins when its last child completes, or at its first
+    child failure. Its `Get` returns the results in order, as `All` does,
+    and each child future returns its own outcome. The children of a losing
+    group keep running under their parent-close policy.
+  - Replay consumes the recorded winner, including histories from servers
+    with `DW_WORKFLOW_TURN_ENROLLMENT=true`. `CancelLosers` returns an error
+    for these selections, and `All` doesn't take condition or child group
+    futures.
+
+### Fixed
+
+- On a server with workflow turn enrollment, a workflow task that claimed a
+  signal for a `Select` member failed on every attempt, so the run never
+  continued. This affected a signal member that wins, and a claim that
+  arrives after Native resolved the selection for a child workflow
+  (sdk-go#292).
+
 ## [workflowtest 1.14.0] - 2026-12-17
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.14.0,

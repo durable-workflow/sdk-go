@@ -7,12 +7,15 @@ import (
 
 // SelectMember is one prepared operation in a selection.
 type SelectMember struct {
-	Kind        string // activity, timer, child or signal
+	Kind        string // activity, timer, child, signal, condition or group
 	Name        string // activity type, child workflow type or signal name
 	Arguments   string
 	Activity    ActivityOptions
 	Child       ChildWorkflowOptions
 	Delay       time.Duration
+	Condition   Condition
+	Predicate   func() bool
+	Group       []SelectMember // a group's child workflows
 	Destination any
 }
 
@@ -20,10 +23,12 @@ type SelectMember struct {
 type Selection struct {
 	Winner  int
 	Failure error
-	Cancel  func(Source) error
+	// Satisfied is a winning condition's result.
+	Satisfied bool
+	Cancel    func(Source) error
 }
 
-type selectionRuntime func([]SelectMember, Source) (Selection, error)
+type selectionRuntime func([]SelectMember, ReadOnlyContext, Source) (Selection, error)
 
 func WithSelectionRuntime(ctx Context, run selectionRuntime) Context {
 	ctx.selection = run
@@ -35,5 +40,5 @@ func Select(ctx Context, members []SelectMember, source Source) (Selection, erro
 		return Selection{}, errors.New("workflow selection requires an executing workflow")
 	}
 	ctx.observe()
-	return ctx.selection(members, source)
+	return ctx.selection(members, ctx.view, source)
 }

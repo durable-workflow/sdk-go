@@ -27,6 +27,7 @@ type stepEvent struct {
 	ConditionID          string          `json:"condition_wait_id"`
 	ConditionClockPolicy string          `json:"condition_wait_resolution_clock_policy"`
 	ConditionInputOrder  string          `json:"condition_wait_input_order"`
+	ConditionReopened    bool            `json:"condition_wait_reopened"`
 	ConditionSignalID    string          `json:"workflow_signal_id"`
 	InputReceiptSequence int             `json:"input_receipt_sequence"`
 	UpdateID             string          `json:"update_id"`
@@ -221,6 +222,12 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 				}
 				continue
 			}
+			if payload.Index >= 1 && payload.Index <= len(steps) && steps[payload.Index-1].selectionHistory != nil {
+				if err := steps[payload.Index-1].recordSelectionConditionTimer(event, payload); err != nil {
+					return nil, nil, err
+				}
+				continue
+			}
 			if len(steps) == 0 || payload.Index != len(steps) {
 				return nil, nil, errors.New("condition timer event has no matching wait sequence")
 			}
@@ -262,6 +269,11 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			if err := recordSelectionCancellation(event, steps); err != nil {
 				return nil, nil, err
 			}
+		case "SelectionCandidateReady":
+			// Native records a candidate only for a selection whose condition
+			// member reads inputs in durable receipt order. Go conditions
+			// don't request that order, so no Go selection reaches it.
+			return nil, nil, errors.New("selection candidate needs a condition_wait_input_order condition, which Go workflows don't author")
 		case "UpdateAccepted", "UpdateApplied", "UpdateCompleted", "UpdateRejected":
 			// The update projection handles outcomes independently of authored
 			// workflow commands.
@@ -281,11 +293,33 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			}
 		case "TimerScheduled", "ActivityScheduled", "ChildWorkflowScheduled", "SideEffectRecorded", "SignalWaitOpened", "ConditionWaitOpened", "VersionMarkerRecorded", "ExternalSignalRequested":
 			var conditionMember parallelConditionMember
+			var selected selectionMember
 			if event.Kind == "ConditionWaitOpened" {
-				conditionMember, err = payload.parallelGroup.condition()
+				selected, err = payload.parallelGroup.selection(payload.Index, "condition")
+				if err == nil && selected.base == 0 {
+					conditionMember, err = payload.parallelGroup.condition()
+				}
 				if err != nil {
 					return nil, nil, err
 				}
+				if selected.base != 0 && (options.cancellation != nil || payload.ConditionInputOrder != "") {
+					return nil, nil, errors.New("selection condition replay requires unordered wait outcomes without cancellation delivery")
+				}
+			}
+			if selected.reopen {
+				if payload.Index != len(steps)+1 {
+					return nil, nil, errors.New("reopened selection condition has an unexpected physical wait sequence")
+				}
+				step, err := recordedStep(ctx, event, payload, options.readConditionClock, options.reader)
+				if err != nil {
+					return nil, nil, err
+				}
+				step.openedAt = event.Sequence
+				if err := reopenSelectionCondition(steps, selected, &step); err != nil {
+					return nil, nil, err
+				}
+				steps = append(steps, step)
+				continue
 			}
 			if conditionMember.base != 0 {
 				if options.cancellation != nil || payload.ConditionInputOrder != "" {
@@ -314,7 +348,6 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			}
 			conditionGroup = nil
 			var member parallelBarrierMember
-			var selected selectionMember
 			if event.Kind == "ChildWorkflowScheduled" || event.Kind == "SignalWaitOpened" {
 				kind := "signal"
 				if event.Kind == "ChildWorkflowScheduled" {
@@ -396,6 +429,9 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 				}
 			}
 			step.selection, step.selectionHistory = selected, group
+			if selected.kind == "condition" {
+				group.condition = len(steps) + 1
+			}
 			step.parallelBarrier = member
 			groupInputRequired = groupInputRequired || payload.GroupInputRequired
 			step.requiresGroupInput = groupInputRequired
@@ -591,9 +627,24 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 				}
 				continue
 			}
-			step := &steps[len(steps)-1]
+			if event.Kind == "ConditionWaitSatisfied" && payload.Index >= 1 && payload.Index <= len(steps) &&
+				steps[payload.Index-1].lostSelection() && steps[payload.Index-1].condition != nil {
+				// Native satisfies its latest open condition wait with each
+				// applied signal, including a condition that lost its
+				// selection. The workflow no longer evaluates that condition:
+				// the signal's own application delivers it.
+				if err := steps[payload.Index-1].recordLostConditionWake(payload); err != nil {
+					return nil, nil, err
+				}
+				continue
+			}
+			at := len(steps)
+			if open := openConditionStep(steps); open >= 0 {
+				at = open + 1
+			}
+			step := &steps[at-1]
 			if step.condition != nil {
-				if event.Kind == "ConditionWaitSatisfied" && payload.Index != len(steps) {
+				if event.Kind == "ConditionWaitSatisfied" && payload.Index != at {
 					return nil, nil, errors.New("condition satisfaction has no matching wait sequence")
 				}
 				if options.embeddedHistory && event.Kind == "ConditionWaitSatisfied" &&
@@ -669,6 +720,9 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			return steps, append(deliveries, delivery), nil
 		}
 		step := &steps[len(steps)-1]
+		if open := openConditionStep(steps); open >= 0 {
+			step = &steps[open]
+		}
 		if step.condition != nil {
 			cancel := options.cancellation
 			resolvesWait := cancel == nil || (cancel.delivery != 0 && step.cancellation == nil)

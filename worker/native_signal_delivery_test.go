@@ -146,6 +146,13 @@ type deliveryFixture struct {
 
 func loadDeliveryFixture(t *testing.T, path string) deliveryFixture {
 	t.Helper()
+	return loadClaimFixture(t, path, deliveryRegistry(t))
+}
+
+// loadClaimFixture reads an export of a workflow in registry for replaying
+// its signal claims.
+func loadClaimFixture(t *testing.T, path string, registry *Registry) deliveryFixture {
+	t.Helper()
 	export, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -154,7 +161,7 @@ func loadDeliveryFixture(t *testing.T, path string) deliveryFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	declaration, err := deliveryRegistry(t).declaration()
+	declaration, err := registry.declaration()
 	if err != nil {
 		t.Fatal(err)
 	}

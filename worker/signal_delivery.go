@@ -45,11 +45,29 @@ func deliveredWithoutWait(steps []replayStep, applied historyEvent, pending map[
 	if input == nil || payload.WaitID != input.receipt.WaitID || !strings.HasPrefix(input.receipt.WaitID, bufferedSignalWait) {
 		return false
 	}
-	if len(steps) == 0 {
-		return true
+	return openConditionStep(steps) < 0
+}
+
+// openConditionStep returns the index of the open condition wait that takes
+// a signal: the last recorded wait, or a selection member whose selection
+// is still waiting. It returns -1 when there is none.
+func openConditionStep(steps []replayStep) int {
+	for index := len(steps) - 1; index >= 0; index-- {
+		step := steps[index]
+		if step.condition == nil || !step.resolved.IsZero() || step.parallelCondition.base != 0 {
+			continue
+		}
+		if step.lostSelection() {
+			// Native still satisfies a condition that lost its selection,
+			// but the workflow no longer waits on it.
+			return -1
+		}
+		if index == len(steps)-1 || step.selectionHistory != nil {
+			return index
+		}
+		return -1
 	}
-	last := steps[len(steps)-1]
-	return last.condition == nil || !last.resolved.IsZero()
+	return -1
 }
 
 // checkDeliveryCursor validates the instance cursor advance that precedes a
@@ -118,8 +136,11 @@ func claimHasWait(steps []replayStep, claim *claimedSignal) bool {
 	if len(steps) == 0 {
 		return false
 	}
+	if openConditionStep(steps) >= 0 {
+		return true
+	}
 	last := steps[len(steps)-1]
-	if !last.resolved.IsZero() {
+	if !last.resolved.IsZero() || last.lostSelection() {
 		return false
 	}
 	return last.condition != nil || last.signal != nil && last.signal.name == claim.Name

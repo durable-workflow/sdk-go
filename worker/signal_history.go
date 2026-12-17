@@ -241,13 +241,7 @@ func bufferedSignalReceipt(steps []replayStep, receipt signalPayload) bool {
 	if !strings.HasPrefix(receipt.WaitID, bufferedSignalWait) {
 		return false
 	}
-	if len(steps) != 0 {
-		last := steps[len(steps)-1]
-		if last.condition != nil && last.resolved.IsZero() {
-			return false
-		}
-	}
-	return true
+	return openConditionStep(steps) < 0
 }
 
 // bufferSignal keeps a receipt until a signal wait takes its identity. A
