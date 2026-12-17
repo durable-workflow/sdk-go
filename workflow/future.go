@@ -2,10 +2,12 @@ package workflow
 
 import (
 	"errors"
+	"reflect"
 	"sync"
 	"time"
 
 	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/internal/names"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
@@ -31,7 +33,22 @@ const (
 	activityOperation operationKind = iota + 1
 	timerOperation
 	childOperation
+	signalOperation
 )
+
+func (kind operationKind) String() string {
+	switch kind {
+	case activityOperation:
+		return "activity"
+	case timerOperation:
+		return "timer"
+	case childOperation:
+		return "child"
+	case signalOperation:
+		return "signal"
+	}
+	return ""
+}
 
 type preparedOperation struct {
 	kind      operationKind
@@ -94,6 +111,17 @@ func PrepareChildWorkflowWithOptions[In, Out any](ref durableworkflow.WorkflowRe
 	}}, nil
 }
 
+// PrepareSignal prepares a wait for the next input of a signal, for Select.
+// Get waits for the signal as AwaitSignal does. All does not take signal
+// futures.
+func PrepareSignal[In any](ref durableworkflow.SignalRef[In]) (*Future[In], error) {
+	name := names.TrimWire(ref.Name())
+	if !names.Valid(name) || reflect.TypeFor[In]().Kind() != reflect.Struct {
+		return nil, errors.New("signal future requires a valid wire name and an input struct")
+	}
+	return &Future[In]{operation: preparedOperation{kind: signalOperation, name: name}}, nil
+}
+
 // PrepareTimer prepares a durable timer with the same duration rules as
 // Sleep. The first Get, All or Select call starts the timer.
 func PrepareTimer(duration time.Duration) *Future[durableworkflow.Unit] {
@@ -136,6 +164,9 @@ func All[T any](ctx Context, futures ...*Future[T]) ([]T, error) {
 			continue
 		}
 		positions[future] = i
+		if future != nil && future.operation.kind == signalOperation {
+			return nil, errors.New("workflow.All does not take signal futures")
+		}
 		value, claimed, err := future.claim()
 		if err != nil {
 			return nil, err
@@ -176,6 +207,8 @@ func (future *Future[T]) call(ctx Context, source workflowcontext.Source) (T, er
 		err = workflowcontext.Sleep(ctx.state(), operation.delay, source)
 	case childOperation:
 		err = workflowcontext.CallChildWorkflow(ctx.state(), operation.name, operation.arguments, operation.child, &out, source)
+	case signalOperation:
+		err = workflowcontext.AwaitSignal(ctx.state(), operation.name, &out, source)
 	default:
 		err = workflowcontext.CallActivity(ctx.state(), operation.name, operation.arguments, operation.options, &out, source)
 	}

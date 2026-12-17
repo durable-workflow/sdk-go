@@ -36,6 +36,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   return a child workflow future (sdk-go#292). `Get` starts the child and
   waits for it, and `workflow.All` starts children together with
   activities and timers.
+- `workflow.PrepareSignal` returns a signal future, and `workflow.Select`
+  accepts a child workflow and a signal, two signals with different names,
+  or an activity and a timer in either order (sdk-go#292). A losing child
+  keeps running under its parent-close policy, and a losing signal wait
+  stays open: the next `AwaitSignal` of its name receives the next input,
+  including one the Server applied to the losing wait. `CancelLosers`
+  returns an error for child and signal selections, which the Server
+  doesn't cancel.
 
 ## [workflowtest 1.13.0] - 2026-12-17
 

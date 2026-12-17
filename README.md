@@ -783,11 +783,13 @@ run the remaining compensations after it.
 
 ## Futures and selection
 
-`workflow.PrepareActivity`, `workflow.PrepareChildWorkflow` and
-`workflow.PrepareTimer` return a typed `*workflow.Future`. Its `Get` starts
+`workflow.PrepareActivity`, `workflow.PrepareChildWorkflow`,
+`workflow.PrepareSignal` and `workflow.PrepareTimer` return a typed
+`*workflow.Future`. Its `Get` starts
 the operation and waits for it. `workflow.All(ctx, futures...)` starts a group
 of futures of one result type together, with the group rules of
-`workflow.Parallel`, and returns their results in order.
+`workflow.Parallel`, and returns their results in order. `All` doesn't take
+signal futures.
 
 `workflow.Select(ctx, futures...)` starts its futures together and returns the
 first one the Server records as finished. A retry keeps the selection open,
@@ -817,11 +819,45 @@ losing future, `Get` returns `workflow.ErrSelectionLost`. Call
 `selection.CancelLosers()` to cancel the losers that are still open. A settled
 loser keeps its outcome.
 
-This release selects between one activity future followed by one timer future.
-Live workers require the Server's `activity_timer_selection` version 1
-capability (Native 3.49.0). Use selection in workflows without update
-handlers. Later releases accept more kinds of members without changing these
-signatures.
+`Select` takes two futures, in either order, from these pairs:
+
+- an activity and a timer;
+- a child workflow and a signal;
+- two signals with different names.
+
+Other combinations return an error before anything starts. Live workers
+require the Server's `activity_timer_selection` version 1 capability
+(Native 3.49.0). Use selection in workflows without update handlers.
+
+The Server cancels only activity and timer losers, so `CancelLosers` on a
+child or signal selection returns an error. A losing child keeps running under
+its parent-close policy. A losing signal wait stays open: the next
+`AwaitSignal` of that name receives the next input, including one the Server
+applied to the losing wait. Selections with a child or signal member require a
+workflow without cancellation delivery.
+
+```go
+approval, err := workflow.PrepareSignal(approve)
+if err != nil {
+    return "", err
+}
+review, err := workflow.PrepareChildWorkflow(autoReview, order)
+if err != nil {
+    return "", err
+}
+selection, err := workflow.Select(ctx, review, approval)
+if err != nil {
+    return "", err
+}
+if selection.Index() == 1 {
+    decision, err := approval.Get(ctx)
+    return decision.By, err
+}
+return review.Get(ctx)
+```
+
+Conditions and child-group members follow in a later release without changing
+these signatures.
 
 ## Local activities
 

@@ -315,10 +315,20 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			conditionGroup = nil
 			var member parallelBarrierMember
 			var selected selectionMember
-			if event.Kind == "ChildWorkflowScheduled" {
-				member, err = payload.parallelGroup.barrier(payload.Index, "child")
+			if event.Kind == "ChildWorkflowScheduled" || event.Kind == "SignalWaitOpened" {
+				kind := "signal"
+				if event.Kind == "ChildWorkflowScheduled" {
+					kind = "child"
+				}
+				selected, err = payload.parallelGroup.selection(payload.Index, kind)
 				if err != nil {
 					return nil, nil, err
+				}
+				if selected.base == 0 && kind == "child" {
+					member, err = payload.parallelGroup.barrier(payload.Index, "child")
+					if err != nil {
+						return nil, nil, err
+					}
 				}
 			}
 			if event.Kind == "TimerScheduled" || event.Kind == "ActivityScheduled" {
@@ -481,6 +491,12 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			if payload.Index < 1 || payload.Index > len(steps) {
 				return nil, nil, errors.New("child event has no matching schedule")
 			}
+			if steps[payload.Index-1].selectionHistory != nil {
+				if err := recordSelectionOutcome(ctx, event, payload, steps, options.reader, "child"); err != nil {
+					return nil, nil, err
+				}
+				continue
+			}
 			member, err := payload.parallelGroup.barrier(payload.Index, "child")
 			if err != nil {
 				return nil, nil, err
@@ -551,6 +567,21 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 				buffered = append(buffered, receipt)
 				continue
 			}
+			if target := selectionSignalStep(steps, event.Kind, payload); conditionGroup == nil && target >= 0 {
+				if err := steps[target].recordSignal(ctx, event, payload, options.reader); err != nil {
+					return nil, nil, err
+				}
+				if event.Kind == "SignalApplied" && steps[target].lostSelection() {
+					// Native applied a signal to a wait that already lost
+					// its selection. The next AwaitSignal of its name takes it.
+					deliveries = append(deliveries, steps[target].signal.delivery(event.Sequence))
+					continue
+				}
+				if !steps[target].resolved.IsZero() {
+					steps[target].resolvedAt = event.Sequence
+				}
+				continue
+			}
 			if len(steps) == 0 {
 				return nil, nil, errors.New("signal event does not have an open wait")
 			}
@@ -615,6 +646,20 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 		}
 		if len(steps) == 0 && options.cancellation != nil {
 			return steps, deliveries, nil
+		}
+		for index := range steps {
+			step := &steps[index]
+			if step.selectionHistory != nil && step.signal != nil && step.resolved.IsZero() &&
+				step.signal.event.SignalID == receipt.ID {
+				if !step.lostSelection() {
+					return steps, deliveries, step.acceptClaimedSignal(receipt)
+				}
+				matches, err := sameSignalEnvelope(step.signal.event.Arguments, receipt.Arguments)
+				if err != nil || !matches || step.signal.event.RunID != receipt.Run || step.signal.event.CommandID != receipt.Command {
+					return nil, nil, errors.New("signal claim does not match the received input for its wait")
+				}
+				return steps, append(deliveries, step.signal.delivery(0)), nil
+			}
 		}
 		if options.cancellation == nil && !claimHasWait(steps, receipt) {
 			delivery, err := claimSignalDelivery(receipt, conditionSignals)

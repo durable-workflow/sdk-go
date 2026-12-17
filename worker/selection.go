@@ -1,15 +1,23 @@
 package worker
 
 import (
+	"encoding/json"
 	"errors"
-	"time"
 
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
 const cancelSelectionCommand = "cancel_selection_operation"
 
-func (r *workflowReplay) selectActivityTimer(name, arguments string, options workflowcontext.ActivityOptions, duration time.Duration, destination any, source workflowcontext.Source) (workflowcontext.Selection, error) {
+func selectionKeyOf(member workflowcontext.SelectMember) string {
+	if member.Kind == "signal" {
+		encoded, _ := json.Marshal(member.Name)
+		return string(encoded)
+	}
+	return `"` + member.Kind + `"`
+}
+
+func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, source workflowcontext.Source) (workflowcontext.Selection, error) {
 	var result workflowcontext.Selection
 	if err := r.canRun(); err != nil {
 		return result, err
@@ -17,14 +25,36 @@ func (r *workflowReplay) selectActivityTimer(name, arguments string, options wor
 	if err := r.scopeMember(r.takeScope(), "a selection"); err != nil {
 		return result, err
 	}
-	delay, err := r.timerDelay(duration)
-	if err != nil {
-		r.fault = err
-		return result, err
+	group, admitted := selectionPair(members[0].Kind, members[1].Kind)
+	if len(members) != selectionSize || !admitted {
+		r.fault = errors.New("workflow selection has an unsupported member pair")
+		return result, r.fault
+	}
+	delays := make([]int64, len(members))
+	waits := false
+	for index, member := range members {
+		switch member.Kind {
+		case "timer":
+			delay, err := r.timerDelay(member.Delay)
+			if err != nil {
+				r.fault = err
+				return result, err
+			}
+			delays[index] = delay
+		case "child", "signal":
+			waits = true
+		}
 	}
 	base := r.nextSequence()
-	activity := selectionMember{base: base, index: 0, key: `"activity"`, kind: "activity"}
-	timer := selectionMember{base: base, index: 1, key: `"timer"`, kind: "timer"}
+	planned := make([]selectionMember, len(members))
+	for index, member := range members {
+		planned[index] = selectionMember{base: base, index: index, key: selectionKeyOf(member), kind: member.Kind, group: group}
+	}
+	if waits && r.cancellation != nil {
+		// Native delivers cancellation to activity/timer selections only.
+		r.fault = errors.New("child and signal selections require a workflow without cancellation delivery")
+		return result, r.fault
+	}
 	if cancelled, err := r.groupCancellation(base, selectionSize, source); cancelled {
 		return result, err
 	}
@@ -35,39 +65,103 @@ func (r *workflowReplay) selectActivityTimer(name, arguments string, options wor
 		if err := r.requestGroupCancellation(base, selectionSize); err != nil {
 			return result, err
 		}
-		if !r.timerSelection || len(r.prefix)+selectionSize > parallelBatchLimit ||
-			options.CancellationPolicy != "" {
-			r.fault = errors.New("activity/timer selection is unavailable for this server, command batch, or cancellation policy")
+		explicitPolicy := false
+		for _, member := range members {
+			explicitPolicy = explicitPolicy || member.Activity.CancellationPolicy != "" || member.Child.CancellationPolicy != ""
+		}
+		if !r.timerSelection || len(r.prefix)+selectionSize > parallelBatchLimit || explicitPolicy {
+			r.fault = errors.New("workflow selection is unavailable for this server, command batch, or cancellation policy")
 			return result, r.fault
 		}
-		scheduledActivity := activityCommand(name, arguments, options, source)
-		scheduledActivity.Sequence, scheduledActivity.parallelGroup = base, activity.wire()
-		timerCommand := workflowCommand{
-			Type: "start_timer", Sequence: base + 1, DelaySeconds: delay, parallelGroup: timer.wire(), source: source,
+		for index, member := range members {
+			var command workflowCommand
+			switch member.Kind {
+			case "activity":
+				command = activityCommand(member.Name, member.Arguments, member.Activity, source)
+			case "timer":
+				command = workflowCommand{Type: "start_timer", DelaySeconds: delays[index], source: source}
+			case "child":
+				if member.Child.ParentClosePolicy == "request_cancellation" && !r.cooperativeCancellation {
+					r.fault = errors.New("child workflow cancellation policy requires a negotiated cooperative worker")
+					return result, r.fault
+				}
+				command = workflowCommand{
+					Type: "start_child_workflow", WorkflowType: member.Name, Arguments: &avroEnvelope{Codec: "avro", Blob: member.Arguments},
+					ParentClosePolicy: member.Child.ParentClosePolicy, source: source,
+				}
+			case "signal":
+				command = workflowCommand{Type: "open_signal_wait", SignalName: member.Name, source: source}
+			}
+			command.Sequence, command.parallelGroup = base+index, planned[index].wire()
+			r.prefix = append(r.prefix, command)
 		}
-		r.prefix = append(r.prefix, scheduledActivity, timerCommand)
 		return result, r.yield(nil)
 	}
 	pair, complete := selectionSteps(r.steps, r.cursor+1)
-	if !complete || pair[0].selection != activity || pair[1].selection != timer ||
-		pair[0].activity == nil || !pair[0].activity.matches(name, arguments, options) || pair[1].delay != delay {
-		return result, r.wrongCommand("recorded activity/timer selection", r.steps[r.cursor].kind(), source)
+	matches := complete
+	for index, member := range members {
+		if !matches {
+			break
+		}
+		step := pair[index]
+		matches = step.selection == planned[index]
+		switch member.Kind {
+		case "activity":
+			matches = matches && step.activity != nil && step.activity.matches(member.Name, member.Arguments, member.Activity)
+		case "timer":
+			matches = matches && step.delay == delays[index]
+		case "child":
+			matches = matches && step.child != nil && step.child.identity.WorkflowType == member.Name &&
+				step.child.identity.RequestedID == "" && childPolicy(step.child.identity.Cancellation) == "abandon" &&
+				childPolicy(step.child.identity.ParentClose) == childPolicy(member.Child.ParentClosePolicy)
+		case "signal":
+			matches = matches && step.signal != nil && step.signal.name == member.Name
+		}
 	}
-	group := pair[0].selectionHistory
+	if !matches {
+		return result, r.wrongCommand("recorded selection", r.steps[r.cursor].kind(), source)
+	}
+	history := pair[0].selectionHistory
 	if cancel := r.cancellation; cancel != nil && cancel.delivery == 0 &&
-		(group.resolvedAt == 0 || group.resolvedAt >= cancel.request) {
+		(history.resolvedAt == 0 || history.resolvedAt >= cancel.request) {
 		return result, r.requestGroupCancellation(base, selectionSize)
 	}
-	if group.resolvedAt == 0 || (len(r.turns) != 0 && !group.applied) {
+	winnerIndex := history.winner
+	if history.resolvedAt == 0 {
+		// A claimed signal wins when this task applies it: the Server
+		// records the winner on completion.
+		winnerIndex = -1
+		for index, step := range pair {
+			if step.signal != nil && step.signal.pendingApplication && pair[1-index].resolvedAt == 0 {
+				winnerIndex = index
+			}
+		}
+	}
+	if winnerIndex < 0 || (history.resolvedAt != 0 && len(r.turns) != 0 && !history.applied) {
 		return result, r.yield(nil)
 	}
-	winner := pair[group.winner]
-	if winner.activity != nil {
-		result.ActivityWon = true
+	result.Winner = winnerIndex
+	winner := pair[winnerIndex]
+	destination := members[winnerIndex].Destination
+	switch {
+	case winner.activity != nil:
 		if winner.activity.failure != nil {
 			result.Failure = winner.activity.failure
 		} else if err := r.decodeActivityResult(winner.activity, destination); err != nil {
 			return result, err
+		}
+	case winner.child != nil:
+		if winner.child.failure != nil {
+			result.Failure = winner.child.failure
+		} else if err := r.decodeChildResult(winner.child, destination); err != nil {
+			return result, err
+		}
+	case winner.signal != nil:
+		if err := winner.signal.input.Decode(destination); err != nil {
+			r.fault = &workflowHistoryDecodeError{
+				event: "SignalReceived", sequence: winner.signal.receiptSequence, reason: "payload_type_mismatch", cause: err,
+			}
+			return result, r.fault
 		}
 	}
 	for range pair {
@@ -75,9 +169,15 @@ func (r *workflowReplay) selectActivityTimer(name, arguments string, options wor
 			return result, err
 		}
 	}
-	loser := pair[1-group.winner]
+	loser := pair[1-winnerIndex]
+	if waits {
+		result.Cancel = func(workflowcontext.Source) error {
+			return errors.New("the Server cancels only activity and timer selection losers")
+		}
+		return result, nil
+	}
 	result.Cancel = func(source workflowcontext.Source) error {
-		return r.cancelSelectionLoser(group, loser, source)
+		return r.cancelSelectionLoser(history, loser, source)
 	}
 	return result, nil
 }
