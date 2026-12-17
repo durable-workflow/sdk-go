@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `worker.RunWorkflowInProcess` runs local activities (sdk-go#290). The
+  fake runs inline once, and the history records the local activity as
+  Native does, so `ReplayExport` replays it without the fake.
 - A workflow streams client (sdk-go#291), as the PHP, Python and Rust SDKs
   have. `Client.WorkflowStream` returns a handle that describes, reads with
   an optional long poll, appends with idempotency keys and a backlog limit,

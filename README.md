@@ -900,8 +900,10 @@ same task, so a local activity does not advance `ctx.Now()`.
   does not advertise local activities. Without the opt-in, a local call fails
   its workflow task with `local_activities_not_enabled`.
 - A worker with a payload `Protector`, a cancellation scope and a
-  `workflow.Parallel` branch refuse local activities, and
-  `worker.RunWorkflowInProcess` does not run them yet.
+  `workflow.Parallel` branch refuse local activities.
+- `worker.RunWorkflowInProcess` runs a local activity's fake inline, once,
+  and records it as Native does. As with remote activities there, the fake
+  must succeed.
 
 ## Worker slots
 
@@ -1045,6 +1047,7 @@ the exact SDK release they qualify and are never tagged.
 Register a workflow and its activity fakes in a fresh `worker.Registry` for
 each test. Run the workflow through the worker's replay engine with an explicit
 start time. Sequential timers jump to their scheduled time on a virtual clock.
+Remote and local activities run their fakes, which must succeed.
 
 ```go
 run, err := worker.RunWorkflowInProcess(t.Context(), &registry, flow, input, start)

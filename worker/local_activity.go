@@ -166,6 +166,13 @@ func (lease *workflowLease) extend(expires time.Time) {
 }
 
 // localActivities runs the local activities of one claimed workflow task.
+// localRunner runs a local activity at the replay frontier and returns its
+// record_local_activity command. index is the command's position in the
+// task's prefix.
+type localRunner interface {
+	run(name, arguments string, options workflowcontext.ActivityOptions, index int) (localOutcome, error)
+}
+
 type localActivities struct {
 	registration *Registration
 	ctx          context.Context
