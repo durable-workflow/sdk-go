@@ -284,7 +284,7 @@ type workflowReplay struct {
 	scheduleOrigin     *workflowcontext.ScheduleOrigin
 	// local runs local activities at the frontier. It is nil when the worker
 	// did not opt in, and in offline and observing replays.
-	local *localActivities
+	local localRunner
 }
 
 type replayOptions struct {
@@ -320,7 +320,7 @@ type replayOptions struct {
 	cancellationScopes *cancellationScopeCapability
 	scopeDelivery      bool
 	scopeHistory       *scopeHistory
-	local              *localActivities
+	local              localRunner
 }
 
 func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch) (replayResult, bool) {

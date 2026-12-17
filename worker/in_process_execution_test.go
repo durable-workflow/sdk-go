@@ -310,3 +310,73 @@ func TestInProcessExecutionExportsUnclassifiedWorkflowFailure(t *testing.T) {
 		})
 	}
 }
+
+// A local activity runs its fake inline once, and the history records it
+// as Native does, so it replays without running the fake again (sdk-go#290).
+func TestInProcessExecutionRunsLocalActivities(t *testing.T) {
+	type input struct{ Value string }
+	flow := dw.Workflow[input, string]("fixture.in-process-local")
+	fake := dw.Activity[input, string]("echo")
+	var registry worker.Registry
+	calls := 0
+	if err := worker.RegisterActivity(&registry, fake, func(_ context.Context, args input) (string, error) {
+		calls++
+		return args.Value + "-fake", nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.RegisterWorkflow(&registry, flow, func(ctx workflow.Context, args input) (string, error) {
+		first, err := workflow.CallLocalActivity(ctx, fake, input{Value: args.Value + "-1"})
+		if err != nil {
+			return "", err
+		}
+		second, err := workflow.CallLocalActivity(ctx, fake, input{Value: args.Value + "-2"})
+		if err != nil {
+			return "", err
+		}
+		if err := workflow.Sleep(ctx, time.Hour); err != nil {
+			return "", err
+		}
+		remote, err := workflow.CallActivity(ctx, fake, input{Value: args.Value + "-3"})
+		if err != nil {
+			return "", err
+		}
+		third, err := workflow.CallLocalActivity(ctx, fake, input{Value: args.Value + "-4"})
+		return strings.Join([]string{first, second, remote, third}, ","), err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	run, err := worker.RunWorkflowInProcess(t.Context(), &registry, flow, input{Value: "x"}, time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "x-1-fake,x-2-fake,x-3-fake,x-4-fake"; run.Result != want || calls != 4 {
+		t.Fatalf("completed with %q and %d fake calls, want %q and four", run.Result, calls, want)
+	}
+	if !strings.Contains(string(run.History), `"execution_mode":"local"`) {
+		t.Fatal("history does not mark the local activities")
+	}
+	if err := worker.ReplayExport(t.Context(), &registry, run.History); err != nil {
+		t.Fatalf("replay: %v", err)
+	}
+	if calls != 4 {
+		t.Fatalf("offline replay invoked the fake again, %d calls", calls)
+	}
+
+	options := dw.Workflow[input, string]("fixture.in-process-local-options")
+	if err := worker.RegisterWorkflow(&registry, options, func(ctx workflow.Context, args input) (string, error) {
+		return workflow.CallLocalActivityWithOptions(ctx, fake, args, workflow.LocalActivityOptions{
+			StartToCloseTimeout: time.Minute,
+			RetryPolicy:         &workflow.ActivityRetryPolicy{MaxAttempts: 3, Backoff: []time.Duration{time.Second}},
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	optioned, err := worker.RunWorkflowInProcess(t.Context(), &registry, options, input{Value: "y"}, time.Unix(0, 0))
+	if err != nil || optioned.Result != "y-fake" {
+		t.Fatalf("local activity with options = %q, %v", optioned.Result, err)
+	}
+	if err := worker.ReplayExport(t.Context(), &registry, optioned.History); err != nil {
+		t.Fatalf("replay with options: %v", err)
+	}
+}

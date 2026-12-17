@@ -26,7 +26,8 @@ type InProcessRun[Out any] struct {
 // RunWorkflowInProcess runs the worker's replay engine with a virtual clock
 // and the caller's activity fakes. Give each parallel test its own Registry.
 // Successful activities with default options and sequential timers are
-// supported. An error returned by the workflow fails the run, and the run's
+// supported, and so are successful local activities: the fake runs inline
+// once, and History records the local activity as Native does. An error returned by the workflow fails the run, and the run's
 // History records that failure. Errors after the workflow starts also return the history recorded so far.
 func RunWorkflowInProcess[In, Out any](
 	ctx context.Context, registry *Registry, ref dw.WorkflowRef[In, Out], input In, startTime time.Time,
@@ -85,7 +86,8 @@ func RunWorkflowInProcess[In, Out any](
 		if err := ctx.Err(); err != nil {
 			return run, err
 		}
-		replayed, _ := replayWorkflow(ctx, history.events, startTime, frame, handler, nil)
+		local := &inProcessLocal{ctx: ctx, registered: registered}
+		replayed, _ := runWorkflowReplay(ctx, history.events, startTime, frame, handler, replayOptions{local: local})
 		if replayed.err != nil {
 			if !replayed.workflowReturnedError || len(replayed.prefix) != 0 {
 				return run, replayed.err
@@ -97,8 +99,21 @@ func RunWorkflowInProcess[In, Out any](
 			}
 			return run, replayed.err
 		}
+		for index := range replayed.prefix {
+			if replayed.prefix[index].Type != localActivityCommand {
+				return run, errors.New("in-process workflow reached an unsupported command prefix")
+			}
+			if err := history.recordLocalActivity(now, &replayed.prefix[index]); err != nil {
+				return run, err
+			}
+		}
+		if len(replayed.prefix) != 0 && replayed.command == nil {
+			// The task ended at a wait after its local activities. Record
+			// them and replay again.
+			continue
+		}
 		command := replayed.command
-		if command == nil || len(replayed.prefix) != 0 {
+		if command == nil {
 			return run, errors.New("in-process workflow reached an unsupported wait or command prefix")
 		}
 		switch command.Type {
@@ -215,5 +230,83 @@ func (history *inProcessHistory) runActivity(ctx context.Context, at time.Time, 
 	}
 	activity["status"], activity["result"], activity["closed_at"] = "completed", resultPayload, at
 	attempt["status"], attempt["closed_at"] = "completed", at
+	return nil
+}
+
+// inProcessLocal runs a local activity's fake inline, once, as
+// RunWorkflowInProcess runs remote activities. The fake must succeed, so
+// timeouts and retries never apply; the retry policy is recorded.
+type inProcessLocal struct {
+	ctx        context.Context
+	registered registryDeclaration
+}
+
+func (local *inProcessLocal) run(name, arguments string, options workflowcontext.ActivityOptions, index int) (localOutcome, error) {
+	handler, found := local.registered.ActivityHandlers[name]
+	if !found {
+		return localOutcome{}, fmt.Errorf("no in-process activity fake is registered for %q", name)
+	}
+	envelope, err := json.Marshal(avroEnvelope{Codec: "avro", Blob: arguments})
+	if err != nil {
+		return localOutcome{}, err
+	}
+	result, err := invokeActivity(local.ctx, handler, &activityClaim{PayloadCodec: "avro", Arguments: envelope}, replayPayloadReader{}, nil, ActivityAttemptInfo{})
+	if err != nil {
+		return localOutcome{}, fmt.Errorf("in-process local activity fake %q returned an error: %w", name, err)
+	}
+	value, err := avro.DecodeValue(result)
+	if err != nil {
+		return localOutcome{}, fmt.Errorf("decode in-process local activity result: %w", err)
+	}
+	command := workflowCommand{
+		Type: localActivityCommand, ActivityType: name, Arguments: &avroEnvelope{Codec: "avro", Blob: arguments},
+		RetryPolicy: options.RetryPolicy,
+		Result:      &avroEnvelope{Codec: "avro", Blob: base64.StdEncoding.EncodeToString(result)},
+	}
+	command.Outcome = "completed"
+	command.Attempts = []localAttemptReport{{
+		AttemptID: fmt.Sprintf("local-attempt-%d", index), AttemptNumber: 1, Outcome: "completed", Heartbeats: []localHeartbeat{},
+	}}
+	return localOutcome{command: command, result: value}, nil
+}
+
+// recordLocalActivity records a completed local activity as Native does:
+// schedule, start and completion, each marked local, at one instant.
+func (history *inProcessHistory) recordLocalActivity(at time.Time, command *workflowCommand) error {
+	sequence := 0
+	for _, event := range history.events {
+		if event.Kind == "ActivityScheduled" || event.Kind == "TimerScheduled" {
+			sequence++
+		}
+	}
+	sequence++
+	activityID, attemptID := fmt.Sprintf("activity-%d", sequence), command.Attempts[0].AttemptID
+	fields := map[string]any{
+		"sequence": sequence, "activity_type": command.ActivityType, "activity_execution_id": activityID,
+		"execution_mode": "local", "local_activity": true,
+		"activity": map[string]any{"execution_mode": "local", "arguments": command.Arguments},
+	}
+	if command.RetryPolicy != nil {
+		fields["activity"].(map[string]any)["retry_policy"] = command.RetryPolicy
+	}
+	if err := history.record("ActivityScheduled", at, fields); err != nil {
+		return err
+	}
+	delete(fields, "activity")
+	fields["activity_attempt_id"] = attemptID
+	if err := history.record("ActivityStarted", at, fields); err != nil {
+		return err
+	}
+	fields["result"] = command.Result
+	if err := history.record("ActivityCompleted", at, fields); err != nil {
+		return err
+	}
+	attempt := map[string]any{"id": attemptID, "status": "completed", "started_at": at, "closed_at": at}
+	history.activities = append(history.activities, map[string]any{
+		"id": activityID, "sequence": sequence, "activity_type": command.ActivityType, "execution_mode": "local",
+		"status": "completed", "payload_codec": "avro", "arguments": command.Arguments, "result": command.Result,
+		"created_at": at, "started_at": at, "closed_at": at, "attempt_count": 1, "current_attempt_id": attemptID,
+		"attempts": []map[string]any{attempt},
+	})
 	return nil
 }
