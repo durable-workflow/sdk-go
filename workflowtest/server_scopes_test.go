@@ -138,10 +138,11 @@ func TestPublishedDevServerRunsCancellationScopes(t *testing.T) {
 			_, err = call(ctx, "root")
 			return "", err
 		case "refusals":
-			// A scope cannot hold a signal wait or an abandoned activity.
-			// The worker refuses them before anything reaches history.
-			signal := workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
-				_, err := workflow.AwaitSignal(ctx, dw.Signal[dw.Unit](queue+".go"))
+			// A scope cannot hold a parallel group or an abandoned activity.
+			// The worker refuses them before anything reaches history. Signal
+			// waits join the scope since Native 3.63.0 (SDK v1.14.0).
+			group := workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
+				_, err := workflow.Parallel(ctx, func(ctx workflow.Context) (string, error) { return call(ctx, "branch") })
 				return err
 			})
 			abandon := workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
@@ -151,7 +152,7 @@ func TestPublishedDevServerRunsCancellationScopes(t *testing.T) {
 				return err
 			})
 			var reasons []string
-			for _, err := range []error{signal, abandon} {
+			for _, err := range []error{group, abandon} {
 				var refused *workflow.CancellationScopeError
 				if !errors.As(err, &refused) {
 					return "", fmt.Errorf("refusals: expected a refusal, got %v", err)
