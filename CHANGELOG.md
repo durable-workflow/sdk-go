@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A workflow streams client (sdk-go#291), as the PHP, Python and Rust SDKs
+  have. `Client.WorkflowStream` returns a handle that describes, reads with
+  an optional long poll, appends with idempotency keys and a backlog limit,
+  closes and fails one of a run's output streams, and
+  `Client.ListWorkflowStreams` lists them. Workflow-side emit waits on
+  server#1870.
+
 ## [1.10.0] - 2026-12-17
 
 Adds a schedules client, the schedule origin of a run, and local
