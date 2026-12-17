@@ -761,6 +761,50 @@ capability (Native 3.49.0). Use selection in workflows without update
 handlers. Later releases accept more kinds of members without changing these
 signatures.
 
+## Local activities
+
+A local activity runs inside the workflow task, on the worker that holds it,
+instead of going through an activity queue. Use one for short work that does
+not need its own queue or worker, such as a cache read or a quick
+validation. The worker must opt in, and the activity must be registered on
+the same worker:
+
+```go
+running := worker.New(&registry, worker.Config{TaskQueue: "orders", LocalActivities: true})
+
+// In the workflow:
+reserved, err := workflow.CallLocalActivityWithOptions(ctx, reserve, order, workflow.LocalActivityOptions{
+	StartToCloseTimeout: 10 * time.Second,
+	RetryPolicy:         &workflow.ActivityRetryPolicy{MaxAttempts: 3},
+})
+```
+
+The worker runs every attempt inline, renewing the workflow task's lease
+each second, then sends the outcome and each attempt with the task's
+completion as a `record_local_activity` command. Native writes the same
+`ActivityScheduled` to `ActivityCompleted` or `ActivityFailed` events a remote
+activity gets, marked `local_activity`, and a later task replays the outcome
+from history without running the activity again. The outcome resolves in the
+same task, so a local activity does not advance `ctx.Now()`.
+
+- With no timeout set, an attempt gets a one-hour start-to-close timeout.
+  `ScheduleToCloseTimeout` bounds all attempts and their backoff, and
+  `HeartbeatTimeout` needs `worker.RecordActivityHeartbeat` calls. A policy
+  can allow at most 100 attempts.
+- A failure reaches the workflow as `*durableworkflow.ActivityError`, with
+  the activity's `*durableworkflow.ApplicationError` as its cause, as for a
+  remote activity. A timeout sets `TimeoutKind`.
+- If the claim ends while an activity runs, because a lease renewal is
+  refused or the run's cancellation is requested, the worker reports nothing
+  and the Server's repair gives the task to a worker that runs it again. Make
+  local activities safe to repeat.
+- Registration fails with `local_activities_unavailable` on a Server that
+  does not advertise local activities. Without the opt-in, a local call fails
+  its workflow task with `local_activities_not_enabled`.
+- A worker with a payload `Protector`, a cancellation scope and a
+  `workflow.Parallel` branch refuse local activities, and
+  `worker.RunWorkflowInProcess` does not run them yet.
+
 ## Worker slots
 
 `worker.Config.MaxConcurrentWorkflowTasks` and `MaxConcurrentActivityTasks`

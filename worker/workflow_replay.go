@@ -128,6 +128,7 @@ type workflowCommand struct {
 	*selectionReceipt
 	updateCommand
 	conditionFields
+	localActivityFields
 	workflowcontext.ActivityTimeouts
 	TaskQueue          string                               `json:"queue,omitempty"`
 	RetryPolicy        *workflowcontext.ActivityRetryPolicy `json:"retry_policy,omitempty"`
@@ -206,6 +207,9 @@ type activityStep struct {
 	// reused marks a completion a redrive copied without its arguments or
 	// options.
 	reused bool
+	// local marks an activity the workflow worker ran and recorded with its
+	// task (execution_mode local).
+	local bool
 }
 
 type replayResult struct {
@@ -278,6 +282,9 @@ type workflowReplay struct {
 	handlerRequests    map[int]bool
 	updateRequests     []workflowCommand
 	scheduleOrigin     *workflowcontext.ScheduleOrigin
+	// local runs local activities at the frontier. It is nil when the worker
+	// did not opt in, and in offline and observing replays.
+	local *localActivities
 }
 
 type replayOptions struct {
@@ -313,6 +320,7 @@ type replayOptions struct {
 	cancellationScopes *cancellationScopeCapability
 	scopeDelivery      bool
 	scopeHistory       *scopeHistory
+	local              *localActivities
 }
 
 func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch) (replayResult, bool) {
@@ -377,6 +385,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		cancellation: options.cancellation, cooperativeCancellation: options.cooperativeCancellation,
 		timerSelection: options.timerSelection, externalSignals: options.externalSignals,
 		scopes: recorded.scopes, cancellationScopes: options.cancellationScopes, scopeDelivery: options.scopeDelivery,
+		local: options.local,
 	}
 	if origin, ok := scheduleOrigin(commands); ok {
 		r.scheduleOrigin = &origin
@@ -459,6 +468,7 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 	ctx = workflowcontext.WithScopeRuntime(ctx, r.scopeRuntime())
 	ctx = workflowcontext.WithConditionRuntime(ctx, r.awaitCondition)
 	ctx = workflowcontext.WithChildRuntime(ctx, r.callChildWorkflow)
+	ctx = workflowcontext.WithLocalActivityRuntime(ctx, r.callLocalActivity)
 	ctx = workflowcontext.WithExternalSignalRuntime(ctx, r.signalExternal)
 	ctx = workflowcontext.WithParallelRuntime(ctx, r.parallel)
 	ctx = workflowcontext.WithSelectionRuntime(ctx, r.selectActivityTimer)
@@ -607,7 +617,7 @@ func (r *workflowReplay) callActivity(name, arguments string, options workflowco
 	if step.parallelBarrier.base != 0 {
 		return r.wrongCommand("activity", "parallel activities", source)
 	}
-	if step.activity == nil {
+	if step.activity == nil || step.activity.local {
 		return r.wrongCommand("activity", step.kind(), source)
 	}
 	if err := r.sameScope(step, scope, "activity", source); err != nil {
@@ -743,6 +753,9 @@ func (step replayStep) kind() string {
 			return "scope cancellation request"
 		}
 		return "cancellation scope"
+	}
+	if step.activity != nil && step.activity.local {
+		return "local activity"
 	}
 	if step.activity != nil {
 		return "activity"

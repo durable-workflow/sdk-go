@@ -201,7 +201,7 @@ func testActivityHistoryFetchAndOfflineReplay(t *testing.T, protected bool) {
 		called := callbacks.Load()
 		inputOpened := protector.inputOpened.Load()
 		resultOpened := protector.resultOpened.Load()
-		replay, abandoned := registration.replayClaim(t.Context(), workflowTaskPath+"/task-1", claim)
+		replay, abandoned := registration.replayClaim(t.Context(), workflowTaskPath+"/task-1", claim, nil)
 		if corruptedID == inputID {
 			var fault *payloadReferenceReadError
 			if abandoned || replay.command != nil || !errors.As(replay.err, &fault) ||

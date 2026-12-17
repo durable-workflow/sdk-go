@@ -173,7 +173,15 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 		}
 	}()
 
-	taskContext, cancel := context.WithDeadline(taskParent, claim.LeaseExpires)
+	var taskContext context.Context
+	var cancel context.CancelFunc
+	var lease *workflowLease
+	if r.localActivities {
+		// A local activity renews the lease, so the deadline moves with it.
+		taskContext, lease, cancel = newWorkflowLease(taskParent, claim.LeaseExpires)
+	} else {
+		taskContext, cancel = context.WithDeadline(taskParent, claim.LeaseExpires)
+	}
 	defer cancel()
 	taskContext, finishTrace := r.traceClaim(taskContext, claim)
 	if finishTrace != nil {
@@ -188,7 +196,7 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 	var replay replayResult
 	var abandoned bool
 	intercepted := interceptedWorkflowTask(taskContext, r.interceptors, r.workflowTaskInfo(claim), func() error {
-		replay, abandoned = r.replayClaim(taskContext, path, claim)
+		replay, abandoned = r.replayClaim(taskContext, path, claim, lease)
 		if replay.err != nil && !replay.workflowReturnedError {
 			return replay.err
 		}
@@ -270,7 +278,7 @@ func (r *Registration) workflowTaskInfo(claim *workflowClaim) WorkflowTaskInfo {
 	}
 }
 
-func (r *Registration) replayClaim(ctx context.Context, path string, claim *workflowClaim) (replayResult, bool) {
+func (r *Registration) replayClaim(ctx context.Context, path string, claim *workflowClaim, lease *workflowLease) (replayResult, bool) {
 	hasCancellation := len(claim.Cancellation) != 0 && string(claim.Cancellation) != "null"
 	handler, registered := r.workflows[claim.Type]
 	if !registered {
@@ -306,7 +314,15 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 			return replayResult{err: err, skipReport: hasCancellation}, false
 		}
 		options.watch = newWorkflowWatch(ctx, r.logger, r.warningAfter, claim.Type, claim.RunID)
-		return runWorkflowReplay(ctx, history.Events, clock.Start, input, handler, options)
+		if lease != nil {
+			options.local = &localActivities{registration: r, ctx: ctx, lease: lease, claim: claim, path: path}
+		}
+		result, abandoned := runWorkflowReplay(ctx, history.Events, clock.Start, input, handler, options)
+		if errors.Is(result.err, errLocalClaimLost) {
+			// The Server's repair reclaims the task; report nothing.
+			result.skipReport = true
+		}
+		return result, abandoned
 	}
 	scoped := func(history workflowHistoryPage, cancel *cancellationReplay) (replayResult, bool) {
 		if r.cancellationScopes == nil || claim.UpdateID != "" {

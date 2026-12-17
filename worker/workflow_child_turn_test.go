@@ -213,11 +213,11 @@ func TestClaimWithPlainChildInputDoesNotRequireStagedPatches(t *testing.T) {
 	}, workflowTurnsProtocol)
 	var logs capturedRecords
 	worker.logger = slog.New(captureHandler{store: &logs})
-	if result, _ := worker.replayClaim(t.Context(), "/api/worker/workflow-tasks/task-1", &claim); result.err == nil || called {
+	if result, _ := worker.replayClaim(t.Context(), "/api/worker/workflow-tasks/task-1", &claim, nil); result.err == nil || called {
 		t.Fatalf("unacknowledged child inputs reached workflow code: %v", result.err)
 	}
 	worker.childTurnInputs = true
-	replayed, abandoned := worker.replayClaim(t.Context(), "/api/worker/workflow-tasks/task-1", &claim)
+	replayed, abandoned := worker.replayClaim(t.Context(), "/api/worker/workflow-tasks/task-1", &claim, nil)
 	if abandoned || !called || replayed.err != nil || replayed.command == nil ||
 		replayed.command.Type != "complete_workflow" || replayed.command.Result == nil ||
 		replayed.command.Result.Blob != encodeHistoryValue(t, "same") {
