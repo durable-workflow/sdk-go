@@ -32,6 +32,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   full `parallel_group_path`, outermost frame first, as the PHP, Python and
   Rust SDKs record them, and its results return to the branch. A nested
   group can't hold condition waits.
+- `workflow.PrepareChildWorkflow` and `PrepareChildWorkflowWithOptions`
+  return a child workflow future (sdk-go#292). `Get` starts the child and
+  waits for it, and `workflow.All` starts children together with
+  activities and timers.
 
 ## [workflowtest 1.13.0] - 2026-12-17
 

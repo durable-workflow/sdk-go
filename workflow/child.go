@@ -71,31 +71,39 @@ func CallChildWorkflowWithOptions[In, Out any](ctx Context, ref durableworkflow.
 func callChildWorkflow[In, Out any](ctx Context, ref durableworkflow.WorkflowRef[In, Out], input In, options ChildWorkflowOptions, source workflowcontext.Source) (Out, error) {
 	defer workflowcontext.Pause(ctx.state())()
 	var result Out
+	name, blob, prepared, err := childCall(ref, input, options)
+	if err != nil {
+		return result, err
+	}
+	err = workflowcontext.CallChildWorkflow(ctx.state(), name, blob, prepared, &result, source)
+	return result, err
+}
+
+// childCall validates a child call and encodes its input.
+func childCall[In, Out any](ref durableworkflow.WorkflowRef[In, Out], input In, options ChildWorkflowOptions) (string, string, workflowcontext.ChildWorkflowOptions, error) {
+	var prepared workflowcontext.ChildWorkflowOptions
 	switch options.CancellationPolicy {
 	case "", ChildCancellationAbandon, ChildCancellationTryCancel, ChildCancellationWaitForCompletion:
 	default:
-		return result, errors.New("invalid child workflow cancellation policy")
+		return "", "", prepared, errors.New("invalid child workflow cancellation policy")
 	}
 	switch options.ParentClosePolicy {
 	case "", ParentCloseAbandon, ParentCloseRequestCancel, ParentCloseRequestCancellation, ParentCloseTerminate:
 	default:
-		return result, errors.New("invalid child workflow parent-close policy")
+		return "", "", prepared, errors.New("invalid child workflow parent-close policy")
 	}
 	name := names.TrimWire(ref.Name())
 	if !names.Valid(name) || len(name) > 191 || reflect.TypeFor[In]().Kind() != reflect.Struct {
-		return result, errors.New("child workflow requires a name of at most 191 bytes and one input struct")
+		return "", "", prepared, errors.New("child workflow requires a name of at most 191 bytes and one input struct")
 	}
 	arguments, err := avro.ValueOf([]any{input})
 	if err != nil {
-		return result, err
+		return "", "", prepared, err
 	}
 	blob, err := avro.EncodeBlob(arguments)
 	if err != nil {
-		return result, err
+		return "", "", prepared, err
 	}
-	err = workflowcontext.CallChildWorkflow(ctx.state(), name, blob, workflowcontext.ChildWorkflowOptions{
-		CancellationPolicy: string(options.CancellationPolicy),
-		ParentClosePolicy:  string(options.ParentClosePolicy),
-	}, &result, source)
-	return result, err
+	prepared.CancellationPolicy, prepared.ParentClosePolicy = string(options.CancellationPolicy), string(options.ParentClosePolicy)
+	return name, blob, prepared, nil
 }

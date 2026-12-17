@@ -10,7 +10,7 @@ import (
 )
 
 // Future is a durable operation prepared in the current workflow execution.
-// PrepareActivity and PrepareTimer create futures. Get, All and Select start
+// PrepareActivity, PrepareChildWorkflow and PrepareTimer create futures. Get, All and Select start
 // the operation at that point in workflow history. Keep a future within the
 // workflow execution that prepared it.
 //
@@ -30,6 +30,7 @@ type operationKind int
 const (
 	activityOperation operationKind = iota + 1
 	timerOperation
+	childOperation
 )
 
 type preparedOperation struct {
@@ -38,6 +39,7 @@ type preparedOperation struct {
 	arguments string
 	options   workflowcontext.ActivityOptions
 	delay     time.Duration
+	child     workflowcontext.ChildWorkflowOptions
 }
 
 // Awaitable is a future of any result type. Select takes Awaitable values so
@@ -73,6 +75,25 @@ func PrepareActivityWithOptions[In, Out any](ref durableworkflow.ActivityRef[In,
 	}}, nil
 }
 
+// PrepareChildWorkflow snapshots a child workflow's input with default
+// policies. The first Get or All call starts the child.
+func PrepareChildWorkflow[In, Out any](ref durableworkflow.WorkflowRef[In, Out], input In) (*Future[Out], error) {
+	return PrepareChildWorkflowWithOptions(ref, input, ChildWorkflowOptions{})
+}
+
+// PrepareChildWorkflowWithOptions snapshots a child workflow's input and
+// policies. The first Get or All call starts the child. In an All group, a
+// child takes no explicit cancellation policy.
+func PrepareChildWorkflowWithOptions[In, Out any](ref durableworkflow.WorkflowRef[In, Out], input In, options ChildWorkflowOptions) (*Future[Out], error) {
+	name, arguments, prepared, err := childCall(ref, input, options)
+	if err != nil {
+		return nil, err
+	}
+	return &Future[Out]{operation: preparedOperation{
+		kind: childOperation, name: name, arguments: arguments, child: prepared,
+	}}, nil
+}
+
 // PrepareTimer prepares a durable timer with the same duration rules as
 // Sleep. The first Get, All or Select call starts the timer.
 func PrepareTimer(duration time.Duration) *Future[durableworkflow.Unit] {
@@ -97,7 +118,8 @@ func (future *Future[T]) Get(ctx Context) (T, error) {
 // results in input order, including repeated references to the same future.
 // A terminal failure ends the group and is retained on each future started
 // by that call. Activity retries leave the group pending. The futures may mix
-// activities and timers, with the same group restrictions as Parallel.
+// activities, child workflows and timers, with the same group restrictions as
+// Parallel.
 func All[T any](ctx Context, futures ...*Future[T]) ([]T, error) {
 	positions := make(map[*Future[T]]int, len(futures))
 	results := make([]T, len(futures))
@@ -152,6 +174,8 @@ func (future *Future[T]) call(ctx Context, source workflowcontext.Source) (T, er
 	switch operation := future.operation; operation.kind {
 	case timerOperation:
 		err = workflowcontext.Sleep(ctx.state(), operation.delay, source)
+	case childOperation:
+		err = workflowcontext.CallChildWorkflow(ctx.state(), operation.name, operation.arguments, operation.child, &out, source)
 	default:
 		err = workflowcontext.CallActivity(ctx.state(), operation.name, operation.arguments, operation.options, &out, source)
 	}
