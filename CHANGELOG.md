@@ -6,6 +6,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A schedules client (sdk-go#289), as the PHP and Python SDKs have.
+  `Client.CreateSchedule`, `Client.ListSchedules` and `Client.Schedule`
+  return a `ScheduleHandle` that can describe, update, pause, resume,
+  trigger, backfill and delete a schedule, and page its audit history. Action
+  input is encoded at the workflow input boundary, so payload protection
+  applies to the runs a schedule starts.
+- `workflow.ScheduleOriginOf` returns the schedule fire that started a run:
+  its schedule ID, occurrence time and trigger number, read from the run's
+  recorded `ScheduleTriggered` event, as the PHP, Python and Rust SDKs
+  report it.
+
+### Fixed
+
+- The worker replays a run that a schedule started. Native records the
+  schedule's `ScheduleTriggered` event in the run's history, which the
+  worker refused as unsupported, so every scheduled run of a Go workflow
+  retried its first workflow task without completing.
+
 ## [otel 0.4.0] - 2026-12-16
 
 These entries ship in `go.durable-workflow.com/sdk/otel` v0.4.0, tagged

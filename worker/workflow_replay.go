@@ -277,6 +277,7 @@ type workflowReplay struct {
 	operationScope     string
 	handlerRequests    map[int]bool
 	updateRequests     []workflowCommand
+	scheduleOrigin     *workflowcontext.ScheduleOrigin
 }
 
 type replayOptions struct {
@@ -377,6 +378,9 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		timerSelection: options.timerSelection, externalSignals: options.externalSignals,
 		scopes: recorded.scopes, cancellationScopes: options.cancellationScopes, scopeDelivery: options.scopeDelivery,
 	}
+	if origin, ok := scheduleOrigin(commands); ok {
+		r.scheduleOrigin = &origin
+	}
 	for _, step := range steps {
 		if step.selection.index == 0 && step.selectionHistory != nil && step.selectionHistory.cancelledAt != 0 {
 			r.cancelSelections = append(r.cancelSelections, step.selectionHistory)
@@ -445,6 +449,9 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow.Context]) replayResult {
 	ctx := workflowcontext.WithRuntime(func() time.Time { return r.now }, r.sleep, r.callActivity, r.continueAsNew, r.sideEffect, r.awaitSignal, r.watch.pause)
 	ctx = workflowcontext.WithOfflineReplay(ctx, r.offline)
+	if r.scheduleOrigin != nil {
+		ctx = workflowcontext.WithScheduleOrigin(ctx, *r.scheduleOrigin)
+	}
 	ctx = workflowcontext.WithInterruption(ctx, func() bool { return r.suspended || r.fault != nil })
 	if r.logHandler != nil {
 		ctx = workflowcontext.WithLogger(ctx, r.logGate.logger(r.logHandler))

@@ -156,6 +156,35 @@ workflow, before it failed is refused with
 this release record no failed step, so they are refused with
 `unrecorded_failure_boundary`.
 
+### Schedules
+
+`sdk.CreateSchedule` creates a schedule that starts a workflow at every cron
+or interval time in `Spec`. A `ScheduleAction` names the workflow, its task
+queue and its input; build one with `client.ScheduleWorkflow` for a typed
+reference, or `client.ScheduleNamedWorkflow` for a workflow defined elsewhere:
+
+```go
+action, err := client.ScheduleWorkflow(nightlyReport, "reports", ReportInput{Region: "eu"})
+if err != nil {
+	return err
+}
+schedule, err := sdk.CreateSchedule(ctx, client.ScheduleOptions{
+	ID:            "nightly-report",
+	Spec:          client.ScheduleSpec{CronExpressions: []string{"0 3 * * *"}, Timezone: "Europe/Budapest"},
+	Action:        action,
+	OverlapPolicy: client.ScheduleOverlapSkip,
+})
+```
+
+`sdk.Schedule(id)` binds an existing schedule without a request. A handle
+can `Describe`, `Update`, `Pause`, `Resume`, `Trigger` a fire now,
+`Backfill` the fires of a past time range, `Delete`, and page its audit
+`History`, which outlives the schedule. `sdk.ListSchedules` pages the
+namespace's schedules, filtered by status, workflow type or a visibility
+query. Intervals, jitter and timeouts are whole seconds. Inside a run that a
+schedule started, `workflow.ScheduleOriginOf(ctx)` returns the schedule ID,
+occurrence time and trigger number of the fire.
+
 ### Version usage
 
 `sdk.WorkflowVersionUsage` reports which open runs of a workflow type still
