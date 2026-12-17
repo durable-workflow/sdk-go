@@ -6,6 +6,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [workflowtest 1.16.0] - 2026-12-17
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.16.0,
+tagged `workflowtest/v1.16.0`.
+
+### Added
+
+- The published development server now covers Go SDK v1.13.0's features.
+  - Local activities on Native's prepared path (sdk-go#290), in six cases:
+    - a scoped local activity that heartbeats, retries and completes;
+    - a scope cancelled while one runs, under `try_cancel` and under
+      `wait_cancellation_completed`;
+    - local and remote activities in one `workflow.Parallel` group;
+    - recovery after a worker is killed mid-attempt, and after one is
+      deregistered.
+  - Sticky execution (sdk-go#293). A sticky worker gets history suffixes
+    after its first claim and returns the same results as a cold worker. A
+    second worker that takes over the run replays it cold first.
+
+### Changed
+
+- `workflowtest` requires Go SDK v1.13.0 (was v1.12.0).
+
 ## [1.13.0] - 2026-12-17
 
 Local activities now run inside cancellation scopes and `workflow.Parallel`,
