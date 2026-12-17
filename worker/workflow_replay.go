@@ -134,6 +134,7 @@ type workflowCommand struct {
 	TaskQueue          string                               `json:"queue,omitempty"`
 	RetryPolicy        *workflowcontext.ActivityRetryPolicy `json:"retry_policy,omitempty"`
 	CancellationPolicy string                               `json:"cancellation_policy,omitempty"`
+	WorkerSession      *workflowcontext.WorkerSession       `json:"worker_session,omitempty"`
 	ParentClosePolicy  string                               `json:"parent_close_policy,omitempty"`
 	Type               string                               `json:"type"`
 	Sequence           int                                  `json:"sequence,omitempty"`
@@ -671,7 +672,7 @@ func activityCommand(name, arguments string, options workflowcontext.ActivityOpt
 		Type: "schedule_activity", ActivityType: name,
 		Arguments: &avroEnvelope{Codec: "avro", Blob: arguments}, TaskQueue: options.TaskQueue,
 		ActivityTimeouts: options.ActivityTimeouts, RetryPolicy: options.RetryPolicy,
-		CancellationPolicy: options.CancellationPolicy, source: source,
+		CancellationPolicy: options.CancellationPolicy, WorkerSession: options.WorkerSession, source: source,
 	}
 }
 

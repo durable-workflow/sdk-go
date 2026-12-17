@@ -6,6 +6,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Worker sessions route a series of activities to one worker (sdk-go#294).
+  Set `workflow.ActivityOptions.WorkerSession` to a
+  `*workflow.WorkerSessionOptions` on each activity that must run on the
+  session's holder, and set `worker.Config.WorkerSessions` on the workflow
+  worker and the activity workers. Registration fails when the Server
+  doesn't advertise `worker_sessions` (Native 3.62.0 and later).
+  - The first admitted activity creates the session for the worker that
+    polls it. That worker renews the session's lease at half its length,
+    between activities too, until the session is closed, its TTL passes, or
+    the Server refuses a renewal. `worker.Config.MaxConcurrentWorkerSessions`
+    caps the sessions a worker holds, 10 by default, and
+    `worker.Config.SessionCapabilities` lists what it offers sessions'
+    `Requirements`. Worker heartbeats report the free session slots.
+  - `worker.CloseWorkerSession` closes the activity's session when the
+    activity returns, before its outcome is reported. A worker that stops
+    closes the sessions it holds before it deregisters.
+  - When the holder is lost, Native expires or orphans the session, and
+    another worker takes it over for the next activity unless
+    `NoReacquire` is set. An activity in a closed session, or one that can't
+    be taken over, is never started and ends at its schedule-to-start or
+    schedule-to-close timeout. A running activity whose session is lost
+    stops with a cause matching `worker.ErrActivityWorkerLost` and
+    `worker.ErrWorkerSessionLost`.
+  - Replay compares each activity's session with the one Native recorded in
+    `ActivityScheduled`, and refuses a changed or removed session with
+    `activity_identity_mismatch`. History without a recorded session still
+    replays.
+  - `worker.ActivityInfo.WorkerSessionID` names the activity's session.
+
 ## [workflowtest 1.16.0] - 2026-12-17
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.16.0,

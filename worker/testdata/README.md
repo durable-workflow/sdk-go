@@ -436,3 +436,28 @@ released or cancelled.
 `TestNativePreparedLocalActivityExportsReplay` replays each one without
 running an activity, and `TestNativePreparedLocalActivityExportRefusesAChangedCall`
 refuses the `scoped` export for a changed local call.
+
+## Native worker sessions
+
+The `native-3.62.0-worker-session-*-export.json` files are unmodified history
+exports from the dev server pinned by CLI 2.26.0 (Native 3.62.0, schema
+version 2, SQLite), recorded for
+[#294](https://github.com/durable-workflow/sdk-go/issues/294) by the Go worker
+of this change (branched from `d9045517a1a346d54b80344b6677037b8e68ef4e`).
+Every worker set `WorkerSessions` and offered `fs:documents`.
+`sessionLiveWorkflow` in `native_worker_session_test.go` defines the same
+workflow, `fixture.dev-server-session`. Its activities run in the session
+`documents:<mode>` with a four-second lease and a ten-minute TTL. Its
+`release` activity calls `CloseWorkerSession`. Native records the session in
+each activity event, with `null` for the options the command left out.
+
+| Export | What the run recorded | SHA-256 |
+| --- | --- | --- |
+| `several` | Two capable activity workers poll the queue. Three activities run on the same one, across a six-second timer and a five-second activity, each longer than the lease. The last one closes the session. | `783f092eacfa48b913370f420c96438e4a87025e23422a417d06a9694331d1a4` |
+| `closed` | The first activity closes the session. The next one in it is never started, and times out before it starts. | `118b0bc07349e6aee1ac6339804dcf5e781b3e69d0d82f761c896f86146de491` |
+| `lost` | The session sets `NoReacquire`. Its holder runs one activity and is lost without closing the session, which expires with `lease_expired`. Another capable worker polls, and the next activity times out before it starts. | `9b1c23f780a4fca101d0dc0c2a3ed1ef929bf5f7fb9090c62a9d974a0b7108c0` |
+| `taken-over` | The holder runs one activity and is lost, with the default lease. Native orphans the session with `worker_heartbeat_stale` when the holder's registration goes stale, and a worker started after that takes the session over and runs the next activity. | `ec5772cda7e086e5339fd09d70145ca9ebdbc8729d97ed3774be8dfc38117d6e` |
+
+`TestNativeWorkerSessionExportsReplay` replays each one, and
+`TestNativeWorkerSessionExportsRefuseAChangedSession` refuses each export for
+a changed or removed session.

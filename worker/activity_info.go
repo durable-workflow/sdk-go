@@ -14,6 +14,9 @@ type ActivityInfo struct {
 	WorkerID    string
 	// AttemptNumber starts at one. Zero means the Server omitted it.
 	AttemptNumber int
+	// WorkerSessionID names the worker session the attempt runs in, or is
+	// empty outside one (see workflow.WorkerSessionOptions).
+	WorkerSessionID string
 }
 
 // ActivityInfoFromContext returns a snapshot of the callback's claim and

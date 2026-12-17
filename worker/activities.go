@@ -40,6 +40,9 @@ type activityClaim struct {
 	// AdmissionRequired marks a provisional delivery, which the worker
 	// admits before the callback runs (activity_delivery_release_v1).
 	AdmissionRequired bool `json:"admission_required"`
+	// WorkerSession is the session Native admitted the attempt to, with
+	// this worker as its holder.
+	WorkerSession *claimedWorkerSession `json:"worker_session"`
 }
 
 type activityDeadlines struct {
@@ -166,12 +169,21 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	var result []byte
 	var failed error
 	leaseExpires := claim.LeaseExpires
+	// A session the activity asked to close is closed once the callback
+	// returns, before the outcome is reported, so the run's next task can't
+	// schedule an activity into it first.
+	activityContext, endSession := r.beginSessionActivity(activityContext, claim)
+	defer endSession()
 	if registered {
 		activityContext = withActivityLogger(activityContext, r.logger, claim)
-		activityContext = context.WithValue(activityContext, activityInfoKey{}, ActivityInfo{
+		info := ActivityInfo{
 			TaskID: claim.TaskID, ExecutionID: claim.ExecutionID, AttemptID: claim.AttemptID,
 			AttemptNumber: claim.AttemptNumber, RunID: claim.RunID, WorkerID: claim.LeaseOwner,
-		})
+		}
+		if claim.WorkerSession != nil {
+			info.WorkerSessionID = claim.WorkerSession.ID
+		}
+		activityContext = context.WithValue(activityContext, activityInfoKey{}, info)
 		var heartbeats chan activityHeartbeatRequest
 		if r.renewActivity {
 			heartbeats = make(chan activityHeartbeatRequest)
@@ -225,6 +237,7 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 		return true, failed
 	}
 
+	endSession()
 	reportDeadline := leaseExpires
 	if budget := time.Now().Add(5 * time.Second); budget.Before(reportDeadline) {
 		reportDeadline = budget

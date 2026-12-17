@@ -14,6 +14,7 @@ type workerTaskSlots struct {
 	WorkflowAvailable int  `json:"workflow_available"`
 	ActivityAvailable int  `json:"activity_available"`
 	QueryAvailable    *int `json:"query_available,omitempty"`
+	SessionAvailable  *int `json:"session_available,omitempty"`
 }
 
 func (r *Registration) availableTaskSlots() workerTaskSlots {
@@ -30,6 +31,10 @@ func (r *Registration) availableTaskSlots() workerTaskSlots {
 			available = cap(r.querySlot)
 		}
 		slots.QueryAvailable = &available
+	}
+	if r.sessions != nil {
+		available := r.sessions.available()
+		slots.SessionAvailable = &available
 	}
 	return slots
 }
