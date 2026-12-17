@@ -47,6 +47,8 @@ func parallelBarrierPrefix(kind string) string {
 	switch kind {
 	case "activity":
 		return "parallel-activities"
+	case "child":
+		return "parallel-children"
 	case "mixed":
 		return "parallel-calls"
 	}
@@ -67,7 +69,7 @@ func (member parallelPosition) wireWithKind(kind, id string) parallelGroup {
 // member takes its group's kind, which is "mixed" for a group of
 // activities and timers.
 func (group parallelGroup) barrier(sequence int, kind string) (parallelBarrierMember, error) {
-	if group.Kind == "mixed" && (kind == "activity" || kind == "timer") {
+	if group.Kind == "mixed" && (kind == "activity" || kind == "timer" || kind == "child") {
 		kind = "mixed"
 	}
 	position, err := group.position(kind, parallelBarrierPrefix(kind))
@@ -150,8 +152,8 @@ func barrierOutcome(steps []replayStep) parallelBarrierOutcome {
 			allResolved = false
 			continue
 		}
-		if step.activity != nil && step.activity.failure != nil &&
-			(failure.sequence == 0 || step.resolvedAt < failure.sequence) {
+		failed := step.activity != nil && step.activity.failure != nil || step.child != nil && step.child.failure != nil
+		if failed && (failure.sequence == 0 || step.resolvedAt < failure.sequence) {
 			failure = parallelBarrierOutcome{sequence: step.resolvedAt, member: index, failed: true}
 		}
 		if step.resolvedAt > last.sequence {

@@ -579,9 +579,12 @@ returns its results, and the cancellation reaches the next wait. Groups of
 condition waits can't take cancellation delivery, which Native refuses
 ([#285](https://github.com/durable-workflow/sdk-go/issues/285)).
 
-A group may mix activities and timers. The Server records it as one
-`parallel-calls` group, and it waits for every member, takes cancellation
-and runs updates as a single-kind group does
+A group may mix activities, child workflows and timers. The Server records it
+as one `parallel-calls` group, or `parallel-children` when every member is a
+child. A failed activity or child resumes the group at once; otherwise it waits
+for every member. Updates run at any of these groups. Cancellation can't be
+delivered while a group that holds a child waits, which Native refuses, so the
+worker fails that workflow task
 ([#292](https://github.com/durable-workflow/sdk-go/issues/292)).
 
 A workflow with update handlers can use `workflow.Parallel`, `workflow.All`

@@ -19,7 +19,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The worker records it as one `parallel-calls` group of kind `mixed`. A
   failed activity resumes the group at once, and otherwise it waits for
   every member. Cancellation and updates reach it as they reach a
-  single-kind group. Groups with child workflows and nested groups follow.
+  single-kind group.
+- A `workflow.Parallel` group can hold child workflows
+  (sdk-go#292), alone (`parallel-children`) or with activities and timers
+  (`parallel-calls`). A failed child resumes the group at once with its
+  `*dw.ChildWorkflowError`. Updates run at the group. Native refuses
+  cancellation delivery at a group that holds a child, so the worker fails
+  that workflow task, and a grouped child takes no explicit cancellation
+  policy. Nested groups follow.
 
 ## [workflowtest 1.13.0] - 2026-12-17
 

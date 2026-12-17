@@ -10,7 +10,8 @@ import (
 
 func hasParallelWaits(history []historyEvent) bool {
 	for _, event := range history {
-		if event.Kind != "TimerScheduled" && event.Kind != "ConditionWaitOpened" && event.Kind != "ActivityScheduled" {
+		if event.Kind != "TimerScheduled" && event.Kind != "ConditionWaitOpened" && event.Kind != "ActivityScheduled" &&
+			event.Kind != "ChildWorkflowScheduled" {
 			continue
 		}
 		var payload struct {

@@ -52,7 +52,7 @@ func TestReplayTrackedPlainChild(t *testing.T) {
 		}, want: "child outcome differs from its active run"},
 		{name: "grouped result", edit: func(_ *workflowTurnProjection, payload map[string]any) {
 			payload["parallel_group_id"] = "group-1"
-		}, want: "does not name a recorded application"},
+		}, want: "invalid or unsupported parallel group metadata"},
 		{name: "startup event is not a result", edit: func(p *workflowTurnProjection, _ map[string]any) {
 			p.Inputs[0].HistorySequence = 4
 		}, want: "does not name a recorded application"},
