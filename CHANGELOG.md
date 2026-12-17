@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.14.1] - 2026-12-17
+
+Fixes where a signal received just before its scoped wait's cancellation goes
+(sdk-go#402). Histories recorded by v1.14.0 replay unchanged, except a run in
+which a later `AwaitSignal` took such a kept signal, which needed Native 3.63.1
+or later to record. The release passed cross-release replay against v1.14.0
+in both directions before tagging.
+
 ### Fixed
 
 - A signal received just before a scope's cancellation reached its signal
@@ -1966,7 +1974,8 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.14.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.14.1...HEAD
+[1.14.1]: https://github.com/durable-workflow/sdk-go/compare/v1.14.0...v1.14.1
 [1.14.0]: https://github.com/durable-workflow/sdk-go/compare/v1.13.0...v1.14.0
 [1.13.0]: https://github.com/durable-workflow/sdk-go/compare/v1.12.0...v1.13.0
 [1.12.0]: https://github.com/durable-workflow/sdk-go/compare/v1.11.0...v1.12.0
