@@ -181,7 +181,9 @@ can `Describe`, `Update`, `Pause`, `Resume`, `Trigger` a fire now,
 `Backfill` the fires of a past time range, `Delete`, and page its audit
 `History`, which outlives the schedule. `sdk.ListSchedules` pages the
 namespace's schedules, filtered by status, workflow type or a visibility
-query. Intervals, jitter and timeouts are whole seconds.
+query. Intervals, jitter and timeouts are whole seconds. Inside a run that a
+schedule started, `workflow.ScheduleOriginOf(ctx)` returns the schedule ID,
+occurrence time and trigger number of the fire.
 
 ### Version usage
 

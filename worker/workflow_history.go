@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"time"
 
 	dw "go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	payloadcodec "go.durable-workflow.com/sdk/payload"
 )
 
@@ -250,7 +252,7 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			continue
 		case "ScheduleTriggered":
 			// A schedule records the fire that started this run in the run's
-			// own history. It authors nothing.
+			// own history. It authors nothing; scheduleOrigin reads it.
 			continue
 		case "SelectionResolved":
 			if err := recordSelectionWinner(history, event, steps); err != nil {
@@ -896,4 +898,32 @@ func reusedActivityStep(ctx context.Context, event historyEvent, payload stepEve
 		resolved: event.Recorded,
 		activity: &activityStep{name: payload.Activity, reused: true, result: result, resultSequence: event.Sequence},
 	}, nil
+}
+
+// scheduleOrigin reads the fire that started the run from its first
+// ScheduleTriggered event, as the Python and Rust SDKs do. A malformed
+// event names no origin.
+func scheduleOrigin(history []historyEvent) (workflowcontext.ScheduleOrigin, bool) {
+	for _, event := range history {
+		if event.Kind != "ScheduleTriggered" {
+			continue
+		}
+		var fire struct {
+			ScheduleID     string          `json:"schedule_id"`
+			OccurrenceTime string          `json:"occurrence_time"`
+			TriggerNumber  json.RawMessage `json:"trigger_number"`
+		}
+		if json.Unmarshal(event.Payload, &fire) != nil || fire.ScheduleID == "" {
+			return workflowcontext.ScheduleOrigin{}, false
+		}
+		origin := workflowcontext.ScheduleOrigin{ScheduleID: fire.ScheduleID}
+		if occurrence, err := time.Parse(time.RFC3339Nano, fire.OccurrenceTime); err == nil {
+			origin.OccurrenceTime = occurrence
+		}
+		if number, err := strconv.ParseInt(string(fire.TriggerNumber), 10, 64); err == nil && number > 0 {
+			origin.TriggerNumber = number
+		}
+		return origin, true
+	}
+	return workflowcontext.ScheduleOrigin{}, false
 }

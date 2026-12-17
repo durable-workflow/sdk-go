@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   trigger, backfill and delete a schedule, and page its audit history. Action
   input is encoded at the workflow input boundary, so payload protection
   applies to the runs a schedule starts.
+- `workflow.ScheduleOriginOf` returns the schedule fire that started a run:
+  its schedule ID, occurrence time and trigger number, read from the run's
+  recorded `ScheduleTriggered` event, as the PHP, Python and Rust SDKs
+  report it.
 
 ### Fixed
 
