@@ -961,11 +961,56 @@ same task, so a local activity does not advance `ctx.Now()`.
 - Registration fails with `local_activities_unavailable` on a Server that
   does not advertise local activities. Without the opt-in, a local call fails
   its workflow task with `local_activities_not_enabled`.
-- A worker with a payload `Protector`, a cancellation scope and a
-  `workflow.Parallel` branch refuse local activities.
+- A worker with a payload `Protector` refuses local activities, and so
+  does a `workflow.Select`.
 - `worker.RunWorkflowInProcess` runs a local activity's fake inline, once,
   and records it as Native does. As with remote activities there, the fake
   must succeed.
+
+### Local activities in scopes and groups
+
+Inside a cancellation scope other than the root, and inside a
+`workflow.Parallel` branch, a local activity takes Native's prepared path
+(Native 3.61.0 and later). The worker needs `LocalActivities` and
+cooperative cancellation, and the Server must advertise
+`prepared_local_activities`, with `prepared_local_activity_groups` for
+`Parallel`. The worker registers those capabilities when it can use them.
+
+```go
+err := workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
+	_, err := workflow.CallLocalActivityWithOptions(ctx, reserve, order, workflow.LocalActivityOptions{
+		StartToCloseTimeout: 10 * time.Second,
+		CancellationPolicy:  workflow.ActivityCancellationWaitForStop,
+	})
+	return err
+})
+```
+
+- The Server admits each attempt before its callback runs, enforces its
+  timeouts, and records its heartbeats and outcome as they happen. While the
+  callback runs, the worker renews the attempt and the workflow task each
+  second.
+- A failed attempt with retries left ends the workflow task. The retry's own
+  task runs the next attempt after its backoff.
+- If the worker stops or is lost during an attempt, the next workflow task
+  records the attempt as interrupted once its lease runs out, and Native
+  retries it if attempts remain.
+- When the scope is cancelled while the callback runs, the worker cancels
+  the callback's context with `worker.ErrActivityCancelled`. Under
+  `ActivityCancellationTryCancel`, the default, the scope's cancellation
+  reaches the workflow at once. Under `ActivityCancellationWaitForStop`, it
+  waits for the callback to return. The Server must list the policy in
+  `prepared_local_activity_cancellation_policies`.
+- In `Parallel`, Native admits the group's local members with its remote
+  activities and timers, and the worker runs the local members together. A
+  grouped local activity takes no cancellation policy.
+- A failure keeps its type, message and retry decision, but not
+  `ApplicationError.Details`.
+- Local activities outside every scope and group keep the inline path above.
+  A scope opening, a scoped local activity or a group with local members
+  can't follow one in the same workflow task, because Native records the
+  inline outcome only with the task's completion. Add a durable wait between
+  them, or put the earlier local activity in a scope too.
 
 ## Worker slots
 

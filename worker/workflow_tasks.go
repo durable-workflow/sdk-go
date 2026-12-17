@@ -302,6 +302,10 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 	if err != nil {
 		return replayResult{err: err, skipReport: hasCancellation}, false
 	}
+	var local *localActivities
+	if lease != nil {
+		local = &localActivities{registration: r, ctx: ctx, lease: lease, claim: claim, path: path}
+	}
 	replay := func(history workflowHistoryPage, cancel *cancellationReplay) (replayResult, bool) {
 		if !clock.matchesHistory(history.Events) {
 			return replayResult{err: errors.New("workflow history does not match its canonical replay clock"), skipReport: hasCancellation}, false
@@ -320,8 +324,9 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 		if options.streamIdentity == "" {
 			options.streamIdentity = claim.TaskID
 		}
-		if lease != nil {
-			options.local = &localActivities{registration: r, ctx: ctx, lease: lease, claim: claim, path: path}
+		if local != nil {
+			options.local = local
+			options.prepared = r.preparedLocal
 		}
 		result, abandoned := runWorkflowReplay(ctx, history.Events, clock.Start, input, handler, options)
 		if errors.Is(result.err, errLocalClaimLost) {
@@ -331,10 +336,10 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 		return result, abandoned
 	}
 	scoped := func(history workflowHistoryPage, cancel *cancellationReplay) (replayResult, bool) {
-		if r.cancellationScopes == nil || claim.UpdateID != "" {
+		if r.cancellationScopes == nil && r.preparedLocal == nil || claim.UpdateID != "" {
 			return replay(history, cancel)
 		}
-		return r.replayScopes(ctx, path, claim, history, cancel, replay)
+		return r.replayScopes(ctx, path, claim, history, cancel, local, replay)
 	}
 	if hasCancellation {
 		return r.replayCancellationClaim(ctx, path, claim, history, scoped)

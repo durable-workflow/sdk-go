@@ -256,7 +256,7 @@ func (scopes *scopeHistory) boundary(scope *scopeRecord, payload scopeEventPaylo
 	}
 	boundary := cancellationBoundary{Operation: payload.Sequence, Kind: payload.CallKind}
 	switch boundary.Kind {
-	case "activity", "timer", "child":
+	case "activity", "timer", "child", localActivityKind:
 	default:
 		return invalidScopeHistory("a scope delivery has a boundary this worker does not author")
 	}
@@ -445,6 +445,9 @@ func collectScopeEvent(event historyEvent, scopes *scopeHistory, steps, held *[]
 		if kind == "" {
 			kind = "child"
 		}
+		if kind == "activity" && step.activity != nil && step.activity.local {
+			kind = localActivityKind
+		}
 		if step.cancellationKind() != kind || !scopes.descendsFrom(scopes.scope(step.scope), scope) {
 			return true, errors.New("cancellation scope stop does not match a scoped operation")
 		}
@@ -582,6 +585,12 @@ func (r *workflowReplay) checkpointable() error {
 		case cancelSelectionCommand, scopeRequestCommand, "open_condition_wait", "open_signal_wait":
 			r.fault = fmt.Errorf("cancellation scope opening or delivery cannot follow %s in the same workflow task", command.Type)
 			return r.fault
+		case localActivityCommand:
+			// Native records a plain local activity only with the task's
+			// completion, so no checkpoint can commit it.
+			r.fault = errors.New("a cancellation scope, a scoped local activity or a local activity in Parallel " +
+				"cannot follow a local activity outside every scope in the same workflow task")
+			return r.fault
 		}
 	}
 	return nil
@@ -702,6 +711,14 @@ func (r *workflowReplay) scopeMember(scope, kind string) error {
 			return nil
 		}
 		return scopeRefusal(workflow.CancellationScopePolicyNotSupported, "the Server does not list "+kind+" as a scope member")
+	case localActivityKind:
+		// A local activity joins a scope through Native's prepared path.
+		if r.cursor < len(r.steps) || r.offline || r.prepared != nil && r.scopeLists().member(kind) {
+			return nil
+		}
+		return scopeRefusal(workflow.CancellationScopeMemberNotSupported,
+			"a local activity can run inside a cancellation scope only when the worker negotiated prepared_local_activities "+
+				"and the Server lists local_activity as a scope member")
 	default:
 		return scopeRefusal(workflow.CancellationScopeMemberNotSupported, kind+" cannot run inside a cancellation scope")
 	}
@@ -757,8 +774,11 @@ func (r *workflowReplay) scopeAtWait(step replayStep, kind string, source workfl
 }
 
 func scopeOperationKind(kind string) string {
-	if kind == "child" {
+	switch kind {
+	case "child":
 		return "child workflow"
+	case localActivityKind:
+		return "local activity"
 	}
 	return kind
 }

@@ -880,6 +880,7 @@ func (step *replayStep) record(ctx context.Context, event historyEvent, payload 
 			return errors.New("activity started without a new attempt")
 		}
 		activity.attempt = payload.AttemptID
+		activity.started++
 		return nil
 	}
 	// A queue or whole-activity deadline can run out before the next claim.

@@ -91,6 +91,27 @@ func (r *workflowReplay) startParallelBranch(parent workflowcontext.Context, cal
 			}
 			return r.decodeActivityResult(result.activity, destination)
 		}
+		var localActivity func(string, string, workflowcontext.ActivityOptions, any, workflowcontext.Source) error
+		if r.preparedGroups() || r.offline {
+			// Native admits a group's local members with its other members.
+			localActivity = func(name, arguments string, options workflowcontext.ActivityOptions, destination any, source workflowcontext.Source) error {
+				if err := beginWait(); err != nil {
+					return err
+				}
+				if options.CancellationPolicy != "" {
+					invalid = errors.New("parallel local activities do not support cancellation policies")
+					return invalid
+				}
+				command := localDescriptor(name, arguments, options, rootScope)
+				command.Type, command.source = preparedLocalGroupCommand, source
+				branch.events <- parallelBranchEvent{wait: &command, options: options}
+				result := <-branch.resume
+				if result.err != nil {
+					return result.err
+				}
+				return r.decodeActivityResult(result.activity, destination)
+			}
+		}
 		child := func(name, arguments string, options workflowcontext.ChildWorkflowOptions, destination any, source workflowcontext.Source) error {
 			if err := beginWait(); err != nil {
 				return err
@@ -156,7 +177,7 @@ func (r *workflowReplay) startParallelBranch(parent workflowcontext.Context, cal
 			}
 			return r.resumeBranches(group.parked, group.waits, result.nested)
 		}
-		result.err = callback(workflowcontext.ParallelBranch(parent, sleep, activity, child, condition, nested))
+		result.err = callback(workflowcontext.ParallelBranch(parent, sleep, activity, localActivity, child, condition, nested))
 	}()
 	return branch
 }
@@ -305,12 +326,25 @@ func flattenGroup(waits []parallelBranchEvent, base int) ([]parallelBranchEvent,
 // leafKind is the kind of a branch's durable wait.
 func (event parallelBranchEvent) leafKind() string {
 	switch event.wait.Type {
-	case "schedule_activity":
+	case "schedule_activity", preparedLocalGroupCommand:
 		return "activity"
 	case "start_child_workflow":
 		return "child"
 	}
 	return "timer"
+}
+
+// groupLeafCommand is a group leaf's command at base+index with its group
+// path. Native admits a local member without a sequence: the group gives
+// it one.
+func groupLeafCommand(entry parallelBranchEvent, base, index int, path []parallelGroupFrame) workflowCommand {
+	command := *entry.wait
+	command.Sequence = base + index
+	if command.Type == preparedLocalGroupCommand {
+		command.Sequence = 0
+	}
+	command.parallelGroup = parallelGroup{parallelGroupFrame: path[len(path)-1], Path: path}
+	return command
 }
 
 // stepLeafKind is the leaf kind of a recorded group member.
@@ -448,9 +482,10 @@ func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, source wor
 	waits, paths := flattenGroup(waits, base)
 	count := len(waits)
 	kind := paths[0][0].Kind
-	children := false
+	children, locals := false, false
 	for _, entry := range waits {
 		children = children || entry.leafKind() == "child"
+		locals = locals || entry.wait.Type == preparedLocalGroupCommand
 	}
 	if cancelled, err := r.groupCancellation(base, count, waits[0].wait.source); cancelled {
 		return nil, err
@@ -467,13 +502,15 @@ func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, source wor
 			r.fault = errors.New("workflow parallel barrier exceeds the command batch limit")
 			return nil, r.fault
 		}
+		commands := make([]workflowCommand, 0, count)
 		for index, entry := range waits {
-			command := entry.wait
-			command.Sequence = base + index
-			path := paths[index]
-			command.parallelGroup = parallelGroup{parallelGroupFrame: path[len(path)-1], Path: path}
-			r.prefix = append(r.prefix, *command)
+			command := groupLeafCommand(entry, base, index, paths[index])
+			commands = append(commands, command)
 		}
+		if locals {
+			return nil, r.admitLocalGroup(base, commands)
+		}
+		r.prefix = append(r.prefix, commands...)
 		return nil, r.yield(nil)
 	}
 	if count > len(r.steps)-r.cursor {
@@ -486,10 +523,16 @@ func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, source wor
 			parallelPosition: parallelPosition{base: base, size: count, index: index}, kind: kind, nest: nestKey(paths[index][1:]),
 		}
 		matches := stepLeafKind(step) == leaf && step.parallelBarrier == member
-		switch leaf {
-		case "activity":
+		local := command.Type == preparedLocalGroupCommand
+		if local {
+			matches = step.activity != nil && step.activity.local && step.parallelBarrier == member &&
+				step.activity.matchesLocal(command.ActivityType, command.Arguments.Blob, entry.options)
+		}
+		switch {
+		case local:
+		case leaf == "activity":
 			matches = matches && step.activity.matches(command.ActivityType, command.Arguments.Blob, entry.options)
-		case "child":
+		case leaf == "child":
 			identity := step.child.identity
 			matches = matches && identity.WorkflowType == command.WorkflowType && identity.RequestedID == "" &&
 				childPolicy(identity.ParentClose) == childPolicy(entry.child.ParentClosePolicy) &&
@@ -513,6 +556,30 @@ func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, source wor
 			return nil, r.fault
 		}
 		return nil, r.requestGroupCancellation(base, count)
+	}
+	if !outcome.failed && !r.offline && !r.observing {
+		// The claim runs the group's local members that have no outcome.
+		var pending []preparedCall
+		for index, entry := range waits {
+			step := steps[index]
+			if entry.wait.Type != preparedLocalGroupCommand || !step.resolved.IsZero() || step.activity.stop != nil {
+				continue
+			}
+			descriptor := groupLeafCommand(entry, base, index, paths[index])
+			descriptor.Type, descriptor.Sequence = localActivityCommand, 0
+			pending = append(pending, r.pendingLocal(step, base+index, descriptor))
+		}
+		if len(pending) != 0 {
+			if r.claimedUpdate != nil {
+				return nil, r.yield(nil)
+			}
+			if r.prepared == nil || r.local == nil {
+				r.fault = errors.New("a recorded Parallel local activity has no outcome, and this worker did not negotiate prepared_local_activities")
+				return nil, r.fault
+			}
+			r.preparedIntent = &preparedIntent{calls: pending}
+			return nil, r.yield(nil)
+		}
 	}
 	if outcome.sequence == 0 {
 		return nil, r.yield(nil)

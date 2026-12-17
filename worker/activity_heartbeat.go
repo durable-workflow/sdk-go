@@ -44,6 +44,9 @@ type activityHeartbeats struct {
 	// local collects the reports of a local activity attempt, which the
 	// worker sends with its workflow task.
 	local *localHeartbeats
+	// prepared records a prepared local attempt's heartbeats as they
+	// happen.
+	prepared *preparedHeartbeats
 }
 
 type activityHeartbeatRequest struct {
@@ -65,6 +68,9 @@ func RecordActivityHeartbeat(ctx context.Context, progress ActivityProgress) err
 	}
 	if heartbeats.local != nil {
 		return heartbeats.local.record(progress)
+	}
+	if heartbeats.prepared != nil {
+		return heartbeats.prepared.record(ctx, progress)
 	}
 	if heartbeats.protected && len(progress.Details) != 0 {
 		return &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported, Message: "protected activity heartbeat does not support details"}

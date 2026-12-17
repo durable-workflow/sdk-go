@@ -408,3 +408,31 @@ that task on each attempt. Meanwhile the slow child completed (event 8), and
 Native resolved the selection for it (event 9).
 `TestSelectionGroupsClaimAfterARacedChildWin` claims the signal on turn 2 and
 expects the workflow to complete with the child's result.
+
+## Native prepared local activities
+
+The `native-3.62.0-prepared-local-*-export.json` files are unmodified history
+exports from the dev server pinned by CLI 2.26.0 (Native 3.62.0, schema
+version 2, SQLite), recorded for
+[#290](https://github.com/durable-workflow/sdk-go/issues/290) by the Go worker
+of this change (branched from `0d4fc7c9dbd39a253a510bfc3eedba3a5116b6c6`).
+The worker registered `prepared_local_activities`,
+`prepared_local_activity_groups` and
+`prepared_local_activity_cancellation_policies`. `preparedLiveWorkflow` in
+`native_prepared_local_test.go` defines the same workflow,
+`fixture.dev-server-prepared-local`. Its `greet` activity fails its first
+attempt for a `flaky` name, and its `block` activity runs until it is
+released or cancelled.
+
+| Export | What the run recorded | SHA-256 |
+| --- | --- | --- |
+| `scoped` | A scoped local `greet` heartbeats and fails. The retry's task runs the second attempt after a one-second backoff, which heartbeats and completes. A timer then replays the outcome. | `793e97e5a90b58e550da5ba988bb0dfb90292e2e5a1450aae44c273d40a4bcb1` |
+| `try-cancel` | Run cancellation reaches a scoped local `block` under `try_cancel`. The scope's delivery records `ActivityCancelled` without an acknowledgement, the body gets a `*workflow.CancellationError`, and the run's delivery reaches the timer that follows. | `6fb029c5805138bba3c0c04b51f55b90bcecaecfa496c124f212e9df10628fdf` |
+| `wait` | The same run under `wait_cancellation_completed`. The callback takes half a second to stop, and `ActivityCancellationAcknowledged` comes before `CancellationScopeDelivered`. | `2a74526bd41efd63bacae97f63ecc4ed02ac034db155d0bf000e172fbc7c1cc3` |
+| `parallel` | `workflow.Parallel` over two local `greet` members and a remote activity. One local member completes, then the `flaky` one fails, and its retry task runs and completes the second attempt. | `c5b36e87b9efa91e3b34cdbbc9a39298a1b8db134925f7503c90e526aa757540` |
+| `recovered` | A worker is lost while a scoped `block` runs. After the workflow task's lease runs out, another worker's claim calls `recover`, which records `ActivityRetryScheduled` with `local_recovery`, and runs the second attempt. | `1b4053817ac8155e3a484a721682ccbe882d49c669e5668bd368f28be0856079` |
+| `deregistered` | The same recovery after the first worker shuts down and deregisters during the attempt. | `1e49999596d81fbc6af2a8805525dc5a0d849123c7b2c2d1717017ff68decb2c` |
+
+`TestNativePreparedLocalActivityExportsReplay` replays each one without
+running an activity, and `TestNativePreparedLocalActivityExportRefusesAChangedCall`
+refuses the `scoped` export for a changed local call.

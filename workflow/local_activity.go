@@ -19,8 +19,7 @@ const maxLocalActivityAttempts = 100
 
 // LocalActivityOptions controls one local activity call. Nonzero timeouts
 // must be positive whole seconds. A local activity runs in the workflow
-// worker, so it has no task queue, schedule-to-start timeout or
-// cancellation policy.
+// worker, so it has no task queue or schedule-to-start timeout.
 type LocalActivityOptions struct {
 	// StartToCloseTimeout limits a single attempt. With no timeout set, an
 	// attempt gets DefaultLocalActivityStartToCloseTimeout.
@@ -32,6 +31,15 @@ type LocalActivityOptions struct {
 	HeartbeatTimeout time.Duration
 	// RetryPolicy allows at most 100 attempts. Nil runs one attempt.
 	RetryPolicy *ActivityRetryPolicy
+	// CancellationPolicy applies when a cancellation scope other than the
+	// root is cancelled while the local activity runs in it:
+	// ActivityCancellationTryCancel, the default, or
+	// ActivityCancellationWaitForStop. The Server must list the policy in
+	// prepared_local_activity_cancellation_policies. A local activity
+	// can't use ActivityCancellationAbandon, or a policy inside Parallel.
+	// Outside a scope the policy has no effect: a run cancellation ends
+	// the workflow task that runs the activity.
+	CancellationPolicy ActivityCancellationPolicy
 }
 
 // CallLocalActivity runs a registered activity in this workflow worker and
@@ -47,8 +55,23 @@ type LocalActivityOptions struct {
 // CallActivity for long work.
 //
 // A terminal failure or timeout returns a *durableworkflow.ActivityError,
-// as CallActivity does. Local activities can't run inside a cancellation
-// scope other than the root, or inside Parallel or a selection.
+// as CallActivity does.
+//
+// Inside a cancellation scope other than the root, or inside a Parallel
+// branch, a local activity takes Native's prepared path. The worker must
+// have negotiated cooperative cancellation, and the Server must advertise
+// prepared_local_activities, with prepared_local_activity_groups for
+// Parallel (Native 3.61.0 and later). The Server then admits each attempt
+// before its callback runs and records each outcome as it happens: a
+// retry ends the workflow task, and the next task runs the next attempt
+// after its backoff. A worker lost during an attempt leaves it to the next
+// task, which records it as interrupted and retries it if attempts remain.
+// The Server enforces the timeouts. A failure keeps its type, message and
+// retry decision, but not ApplicationError.Details. Cancelling the scope
+// stops the callback by cancelling its context, under the call's
+// CancellationPolicy. Without the prepared path, a local activity in a
+// scope or in Parallel returns a *CancellationScopeError or fails the
+// workflow task. Local activities can't run in a selection.
 func CallLocalActivity[In, Out any](ctx Context, ref durableworkflow.ActivityRef[In, Out], input In) (Out, error) {
 	defer workflowcontext.Pause(ctx.state())()
 	return callLocalActivity(ctx, ref, input, LocalActivityOptions{}, workflowcontext.Caller())
@@ -76,11 +99,17 @@ func callLocalActivity[In, Out any](ctx Context, ref durableworkflow.ActivityRef
 }
 
 func (options LocalActivityOptions) prepare() (workflowcontext.ActivityOptions, error) {
+	switch options.CancellationPolicy {
+	case "", ActivityCancellationTryCancel, ActivityCancellationWaitForStop:
+	default:
+		return workflowcontext.ActivityOptions{}, errors.New("a local activity's cancellation policy must be try_cancel or wait_cancellation_completed")
+	}
 	prepared, err := ActivityOptions{
 		StartToCloseTimeout:    options.StartToCloseTimeout,
 		ScheduleToCloseTimeout: options.ScheduleToCloseTimeout,
 		HeartbeatTimeout:       options.HeartbeatTimeout,
 		RetryPolicy:            options.RetryPolicy,
+		CancellationPolicy:     options.CancellationPolicy,
 	}.prepare()
 	if err != nil {
 		return workflowcontext.ActivityOptions{}, err
