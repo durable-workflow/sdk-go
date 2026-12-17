@@ -70,10 +70,41 @@ cancellation; durable-workflow/server#1882 tracks the Native fix.
     replays.
   - `worker.ActivityInfo.WorkerSessionID` names the activity's session.
 
-## [workflowtest Unreleased]
+## [workflowtest 1.17.0] - 2026-12-17
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.17.0,
+tagged `workflowtest/v1.17.0`.
+
+### Added
+
+- The published development server now covers Go SDK v1.14.0's features.
+  - Worker sessions (sdk-go#294), in four cases:
+    - three activities in one session run on the worker that holds it,
+      while a second capable worker polls;
+    - an activity closes its session with `worker.CloseWorkerSession`, and
+      the next activity in it times out before it starts;
+    - a holder lost with `NoReacquire` leaves the session expired, and the
+      next activity times out before it starts;
+    - a holder lost with the default settings: Native orphans the session
+      when the holder's registration goes stale, about 30 seconds later,
+      and another worker takes it over.
+  - Signal and condition waits in cancellation scopes (sdk-go#393), in five
+    cases:
+    - a cancelled scope ends its `AwaitSignal` with the scope's
+      `*workflow.CancellationError`;
+    - a cancelled scope ends its timed `AwaitCondition`, and cancels the
+      timeout's timer with it;
+    - a wait that returned before the cancellation keeps its result;
+    - a signal sent after the cancellation is buffered for the next
+      `AwaitSignal` of its name;
+    - a cancelled scope ends a prepared condition future.
+- Each case replays the run's exported history with `worker.ReplayExport`.
 
 ### Changed
 
+- `workflowtest` requires Go SDK v1.14.0 (was v1.13.0).
+- The cancellation scope test checks that a scope refuses a parallel group,
+  in place of a signal wait, which a scope now holds.
 - `workflowtest` downloads CLI 2.27.0 (was 2.26.0). Its development server
   embeds Native Server 3.63.0. That release fences a signal task behind a
   selection another member already won (durable-workflow/server#1875), and
