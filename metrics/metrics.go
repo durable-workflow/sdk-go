@@ -13,6 +13,12 @@ const (
 	WorkerTaskScheduleToStartSeconds = "durable_workflow_worker_task_schedule_to_start_seconds"
 )
 
+// WorkerStickyCache counts the sticky history cache's observations on a
+// worker with worker.Config.StickyExecution. Its labels are task_queue and
+// outcome: hit, miss, eviction or forced_cold_replay. It is a Go SDK
+// counter, not part of the shared SDK contract.
+const WorkerStickyCache = "durable_workflow_worker_sticky_cache"
+
 // Tag is a string-valued metric label from the shared SDK contract.
 type Tag struct {
 	Key   string

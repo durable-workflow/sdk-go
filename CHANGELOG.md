@@ -34,6 +34,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     a group with local members that follows one in the same workflow task
     fails the task, because Native can't commit that command before the task
     completes. Local activities still can't run in a `workflow.Select`.
+- Sticky execution with a bounded history cache (sdk-go#293). Set
+  `worker.Config.StickyExecution` to keep each run's history in memory
+  between workflow tasks. When the Server advertises `sticky_execution` and
+  `sticky_history_suffix` version 1 (Native 3.62.0 and later), the worker
+  registers both, reports the last sequence it replayed with each
+  completion, and gets only the newer events with the run's next task. It
+  still replays the whole history from the start, so replay results don't
+  change.
+  - The worker reads the whole history again when the cached events don't
+    end exactly where the new ones start, when the Server replays the run
+    cold, and after the run's entry was evicted.
+  - `worker.Config.StickyCacheSize` bounds the cache by runs, 100 by
+    default, least recently used first out. The cache also keeps at most
+    16 MiB of history in total, and entries expire after 300 seconds. A
+    run's entry is dropped when the run closes, when a task doesn't
+    complete, and when the worker stops.
+  - `metrics.WorkerStickyCache` counts hits, misses, evictions and forced
+    cold replays on the worker's recorder. Completions report the same
+    counts to the Server.
+  - On a dev server run of five activities, a timer and a signal, the
+    sticky worker received 23 history events (31 KB) across eight claims,
+    against 96 events (128 KB) for a cold worker.
+
+### Changed
+
+- A cancellation history refresh accepts a `SignalReceived` event whose
+  later read adds `workflow_sequence`. Native adds that member once the
+  signal is applied, so a cached copy can lack it. The worker doesn't read
+  it.
 
 ### Fixed
 

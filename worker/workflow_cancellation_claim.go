@@ -225,6 +225,6 @@ func (r *Registration) refreshCancellationHistory(ctx context.Context, path stri
 
 func sameCancellationHistoryEvent(before, after historyEvent) bool {
 	return before.Sequence == after.Sequence && before.ID == after.ID && before.Kind == after.Kind &&
-		before.CommandID == after.CommandID &&
-		before.Recorded.Equal(after.Recorded) && sameHistoryPayload(before.Payload, after.Payload)
+		before.CommandID == after.CommandID && before.Recorded.Equal(after.Recorded) &&
+		(sameHistoryPayload(before.Payload, after.Payload) || sameSignalReceiptIgnoringLateSequence(before, after))
 }

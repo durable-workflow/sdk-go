@@ -292,8 +292,10 @@ the API freeze and the v1 release gates.
 
 **Determinism is the SDK's own job, and fixtures prove it.**
 
-- Workflow tasks replay cold. The SDK owns the start and teardown of each
-  task's goroutines, and tests run under `-race` with leak checks.
+- Every workflow task replays the run's whole history from the start. The
+  optional sticky cache only saves fetching the earlier events again. The
+  SDK owns the start and teardown of each task's goroutines, and tests run
+  under `-race` with leak checks.
 - Every runtime ordering is specified and fixture-tested.
 - Runtime behaviour changes are recorded in history and gated across releases.
 - `Patched` and `DeprecatePatch` handle code changes. The live worker and the
@@ -1057,6 +1059,41 @@ also report their free query slot when Server advertises and confirms
 `query_task_slot_reporting`. A pending poll leaves the slot available. A claimed
 task occupies it through execution and reporting.
 
+## Sticky execution
+
+A worker can keep each run's history in memory between workflow tasks, so
+the Server sends only the newer events with the run's next task. It is off
+by default:
+
+```go
+running := worker.New(&registry, worker.Config{TaskQueue: "orders", StickyExecution: true})
+```
+
+The worker registers `sticky_execution` and `sticky_history_suffix` when the
+Server advertises both (Native 3.62.0 and later); otherwise it logs that the
+cache is off and works as before. After a task, it keeps the history it
+replayed and reports the last sequence with the completion. If the same
+worker claims the run's next task within 300 seconds, the Server sends the
+events after that sequence. The worker joins the two and replays the whole
+history from the start, as it does for any task. Only history is cached:
+no workflow goroutine or state survives between tasks.
+
+- The worker uses the cached events only when they end exactly where the new
+  ones start and the joined sequences have no gap. Otherwise it reads the
+  whole history again from the Server. It does the same when the Server
+  replays the run cold because another worker took it or the affinity
+  expired.
+- A run's entry is dropped when the run closes, when a task doesn't
+  complete (a failure, a refused completion, a replay mismatch or a lost
+  lease), and when the worker stops.
+- `StickyCacheSize` bounds the cache by runs, 100 by default as in Native,
+  least recently used first out. The cache also keeps at most 16 MiB of
+  history in total, and an entry expires after 300 seconds.
+- Each completion reports the cache's hit, miss, eviction and forced cold
+  replay counts to the Server, which shows them in its operator metrics. The
+  worker's recorder gets the same counts as
+  `durable_workflow_worker_sticky_cache`, and the debug log names each run.
+
 ## Metrics
 
 Set `client.Config.Metrics` or `worker.Config.Metrics` to a
@@ -1067,6 +1104,10 @@ names to control label cardinality. Schedule-to-start samples come from the
 Server's negotiated ready age at workflow or activity dispatch.
 Configure the worker's recorder on its own registration. Omit the recorder
 to disable recording. An interface holding a typed nil still counts as configured.
+A worker with sticky execution also counts `durable_workflow_worker_sticky_cache`
+by `task_queue` and `outcome` (`hit`, `miss`, `eviction` or
+`forced_cold_replay`). That counter is Go's own, outside the shared contract,
+and the OpenTelemetry recorder doesn't register it yet.
 [Shared metric names and labels](https://github.com/durable-workflow/.github/blob/3b27830994a501fff53439436ab40c8affdce6e4/sdk-metrics/contract.json)
 
 ## Environment variables

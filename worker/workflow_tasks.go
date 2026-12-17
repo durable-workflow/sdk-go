@@ -95,11 +95,25 @@ type workflowClaim struct {
 
 	PatchState   *stagedPatchClaim      `json:"staged_workflow_patch_state,omitempty"`
 	PendingInput *workflowTaskTurnInput `json:"workflow_task_pending_input,omitempty"`
+
+	// Sticky execution (sticky_cache.go). A suffix claim's history_events
+	// start after history_after_sequence, the boundary this worker reported
+	// with its previous completion of the run.
+	WorkflowID   string `json:"workflow_id,omitempty"`
+	StickyMode   string `json:"sticky_replay_mode,omitempty"`
+	HistoryAfter *int   `json:"history_after_sequence,omitempty"`
+	HistoryLast  *int   `json:"history_last_sequence,omitempty"`
+	// sticky is the claim's complete history for the cache, and stickyKept
+	// records that its completion kept the entry.
+	sticky     *stickySnapshot
+	stickyKept bool
 }
 
-// RunOneWorkflow polls for one workflow task and cold-replays its history.
-// It supports durable timers, remote activities, side effects, signal and
-// condition waits, continuation, and parallel wait groups.
+// RunOneWorkflow polls for one workflow task and replays its whole history
+// from the start. With Config.StickyExecution, the earlier events can come
+// from the worker's sticky cache instead of the Server. It supports durable
+// timers, remote activities, side effects, signal and condition waits,
+// continuation, and parallel wait groups.
 func (r *Registration) RunOneWorkflow(ctx context.Context) (bool, error) {
 	return r.runOneWorkflow(ctx, ctx, nil)
 }
@@ -172,6 +186,10 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 			r.workflowBusy.Add(-1)
 		}
 	}()
+	// Only a recorded completion that leaves the run open keeps the run's
+	// history. A failed, released or unreported task, replay drift and a
+	// closed run all drop it.
+	defer r.settleStickyClaim(claim)
 
 	var taskContext context.Context
 	var cancel context.CancelFunc
@@ -298,7 +316,7 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 	if err != nil {
 		return replayResult{err: err, skipReport: hasCancellation}, false
 	}
-	history, err := r.loadWorkflowHistory(ctx, path, claim)
+	history, err := r.loadClaimHistory(ctx, path, claim)
 	if err != nil {
 		return replayResult{err: err, skipReport: hasCancellation}, false
 	}
@@ -436,18 +454,29 @@ type workflowHistoryResponse struct {
 	LastSequence *int   `json:"last_history_sequence"`
 }
 
+// fetchWorkflowHistoryPage reads one page of the claim's history. An empty
+// cursor is sent as null, which Native reads from the first event under the
+// claim's own snapshot.
 func (r *Registration) fetchWorkflowHistoryPage(ctx context.Context, path string, fence workflowFence, cursor string) (workflowHistoryResponse, error) {
 	request := struct {
 		workflowFence
-		Token string `json:"next_history_page_token"`
-	}{workflowFence: fence, Token: cursor}
+		Token *string `json:"next_history_page_token"`
+	}{workflowFence: fence}
+	if cursor != "" {
+		request.Token = &cursor
+	}
 	var page workflowHistoryResponse
 	err := r.http.Request(ctx, "get workflow history page", http.MethodPost, path+"/history", protocolHeader, r.workflowProtocol(), request, &page)
 	return page, err
 }
 
 func (r *Registration) loadWorkflowHistory(ctx context.Context, path string, claim *workflowClaim) (workflowHistoryPage, error) {
-	var history workflowHistoryPage
+	return r.continueWorkflowHistory(ctx, path, claim, workflowHistoryPage{})
+}
+
+// continueWorkflowHistory appends the claim's history pages to history: none
+// for a full claim, or the cached prefix for a sticky suffix.
+func (r *Registration) continueWorkflowHistory(ctx context.Context, path string, claim *workflowClaim, history workflowHistoryPage) (workflowHistoryPage, error) {
 	if err := history.appendPage(claim.workflowHistoryPage, claim); err != nil {
 		return workflowHistoryPage{}, err
 	}
@@ -551,7 +580,8 @@ func unclassifiedWorkflowFailureType(err error) string {
 func (r *Registration) completeWorkflowTask(ctx context.Context, path string, claim *workflowClaim, replay replayResult) error {
 	request := struct {
 		workflowFence
-		Commands []workflowCommand `json:"commands"`
+		Commands    []workflowCommand `json:"commands"`
+		StickyCache *stickyClaim      `json:"sticky_cache,omitempty"`
 	}{workflowFence: claim.workflowFence, Commands: append([]workflowCommand{}, replay.prefix...)}
 	if replay.command != nil {
 		request.Commands = append(request.Commands, *replay.command)
@@ -559,6 +589,7 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 	if err := r.prepareWorkflowCommands(request.Commands); err != nil {
 		return errors.Join(err, r.failWorkflowTask(ctx, path, claim, err))
 	}
+	request.StickyCache = r.stickyCompletionClaim(claim, request.Commands)
 	if err := r.uploadWorkflowResults(ctx, request.Commands); err != nil {
 		return err
 	}
@@ -602,16 +633,21 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 	if receipt.TaskID != claim.TaskID || receipt.RunID != claim.RunID || receipt.Attempt != claim.Attempt || receipt.Outcome != "completed" || !confirmed {
 		return &transport.Error{Operation: operation, Endpoint: r.http.Endpoint(), Code: "invalid_workflow_receipt"}
 	}
+	if claim.sticky != nil && stickyRunClosed(receipt.RunStatus) {
+		claim.sticky.closed = true
+	}
+	claim.stickyKept = request.StickyCache != nil && !claim.sticky.closed
 	return nil
 }
 
 type workflowCompletionReceipt struct {
-	TaskID   string `json:"task_id"`
-	RunID    string `json:"run_id"`
-	Attempt  int    `json:"workflow_task_attempt"`
-	Outcome  string `json:"outcome"`
-	Recorded bool   `json:"recorded"`
-	Reason   string `json:"reason"`
+	TaskID    string `json:"task_id"`
+	RunID     string `json:"run_id"`
+	RunStatus string `json:"run_status"`
+	Attempt   int    `json:"workflow_task_attempt"`
+	Outcome   string `json:"outcome"`
+	Recorded  bool   `json:"recorded"`
+	Reason    string `json:"reason"`
 }
 
 func retryTerminalReport(ctx context.Context, err error) bool {
