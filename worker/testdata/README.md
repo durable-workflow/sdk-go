@@ -490,6 +490,31 @@ lists the scope's waits in `wait_members`.
 | `run` | Run cancellation reaches the scope's timed condition wait as a scope cancellation. The run's own cancellation then reaches the activity outside the scope, and the run closes as cancelled. | `a26f82cb7d056cf8b5afe8b837c4ad1ebb2d029a5aba8cf726ed1558c9484921` |
 
 `TestNativeScopedWaitExportsReplay` replays each one.
+
+The `native-3.63.2-scope-wait-kept*-export.json` files are unmodified history
+exports from the dev server pinned by CLI 2.27.1 (Native 3.63.2, schema
+version 2, SQLite), recorded for
+[#402](https://github.com/durable-workflow/sdk-go/issues/402) by the Go worker
+of this change (branched from `fc63230bd0bf6d1508b12ac74e75dfba7a4ff04b`).
+They run the `kept` and `kept-next` cases of `scope393.waits`. The worker
+stops after the scope's `go` wait opens. The `cancel-scope` update is
+accepted and a `go` signal is received for the wait while no worker polls,
+so the signal arrives while the update's task is open, as in the Server's
+`a_signal_received_before_the_fence_is_applied_on_its_own_task`. A new
+worker then runs the update's task, whose delivery keeps the signal: the
+receipt says `cancelled: false` and no `SignalWaitCancelled` is recorded.
+The wait returns the scope's cancellation, and the workflow awaits `go`
+again outside the scope. Native applies the kept signal to the scope's wait
+on its own task, after that later wait opened.
+
+| Export | What the run recorded | SHA-256 |
+| --- | --- | --- |
+| `kept` | A second `go` signal is applied to the later wait, and the run returns it. | `1080ed959c2801410c0431ef4f855611168422d15eff880f9b72f00d15a1b259` |
+| `kept-next` | The same, and the workflow awaits `go` a third time. That wait opens too, and a third signal resolves it. v1.14.0 handed the kept signal to that wait instead, which no longer replays this history. | `dabd52842a59c5925c7ca215345670d445b9ca0bca388b827d23424d0f23d069` |
+
+`TestNativeKeptScopedSignalExportsReplay` checks that each signal is applied
+to its own wait and replays both.
+
 `TestScopedWaitReplayRefusesAChangedWorkflow` and
 `TestScopedWaitReplayRefusesChangedHistory` refuse a wait moved out of or
 between scopes, a changed timeout, and edited `wait_members`, wait

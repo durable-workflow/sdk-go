@@ -414,9 +414,10 @@ func checkTimeoutScope(event historyEvent, step replayStep) error {
 // keptSignal reports a scoped signal wait whose scope's cancellation was
 // delivered at the wait after a signal was received for it. The signal is
 // the wait's outcome (the fence's receipt says cancelled: false), but the
-// wait raised the cancellation at the delivery. Native applies the signal on
-// its own task, and as for a wait that lost its selection, the next
-// AwaitSignal of its name or its registered handler takes it.
+// wait raised the cancellation at the delivery. Native 3.63.1 and later
+// apply the signal to that same wait on its own task, so it stays the
+// cancelled wait's: no later AwaitSignal of its name or handler takes it,
+// and Native keeps a later wait of its name open for the next signal.
 func (step replayStep) keptSignal() bool {
 	return step.signal != nil && step.scopeDelivery != nil && step.waitStop == nil && !step.signal.received.IsZero()
 }
@@ -458,6 +459,15 @@ func (step *replayStep) recordKeptSignal(ctx context.Context, event historyEvent
 	return nil
 }
 
+// keptDelivery is the application of a kept signal, already consumed by
+// the cancelled wait. It only accounts for the application in the task's
+// turns.
+func (signal *signalStep) keptDelivery(applied int) *signalDelivery {
+	delivery := signal.delivery(applied)
+	delivery.consumed = true
+	return delivery
+}
+
 // claimKeptSignal returns the delivery of a signal claim that applies a kept
 // signal, or nil when no kept wait names it.
 func claimKeptSignal(steps []replayStep, receipt *claimedSignal) (*signalDelivery, error) {
@@ -470,7 +480,7 @@ func claimKeptSignal(steps []replayStep, receipt *claimedSignal) (*signalDeliver
 			step.signal.event.CommandID != receipt.Command || step.signal.name != receipt.Name {
 			return nil, errors.New("signal claim does not match the received input for its wait")
 		}
-		return step.signal.delivery(0), nil
+		return step.signal.keptDelivery(0), nil
 	}
 	return nil, nil
 }

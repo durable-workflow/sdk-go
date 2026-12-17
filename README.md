@@ -695,9 +695,9 @@ if errors.As(err, &cancelled) && cancelled.ScopeID != "" {
 - A wait that returned before the cancellation, with its signal or its
   timeout, keeps that result.
 - A signal received just before the cancellation reached its wait is that
-  wait's outcome on the Server. The wait still returns the
-  `*workflow.CancellationError`, and the signal goes to the next
-  `AwaitSignal` of its name.
+  wait's outcome on the Server, which applies it to that wait. The wait
+  still returns the `*workflow.CancellationError`, and the signal does not
+  reach a later `AwaitSignal` of its name, which waits for the next signal.
 - A signal that arrives after the cancellation is buffered for the next
   `AwaitSignal` of its name, as when no wait is open.
 - Update handlers don't settle a scoped condition wait. Signals, its

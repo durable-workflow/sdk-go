@@ -152,9 +152,10 @@ func (scope *CancellationScope) Cancel(ctx Context, options ScopeCancelOptions) 
 // its pending timeout together, and the wait returns the scope's
 // *CancellationError. A wait that returned before the cancellation, with
 // its signal or its timeout, keeps that result. A signal received just
-// before the cancellation reached its wait still counts as the wait's
-// outcome on the Server, but the wait returns the *CancellationError and
-// the signal goes to the next AwaitSignal of its name. A signal that
+// before the cancellation reached its wait is the wait's outcome on the
+// Server, which applies it to that wait. The wait still returns the
+// *CancellationError, and the signal does not reach a later AwaitSignal
+// of its name, which waits for the next signal. A signal that
 // arrives after the cancellation is buffered for the next AwaitSignal of
 // its name, as when no wait is open. A scoped condition wait is
 // resolved by signals, its timeout or the scope's cancellation, not by an
