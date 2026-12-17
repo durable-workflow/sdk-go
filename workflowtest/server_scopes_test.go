@@ -33,17 +33,17 @@ func TestPublishedDevServerRunsCancellationScopes(t *testing.T) {
 	const queue = "fixture.dev-server-scopes"
 	flow := dw.Workflow[scopeCase, string](queue)
 	child := dw.Workflow[scopeCase, string](queue + ".child")
-	echo := dw.Activity[string, string](queue + ".echo")
+	echo := dw.Activity[item, string](queue + ".echo")
 	cancelScope := dw.Update[scopeCase, string](queue + ".cancel-scope")
 	childWaiting := make(chan struct{}, 1)
 	shieldDone := make(chan struct{}, 1)
 
 	call := func(ctx workflow.Context, name string) (string, error) {
-		return workflow.CallActivityWithOptions(ctx, echo, name, oneAttempt)
+		return workflow.CallActivityWithOptions(ctx, echo, item{Name: name}, oneAttempt)
 	}
 	var registry worker.Registry
-	if err := worker.RegisterActivity(&registry, echo, func(_ context.Context, in string) (string, error) {
-		return "echo:" + in, nil
+	if err := worker.RegisterActivity(&registry, echo, func(_ context.Context, in item) (string, error) {
+		return "echo:" + in.Name, nil
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestPublishedDevServerRunsCancellationScopes(t *testing.T) {
 				return err
 			})
 			abandon := workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
-				_, err := workflow.CallActivityWithOptions(ctx, echo, "x", workflow.ActivityOptions{
+				_, err := workflow.CallActivityWithOptions(ctx, echo, item{Name: "x"}, workflow.ActivityOptions{
 					CancellationPolicy: workflow.ActivityCancellationAbandon, ScheduleToCloseTimeout: time.Minute,
 				})
 				return err
