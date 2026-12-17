@@ -41,7 +41,7 @@ server_image=ghcr.io/durable-workflow/server@sha256:74b2f95da8b3e6ab6a93e2d21dfe
 prefix="${DW_REPLAY_RESOURCE_PREFIX:-dw-go-release-replay}-$$"
 future_server_image=ghcr.io/durable-workflow/server@sha256:7d5395642d56a75c73db6bac43cd0a3a0d1ce8f0c46a5529025294cef9349ef5
 # The shared corpus commit that holds the retained Go sets and behavior flag histories.
-corpus_revision=9857b579ca7f68dcf39b7b0d722fcde74711ec63
+corpus_revision=4371acade39a7fe2f947305bc44178824ebcff09
 corpus="https://raw.githubusercontent.com/durable-workflow/.github/$corpus_revision/conformance/cross-release-replay"
 flag_cases=(ordinary known unknown)
 server=''
