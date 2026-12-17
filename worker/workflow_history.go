@@ -315,6 +315,12 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			conditionGroup = nil
 			var member parallelBarrierMember
 			var selected selectionMember
+			if event.Kind == "ChildWorkflowScheduled" {
+				member, err = payload.parallelGroup.barrier(payload.Index, "child")
+				if err != nil {
+					return nil, nil, err
+				}
+			}
 			if event.Kind == "TimerScheduled" || event.Kind == "ActivityScheduled" {
 				kind := "timer"
 				if event.Kind == "ActivityScheduled" {
@@ -472,10 +478,23 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 				step.resolvedAt = event.Sequence
 			}
 		case "ChildRunStarted", "ChildRunCompleted", "ChildRunFailed", "ChildRunCancelled", "ChildRunTerminated":
-			if len(steps) == 0 || payload.Index != len(steps) {
+			if payload.Index < 1 || payload.Index > len(steps) {
 				return nil, nil, errors.New("child event has no matching schedule")
 			}
-			if err := steps[len(steps)-1].recordChild(ctx, event, payload, options.reader); err != nil {
+			member, err := payload.parallelGroup.barrier(payload.Index, "child")
+			if err != nil {
+				return nil, nil, err
+			}
+			// Native records each grouped child's start right after its
+			// schedule, before later members are scheduled. Outcomes follow
+			// the whole group.
+			group := steps[payload.Index-1].parallelBarrier
+			scheduled := event.Kind == "ChildRunStarted" || len(steps)-group.base+1 >= group.size
+			if group.base == 0 && (payload.Index != len(steps) || member.base != 0) ||
+				group.base != 0 && (!scheduled || member != group) {
+				return nil, nil, errors.New("child event has no matching schedule")
+			}
+			if err := steps[payload.Index-1].recordChild(ctx, event, payload, options.reader); err != nil {
 				return nil, nil, err
 			}
 		case "FailureHandled":

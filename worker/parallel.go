@@ -11,6 +11,7 @@ import (
 type parallelBranchEvent struct {
 	wait      *workflowCommand
 	options   workflowcontext.ActivityOptions
+	child     workflowcontext.ChildWorkflowOptions
 	condition *parallelConditionWait
 	err       error
 }
@@ -18,6 +19,7 @@ type parallelBranchEvent struct {
 type parallelBranchResult struct {
 	satisfied bool
 	activity  *activityStep
+	child     *childStep
 	err       error
 }
 
@@ -86,6 +88,29 @@ func (r *workflowReplay) startParallelBranch(parent workflowcontext.Context, cal
 			}
 			return r.decodeActivityResult(result.activity, destination)
 		}
+		child := func(name, arguments string, options workflowcontext.ChildWorkflowOptions, destination any, source workflowcontext.Source) error {
+			if err := beginWait(); err != nil {
+				return err
+			}
+			if options.CancellationPolicy != "" {
+				invalid = errors.New("parallel child workflows do not support explicit cancellation policies")
+				return invalid
+			}
+			if options.ParentClosePolicy == "request_cancellation" && !r.cooperativeCancellation && !r.offline {
+				r.fault = errors.New("child workflow cancellation policy requires a negotiated cooperative worker")
+				return r.fault
+			}
+			command := workflowCommand{
+				Type: "start_child_workflow", WorkflowType: name, Arguments: &avroEnvelope{Codec: "avro", Blob: arguments},
+				ParentClosePolicy: options.ParentClosePolicy, source: source,
+			}
+			branch.events <- parallelBranchEvent{wait: &command, child: options}
+			result := <-branch.resume
+			if result.err != nil {
+				return result.err
+			}
+			return r.decodeChildResult(result.child, destination)
+		}
 		condition := func(options workflowcontext.Condition, predicate func() bool, _ workflowcontext.ReadOnlyContext, source workflowcontext.Source) (bool, error) {
 			if err := beginWait(); err != nil {
 				return false, err
@@ -106,18 +131,45 @@ func (r *workflowReplay) startParallelBranch(parent workflowcontext.Context, cal
 			result := <-branch.resume
 			return result.satisfied, result.err
 		}
-		result.err = callback(workflowcontext.ParallelBranch(parent, sleep, activity, condition))
+		result.err = callback(workflowcontext.ParallelBranch(parent, sleep, activity, child, condition))
 	}()
 	return branch
 }
 
 // leafKind is the kind of a branch's durable wait.
 func (event parallelBranchEvent) leafKind() string {
-	if event.wait.Type == "schedule_activity" {
+	switch event.wait.Type {
+	case "schedule_activity":
 		return "activity"
+	case "start_child_workflow":
+		return "child"
 	}
 	return "timer"
 }
+
+// stepLeafKind is the leaf kind of a recorded group member.
+func stepLeafKind(step replayStep) string {
+	if step.child != nil {
+		return "child"
+	}
+	return step.kind()
+}
+
+// decodeChildResult decodes a grouped child's recorded result.
+func (r *workflowReplay) decodeChildResult(child *childStep, destination any) error {
+	if err := child.result.Decode(destination); err != nil {
+		r.fault = &workflowHistoryDecodeError{
+			event: "ChildRunCompleted", sequence: child.resultSequence, reason: "payload_type_mismatch", cause: err,
+		}
+		return r.fault
+	}
+	return nil
+}
+
+// errChildGroupCancellation refuses cancellation delivery at a group that
+// holds a child workflow, which Native refuses as
+// cancellation_delivery_boundary_not_available.
+var errChildGroupCancellation = errors.New("cancellation can't be delivered while a parallel group with a child workflow waits")
 
 func (branch parallelBranch) join(result parallelBranchResult) error {
 	branch.resume <- result
@@ -212,7 +264,7 @@ func (r *workflowReplay) parallel(parent workflowcontext.Context, callbacks []fu
 		if len(conditions) != 0 {
 			result.satisfied = conditions[index].satisfied
 		} else {
-			result.activity = outcomes[index].activity
+			result.activity, result.child = outcomes[index].activity, outcomes[index].child
 		}
 		if err := r.parallelBranchError(branch.join(result)); first == nil {
 			first = err
@@ -232,16 +284,23 @@ func (r *workflowReplay) parallelBranchError(err error) error {
 func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, source workflowcontext.Source) ([]replayStep, error) {
 	count := len(waits)
 	kind := waits[0].leafKind()
+	children := false
 	for _, entry := range waits {
 		if entry.leafKind() != kind {
 			kind = "mixed"
 		}
+		children = children || entry.leafKind() == "child"
 	}
+
 	base := r.nextSequence()
 	if cancelled, err := r.groupCancellation(base, count, waits[0].wait.source); cancelled {
 		return nil, err
 	}
 	if r.cursor == len(r.steps) {
+		if children && r.cancellation != nil && r.cancellation.delivery == 0 {
+			r.fault = errChildGroupCancellation
+			return nil, r.fault
+		}
 		if err := r.requestGroupCancellation(base, count); err != nil {
 			return nil, err
 		}
@@ -266,10 +325,16 @@ func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, source wor
 	for index, entry := range waits {
 		command, step, leaf := entry.wait, steps[index], entry.leafKind()
 		member := parallelBarrierMember{parallelPosition: parallelPosition{base: base, size: count, index: index}, kind: kind}
-		matches := step.kind() == leaf && step.parallelBarrier == member
-		if leaf == "activity" {
+		matches := stepLeafKind(step) == leaf && step.parallelBarrier == member
+		switch leaf {
+		case "activity":
 			matches = matches && step.activity.matches(command.ActivityType, command.Arguments.Blob, entry.options)
-		} else {
+		case "child":
+			identity := step.child.identity
+			matches = matches && identity.WorkflowType == command.WorkflowType && identity.RequestedID == "" &&
+				childPolicy(identity.ParentClose) == childPolicy(entry.child.ParentClosePolicy) &&
+				childPolicy(identity.Cancellation) == childPolicy(entry.child.CancellationPolicy)
+		default:
 			matches = matches && step.delay == command.DelaySeconds
 		}
 		if !matches {
@@ -283,6 +348,10 @@ func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, source wor
 	outcome := barrierOutcome(steps)
 	if cancel := r.cancellation; cancel != nil && cancel.delivery == 0 &&
 		(outcome.sequence == 0 || outcome.sequence >= cancel.request) {
+		if children {
+			r.fault = errChildGroupCancellation
+			return nil, r.fault
+		}
 		return nil, r.requestGroupCancellation(base, count)
 	}
 	if outcome.sequence == 0 {
@@ -292,7 +361,7 @@ func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, source wor
 	if !outcome.failed {
 		// A timer's fire time can follow the event that closed the group.
 		for _, step := range steps {
-			if step.activity == nil && step.resolved.After(barrier) {
+			if step.activity == nil && step.child == nil && step.resolved.After(barrier) {
 				barrier = step.resolved
 			}
 		}
@@ -303,6 +372,9 @@ func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, source wor
 		}
 	}
 	if outcome.failed {
+		if child := steps[outcome.member].child; child != nil {
+			return nil, child.failure
+		}
 		return nil, steps[outcome.member].activity.failure
 	}
 	return steps, nil

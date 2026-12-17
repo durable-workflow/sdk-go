@@ -11,19 +11,22 @@ import (
 // returns their results in that order. Return its error promptly so the worker
 // can unwind the workflow at a task boundary.
 //
-// Each branch may call one activity, sleep once, await one condition, or return
-// immediately. A group may mix activities and timers; condition waits can't
-// share a group with them. Activity retries
-// stay inside the barrier. A terminal activity failure returns the first
-// recorded activity error without continuing the parked branches.
+// Each branch may call one activity, call one child workflow, sleep once, await
+// one condition, or return immediately. A group may mix activities, child
+// workflows and timers; condition waits can't share a group with them.
+// Activity retries stay inside the barrier. The first recorded terminal
+// activity or child failure returns at once, without continuing the parked
+// branches.
 // When the run receives cooperative cancellation while a group of activities
 // or timers waits, the Server cancels every open member and Parallel returns
 // the *CancellationError without continuing the parked branches. A group
 // that finished before the request returns its results, and the
-// cancellation reaches the next wait. Groups of condition waits can't take
-// cancellation delivery.
+// cancellation reaches the next wait. Groups of condition waits, and groups
+// that hold a child workflow, can't take cancellation delivery: the worker
+// fails the workflow task instead. A grouped child takes no explicit
+// cancellation policy.
 //
-// An update that arrives while a group of activities or timers waits runs
+// An update that arrives while a group of activities, children or timers waits runs
 // at the group: its handler sees the workflow state from before the group
 // returns, and the branches resume after it. Groups of condition waits
 // can't be used in a workflow with update handlers. Use the branch context
