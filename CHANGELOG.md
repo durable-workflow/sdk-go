@@ -90,7 +90,28 @@ cancellation; durable-workflow/server#1882 tracks the Native fix.
     replays.
   - `worker.ActivityInfo.WorkerSessionID` names the activity's session.
 
-## [workflowtest Unreleased]
+## [workflowtest 1.17.2] - 2026-12-17
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.17.2,
+tagged `workflowtest/v1.17.2`.
+
+### Added
+
+- The published development server covers Go SDK v1.14.1's fix
+  (sdk-go#402): a signal received just before a scope's cancellation reached
+  its `AwaitSignal` stays that wait's. The wait returns the scope's
+  `*workflow.CancellationError`, Native applies the kept signal to it on its
+  own task, and each later wait of its name takes a later signal. The case
+  replays the run's exported history with `worker.ReplayExport`.
+
+### Changed
+
+- `workflowtest` requires Go SDK v1.14.1 (was v1.14.0).
+
+## [workflowtest 1.17.1] - 2026-12-17
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.17.1,
+tagged `workflowtest/v1.17.1`.
 
 ### Changed
 
