@@ -31,6 +31,7 @@ type Context struct {
 	activity func(string, string, ActivityOptions, any, Source) error
 	// localActivity runs a registered activity inline and records it.
 	localActivity func(string, string, ActivityOptions, any, Source) error
+	stream        func(StreamDirective, Source) error
 	child         func(string, string, ChildWorkflowOptions, any, Source) error
 	continuation  func(string, Source) error
 	sideEffect    func(func() (avro.Value, error), any, Source) error

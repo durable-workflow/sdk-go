@@ -735,9 +735,32 @@ next = page.NextOffset // store this after the page's effects are durable
   the namespace's external payload storage, which the SDK does not open.
   A client with a payload `Protector` refuses appends.
 
-Workflow code cannot emit to a stream yet. The Server records the
-`record_side_effect` stream directive without applying it (server#1870), so
-the Go SDK adds workflow-side emit after the Native release that fixes it.
+Workflow code emits to the run's own streams with `workflow.AppendStream`,
+`workflow.CloseStream` and `workflow.FailStream`:
+
+```go
+for _, token := range tokens {
+    if err := workflow.AppendStream(ctx, "tokens", workflow.StreamItem{Payload: token, ItemType: "token"}); err != nil {
+        return "", err
+    }
+}
+if err := workflow.CloseStream(ctx, "tokens", 0); err != nil {
+    return "", err
+}
+```
+
+- Each call is recorded with the workflow task as a `record_side_effect`
+  command carrying a `workflow_stream` directive, and replay doesn't emit it
+  again. Item idempotency keys derive from the task's command and the call's
+  position, so a retried task keeps its offsets.
+- An append takes 1 to 100 items. The Server refuses the task's whole
+  completion, recording nothing, with `stream_full` once the unread backlog
+  would pass `StreamAppendOptions.MaxPendingItems`, and with `stream_closed`
+  or `stream_errored` for a stream that already ended.
+- Emitting needs a Server that advertises `workflow_stream_directives`
+  (Native 3.62.0 or later). Earlier Servers dropped the directive
+  (server#1870), so on them the call fails the workflow task with
+  `workflow_stream_directives_unavailable` instead.
 
 ## Saga compensation
 
