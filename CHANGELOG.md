@@ -6,6 +6,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [workflowtest Unreleased]
+
+### Changed
+
+- `workflowtest` downloads CLI 2.26.0 (was 2.25.0). Its development server
+  embeds Native Server 3.62.0, which applies workflow stream items, closes
+  and errors emitted from workflow code (durable-workflow/server#1870) and
+  advertises `workflow_stream_directives`. A cached 2.25.0 executable is
+  left alone, and 2.26.0 caches separately.
+
+## [1.11.0] - 2026-12-17
+
+Adds workflow streams, from workflow code and from clients; parallel groups
+that mix activities, timers and child workflows, and nested groups; child
+workflow futures; `Select` over child workflows and signals; and local
+activities in `RunWorkflowInProcess`. Emitting a stream from workflow code
+needs Native 3.62.0 or later. Histories recorded by v1.10.0 replay
+unchanged. It passed cross-release replay against v1.10.0 in both
+directions before tagging.
+
 ### Added
 
 - `worker.RunWorkflowInProcess` runs local activities (sdk-go#290). The
@@ -53,16 +73,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   including one the Server applied to the losing wait. `CancelLosers`
   returns an error for child and signal selections, which the Server
   doesn't cancel.
-
-## [workflowtest Unreleased]
-
-### Changed
-
-- `workflowtest` downloads CLI 2.26.0 (was 2.25.0). Its development server
-  embeds Native Server 3.62.0, which applies workflow stream items, closes
-  and errors emitted from workflow code (durable-workflow/server#1870) and
-  advertises `workflow_stream_directives`. A cached 2.25.0 executable is
-  left alone, and 2.26.0 caches separately.
 
 ## [workflowtest 1.13.0] - 2026-12-17
 
@@ -1652,7 +1662,8 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.10.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.11.0...HEAD
+[1.11.0]: https://github.com/durable-workflow/sdk-go/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/durable-workflow/sdk-go/compare/v1.9.0...v1.10.0
 [1.9.0]: https://github.com/durable-workflow/sdk-go/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/durable-workflow/sdk-go/compare/v1.7.0...v1.8.0
