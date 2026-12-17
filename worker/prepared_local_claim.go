@@ -565,23 +565,41 @@ func (s *preparedSupervisor) acknowledge(attempt *preparedAttempt) {
 }
 
 // flush records the outcomes that are ready: completions at once, and
-// failures and timeouts once no attempt runs.
+// failures and timeouts once no attempt runs. Non-retryable failures go
+// before the outcomes that may schedule a retry, because a retry releases
+// the claim and an outcome left unrecorded is later recovered as an
+// interrupted attempt and retried.
 func (s *preparedSupervisor) flush() {
 	running := false
 	for _, attempt := range s.attempts {
 		running = running || attempt.state == attemptRunning || attempt.state == attemptStopping
 	}
-	for _, completions := range []bool{true, false} {
+	for rank := range 3 {
+		if rank > 0 && running {
+			return
+		}
 		for _, attempt := range s.attempts {
 			if s.err != nil {
 				return
 			}
-			if attempt.state != attemptReturned || (attempt.report["outcome"] == "completed") != completions ||
-				(running && !completions) {
+			if attempt.state != attemptReturned || outcomeRank(attempt.report) != rank {
 				continue
 			}
 			s.recordOutcome(attempt)
 		}
+	}
+}
+
+// outcomeRank orders outcome reports for flush: completions, then
+// non-retryable failures, then outcomes that may schedule a retry.
+func outcomeRank(report map[string]any) int {
+	switch {
+	case report["outcome"] == "completed":
+		return 0
+	case report["outcome"] == "failed" && report["non_retryable"] == true:
+		return 1
+	default:
+		return 2
 	}
 }
 

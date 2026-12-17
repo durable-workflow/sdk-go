@@ -277,7 +277,8 @@ func (server *preparedServer) ServeHTTP(w http.ResponseWriter, request *http.Req
 		}
 		report, _ := fields["report"].(map[string]any)
 		server.reports[attempt] = report
-		released := server.released && report["outcome"] == "failed"
+		// Native releases the claim only when it schedules a retry.
+		released := server.released && report["outcome"] != "completed" && report["non_retryable"] != true
 		_, _ = fmt.Fprintf(w, `{"recorded":true,"duplicate":false,"reason":null,"event_type":"ActivityCompleted","claim_released":%t}`, released)
 	case strings.HasSuffix(path, "/acknowledge-cancellation"):
 		server.acks = append(server.acks, fmt.Sprint(fields["request_id"]))
@@ -390,6 +391,36 @@ func TestPreparedLocalGroupRecordsFailuresAfterItsCompletions(t *testing.T) {
 	}
 	// The failure releases the claim, so the completion goes first.
 	if !slices.Equal(outcomes, []string{"attempt-2", "attempt-1"}) || server.reports["attempt-1"]["exception_type"] != "busy" {
+		t.Fatalf("outcomes = %v, reports = %v", outcomes, server.reports)
+	}
+}
+
+func TestPreparedLocalGroupRecordsNonRetryableFailuresBeforeRetries(t *testing.T) {
+	server := &preparedServer{released: true}
+	var returned sync.WaitGroup
+	returned.Add(2)
+	err := runPreparedAttempts(t, server, func(_ context.Context, in localInput) (string, error) {
+		returned.Done()
+		returned.Wait()
+		if in.Order == "final" {
+			return "", &dw.ApplicationError{Type: "ledger.closed", Message: "closed", NonRetryable: true}
+		}
+		return "", &dw.ApplicationError{Type: "busy", Message: "busy"}
+	}, preparedTestCall(t, 1, "retry", ""), preparedTestCall(t, 2, "final", ""))
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	if !errors.Is(err, errPreparedReleased) {
+		t.Fatalf("err = %v", err)
+	}
+	var outcomes []string
+	for _, path := range server.requests {
+		if strings.HasSuffix(path, "/outcome") {
+			outcomes = append(outcomes, strings.Split(path, "/")[2])
+		}
+	}
+	// The retry releases the claim, so the non-retryable failure goes first
+	// even though it is the second member.
+	if !slices.Equal(outcomes, []string{"attempt-2", "attempt-1"}) || server.reports["attempt-2"]["non_retryable"] != true {
 		t.Fatalf("outcomes = %v, reports = %v", outcomes, server.reports)
 	}
 }
