@@ -70,6 +70,17 @@ cancellation; durable-workflow/server#1882 tracks the Native fix.
     replays.
   - `worker.ActivityInfo.WorkerSessionID` names the activity's session.
 
+## [workflowtest Unreleased]
+
+### Changed
+
+- `workflowtest` downloads CLI 2.27.0 (was 2.26.0). Its development server
+  embeds Native Server 3.63.0. That release fences a signal task behind a
+  selection another member already won (durable-workflow/server#1875), and
+  lets signal and condition waits join cancellation scopes
+  (durable-workflow/server#1808). A cached 2.26.0 executable is left alone,
+  and 2.27.0 caches separately.
+
 ## [workflowtest 1.16.0] - 2026-12-17
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.16.0,
