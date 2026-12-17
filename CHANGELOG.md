@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-17
+
+Adds a schedules client, the schedule origin of a run, and local
+activities, and fixes replay of runs a schedule started. Histories recorded
+by v1.9.0 replay unchanged. It passed cross-release replay against v1.9.0
+in both directions before tagging.
+
 ### Added
 
 - A schedules client (sdk-go#289), as the PHP and Python SDKs have.
@@ -1564,7 +1571,8 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.9.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.10.0...HEAD
+[1.10.0]: https://github.com/durable-workflow/sdk-go/compare/v1.9.0...v1.10.0
 [1.9.0]: https://github.com/durable-workflow/sdk-go/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/durable-workflow/sdk-go/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/durable-workflow/sdk-go/compare/v1.6.0...v1.7.0
