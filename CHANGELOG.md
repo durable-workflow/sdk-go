@@ -6,6 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-17
+
+Widens `workflow.Select` to conditions and child groups, completing
+sdk-go#292, and fixes signal claims for `Select` members on servers with
+workflow turn enrollment. Histories recorded by v1.11.0 replay unchanged. It
+passed cross-release replay against v1.11.0 in both directions before
+tagging. Native 3.62.0 can still record a signal win after a child already
+won the same selection, when the child finishes while the signal's task is
+leased; durable-workflow/server#1875 tracks the Native fix.
+
 ### Added
 
 - `workflow.Select` accepts a child workflow or a child group with a
@@ -1712,7 +1722,8 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.11.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.12.0...HEAD
+[1.12.0]: https://github.com/durable-workflow/sdk-go/compare/v1.11.0...v1.12.0
 [1.11.0]: https://github.com/durable-workflow/sdk-go/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/durable-workflow/sdk-go/compare/v1.9.0...v1.10.0
 [1.9.0]: https://github.com/durable-workflow/sdk-go/compare/v1.8.0...v1.9.0
