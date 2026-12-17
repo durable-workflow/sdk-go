@@ -25,19 +25,21 @@ type ReadOnlyContext struct {
 
 // Context is the writable context assigned to an executing workflow or handler.
 type Context struct {
-	logger       *slog.Logger
-	view         ReadOnlyContext
-	sleep        func(time.Duration, Source) error
-	activity     func(string, string, ActivityOptions, any, Source) error
-	child        func(string, string, ChildWorkflowOptions, any, Source) error
-	continuation func(string, Source) error
-	sideEffect   func(func() (avro.Value, error), any, Source) error
-	awaitSignal  func(string, any, Source) error
-	condition    func(Condition, func() bool, ReadOnlyContext, Source) (bool, error)
-	patch        func(string, Source) (bool, error)
-	version      func(string, Source) (int, error)
-	parallel     func(Context, []func(Context) error, Source) error
-	selection    selectionRuntime
+	logger   *slog.Logger
+	view     ReadOnlyContext
+	sleep    func(time.Duration, Source) error
+	activity func(string, string, ActivityOptions, any, Source) error
+	// localActivity runs a registered activity inline and records it.
+	localActivity func(string, string, ActivityOptions, any, Source) error
+	child         func(string, string, ChildWorkflowOptions, any, Source) error
+	continuation  func(string, Source) error
+	sideEffect    func(func() (avro.Value, error), any, Source) error
+	awaitSignal   func(string, any, Source) error
+	condition     func(Condition, func() bool, ReadOnlyContext, Source) (bool, error)
+	patch         func(string, Source) (bool, error)
+	version       func(string, Source) (int, error)
+	parallel      func(Context, []func(Context) error, Source) error
+	selection     selectionRuntime
 	// externalSignal sends a signal_external_workflow command.
 	externalSignal func(ExternalSignal, Source) (ExternalSignalOutcome, error)
 	offline        bool
@@ -136,6 +138,21 @@ func CallActivity(ctx Context, name, arguments string, options ActivityOptions, 
 	}
 	ctx.observe()
 	return ctx.activity(name, arguments, options, destination, source)
+}
+
+// WithLocalActivityRuntime provides the replay-owned local activity call.
+func WithLocalActivityRuntime(ctx Context, call func(string, string, ActivityOptions, any, Source) error) Context {
+	ctx.localActivity = call
+	return ctx
+}
+
+// CallLocalActivity runs or replays a local activity and decodes its result.
+func CallLocalActivity(ctx Context, name, arguments string, options ActivityOptions, destination any, source Source) error {
+	if ctx.localActivity == nil {
+		return errors.New("local activities require an executing workflow")
+	}
+	ctx.observe()
+	return ctx.localActivity(name, arguments, options, destination, source)
 }
 
 // WithOfflineReplay marks the context of a workflow replaying an export.

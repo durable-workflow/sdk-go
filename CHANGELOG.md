@@ -18,6 +18,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its schedule ID, occurrence time and trigger number, read from the run's
   recorded `ScheduleTriggered` event, as the PHP, Python and Rust SDKs
   report it.
+- Local activities (sdk-go#290). `workflow.CallLocalActivity` and
+  `CallLocalActivityWithOptions` run a registered activity inline in the
+  workflow task on a worker with `worker.Config.LocalActivities` set. The
+  worker retries attempts by the call's policy, renews the task's lease while
+  they run, and records the outcome with its attempts and heartbeats through
+  Native's `record_local_activity` command. Replay returns the recorded
+  outcome without running the activity, and refuses a local call where
+  history has a remote activity, and the reverse.
 
 ### Fixed
 

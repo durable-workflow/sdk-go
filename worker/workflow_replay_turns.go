@@ -130,7 +130,8 @@ func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep, deli
 			(step.openedAt <= turn.HistoryStart || (turn.HistoryEnd != nil && step.openedAt > *turn.HistoryEnd)) {
 			return fmt.Errorf("history command at sequence %d lies outside applying workflow turn %d", step.openedAt, turn.Sequence)
 		}
-		if step.patch != nil || step.sideEffect != nil {
+		if step.patch != nil || step.sideEffect != nil || (step.activity != nil && step.activity.local) {
+			// These resolve in the turn that records them.
 			continue
 		}
 		if step.external != nil {

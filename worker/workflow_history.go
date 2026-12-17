@@ -720,7 +720,8 @@ func recordedStep(ctx context.Context, event historyEvent, payload stepEvent, re
 			return replayStep{}, err
 		}
 	}
-	activity := &activityStep{name: payload.Activity, schedule: payload.Execution, inlineArguments: args.blob}
+	activity := &activityStep{name: payload.Activity, schedule: payload.Execution, inlineArguments: args.blob,
+		local: payload.LocalActivity || payload.ExecutionMode == "local"}
 	if protected || args.reference.ID != "" {
 		arguments, blob, err := reader.openEnvelope(ctx, payloadcodec.ActivityInput, args)
 		if err != nil {

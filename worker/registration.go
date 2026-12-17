@@ -155,6 +155,16 @@ type Config struct {
 	// admit an unprotected reference there only for a protected frame, so
 	// they stay inline. Command arguments and query results stay inline.
 	OffloadLargePayloads bool
+
+	// LocalActivities lets workflows on this worker call
+	// workflow.CallLocalActivity (sdk-go#290). The worker then runs a local
+	// activity's attempts inline in the workflow task, renewing the task's
+	// lease, and records the outcome with the task. It defaults to false,
+	// and a local call then fails its workflow task. It needs a Server that
+	// advertises local_activities, and no payload Protector: a protected
+	// workflow refuses local calls. The activity must be registered on this
+	// worker.
+	LocalActivities bool
 }
 
 // Registration holds the Server's fence for one worker incarnation.
@@ -192,6 +202,8 @@ type Registration struct {
 	// offloadResults extends result offload to unprotected payloads.
 	// Protected results are always eligible; see offloadsResults.
 	offloadResults bool
+	// localActivities runs workflow.CallLocalActivity inline.
+	localActivities bool
 	// resultReferences is set when the Server reports Native 3.58.0 or
 	// later, which stores an unprotected update or side-effect result by
 	// reference (server#1805).
@@ -397,6 +409,9 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 				AvroJSONArguments   json.RawMessage              `json:"avro_json_activity_arguments_v1"`
 				AvroJSONArgumentsV2 json.RawMessage              `json:"avro_json_activity_arguments_v2"`
 				CancellationScopes  *cancellationScopeCapability `json:"cancellation_scopes"`
+				LocalActivities     struct {
+					Supported bool `json:"supported"`
+				} `json:"local_activities"`
 			} `json:"server_capabilities"`
 		} `json:"worker_protocol"`
 	}
@@ -426,6 +441,10 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		return nil, httpClient.WrapError(operation, "protected_update_validation_unavailable", nil)
 	}
 	protectedQueries := protected && len(declaration.QueryHandlers) != 0
+	localActivities := config.LocalActivities && len(declaration.Workflows) != 0
+	if localActivities && !ad.ServerCapabilities.LocalActivities.Supported {
+		return nil, httpClient.WrapError(operation, "local_activities_unavailable", nil)
+	}
 
 	querySlot := make(chan struct{}, 1)
 	workflowCapacity, activityCapacity := config.MaxConcurrentWorkflowTasks, config.MaxConcurrentActivityTasks
@@ -477,10 +496,13 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		ActivitySlots:          activitySlots,
 		WorkflowCommands:       declaration.Commands,
 		CapabilityManifest: map[string]capabilityDeclaration{
-			"local_activities": {MinimumProtocolVersion: "1.18"},
+			"local_activities": {Supported: localActivities, MinimumProtocolVersion: "1.18"},
 			"worker_sessions":  {MinimumProtocolVersion: "1.18"},
 			"sticky_execution": {MinimumProtocolVersion: "1.18"},
 		},
+	}
+	if localActivities {
+		request.Capabilities = append(request.Capabilities, "local_activities")
 	}
 	if len(declaration.QueryHandlers) > 0 {
 		request.Capabilities = append(request.Capabilities, "query_tasks")
@@ -670,6 +692,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		externalPayload:      ad.ServerCapabilities.ExternalPayload,
 		payloadStorage:       discovery.Namespace,
 		offloadResults:       config.OffloadLargePayloads,
+		localActivities:      localActivities,
 		resultReferences:     serverAtLeast(discovery.Version, unprotectedResultReferences),
 		observeActivity:      activitySlots > 0 && (cooperativeActivity || cooperativeWorkflow),
 		workflowCancellation: cooperativeWorkflow,
