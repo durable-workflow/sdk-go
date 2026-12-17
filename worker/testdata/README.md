@@ -461,3 +461,36 @@ each activity event, with `null` for the options the command left out.
 `TestNativeWorkerSessionExportsReplay` replays each one, and
 `TestNativeWorkerSessionExportsRefuseAChangedSession` refuses each export for
 a changed or removed session.
+
+## Native scoped waits
+
+The `native-3.63.0-scope-wait-*-export.json` files are unmodified history
+exports from `ghcr.io/durable-workflow/server:3.63.0` (digest
+`sha256:13757960ce0ac66f55b0a21b4bc077e9cfb2c3a30f4d98115b46b575b4eee379`,
+schema version 2, SQLite), recorded for
+[#393](https://github.com/durable-workflow/sdk-go/issues/393) by the Go worker
+of this change (branched from `7edba903e96c21ab15f6c46e2331b6a625c84b77`).
+`scopeWaitScoped` in `native_scoped_wait_test.go` defines the workflow,
+`scope393.waits`. Its `cancel-scope` update cancels the scope the workflow
+waits in, or the outer scope in `nested`. Each case ends with one more
+activity outside the scope. Native records `cancellation_scope_id` on the
+wait's opening and on its timeout's `TimerScheduled`, and each preparation
+lists the scope's waits in `wait_members`.
+
+| Export | What the run recorded | SHA-256 |
+| --- | --- | --- |
+| `signal` | The update cancels the scope during its signal wait. Native records `SignalWaitCancelled`, and the wait returns the scope's cancellation. | `4fb4b758d2070228bc5e2979b86b48d7ab61f47b5660d7bcce5aefc53201a52c` |
+| `condition` | The same with a condition wait and its one-hour timeout. Native records `ConditionWaitCancelled` and then a scoped `TimerCancelled` for the timeout, which never fires. | `8069c9ece9fc117037455212a765e08647e2984bdbddde60288160a7feb03adb` |
+| `future` | A prepared condition future, untimed, awaited with `Get` in the scope and cancelled. | `5dbc377f130b3ee783aff786043469810862eab28de8216542313d9f3fbcd36a` |
+| `resolved` | A signal resolves the scope's wait. The body then cancels its scope, and the cancellation is delivered at the timer that follows. The resolved wait is still a wait member and keeps its signal. | `40ca51fc0dcd1b6900688ded71cc8f2bb75428d06f7ad2e92f51b1239f928612` |
+| `late` | The scope's signal wait is cancelled. A signal sent during the five-second timer that follows is received with a `signal-command:` wait id, buffered, and taken by the next `AwaitSignal` of its name outside the scope. | `79c59b784b666d5fc3f9297c41debc5db3d0f28a1ab8e0a33cb37d755b0fba87` |
+| `self` | The body cancels its own scope before its signal wait would open. The delivery comes before the wait is scheduled, so no wait opens. | `3eb924252b841c7a5e03a5bd428b508aa8410a5c79f98ca647e8007ce5a5adbf` |
+| `nested` | The update cancels the outer scope while the inner scope's timed condition waits. The outer preparation lists the wait in its descendant's `wait_members`. | `da9518d3b1ddaca6bfb4cf798ebd6c6ff388c26086c5723a7d9dc7d78e3d41a7` |
+| `timed-out` | The condition's one-second timeout fires first, and the wait returns false. The body then cancels its scope at the timer that follows. No `ConditionWaitCancelled` is recorded. | `e86fc07e5efe0b58660c051d4c6ce15f25d1cc183eb2a12eb8e7ff154baaff8f` |
+| `run` | Run cancellation reaches the scope's timed condition wait as a scope cancellation. The run's own cancellation then reaches the activity outside the scope, and the run closes as cancelled. | `a26f82cb7d056cf8b5afe8b837c4ad1ebb2d029a5aba8cf726ed1558c9484921` |
+
+`TestNativeScopedWaitExportsReplay` replays each one.
+`TestScopedWaitReplayRefusesAChangedWorkflow` and
+`TestScopedWaitReplayRefusesChangedHistory` refuse a wait moved out of or
+between scopes, a changed timeout, and edited `wait_members`, wait
+cancellations and wait scopes.

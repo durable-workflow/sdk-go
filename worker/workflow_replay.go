@@ -193,6 +193,9 @@ type replayStep struct {
 	scopeDelivery *scopeRecord
 	scopeKind     string
 	scopeStopped  bool
+	// waitStop is the scope whose delivery cancelled this signal or
+	// condition wait.
+	waitStop *scopeRecord
 }
 
 type activityStep struct {

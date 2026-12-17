@@ -209,6 +209,17 @@ func (r *workflowReplay) applyDeliveredSignals(view workflowcontext.ReadOnlyCont
 	return nil
 }
 
+// hasDeliveredSignal reports whether takeDeliveredSignal would return a
+// signal for name.
+func (r *workflowReplay) hasDeliveredSignal(name string) bool {
+	for _, delivery := range r.deliveries {
+		if delivery.receipt.SignalName == name && r.deliveryAvailable(delivery) {
+			return true
+		}
+	}
+	return false
+}
+
 // takeDeliveredSignal returns the earliest delivered signal for name that the
 // workflow can see, or nil.
 func (r *workflowReplay) takeDeliveredSignal(name string) *signalDelivery {

@@ -46,7 +46,9 @@ type signalStep struct {
 	protected          bool
 	advanced           bool
 	pendingApplication bool
-	receiptSequence    int
+	// keptApplied records the application of a kept signal (keptSignal).
+	keptApplied     bool
+	receiptSequence int
 	// opened and openedSequence record when a wait that took a buffered
 	// receipt opened. The wait can't resolve before it opened.
 	opened         time.Time
@@ -114,10 +116,14 @@ func (r *workflowReplay) awaitSignal(name string, destination any, source workfl
 	if err := r.canRun(); err != nil {
 		return err
 	}
-	if err := r.scopeMember(r.takeScope(), "a signal wait"); err != nil {
-		return err
+	scope := r.takeScope()
+	if scope != rootScope && !r.hasDeliveredSignal(name) {
+		// A signal delivered earlier opens no wait, so it needs no member.
+		if err := r.scopeMember(scope, signalWaitMember); err != nil {
+			return err
+		}
 	}
-	if err := r.cancellationBeforeSchedule("signal", source); err != nil {
+	if err := r.beforeSchedule("signal", scope, source); err != nil {
 		return err
 	}
 	if delivery := r.takeDeliveredSignal(name); delivery != nil {
@@ -139,6 +145,7 @@ func (r *workflowReplay) awaitSignal(name string, destination any, source workfl
 	if r.cursor == len(r.steps) {
 		return r.yield(&workflowCommand{
 			Type: "open_signal_wait", Sequence: r.nextSequence(), SignalName: name, source: source,
+			scopeCommand: memberScope(scope),
 		})
 	}
 	step := r.steps[r.cursor]
@@ -150,8 +157,14 @@ func (r *workflowReplay) awaitSignal(name string, destination any, source workfl
 			"signal_wait_identity_mismatch", "workflow changed the signal name", source)
 		return r.fault
 	}
-	if err := r.cancellationAtWait(step); err != nil {
+	if err := r.sameScope(step, scope, "signal", source); err != nil {
 		return err
+	}
+	if err := r.atWait(step, "signal", source); err != nil {
+		return err
+	}
+	if step.waitStop != nil {
+		return r.raiseStoppedWait(step)
 	}
 	if step.resolved.IsZero() {
 		return r.yield(nil)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
@@ -128,9 +129,11 @@ type scopeEventPayload struct {
 	Operation    *int            `json:"operation_sequence"`
 	OperationRun *int            `json:"operation_sequence_span"`
 	Descendants  []struct {
-		ScopeID string `json:"scope_id"`
+		ScopeID string          `json:"scope_id"`
+		Waits   json.RawMessage `json:"wait_members"`
 	} `json:"descendant_members"`
-	Preparation string `json:"preparation_history_event_id"`
+	Waits       json.RawMessage `json:"wait_members"`
+	Preparation string          `json:"preparation_history_event_id"`
 }
 
 type scopedContext struct {
@@ -155,7 +158,7 @@ func invalidScopeHistory(detail string) error {
 // readScopeHistory reads the run's scope tree before step projection.
 func readScopeHistory(history []historyEvent, runID string) (*scopeHistory, error) {
 	var scopes *scopeHistory
-	for _, event := range history {
+	for index, event := range history {
 		switch event.Kind {
 		case scopeOpenedEvent, scopeRequestStepEvent, scopeRequestedEvent, scopeConflictEvent, scopePreparedEvent, scopeDeliveredEvent:
 		default:
@@ -209,6 +212,17 @@ func readScopeHistory(history []historyEvent, runID string) (*scopeHistory, erro
 			if err := scopes.boundary(scope, payload, event); err != nil {
 				return nil, err
 			}
+			if event.Kind == scopePreparedEvent {
+				// The preparation froze the waits its history had opened.
+				if err := checkWaitMembers(history[:index], scope.id, payload.Waits); err != nil {
+					return nil, err
+				}
+				for _, descendant := range payload.Descendants {
+					if err := checkWaitMembers(history[:index], descendant.ScopeID, descendant.Waits); err != nil {
+						return nil, err
+					}
+				}
+			}
 		}
 	}
 	return scopes, nil
@@ -256,7 +270,7 @@ func (scopes *scopeHistory) boundary(scope *scopeRecord, payload scopeEventPaylo
 	}
 	boundary := cancellationBoundary{Operation: payload.Sequence, Kind: payload.CallKind}
 	switch boundary.Kind {
-	case "activity", "timer", "child", localActivityKind:
+	case "activity", "timer", "child", localActivityKind, "signal", "condition":
 	default:
 		return invalidScopeHistory("a scope delivery has a boundary this worker does not author")
 	}
@@ -423,15 +437,21 @@ func collectScopeEvent(event historyEvent, scopes *scopeHistory, steps, held *[]
 			return true, errors.New("cancellation scope delivery is outside sequential replay order")
 		}
 		return true, nil
+	case signalWaitCancelledEvent, conditionWaitCancelledEvent:
+		return recordScopedWaitStop(event, scopes, *steps)
 	case "ActivityCancelled", "TimerCancelled", "ChildCancellationRequested", "ChildCancellationResolved":
 		scoped, err := readScopedEvent(event)
 		if err != nil || scoped.Stop == nil {
 			return err != nil, err
 		}
 		var sequence struct {
-			Index int `json:"sequence"`
+			Index     int    `json:"sequence"`
+			TimerKind string `json:"timer_kind"`
 		}
 		_ = json.Unmarshal(event.Payload, &sequence)
+		if event.Kind == "TimerCancelled" && sequence.TimerKind == "condition_timeout" {
+			return true, recordScopedConditionTimeout(event, scoped, scopes, *steps)
+		}
 		schema := map[string]string{
 			"ActivityCancelled": scopedActivityStopSchema, "TimerCancelled": scopedTimerStopSchema,
 			"ChildCancellationRequested": scopedChildStopSchema, "ChildCancellationResolved": scopedChildStopSchema,
@@ -688,14 +708,19 @@ func (r *workflowReplay) skipHandlerRequests() {
 }
 
 // scopeLists is the capability that offline replay checks new scoped
-// commands against. Version 1 is the only contract.
+// commands against. Version 1 is the only contract. A history that records
+// a scoped wait came from a Server that lists waits as members.
 func (r *workflowReplay) scopeLists() *cancellationScopeCapability {
 	if r.cancellationScopes == nil && r.offline {
-		return &cancellationScopeCapability{
+		lists := &cancellationScopeCapability{
 			MemberKinds:      []string{"activity", "timer", "child_workflow"},
 			ActivityPolicies: []string{"try_cancel", "wait_cancellation_completed"},
 			ChildPolicies:    []string{"try_cancel", "wait_cancellation_completed", "abandon"},
 		}
+		if scopedWaitsRecorded(r.steps) {
+			lists.MemberKinds = append(lists.MemberKinds, signalWaitMember, conditionWaitMember)
+		}
+		return lists
 	}
 	return r.cancellationScopes
 }
@@ -711,6 +736,14 @@ func (r *workflowReplay) scopeMember(scope, kind string) error {
 			return nil
 		}
 		return scopeRefusal(workflow.CancellationScopePolicyNotSupported, "the Server does not list "+kind+" as a scope member")
+	case signalWaitMember, conditionWaitMember:
+		// Replay takes a recorded wait. Where history records none, the
+		// wait was refused when the run executed.
+		if r.cursor < len(r.steps) && r.recordsWait(kind) || r.cursor == len(r.steps) && r.scopeLists().member(kind) {
+			return nil
+		}
+		return scopeRefusal(workflow.CancellationScopeMemberNotSupported,
+			"a "+strings.ReplaceAll(kind, "_", " ")+" can run inside a cancellation scope only when the Server lists "+kind+" as a scope member")
 	case localActivityKind:
 		// A local activity joins a scope through Native's prepared path.
 		if r.cursor < len(r.steps) || r.offline || r.prepared != nil && r.scopeLists().member(kind) {

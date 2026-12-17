@@ -231,6 +231,9 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			if len(steps) == 0 || payload.Index != len(steps) {
 				return nil, nil, errors.New("condition timer event has no matching wait sequence")
 			}
+			if err := checkTimeoutScope(event, steps[len(steps)-1]); err != nil {
+				return nil, nil, err
+			}
 			if err := steps[len(steps)-1].recordConditionTimer(event, payload); err != nil {
 				return nil, nil, err
 			}
@@ -603,6 +606,19 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 				buffered = append(buffered, receipt)
 				continue
 			}
+			var next *historyEvent
+			if i+1 < len(history) {
+				next = &history[i+1]
+			}
+			if target := keptSignalStep(steps, event, payload, next); conditionGroup == nil && target >= 0 {
+				if err := steps[target].recordKeptSignal(ctx, event, payload, options.reader); err != nil {
+					return nil, nil, err
+				}
+				if event.Kind == "SignalApplied" {
+					deliveries = append(deliveries, steps[target].signal.delivery(event.Sequence))
+				}
+				continue
+			}
 			if target := selectionSignalStep(steps, event.Kind, payload); conditionGroup == nil && target >= 0 {
 				if err := steps[target].recordSignal(ctx, event, payload, options.reader); err != nil {
 					return nil, nil, err
@@ -711,6 +727,12 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 				}
 				return steps, append(deliveries, step.signal.delivery(0)), nil
 			}
+		}
+		if delivery, err := claimKeptSignal(steps, receipt); err != nil || delivery != nil {
+			if err != nil {
+				return nil, nil, err
+			}
+			return steps, append(deliveries, delivery), nil
 		}
 		if options.cancellation == nil && !claimHasWait(steps, receipt) {
 			delivery, err := claimSignalDelivery(receipt, conditionSignals)

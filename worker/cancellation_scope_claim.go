@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -26,6 +27,18 @@ type scopeReceipt struct {
 	Sequence  int    `json:"sequence"`
 	Reason    string `json:"reason"`
 	Refresh   string `json:"history_refresh_page_token"`
+	// Waits are the deliver route's receipts for the scope's signal and
+	// condition waits (Native 3.63.0).
+	Waits []scopeWaitReceipt `json:"wait_cancellations"`
+}
+
+// scopeWaitReceipt is one frozen wait's outcome at a scope delivery.
+type scopeWaitReceipt struct {
+	Kind      string `json:"kind"`
+	WaitID    string `json:"wait_id"`
+	Sequence  int    `json:"sequence"`
+	Cancelled *bool  `json:"cancelled"`
+	EventID   string `json:"history_event_id"`
 }
 
 type scopeCheckpointReceipt struct {
@@ -184,8 +197,53 @@ func (r *Registration) callScopeRoute(ctx context.Context, path string, claim *w
 		if token == "" {
 			token = "MA=="
 		}
-		return r.refreshCancellationHistory(ctx, path, claim, history, token)
+		refreshed, err := r.refreshCancellationHistory(ctx, path, claim, history, token)
+		if err == nil && intent.route == "deliver" {
+			err = checkWaitReceipts(receipt.Waits, refreshed.Events)
+		}
+		return refreshed, err
 	}
+}
+
+// checkWaitReceipts refuses a delivery whose wait receipts do not name the
+// outcomes recorded in the refreshed history. A cancelled wait names its
+// SignalWaitCancelled or ConditionWaitCancelled event. A wait that kept its
+// own outcome names that event.
+func checkWaitReceipts(receipts []scopeWaitReceipt, history []historyEvent) error {
+	invalid := errors.New("cancellation scope delivery receipt does not match the recorded wait outcomes")
+	byID := make(map[string]historyEvent, len(history))
+	opened := make(map[string]int)
+	for _, event := range history {
+		byID[event.ID] = event
+		if kind := map[string]string{"SignalWaitOpened": "signal", "ConditionWaitOpened": "condition"}[event.Kind]; kind != "" {
+			var wait struct {
+				Signal    string `json:"signal_wait_id"`
+				Condition string `json:"condition_wait_id"`
+				Sequence  int    `json:"sequence"`
+			}
+			if json.Unmarshal(event.Payload, &wait) == nil {
+				opened[kind+":"+wait.Signal+wait.Condition] = wait.Sequence
+			}
+		}
+	}
+	for _, receipt := range receipts {
+		event, recorded := byID[receipt.EventID]
+		sequence, open := opened[receipt.Kind+":"+receipt.WaitID]
+		if receipt.EventID == "" || !recorded || receipt.Cancelled == nil || receipt.WaitID == "" || !open ||
+			receipt.Sequence < 1 || sequence != receipt.Sequence {
+			return invalid
+		}
+		if !*receipt.Cancelled {
+			continue
+		}
+		var stop scopedWaitStopEvent
+		want := map[string]string{"signal": signalWaitCancelledEvent, "condition": conditionWaitCancelledEvent}[receipt.Kind]
+		if event.Kind != want || json.Unmarshal(event.Payload, &stop) != nil || stop.Stop == nil ||
+			stop.SignalWait+stop.ConditionWait != receipt.WaitID || stop.Sequence != receipt.Sequence {
+			return invalid
+		}
+	}
+	return nil
 }
 
 func (r *Registration) checkpointScopePrefix(ctx context.Context, path string, claim *workflowClaim, history workflowHistoryPage,

@@ -15,8 +15,9 @@ const (
 	// cooperative cancellation.
 	CancellationScopeNotSupported = "cancellation_scope_execution_not_supported"
 	// CancellationScopeMemberNotSupported: the operation cannot join a
-	// cancellation scope. Signal waits, condition waits, parallel groups and
-	// selections run outside scopes.
+	// cancellation scope. Parallel groups and selections run outside
+	// scopes, and signal and condition waits too unless the Server lists
+	// them as scope members (Native 3.63.0 and later).
 	CancellationScopeMemberNotSupported = "cancellation_scope_member_not_supported"
 	// CancellationScopeActivityAbandonNotSupported: an activity in a scope
 	// cannot use ActivityCancellationAbandon.
@@ -97,10 +98,10 @@ type ScopeCancelOptions struct {
 // The request is recorded when the current workflow task completes. The
 // cancellation is not raised by Cancel itself: the Server delivers it at
 // the next wait on an operation in the scope, which then returns a
-// *CancellationError whose ScopeID is this scope. Open activities and
-// timers in the scope are cancelled, and each child workflow is handled by
-// its ChildCancellationPolicy. Operations that already finished keep their
-// results. Cancelling a scope that already has a request, including one
+// *CancellationError whose ScopeID is this scope. Open activities, timers,
+// signal waits and condition waits in the scope are cancelled, and each
+// child workflow is handled by its ChildCancellationPolicy. Operations that
+// already finished keep their results. Cancelling a scope that already has a request, including one
 // inherited from run cancellation, keeps the first request.
 //
 // Cancel called from workflow code ends the current workflow task, so the
@@ -128,8 +129,8 @@ func (scope *CancellationScope) Cancel(ctx Context, options ScopeCancelOptions) 
 }
 
 // WithCancellationScope opens a durable cancellation scope under the scope of
-// ctx and runs body with a context whose activities, timers and child
-// workflows join it. Scopes nest: a scope opened from body's context is a
+// ctx and runs body with a context whose activities, timers, child
+// workflows, and signal and condition waits join it. Scopes nest: a scope opened from body's context is a
 // child of this one, and cancelling a scope reaches its unshielded
 // descendants. WithCancellationScope returns the body's error.
 //
@@ -138,10 +139,30 @@ func (scope *CancellationScope) Cancel(ctx Context, options ScopeCancelOptions) 
 // WithCancellationScope returns a *CancellationScopeError with reason
 // CancellationScopeNotSupported and runs nothing.
 //
-// Inside a scope, signal and condition waits, Parallel, All and Select
-// return a *CancellationScopeError, and activities cannot use
+// Inside a scope, Parallel, All and Select return a
+// *CancellationScopeError, and activities cannot use
 // ActivityCancellationAbandon. Use the context from outside the scope for
 // them.
+//
+// Signal and condition waits join the scope when the Server lists
+// signal_wait and condition_wait as scope members (Native 3.63.0 and
+// later). This covers AwaitSignal, AwaitCondition, and the Get of a
+// prepared signal or condition. A condition's timeout timer belongs to its
+// wait. When the scope is cancelled, the Server cancels an open wait and
+// its pending timeout together, and the wait returns the scope's
+// *CancellationError. A wait that returned before the cancellation, with
+// its signal or its timeout, keeps that result. A signal received just
+// before the cancellation reached its wait still counts as the wait's
+// outcome on the Server, but the wait returns the *CancellationError and
+// the signal goes to the next AwaitSignal of its name. A signal that
+// arrives after the cancellation is buffered for the next AwaitSignal of
+// its name, as when no wait is open. A scoped condition wait is
+// resolved by signals, its timeout or the scope's cancellation, not by an
+// update handler: the Server does not settle a scoped condition wait from
+// an update. With an older Server, a wait that would open in a scope
+// returns a *CancellationScopeError with reason
+// CancellationScopeMemberNotSupported. A condition that already holds, or
+// a signal already delivered, opens no wait and needs no support.
 //
 // A run cancellation reaches the operations of unshielded scopes the same
 // way, through the scope's delivery. The body sees a *CancellationError at
