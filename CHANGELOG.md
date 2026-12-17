@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-17
+
+Local activities now run inside cancellation scopes and `workflow.Parallel`,
+which completes sdk-go#290. Workers can also keep each run's history between
+workflow tasks with sticky execution (sdk-go#293). Both are additive.
+Histories recorded by v1.12.0 replay unchanged. The release passed
+cross-release replay against v1.12.0 in both directions before tagging.
+
 ### Added
 
 - Local activities run inside a cancellation scope and inside
@@ -1803,7 +1811,8 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.12.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.13.0...HEAD
+[1.13.0]: https://github.com/durable-workflow/sdk-go/compare/v1.12.0...v1.13.0
 [1.12.0]: https://github.com/durable-workflow/sdk-go/compare/v1.11.0...v1.12.0
 [1.11.0]: https://github.com/durable-workflow/sdk-go/compare/v1.10.0...v1.11.0
 [1.10.0]: https://github.com/durable-workflow/sdk-go/compare/v1.9.0...v1.10.0
