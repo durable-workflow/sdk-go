@@ -73,6 +73,7 @@ type workflowClaim struct {
 	workflowHistoryPage
 	claimedSignal
 	TaskID         string            `json:"task_id"`
+	CommandID      string            `json:"workflow_command_id"`
 	Kind           string            `json:"task_kind"`
 	RunID          string            `json:"run_id"`
 	Type           string            `json:"workflow_type"`
@@ -314,6 +315,10 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 			return replayResult{err: err, skipReport: hasCancellation}, false
 		}
 		options.watch = newWorkflowWatch(ctx, r.logger, r.warningAfter, claim.Type, claim.RunID)
+		options.streamIdentity = claim.CommandID
+		if options.streamIdentity == "" {
+			options.streamIdentity = claim.TaskID
+		}
 		if lease != nil {
 			options.local = &localActivities{registration: r, ctx: ctx, lease: lease, claim: claim, path: path}
 		}

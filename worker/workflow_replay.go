@@ -129,6 +129,7 @@ type workflowCommand struct {
 	updateCommand
 	conditionFields
 	localActivityFields
+	WorkflowStream *workflowStreamDirective `json:"workflow_stream,omitempty"`
 	workflowcontext.ActivityTimeouts
 	TaskQueue          string                               `json:"queue,omitempty"`
 	RetryPolicy        *workflowcontext.ActivityRetryPolicy `json:"retry_policy,omitempty"`
@@ -285,6 +286,11 @@ type workflowReplay struct {
 	// local runs local activities at the frontier. It is nil when the worker
 	// did not opt in, and in offline and observing replays.
 	local *localActivities
+	// streamIdentity is the claim's durable command identity, from which
+	// stream items derive idempotency keys. streamOrdinal counts the run's
+	// stream directives in this replay.
+	streamIdentity string
+	streamOrdinal  int
 }
 
 type replayOptions struct {
@@ -321,6 +327,7 @@ type replayOptions struct {
 	scopeDelivery      bool
 	scopeHistory       *scopeHistory
 	local              *localActivities
+	streamIdentity     string
 }
 
 func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch) (replayResult, bool) {
@@ -385,7 +392,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		cancellation: options.cancellation, cooperativeCancellation: options.cooperativeCancellation,
 		timerSelection: options.timerSelection, externalSignals: options.externalSignals,
 		scopes: recorded.scopes, cancellationScopes: options.cancellationScopes, scopeDelivery: options.scopeDelivery,
-		local: options.local,
+		local: options.local, streamIdentity: options.streamIdentity,
 	}
 	if origin, ok := scheduleOrigin(commands); ok {
 		r.scheduleOrigin = &origin
@@ -469,6 +476,7 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 	ctx = workflowcontext.WithConditionRuntime(ctx, r.awaitCondition)
 	ctx = workflowcontext.WithChildRuntime(ctx, r.callChildWorkflow)
 	ctx = workflowcontext.WithLocalActivityRuntime(ctx, r.callLocalActivity)
+	ctx = workflowcontext.WithStreamRuntime(ctx, r.emitStream)
 	ctx = workflowcontext.WithExternalSignalRuntime(ctx, r.signalExternal)
 	ctx = workflowcontext.WithParallelRuntime(ctx, r.parallel)
 	ctx = workflowcontext.WithSelectionRuntime(ctx, r.selectActivityTimer)
