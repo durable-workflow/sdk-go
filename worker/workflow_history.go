@@ -248,6 +248,10 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			// A control-plane repair can replace the delivering task while
 			// leaving the authored commands and their inputs intact.
 			continue
+		case "ScheduleTriggered":
+			// A schedule records the fire that started this run in the run's
+			// own history. It authors nothing.
+			continue
 		case "SelectionResolved":
 			if err := recordSelectionWinner(history, event, steps); err != nil {
 				return nil, nil, err
