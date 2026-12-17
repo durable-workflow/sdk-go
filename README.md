@@ -846,18 +846,34 @@ loser keeps its outcome.
 
 - an activity and a timer;
 - a child workflow and a signal;
-- two signals with different names.
+- two signals with different names;
+- a child workflow or a child group and a condition;
+- a child group and a signal.
 
 Other combinations return an error before anything starts. Live workers
 require the Server's `activity_timer_selection` version 1 capability
 (Native 3.49.0). Use selection in workflows without update handlers.
 
-The Server cancels only activity and timer losers, so `CancelLosers` on a
-child or signal selection returns an error. A losing child keeps running under
-its parent-close policy. A losing signal wait stays open: the next
-`AwaitSignal` of that name receives the next input, including one the Server
-applied to the losing wait. Selections with a child or signal member require a
-workflow without cancellation delivery.
+`workflow.PrepareCondition(options, predicate)` prepares a condition member.
+It wins when a signal handler makes its predicate true, and its `Get` returns
+true. When its timeout expires first, it wins and `Get` returns false. A
+signal that leaves the predicate false reopens the same wait, with the rest of
+its timeout. If the predicate is already true, the condition wins at once and
+the other member doesn't start.
+
+`workflow.PrepareChildGroup(children...)` groups child workflow futures into
+one member. The group wins when its last child completes, or at its first
+child failure. Its `Get` returns the children's results in order, and each
+child future's `Get` returns that child's outcome.
+
+The Server cancels only activity and timer losers, so `CancelLosers` on any
+other selection returns an error. A losing child, and each child of a losing
+group, keeps running under its parent-close policy. A losing signal wait stays
+open: the next `AwaitSignal` of that name receives the next input, including
+one the Server applied to the losing wait. A losing condition isn't evaluated
+again, but signals that arrive later still run their handlers. Selections with
+a child, group, signal or condition member require a workflow without
+cancellation delivery.
 
 ```go
 approval, err := workflow.PrepareSignal(approve)
@@ -879,8 +895,31 @@ if selection.Index() == 1 {
 return review.Get(ctx)
 ```
 
-Conditions and child-group members follow in a later release without changing
-these signatures.
+```go
+// The approve signal handler sets state.Approved.
+state := ctx.Value(orderStateKey{}).(*orderState)
+approval, err := workflow.PrepareCondition(
+    workflow.ConditionOptions{Key: "approved", Revision: "v1", Timeout: 24 * time.Hour},
+    func() bool { return state.Approved },
+)
+if err != nil {
+    return "", err
+}
+checks, err := workflow.PrepareChildGroup(fraudCheck, creditCheck)
+if err != nil {
+    return "", err
+}
+selection, err := workflow.Select(ctx, approval, checks)
+if err != nil {
+    return "", err
+}
+if selection.Index() == 0 {
+    ok, err := approval.Get(ctx) // false when the timeout won
+    return fmt.Sprintf("approved: %t", ok), err
+}
+results, err := checks.Get(ctx)
+return strings.Join(results, ", "), err
+```
 
 ## Local activities
 

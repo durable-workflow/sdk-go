@@ -147,11 +147,11 @@ func TestSelectUsesRecordedWinnerAndCancelsExactLoser(t *testing.T) {
 				t.Fatalf("selection woke before a winner was recorded: %+v", waiting)
 			}
 			winnerIndex := 0
-			winnerReceipt := selectionMember{base: 1, index: 0, key: `"activity"`, kind: "activity"}.cancellation("activity-id")
+			winnerReceipt := selectionMember{base: 1, size: 2, index: 0, memberBase: 1, memberSize: 1, key: `"activity"`, kind: "activity"}.cancellation("activity-id")
 			var terminal historyEvent
 			if winner == "timer" {
 				winnerIndex = 1
-				winnerReceipt = selectionMember{base: 1, index: 1, key: `"timer"`, kind: "timer"}.cancellation("timer-id")
+				winnerReceipt = selectionMember{base: 1, size: 2, index: 1, member: 1, memberBase: 2, memberSize: 1, key: `"timer"`, kind: "timer"}.cancellation("timer-id")
 				terminal = add("TimerFired", timer.parallelGroup, timerFields)
 			} else {
 				add("ActivityStarted", activity.parallelGroup, activityFields(map[string]any{"activity_attempt_id": "attempt-1"}))
@@ -202,9 +202,9 @@ func TestSelectUsesRecordedWinnerAndCancelsExactLoser(t *testing.T) {
 				t.Fatalf("loser cancellation consumed a new physical sequence: %+v", next)
 			}
 			waitAfterCancellation = false
-			loserReceipt := selectionMember{base: 1, index: 1, key: `"timer"`, kind: "timer"}.cancellation("timer-id")
+			loserReceipt := selectionMember{base: 1, size: 2, index: 1, member: 1, memberBase: 2, memberSize: 1, key: `"timer"`, kind: "timer"}.cancellation("timer-id")
 			if winner == "timer" {
-				loserReceipt = selectionMember{base: 1, index: 0, key: `"activity"`, kind: "activity"}.cancellation("activity-id")
+				loserReceipt = selectionMember{base: 1, size: 2, index: 0, memberBase: 1, memberSize: 1, key: `"activity"`, kind: "activity"}.cancellation("activity-id")
 				add("ActivityCancelled", activity.parallelGroup, activityFields(map[string]any{}))
 			} else {
 				add("TimerCancelled", timer.parallelGroup, timerFields)

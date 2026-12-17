@@ -28,7 +28,7 @@ func hasParallelWaits(history []historyEvent) bool {
 func parallelTurnGroupEnd(steps []replayStep, first int) int {
 	group := steps[first]
 	if group.selectionHistory != nil {
-		return first + selectionSize
+		return first + selectionSpan(steps, first)
 	}
 	if group.parallelBarrier.base == 0 && group.parallelCondition.base == 0 {
 		return first

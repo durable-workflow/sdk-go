@@ -43,9 +43,15 @@ type conditionStep struct {
 	fired            bool
 	embeddedTimedOut bool
 	keepTimeoutClock bool
-	updateReceipt    int
-	stream           string
-	signal           *conditionSignal
+	// reopened marks a selection member's false wake: the task that
+	// recorded it reopened the same occurrence.
+	reopened bool
+	// lostWake marks Native's satisfaction of a condition after it lost
+	// its selection.
+	lostWake      bool
+	updateReceipt int
+	stream        string
+	signal        *conditionSignal
 }
 
 func recordedConditionClock(event historyEvent, value json.RawMessage) (time.Time, error) {
@@ -226,6 +232,7 @@ func (step *replayStep) recordConditionSignal(ctx context.Context, event history
 		}
 		wait.signal = input
 		wait.clock = clock
+		wait.reopened = payload.ConditionReopened
 		if input.application == 0 {
 			input.application = event.Sequence
 		}
@@ -251,5 +258,35 @@ func (step *replayStep) acceptConditionSignal(claim *claimedSignal, pending map[
 	if resolvesWait {
 		step.resolved, step.resolvedAt = input.at, input.sequence
 	}
+	return nil
+}
+
+// recordSelectionConditionTimer records a selection condition's timeout
+// timer. A condition that lost its selection keeps its timer, which can
+// fire or close with the run.
+func (step *replayStep) recordSelectionConditionTimer(event historyEvent, payload stepEvent) error {
+	if step.condition == nil {
+		return errors.New("condition timer does not identify a selection condition wait")
+	}
+	if step.lostSelection() && step.resolved.IsZero() && event.Kind == "TimerCancelled" {
+		wait := step.condition
+		if !step.matchesConditionTimer(payload) || wait.timerID != payload.TimerID || wait.fired || wait.cancelled {
+			return errors.New("condition timer cancellation differs from its schedule")
+		}
+		wait.cancelled = true
+		return nil
+	}
+	return step.recordConditionTimer(event, payload)
+}
+
+// recordLostConditionWake checks Native's satisfaction of a condition that
+// lost its selection.
+func (step *replayStep) recordLostConditionWake(payload stepEvent) error {
+	wait := step.condition
+	if payload.ConditionID != step.id || payload.Occurrence != wait.Occurrence || payload.Key != wait.Key ||
+		payload.Revision != wait.Revision || wait.lostWake {
+		return errors.New("condition satisfaction differs from its losing selection wait")
+	}
+	wait.lostWake = true
 	return nil
 }

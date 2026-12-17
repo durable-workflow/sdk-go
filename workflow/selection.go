@@ -46,27 +46,41 @@ func (selection Selection) CancelLosers() error {
 //
 //   - an activity and a timer (Native 3.49.0 or later);
 //   - a child workflow and a signal;
-//   - two signals with different names.
+//   - two signals with different names;
+//   - a child workflow or a child group and a condition;
+//   - a child group and a signal.
 //
 // Other combinations return an error before any operation starts. Later
 // releases accept more members without changing this signature.
 //
-// A losing child keeps running under its parent-close policy. A losing
-// signal wait stays open: the next AwaitSignal of that name receives the
-// next input of that signal.
+// PrepareCondition makes a condition member and PrepareChildGroup a child
+// group member. A condition wins when a signal handler makes its predicate
+// true, and Get returns true. When its timeout expires first it wins with
+// false. A false wake reopens the same condition wait. If the predicate is
+// already true when Select runs, the condition wins at once and the other
+// member doesn't start. A child group wins when its last child completes,
+// or at its first child failure.
+//
+// A losing child, or each child of a losing group, keeps running under its
+// parent-close policy. A losing signal wait stays open: the next
+// AwaitSignal of that name receives the next input of that signal. A losing
+// condition is not evaluated again; signals that arrive later still run
+// their handlers.
 //
 // When the run receives cooperative cancellation while an activity/timer
 // selection waits, the Server cancels both members and Select returns the
 // *CancellationError. A selection that resolved before the request returns
 // its winner, and the cancellation reaches the next wait. Selections with
-// a child or signal member require a workflow without cancellation delivery.
+// a child, group, signal or condition member require a workflow without
+// cancellation delivery.
 //
 // An update that arrives while the selection waits runs at the selection,
-// before Select returns.
+// before Select returns. Selections with a condition member require a
+// workflow without update handlers.
 func Select(ctx Context, futures ...Awaitable) (Selection, error) {
 	defer workflowcontext.Pause(ctx.state())()
 	if len(futures) != 2 || futures[0] == nil || futures[1] == nil || !selectablePair(futures[0].prepared(), futures[1].prepared()) {
-		return Selection{}, errors.New("workflow selection takes an activity and a timer, a child workflow and a signal, or two signals with different names")
+		return Selection{}, errors.New("workflow selection takes an activity and a timer, a child workflow and a signal, two signals with different names, a child workflow or child group and a condition, or a child group and a signal")
 	}
 	for i, future := range futures {
 		if err := future.claimSelection(); err != nil {
@@ -78,11 +92,7 @@ func Select(ctx Context, futures ...Awaitable) (Selection, error) {
 	}
 	members := make([]workflowcontext.SelectMember, len(futures))
 	for i, future := range futures {
-		operation := future.prepared()
-		members[i] = workflowcontext.SelectMember{
-			Kind: operation.kind.String(), Name: operation.name, Arguments: operation.arguments,
-			Activity: operation.options, Child: operation.child, Delay: operation.delay, Destination: future.destination(),
-		}
+		members[i] = selectMember(future.prepared(), future.destination())
 	}
 	outcome, err := workflowcontext.Select(ctx.state(), members, workflowcontext.Caller())
 	if err != nil {
@@ -95,17 +105,38 @@ func Select(ctx Context, futures ...Awaitable) (Selection, error) {
 		var failure error
 		if i == outcome.Winner {
 			failure = outcome.Failure
+			if futures[i].prepared().kind == conditionOperation {
+				*future.destination().(*bool) = outcome.Satisfied
+			}
 		}
 		future.settle(i == outcome.Winner, failure)
 	}
 	return Selection{index: outcome.Winner, cancel: outcome.Cancel}, nil
 }
 
+func selectMember(operation preparedOperation, destination any) workflowcontext.SelectMember {
+	member := workflowcontext.SelectMember{
+		Kind: operation.kind.String(), Name: operation.name, Arguments: operation.arguments,
+		Activity: operation.options, Child: operation.child, Delay: operation.delay,
+		Condition: operation.condition, Predicate: operation.predicate, Destination: destination,
+	}
+	for _, child := range operation.children {
+		member.Group = append(member.Group, selectMember(child.prepared(), child.destination()))
+	}
+	return member
+}
+
 func selectablePair(first, second preparedOperation) bool {
-	switch [2]operationKind{first.kind, second.kind} {
+	pair := [2]operationKind{first.kind, second.kind}
+	switch pair {
 	case [2]operationKind{activityOperation, timerOperation}, [2]operationKind{timerOperation, activityOperation},
-		[2]operationKind{childOperation, signalOperation}, [2]operationKind{signalOperation, childOperation}:
+		[2]operationKind{childOperation, signalOperation}, [2]operationKind{signalOperation, childOperation},
+		[2]operationKind{childOperation, conditionOperation}, [2]operationKind{conditionOperation, childOperation},
+		[2]operationKind{groupOperation, conditionOperation}, [2]operationKind{conditionOperation, groupOperation}:
 		return true
+	case [2]operationKind{groupOperation, signalOperation}, [2]operationKind{signalOperation, groupOperation}:
+		// A signal's selection key is its name, and a group's is "group".
+		return first.name != "group" && second.name != "group"
 	case [2]operationKind{signalOperation, signalOperation}:
 		return first.name != second.name
 	}
