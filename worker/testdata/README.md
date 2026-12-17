@@ -347,3 +347,21 @@ completes with that reason.
 and changed histories are refused by
 `TestCancellationScopeReplayRefusesAChangedWorkflow` and
 `TestCancellationScopeReplayRefusesChangedHistory`.
+
+## Native selection pairs
+
+The `native-3.61.0-select-*-export.json` files are unmodified history exports
+from the dev server pinned by CLI 2.25.0 (Native 3.61.0). They were recorded
+by `TestPublishedDevServerSelectsChildrenAndSignals` with the Go worker of the
+sdk-go#292 selection branch.
+
+| Export | Workflow | SHA-256 |
+| --- | --- | --- |
+| `signal-wins` | Selects a slow child and signal `first`; the signal wins, then `AwaitSignal(first)` receives a second input. | `ed2ded9d360f5cfd9c537b22c0b35ac634f2a49fbe2c9eb0bc523988df55db39` |
+| `child-wins` | Selects a fast child and signal `first`; the child wins, then `AwaitSignal(first)` opens a new wait. | `570ee363d7eeac7c9505271a033ab6c07d2a51c23805914f185112c5f87cbb15` |
+| `late-loser` | As `child-wins`, but sleeps first. The signal is applied to the losing wait, and the next `AwaitSignal(first)` returns it. | `742df03bd96521b2038b75930440ce01f7ef0c1deb387850d38fba83d5a79f88` |
+| `signal-first` | Selects signal `first` and a slow child; the signal wins. | `034e6f4e2be05500b9493e9061996caa38377a6836bc021236110c9dc2a81dc1` |
+| `two-signals` | Selects signals `first` and `second`; `second` wins. | `d3a8a5e2d3297d65ddb270eb03e2364f67242476d4cbb929948d46b94077b27a` |
+
+`TestSelectionPairsReplayNativeExports` replays each one and refuses it when
+the members are authored in the other order.

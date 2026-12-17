@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"math"
 	"strconv"
+
+	"go.durable-workflow.com/sdk/avro"
 )
 
 const selectionSize = 2
@@ -24,6 +26,20 @@ type selectionMember struct {
 	index int
 	key   string
 	kind  string
+	// group is the selection's kind: signal for two signals, else mixed.
+	group string
+}
+
+// selectionPair reports whether two member kinds form a selection Native
+// admits, and that selection's group kind.
+func selectionPair(first, second string) (string, bool) {
+	switch first + "+" + second {
+	case "activity+timer", "timer+activity", "child+signal", "signal+child":
+		return "mixed", true
+	case "signal+signal":
+		return "signal", true
+	}
+	return "", false
 }
 
 func (member selectionMember) id() string {
@@ -34,7 +50,7 @@ func (member selectionMember) wire() parallelGroup {
 	index := member.index
 	key := json.RawMessage(member.key)
 	frame := parallelGroupFrame{
-		ID: member.id(), Kind: "mixed", Mode: "select", Base: member.base, Size: selectionSize, Index: &index,
+		ID: member.id(), Kind: member.group, Mode: "select", Base: member.base, Size: selectionSize, Index: &index,
 		selectionMemberFields: selectionMemberFields{
 			Key: &key, Index: &index, Base: member.base + index, Size: 1, Kind: member.kind,
 		},
@@ -67,12 +83,13 @@ func (group parallelGroup) selection(sequence int, kind string) (selectionMember
 	if !selection {
 		return selectionMember{}, nil
 	}
-	invalid := errors.New("workflow history has invalid or unsupported activity/timer selection metadata")
-	if len(group.Path) != 1 || top.Index == nil || (kind != "activity" && kind != "timer") ||
+	invalid := errors.New("workflow history has invalid or unsupported selection metadata")
+	known := kind == "activity" || kind == "timer" || kind == "child" || kind == "signal"
+	if len(group.Path) != 1 || top.Index == nil || !known || (top.Kind != "mixed" && (top.Kind != "signal" || kind != "signal")) ||
 		top.Base < 1 || top.Base > math.MaxInt-selectionSize || *top.Index < 0 || *top.Index >= selectionSize {
 		return selectionMember{}, invalid
 	}
-	member := selectionMember{base: top.Base, index: *top.Index, key: selectionKey(top.Key), kind: kind}
+	member := selectionMember{base: top.Base, index: *top.Index, key: selectionKey(top.Key), kind: kind, group: top.Kind}
 	if member.key == "" || sequence != member.base+member.index ||
 		!member.matchesFrame(top) || !member.matchesFrame(group.Path[0]) {
 		return selectionMember{}, invalid
@@ -81,7 +98,7 @@ func (group parallelGroup) selection(sequence int, kind string) (selectionMember
 }
 
 func (member selectionMember) matchesFrame(frame parallelGroupFrame) bool {
-	return frame.ID == member.id() && frame.Kind == "mixed" && frame.Mode == "select" && frame.Policy == "" &&
+	return frame.ID == member.id() && frame.Kind == member.group && frame.Mode == "select" && frame.Policy == "" &&
 		frame.Base == member.base && frame.Size == selectionSize && frame.Index != nil && *frame.Index == member.index &&
 		frame.selectionMemberFields.Index != nil && *frame.selectionMemberFields.Index == member.index &&
 		frame.selectionMemberFields.Size == 1 && frame.selectionMemberFields.Base == member.base+member.index &&
@@ -102,7 +119,16 @@ func (receipt selectionReceipt) matches(step replayStep) bool {
 	member := step.selection
 	return member.base != 0 && receipt.SelectionGroupID == member.id() && receipt.SelectionIndex != nil &&
 		*receipt.SelectionIndex == member.index && receipt.SelectionBase == member.base+member.index && receipt.SelectionSize == 1 &&
-		receipt.SelectionKind == member.kind && selectionKey(receipt.SelectionKey) == member.key && receipt.SelectionIdentity == step.id
+		receipt.SelectionKind == member.kind && selectionKey(receipt.SelectionKey) == member.key && receipt.SelectionIdentity == step.selectionIdentity()
+}
+
+// selectionIdentity is the operation identity Native records for a
+// selection member: a child's run ID, or the step's durable ID.
+func (step replayStep) selectionIdentity() string {
+	if step.child != nil {
+		return step.child.identity.ChildRunID
+	}
+	return step.id
 }
 
 func (member selectionMember) cancellation(identity string) *selectionReceipt {
@@ -141,9 +167,10 @@ func selectionSteps(steps []replayStep, base int) ([]replayStep, bool) {
 	}
 	pair := steps[base-1 : base-1+selectionSize]
 	left, right := pair[0].selection, pair[1].selection
-	return pair, pair[0].selectionHistory != nil &&
+	group, admitted := selectionPair(left.kind, right.kind)
+	return pair, pair[0].selectionHistory != nil && admitted && left.group == group && right.group == group &&
 		left.base == base && right.base == base && left.index == 0 && right.index == 1 &&
-		left.kind != right.kind && left.key != right.key && pair[0].selectionHistory == pair[1].selectionHistory
+		left.key != right.key && pair[0].selectionHistory == pair[1].selectionHistory
 }
 
 func recordSelectionWinner(history []historyEvent, event historyEvent, steps []replayStep) error {
@@ -166,7 +193,8 @@ func recordSelectionWinner(history []historyEvent, event historyEvent, steps []r
 	}
 	terminal := history[selected.resolvedAt-1]
 	outcome := "completed"
-	if terminal.Kind == "ActivityFailed" || terminal.Kind == "ActivityTimedOut" {
+	switch terminal.Kind {
+	case "ActivityFailed", "ActivityTimedOut", "ChildRunFailed", "ChildRunCancelled", "ChildRunTerminated":
 		outcome = "failed"
 	}
 	if terminal.ID == "" || winner.EventID != terminal.ID || winner.EventType != terminal.Kind ||
@@ -180,10 +208,16 @@ func recordSelectionWinner(history []historyEvent, event historyEvent, steps []r
 func recordSelectionOutcome(ctx context.Context, event historyEvent, payload stepEvent, steps []replayStep, reader replayPayloadReader, kind string) error {
 	step := &steps[payload.Index-1]
 	_, complete := selectionSteps(steps, step.selection.base)
+	// Native records a child's start right after its schedule, before the
+	// other member is scheduled.
+	complete = complete || event.Kind == "ChildRunStarted"
 	member, err := payload.parallelGroup.selection(payload.Index, kind)
 	group := step.selectionHistory
 	if err != nil || !complete || member != step.selection || (group.stopAt != 0 && group.winner != member.index) {
 		return errors.New("selection outcome has no matching open member")
+	}
+	if kind == "child" {
+		return step.recordChild(ctx, event, payload, reader)
 	}
 	if err := step.record(ctx, event, payload, reader); err != nil {
 		return err
@@ -192,6 +226,46 @@ func recordSelectionOutcome(ctx context.Context, event historyEvent, payload ste
 		step.resolvedAt = event.Sequence
 	}
 	return nil
+}
+
+// lostSelection reports whether the step is a selection member whose
+// selection another member already won.
+func (step replayStep) lostSelection() bool {
+	group := step.selectionHistory
+	return group != nil && group.resolvedAt != 0 && group.winner != step.selection.index
+}
+
+// delivery is a signal Native applied to a losing selection wait, for the
+// next AwaitSignal of its name. applied is zero for the signal the current
+// task applies.
+func (signal *signalStep) delivery(applied int) *signalDelivery {
+	arguments := []avro.Value{signal.input}
+	return &signalDelivery{
+		receipt: signal.event, received: signal.received, receiptSequence: signal.receiptSequence,
+		applied: applied, arguments: &arguments,
+	}
+}
+
+// selectionSignalStep finds the open selection signal wait a signal event
+// belongs to: by wait ID, or for an input cursor, the wait whose receipt it
+// follows. It returns -1 when no selection wait takes the event.
+func selectionSignalStep(steps []replayStep, kind string, payload stepEvent) int {
+	for index := len(steps) - 1; index >= 0; index-- {
+		step := steps[index]
+		if step.selectionHistory == nil || step.signal == nil || !step.resolved.IsZero() {
+			continue
+		}
+		if kind == "MessageCursorAdvanced" {
+			if !step.signal.received.IsZero() && !step.signal.advanced {
+				return index
+			}
+			continue
+		}
+		if payload.WaitID == step.id {
+			return index
+		}
+	}
+	return -1
 }
 
 func recordSelectionStop(event historyEvent, payload stepEvent, steps []replayStep, closing bool) error {
@@ -301,8 +375,9 @@ func nextSelection(steps []replayStep, member selectionMember) (*selectionHistor
 		return nil, false
 	}
 	previous := steps[len(steps)-1]
-	return previous.selectionHistory, previous.selection.base == member.base &&
-		previous.selection.index == 0 && previous.selection.kind != member.kind && previous.selection.key != member.key
+	group, admitted := selectionPair(previous.selection.kind, member.kind)
+	return previous.selectionHistory, admitted && previous.selection.group == group && member.group == group &&
+		previous.selection.base == member.base && previous.selection.index == 0 && previous.selection.key != member.key
 }
 
 func checkSelectionHistory(steps []replayStep) error {

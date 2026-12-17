@@ -471,7 +471,7 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 	ctx = workflowcontext.WithLocalActivityRuntime(ctx, r.callLocalActivity)
 	ctx = workflowcontext.WithExternalSignalRuntime(ctx, r.signalExternal)
 	ctx = workflowcontext.WithParallelRuntime(ctx, r.parallel)
-	ctx = workflowcontext.WithSelectionRuntime(ctx, r.selectActivityTimer)
+	ctx = workflowcontext.WithSelectionRuntime(ctx, r.selectMembers)
 	ctx = workflowcontext.WithPatchRuntime(ctx, func(id string, source workflowcontext.Source) (bool, error) {
 		var turn workflowTaskTurn
 		if len(r.turns) != 0 {
