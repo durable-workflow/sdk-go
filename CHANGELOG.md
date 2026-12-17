@@ -70,6 +70,20 @@ cancellation; durable-workflow/server#1882 tracks the Native fix.
     replays.
   - `worker.ActivityInfo.WorkerSessionID` names the activity's session.
 
+## [workflowtest Unreleased]
+
+### Changed
+
+- `workflowtest` downloads CLI 2.27.1 (was 2.27.0). Its development server
+  embeds Native Server 3.63.2:
+  - a signal that a scope's cancellation kept on its wait is applied on its
+    own workflow task (durable-workflow/server#1882);
+  - only workers that opted in to worker sessions hold a session
+    (durable-workflow/server#1880);
+  - a waiting acknowledgement under a pending run cancellation is accepted
+    (durable-workflow/server#1807), so a shielded-scope run moves on without
+    waiting out a lease (sdk-go#399).
+
 ## [workflowtest 1.17.0] - 2026-12-17
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.17.0,
