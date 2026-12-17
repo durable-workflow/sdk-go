@@ -12,7 +12,8 @@ import (
 // can unwind the workflow at a task boundary.
 //
 // Each branch may call one activity, sleep once, await one condition, or return
-// immediately. All waits in a group must be of the same kind. Activity retries
+// immediately. A group may mix activities and timers; condition waits can't
+// share a group with them. Activity retries
 // stay inside the barrier. A terminal activity failure returns the first
 // recorded activity error without continuing the parked branches.
 // When the run receives cooperative cancellation while a group of activities
