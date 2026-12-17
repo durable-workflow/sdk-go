@@ -40,9 +40,15 @@ func (member parallelBarrierMember) wire() parallelGroup {
 		fmt.Sprintf("%s:%d:%d", parallelBarrierPrefix(member.kind), member.base, member.size))
 }
 
+// parallelBarrierPrefix names a group's ID by its kind: one kind of leaf,
+// or "mixed" for activities and timers together (Server parallel-all-groups
+// contract).
 func parallelBarrierPrefix(kind string) string {
-	if kind == "activity" {
+	switch kind {
+	case "activity":
 		return "parallel-activities"
+	case "mixed":
+		return "parallel-calls"
 	}
 	return "parallel-timers"
 }
@@ -57,7 +63,13 @@ func (member parallelPosition) wireWithKind(kind, id string) parallelGroup {
 	return parallelGroup{parallelGroupFrame: frame, Path: []parallelGroupFrame{frame}}
 }
 
+// barrier reads a leaf's group membership. kind is the leaf's own kind; the
+// member takes its group's kind, which is "mixed" for a group of
+// activities and timers.
 func (group parallelGroup) barrier(sequence int, kind string) (parallelBarrierMember, error) {
+	if group.Kind == "mixed" && (kind == "activity" || kind == "timer") {
+		kind = "mixed"
+	}
 	position, err := group.position(kind, parallelBarrierPrefix(kind))
 	if err != nil || position.base == 0 {
 		return parallelBarrierMember{}, err

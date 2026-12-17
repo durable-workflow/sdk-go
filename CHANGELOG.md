@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   closes and fails one of a run's output streams, and
   `Client.ListWorkflowStreams` lists them. Workflow-side emit waits on
   server#1870.
+- `workflow.Parallel` and `workflow.All` accept a group that mixes
+  activities and timers (sdk-go#292), as the PHP, Python and Rust SDKs do.
+  The worker records it as one `parallel-calls` group of kind `mixed`. A
+  failed activity resumes the group at once, and otherwise it waits for
+  every member. Cancellation and updates reach it as they reach a
+  single-kind group. Groups with child workflows and nested groups follow.
 
 ## [workflowtest 1.13.0] - 2026-12-17
 

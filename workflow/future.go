@@ -96,9 +96,8 @@ func (future *Future[T]) Get(ctx Context) (T, error) {
 // All starts the still-pending futures as one durable group and returns
 // results in input order, including repeated references to the same future.
 // A terminal failure ends the group and is retained on each future started
-// by that call. Activity retries leave the group pending. The futures must
-// all be activities or all be timers, with the same group restrictions as
-// Parallel.
+// by that call. Activity retries leave the group pending. The futures may mix
+// activities and timers, with the same group restrictions as Parallel.
 func All[T any](ctx Context, futures ...*Future[T]) ([]T, error) {
 	positions := make(map[*Future[T]]int, len(futures))
 	results := make([]T, len(futures))

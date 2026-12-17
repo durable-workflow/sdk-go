@@ -111,6 +111,14 @@ func (r *workflowReplay) startParallelBranch(parent workflowcontext.Context, cal
 	return branch
 }
 
+// leafKind is the kind of a branch's durable wait.
+func (event parallelBranchEvent) leafKind() string {
+	if event.wait.Type == "schedule_activity" {
+		return "activity"
+	}
+	return "timer"
+}
+
 func (branch parallelBranch) join(result parallelBranchResult) error {
 	branch.resume <- result
 	event := <-branch.events
@@ -170,7 +178,7 @@ func (r *workflowReplay) parallel(parent workflowcontext.Context, callbacks []fu
 		return nil
 	}
 	if len(waits) != 0 && len(conditions) != 0 {
-		r.fault = errors.New("parallel groups must use one kind of wait")
+		r.fault = errors.New("parallel groups cannot mix condition waits with activities or timers")
 		return r.fault
 	}
 	var outcomes []replayStep
@@ -223,14 +231,10 @@ func (r *workflowReplay) parallelBranchError(err error) error {
 
 func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, source workflowcontext.Source) ([]replayStep, error) {
 	count := len(waits)
-	kind := "timer"
-	if waits[0].wait.Type == "schedule_activity" {
-		kind = "activity"
-	}
+	kind := waits[0].leafKind()
 	for _, entry := range waits {
-		if entry.wait.Type != waits[0].wait.Type {
-			r.fault = errors.New("parallel groups must use one kind of wait")
-			return nil, r.fault
+		if entry.leafKind() != kind {
+			kind = "mixed"
 		}
 	}
 	base := r.nextSequence()
@@ -260,17 +264,17 @@ func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, source wor
 	}
 	steps := r.steps[r.cursor : r.cursor+count]
 	for index, entry := range waits {
-		command, step := entry.wait, steps[index]
+		command, step, leaf := entry.wait, steps[index], entry.leafKind()
 		member := parallelBarrierMember{parallelPosition: parallelPosition{base: base, size: count, index: index}, kind: kind}
-		matches := step.kind() == kind && step.parallelBarrier == member
-		if kind == "activity" {
+		matches := step.kind() == leaf && step.parallelBarrier == member
+		if leaf == "activity" {
 			matches = matches && step.activity.matches(command.ActivityType, command.Arguments.Blob, entry.options)
 		} else {
 			matches = matches && step.delay == command.DelaySeconds
 		}
 		if !matches {
-			mismatch := shapeMismatch(base+index, "parallel "+kind, step.kind(), "parallel_"+kind+"_mismatch",
-				"workflow changed a recorded "+kind+" or its parallel group", command.source)
+			mismatch := shapeMismatch(base+index, "parallel "+leaf, step.kind(), "parallel_"+leaf+"_mismatch",
+				"workflow changed a recorded "+leaf+" or its parallel group", command.source)
 			mismatch.HistorySequence = step.openedAt
 			r.fault = mismatch
 			return nil, mismatch
@@ -285,9 +289,10 @@ func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, source wor
 		return nil, r.yield(nil)
 	}
 	barrier := steps[outcome.member].resolved
-	if kind == "timer" {
+	if !outcome.failed {
+		// A timer's fire time can follow the event that closed the group.
 		for _, step := range steps {
-			if step.resolved.After(barrier) {
+			if step.activity == nil && step.resolved.After(barrier) {
 				barrier = step.resolved
 			}
 		}
