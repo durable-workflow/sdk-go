@@ -148,9 +148,10 @@ cancellation; durable-workflow/server#1882 tracks the Native fix.
   - database errors no longer reach HTTP reports and logs
     (durable-workflow/server#1894);
   - workflow code can call services in other namespaces (Nexus,
-    durable-workflow/server#1746), and failed authentication is rate-limited
-    per client IP (durable-workflow/server#1888). The Go SDK has no
-    service-call caller yet (sdk-go#295).
+    durable-workflow/server#1746), as Go SDK v1.15.0's
+    `workflow.CallServiceOperation` does (sdk-go#295);
+  - failed authentication is rate-limited per client IP
+    (durable-workflow/server#1888).
 
 ## [workflowtest 1.17.2] - 2026-12-17
 
