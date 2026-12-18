@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.17.0] - 2026-12-18
+
+Go workflows can race a child or a group of children against a timer, and a
+timer against a condition, and can use `abandon` activities inside a
+cancellation scope, on Native 3.67.0 and later (sdk-go#424). Histories
+recorded by v1.16.1 replay unchanged. The release passed cross-release replay
+against v1.16.1 in both directions before tagging.
+
 ### Added
 
 - `workflow.Select` takes a child workflow or a child group with a timer,
@@ -2250,7 +2258,8 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.16.1...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.17.0...HEAD
+[1.17.0]: https://github.com/durable-workflow/sdk-go/compare/v1.16.1...v1.17.0
 [1.16.1]: https://github.com/durable-workflow/sdk-go/compare/v1.16.0...v1.16.1
 [1.16.0]: https://github.com/durable-workflow/sdk-go/compare/v1.15.0...v1.16.0
 [1.15.0]: https://github.com/durable-workflow/sdk-go/compare/v1.14.1...v1.15.0
