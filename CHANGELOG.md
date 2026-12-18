@@ -196,7 +196,23 @@ cancellation; durable-workflow/server#1882 tracks the Native fix.
     replays.
   - `worker.ActivityInfo.WorkerSessionID` names the activity's session.
 
-## [workflowtest Unreleased]
+## [workflowtest 1.18.2] - 2026-12-18
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.18.2,
+tagged `workflowtest/v1.18.2`.
+
+### Changed
+
+- `workflowtest` requires Go SDK v1.16.1 (was v1.15.0). Its workers send the
+  server-capabilities digest header (sdk-go#416, sdk-go#417), so the live
+  test of the digest against the published development server now runs
+  instead of skipping: after registration, worker answers no longer carry
+  the server-capabilities object.
+
+## [workflowtest 1.18.1] - 2026-12-18
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.18.1,
+tagged `workflowtest/v1.18.1`.
 
 ### Changed
 
