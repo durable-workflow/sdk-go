@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.16.1] - 2026-12-18
+
+Go workers now ask the Server for its capabilities digest instead of the
+~19 KB capabilities object on every answer, as the PHP, Python and Rust SDKs
+already do (sdk-go#416). Worker behaviour and histories are unchanged. The
+release passed cross-release replay against v1.16.0 in both directions
+before tagging.
+
 ### Performance
 
 - Workers send `X-Durable-Workflow-Server-Capabilities-Digest` on
@@ -2152,7 +2160,8 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.16.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.16.1...HEAD
+[1.16.1]: https://github.com/durable-workflow/sdk-go/compare/v1.16.0...v1.16.1
 [1.16.0]: https://github.com/durable-workflow/sdk-go/compare/v1.15.0...v1.16.0
 [1.15.0]: https://github.com/durable-workflow/sdk-go/compare/v1.14.1...v1.15.0
 [1.14.1]: https://github.com/durable-workflow/sdk-go/compare/v1.14.0...v1.14.1
