@@ -196,7 +196,7 @@ cancellation; durable-workflow/server#1882 tracks the Native fix.
     replays.
   - `worker.ActivityInfo.WorkerSessionID` names the activity's session.
 
-## [workflowtest Unreleased]
+## [workflowtest 1.18.3] - 2026-12-18
 
 ### Changed
 
