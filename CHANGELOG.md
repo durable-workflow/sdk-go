@@ -230,6 +230,27 @@ cancellation; durable-workflow/server#1882 tracks the Native fix.
     replays.
   - `worker.ActivityInfo.WorkerSessionID` names the activity's session.
 
+## [workflowtest 1.18.4] - 2026-12-18
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.18.4,
+tagged `workflowtest/v1.18.4`.
+
+### Changed
+
+- `workflowtest` downloads CLI 2.31.0 (was 2.30.0). Its development server
+  embeds Native Server 3.67.0:
+  - a selection can race a child workflow or a group of child workflows
+    against a timer, and a timer against a condition wait, and the server
+    lists the pairs it admits in `server_capabilities.selection_member_pairs`
+    (durable-workflow/server#1808, durable-workflow/server#1927);
+  - an activity inside a cancellation scope can use the `abandon`
+    cancellation policy, which
+    `cancellation_scopes.activity_cancellation_policies` now lists
+    (durable-workflow/server#1808, durable-workflow/server#1927).
+
+  `workflowtest` still requires Go SDK v1.16.1, which doesn't use these
+  features yet.
+
 ## [workflowtest 1.18.3] - 2026-12-18
 
 ### Changed
