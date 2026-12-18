@@ -739,6 +739,65 @@ ordinary signal. It needs Native 3.56.0 or later, which advertises the
 `signal_external_workflow` command, and isn't available with payload
 protection.
 
+## Call a service in another namespace
+
+`workflow.CallServiceOperation` calls an operation in the service catalog
+(Nexus): an endpoint, a service and an operation that a namespace publishes.
+The call is a durable workflow command. The Server admits it at the
+operation's service boundary and runs its handler in the target namespace,
+which starts, signals, updates or queries a workflow there, or schedules an
+activity. The caller's history records `ServiceCallStarted` and then
+`ServiceCallCompleted`, `ServiceCallFailed` or `ServiceCallCancelled` at the
+command's sequence, and replay returns the recorded outcome without calling
+again, including on a worker that replaced one killed mid-call:
+
+```go
+createInvoice := durableworkflow.ServiceOperation[Order, Invoice]("pay", "invoices", "create")
+
+result, err := workflow.CallServiceOperation(ctx, createInvoice, Order{ID: "o-1"},
+    workflow.ServiceOperationOptions{Namespace: "billing"})
+var failed *workflow.ServiceOperationError
+if errors.As(err, &failed) {
+    // failed.Type is the stable failure type, such as unknown_target,
+    // invocable_carrier_unavailable, ServiceCallTimedOut or the target's own
+    // exception type. failed.Cancelled reports ServiceCallCancelled.
+}
+// result.Value is the invoice, and result.ServiceCallID the durable call ID.
+```
+
+The request is one input struct, sent as the operation's argument list. An
+empty `Namespace` calls the workflow's own namespace. The call waits for its
+result by default. `WaitFor: workflow.ServiceOperationWaitAccepted` returns
+once the call is admitted, with `Completed` false and no value, and the
+call's later outcome doesn't reach the workflow. `TargetWorkflowID` names the
+workflow a signal, update or query operation addresses when its binding names
+none. `IdempotencyKey`, `TaskQueue`, the start options of a `start_workflow`
+operation (`BusinessKey`, `Labels`, `Memo`, `SearchAttributes`,
+`DuplicateStartPolicy`) and call `Metadata` are optional. The call's deadline
+is the operation's `deadline_policy` in the catalog. A signal operation
+completes with no value, which `durableworkflow.Unit` takes.
+
+`workflow.PrepareServiceOperation` returns a future whose `Get` makes the
+call. `All` and `Select` don't take it, and the call can't be made inside a
+cancellation scope, a parallel branch, a handler or a condition predicate:
+Native runs a service call only as a sequential root operation.
+
+When the workflow's cooperative cancellation is requested while it waits on
+a call, the Server asks the workflow the call started to cancel under the
+same request. Once that workflow closes, the call returns a
+`*workflow.CancellationError`. The Server accepts such a request only for a
+`start_workflow` operation whose `cancellation_policy` allows cancel and
+propagates it, and workers that negotiate cooperative cancellation declare
+`nexus_cooperative_cancellation` so they can take it.
+
+It needs a Server that lists `start_service_operation` in its supported
+workflow-task commands, which Native 3.64.0 is the first to do. Otherwise
+the call returns a `*workflow.ServiceOperationsUnavailableError` and the
+worker fails the task without sending anything. It isn't available with
+payload protection, because the request crosses namespaces as plain Avro.
+Replay refuses a changed endpoint, service, operation, request, target
+namespace or `WaitFor` with a `recorded_command_detail_mismatch`.
+
 ## Workflow streams
 
 A run can carry named output streams, such as `tokens` or `progress`, that

@@ -6,6 +6,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `workflow.CallServiceOperation` calls a service operation (Nexus) from
+  workflow code, usually one in another namespace
+  ([#295](https://github.com/durable-workflow/sdk-go/issues/295)).
+  `durableworkflow.ServiceOperation` names the catalog endpoint, service and
+  operation with typed request and result. The call sends Native's
+  `start_service_operation` command and returns a
+  `workflow.ServiceOperationResult` with the durable call ID and the result,
+  or a `*workflow.ServiceOperationError` for a recorded `ServiceCallFailed`
+  or `ServiceCallCancelled`, including Native's typed reasons
+  `invocable_carrier_unavailable`, `issued_activity_unavailable` and
+  `external_request_payload_unsupported`. `ServiceOperationOptions` sets the
+  target namespace, `WaitFor` (completed, the default, or accepted), an
+  idempotency key, the target workflow of a signal, update or query
+  operation, the start options of a `start_workflow` operation, a wait
+  timeout and call metadata. `workflow.PrepareServiceOperation` returns a
+  future for `Get`; `All` and `Select` refuse it, as a scope refuses the
+  call, because Native runs a service call only as a sequential root
+  operation.
+- Replay reads `ServiceCallStarted` and the terminal event at the command's
+  sequence and never calls again, so a worker that replaces one killed
+  mid-call resumes from history. A changed endpoint, service, operation,
+  request, target namespace or `WaitFor` is a
+  `recorded_command_detail_mismatch`. A call resolves on the first workflow
+  turn at or after its outcome, since Native records no input application
+  for it.
+- A worker uses the command only when the Server lists
+  `start_service_operation` in its supported workflow-task commands (Native
+  3.64.0 and later). Otherwise the call returns a
+  `*workflow.ServiceOperationsUnavailableError` and the task fails before
+  anything is sent. Payload protection refuses the command.
+- Cooperative cancellation of a caller waiting on a call: a workflow worker
+  that negotiates cooperative cancellation also declares
+  `nexus_cooperative_cancellation` when the Server advertises it. It delivers
+  the cancellation at the call (`call_kind: service_operation`), waits while
+  the Server cancels the workflow the call started, and then returns a
+  `*workflow.CancellationError` from the call.
+
 ## [1.14.1] - 2026-12-17
 
 Fixes where a signal received just before its scoped wait's cancellation goes

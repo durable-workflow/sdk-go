@@ -13,9 +13,9 @@ import (
 
 // Future is a durable operation prepared in the current workflow execution.
 // PrepareActivity, PrepareChildWorkflow, PrepareTimer, PrepareSignal,
-// PrepareCondition and PrepareChildGroup create futures. Get, All and Select
-// start the operation at that point in workflow history. Keep a future
-// within the workflow execution that prepared it.
+// PrepareCondition, PrepareChildGroup and PrepareServiceOperation create
+// futures. Get, All and Select start the operation at that point in workflow
+// history. Keep a future within the workflow execution that prepared it.
 //
 // More operation kinds may return a *Future in later releases. Their Get,
 // All and Select behavior follows the rules documented here.
@@ -41,6 +41,7 @@ const (
 	signalOperation
 	conditionOperation
 	groupOperation
+	serviceOperationKind
 )
 
 func (kind operationKind) String() string {
@@ -57,6 +58,8 @@ func (kind operationKind) String() string {
 		return "condition"
 	case groupOperation:
 		return "group"
+	case serviceOperationKind:
+		return "service_operation"
 	}
 	return ""
 }
@@ -261,6 +264,9 @@ func All[T any](ctx Context, futures ...*Future[T]) ([]T, error) {
 		if future != nil && (future.operation.kind == conditionOperation || future.operation.kind == groupOperation) {
 			return nil, errors.New("workflow.All does not take condition or child group futures")
 		}
+		if future != nil && future.operation.kind == serviceOperationKind {
+			return nil, errors.New("workflow.All does not take service operation futures")
+		}
 		value, claimed, err := future.claim()
 		if err != nil {
 			return nil, err
@@ -307,7 +313,7 @@ func (future *Future[T]) call(ctx Context, source workflowcontext.Source) (T, er
 		var satisfied bool
 		satisfied, err = workflowcontext.AwaitCondition(ctx.state(), operation.condition, operation.predicate, source)
 		*any(&out).(*bool) = satisfied
-	case groupOperation:
+	case groupOperation, serviceOperationKind:
 		return future.run(ctx, source)
 	default:
 		err = workflowcontext.CallActivity(ctx.state(), operation.name, operation.arguments, operation.options, &out, source)

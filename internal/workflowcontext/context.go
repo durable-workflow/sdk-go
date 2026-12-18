@@ -43,11 +43,13 @@ type Context struct {
 	selection     selectionRuntime
 	// externalSignal sends a signal_external_workflow command.
 	externalSignal func(ExternalSignal, Source) (ExternalSignalOutcome, error)
-	offline        bool
-	pause          func() func()
-	atOperation    func(ReadOnlyContext)
-	interrupted    func() bool
-	scopes         *ScopeRuntime
+	// serviceOperation sends a start_service_operation command.
+	serviceOperation func(ServiceOperation, any, Source) (ServiceOperationOutcome, error)
+	offline          bool
+	pause            func() func()
+	atOperation      func(ReadOnlyContext)
+	interrupted      func() bool
+	scopes           *ScopeRuntime
 }
 
 var silentLogger = slog.New(slog.DiscardHandler)

@@ -76,7 +76,8 @@ func (receipt cancellationDeliveryReceipt) check(claim *workflowClaim, requestID
 	}
 	if !*receipt.Delivered {
 		waiting := (intent.Kind == "child" && receipt.Reason == "cancellation_waiting_for_child") ||
-			(intent.Kind == "activity" && receipt.Reason == "cancellation_waiting_for_activity")
+			(intent.Kind == "activity" && receipt.Reason == "cancellation_waiting_for_activity") ||
+			(intent.Kind == serviceOperationKind && receipt.Reason == "cancellation_waiting_for_service_operation")
 		if waiting && receipt.Released && receipt.RequestID == "" && receipt.cancellationBoundary == (cancellationBoundary{}) &&
 			receipt.Span == nil && receipt.Member == nil && receipt.MemberSpan == nil {
 			return nil
