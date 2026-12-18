@@ -51,6 +51,9 @@ type HTTP struct {
 	// avroJSON is nil unless the transport was opted in to Avro JSON. Copies
 	// of the transport share it.
 	avroJSON *avroJSONState
+	// capabilities holds the server capabilities digest that worker-plane
+	// requests send (server#1262). Copies of the transport share it.
+	capabilities *capabilitiesDigest
 }
 
 // leaseRequestPath matches the worker lease requests that prove the lease
@@ -120,13 +123,14 @@ func New(config Config) (*HTTP, error) {
 		}
 	}
 	transport := &HTTP{
-		endpoint:    strings.TrimRight(endpoint.String(), "/"),
-		namespace:   config.Namespace,
-		token:       config.Token,
-		http:        config.HTTPClient,
-		logger:      config.Logger,
-		metrics:     config.Metrics,
-		metricPlane: config.Plane,
+		endpoint:     strings.TrimRight(endpoint.String(), "/"),
+		namespace:    config.Namespace,
+		token:        config.Token,
+		http:         config.HTTPClient,
+		logger:       config.Logger,
+		metrics:      config.Metrics,
+		metricPlane:  config.Plane,
+		capabilities: &capabilitiesDigest{},
 	}
 	if config.AvroJSON {
 		transport.avroJSON = &avroJSONState{}
@@ -255,6 +259,7 @@ func (c *HTTP) Request(ctx context.Context, operation, method, path, header, ver
 	if err != nil {
 		return err
 	}
+	c.restoreAnswerCapabilities(ctx, operation, status, &reply)
 	if member != "" && reply.err == nil && unsupportedPayloadCodec(status, reply.body) {
 		// The answering instance has this switch off: a rolling deploy or a
 		// rollback after discovery. The refusal wrote nothing, so send the
@@ -268,6 +273,7 @@ func (c *HTTP) Request(ctx context.Context, operation, method, path, header, ver
 		if status, reply, err = c.send(ctx, operation, method, path, header, version, data, body != nil, extras); err != nil {
 			return err
 		}
+		c.restoreAnswerCapabilities(ctx, operation, status, &reply)
 	}
 	return c.decodeResponse(operation, method, path, status, reply, output)
 }
@@ -277,6 +283,9 @@ type answer struct {
 	body     []byte
 	tooLarge bool
 	err      error
+	// sent is the capabilities pair the request was sent with, or nil when
+	// it did not send the digest header.
+	sent *capabilitiesPair
 }
 
 // send sends one request and reads its bounded body.
@@ -289,6 +298,7 @@ func (c *HTTP) send(ctx context.Context, operation, method, path, header, versio
 	if header != "" {
 		request.Header.Set(header, version)
 	}
+	sent := c.captureCapabilities(request, header)
 	for _, extra := range extras {
 		request.Header.Set(extra.Name, extra.Value)
 	}
@@ -301,7 +311,9 @@ func (c *HTTP) send(ctx context.Context, operation, method, path, header, versio
 		return 0, answer{}, &Error{Operation: operation, Endpoint: c.endpoint, Code: "request_failed", cause: err}
 	}
 	defer response.Body.Close()
-	return response.StatusCode, readAnswer(response), nil
+	reply := readAnswer(response)
+	reply.sent = sent
+	return response.StatusCode, reply, nil
 }
 
 // readAnswer reads a response body up to the limit for its status.
