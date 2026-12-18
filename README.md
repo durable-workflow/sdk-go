@@ -708,10 +708,40 @@ normally, and returning that error closes the run as cancelled. Once the
 run's cancellation is requested no new scope opens, and
 `WithCancellationScope` returns reason `cancellation_scope_run_not_active`.
 
-A scope's members run one at a time. `workflow.Parallel`, `workflow.All`,
-`workflow.Select`, and activities with `ActivityCancellationAbandon` are
-refused inside a scope with a `*workflow.CancellationScopeError`. Child
-workflows take any cancellation policy.
+A scope's members run one at a time. `workflow.Parallel`, `workflow.All` and
+`workflow.Select` are refused inside a scope with a
+`*workflow.CancellationScopeError`. Child workflows take any cancellation
+policy.
+
+### Abandoned activities in scopes
+
+With Native 3.67.0 and later, which lists `abandon` in the scope's
+`activity_cancellation_policies`, an activity in a scope can use
+`ActivityCancellationAbandon`. It needs a `ScheduleToCloseTimeout`, as any
+abandoned activity does.
+
+```go
+err := workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
+	_, err := workflow.CallActivityWithOptions(ctx, warmCache, region, workflow.ActivityOptions{
+		CancellationPolicy:     workflow.ActivityCancellationAbandon,
+		ScheduleToCloseTimeout: 10 * time.Minute,
+	})
+	return err // an update handler may cancel the scope
+})
+```
+
+- The scope's cancellation doesn't stop the activity. It keeps running until
+  its schedule-to-close timeout, and its outcome is recorded.
+- The wait returns the activity's outcome if the activity finished before the
+  cancellation was delivered at that wait. Otherwise it returns the scope's
+  `*workflow.CancellationError`, and an outcome recorded later doesn't change
+  that.
+- If the run completes while the activity still runs, the Server cancels the
+  activity with the run's other open work.
+
+With an older Server, the activity returns a
+`*workflow.CancellationScopeError` with reason
+`cancellation_scope_activity_abandon_not_supported` before it is scheduled.
 
 ### Signal and condition waits in scopes
 
@@ -989,11 +1019,15 @@ loser keeps its outcome.
 - a child workflow and a signal;
 - two signals with different names;
 - a child workflow or a child group and a condition;
-- a child group and a signal.
+- a child group and a signal;
+- a child workflow or a child group and a timer, and a timer and a condition
+  (Native 3.67.0 and later).
 
 Other combinations return an error before anything starts. Live workers
 require the Server's `activity_timer_selection` version 1 capability
-(Native 3.49.0). Use selection in workflows without update handlers.
+(Native 3.49.0). The last three pairs also need the Server to list them in
+`selection_member_pairs`; with an older Server, `Select` returns an error
+before anything starts. Use selection in workflows without update handlers.
 
 `workflow.PrepareCondition(options, predicate)` prepares a condition member.
 It wins when a signal handler makes its predicate true, and its `Get` returns
@@ -1007,14 +1041,34 @@ one member. The group wins when its last child completes, or at its first
 child failure. Its `Get` returns the children's results in order, and each
 child future's `Get` returns that child's outcome.
 
-The Server cancels only activity and timer losers, so `CancelLosers` on any
-other selection returns an error. A losing child, and each child of a losing
+The Server cancels only activity and timer losers, so `CancelLosers` returns
+an error when the loser is a child, a group, a signal or a condition. A timer
+that loses to a child, a group or a condition keeps running until
+`CancelLosers` cancels it. A losing child, and each child of a losing
 group, keeps running under its parent-close policy. A losing signal wait stays
 open: the next `AwaitSignal` of that name receives the next input, including
 one the Server applied to the losing wait. A losing condition isn't evaluated
 again, but signals that arrive later still run their handlers. Selections with
 a child, group, signal or condition member require a workflow without
 cancellation delivery.
+
+```go
+review, err := workflow.PrepareChildWorkflow(autoReview, order)
+if err != nil {
+    return "", err
+}
+selection, err := workflow.Select(ctx, review, workflow.PrepareTimer(time.Hour))
+if err != nil {
+    return "", err
+}
+if selection.Index() == 1 {
+    return "review still running", nil // the child keeps running
+}
+if err := selection.CancelLosers(); err != nil { // cancels the timer
+    return "", err
+}
+return review.Get(ctx)
+```
 
 ```go
 approval, err := workflow.PrepareSignal(approve)

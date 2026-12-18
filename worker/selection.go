@@ -3,6 +3,7 @@ package worker
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
@@ -50,6 +51,12 @@ func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, v
 	if !admitted || selectionKeyOf(members[0]) == selectionKeyOf(members[1]) {
 		r.fault = errors.New("workflow selection has an unsupported member pair")
 		return result, r.fault
+	}
+	if selectionPairAdded(members[0].Kind, members[1].Kind) && !r.admitsSelectionPair(members[0].Kind, members[1].Kind) {
+		// Refused before anything starts, as workflow.Select refuses an
+		// unknown pair. Nothing is recorded.
+		return result, fmt.Errorf("workflow selection of a %s and a %s requires a Server that lists the pair in "+
+			"selection_member_pairs (Native 3.67.0 or later)", members[0].Kind, members[1].Kind)
 	}
 	base := r.nextSequence()
 	var leaves []selectionLeaf
@@ -211,17 +218,52 @@ func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, v
 			return result, err
 		}
 	}
-	if waits {
+	// The loser's first command sequence. An activity or timer member
+	// spans one sequence.
+	loser := block[0]
+	if winnerIndex == 0 {
+		loser = block[len(block)-1]
+	}
+	if kind := loser.selection.kind; kind != "activity" && kind != "timer" {
 		result.Cancel = func(workflowcontext.Source) error {
 			return errors.New("the Server cancels only activity and timer selection losers")
 		}
 		return result, nil
 	}
-	loser := block[1-winnerIndex]
 	result.Cancel = func(source workflowcontext.Source) error {
 		return r.cancelSelectionLoser(history, loser, source)
 	}
 	return result, nil
+}
+
+// admitsSelectionPair reports whether a selection pair that Native 3.67.0
+// added may run. Replay takes the selection recorded at the cursor: where
+// history records none, the Server refused it when the run executed. A new
+// selection needs the pair in the Server's selection_member_pairs. Offline,
+// without the list, it is admitted only when history records such a pair.
+func (r *workflowReplay) admitsSelectionPair(first, second string) bool {
+	if r.cursor < len(r.steps) {
+		return r.steps[r.cursor].selectionHistory != nil
+	}
+	if r.selectionPairs == nil && r.offline {
+		return addedSelectionPairRecorded(r.steps)
+	}
+	return r.selectionPairs.lists(first, second)
+}
+
+// addedSelectionPairRecorded reports whether history records a selection of
+// a pair that Native 3.67.0 added.
+func addedSelectionPairRecorded(steps []replayStep) bool {
+	for _, step := range steps {
+		if step.selectionHistory == nil || step.selection.index != 0 || step.selection.reopen {
+			continue
+		}
+		if block, complete := selectionSteps(steps, step.selection.base); complete &&
+			selectionPairAdded(block[0].selection.kind, block[len(block)-1].selection.kind) {
+			return true
+		}
+	}
+	return false
 }
 
 // prepareSelectionCondition builds a condition member's wait. It reports

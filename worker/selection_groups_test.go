@@ -330,10 +330,6 @@ func TestSelectionGroupsRefuseUnsupportedMembers(t *testing.T) {
 		return workflow.PrepareCondition(workflow.ConditionOptions{Key: "ready", Revision: "v1"}, func() bool { return false })
 	}
 	for name, futures := range map[string]func() ([]workflow.Awaitable, error){
-		"group and timer": func() ([]workflow.Awaitable, error) {
-			group, err := children()
-			return []workflow.Awaitable{group, workflow.PrepareTimer(time.Second)}, err
-		},
 		"group and activity": func() ([]workflow.Awaitable, error) {
 			group, err := children()
 			if err != nil {
@@ -349,10 +345,6 @@ func TestSelectionGroupsRefuseUnsupportedMembers(t *testing.T) {
 			}
 			right, err := children()
 			return []workflow.Awaitable{left, right}, err
-		},
-		"condition and timer": func() ([]workflow.Awaitable, error) {
-			wait, err := condition()
-			return []workflow.Awaitable{wait, workflow.PrepareTimer(time.Second)}, err
 		},
 		"condition and signal": func() ([]workflow.Awaitable, error) {
 			wait, err := condition()

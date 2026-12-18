@@ -247,6 +247,9 @@ type Registration struct {
 	childTurnInputs bool
 	stagedPatches   bool
 	timerSelection  bool
+	// selectionPairs is the Server's selection_member_pairs, or nil when
+	// it lists none.
+	selectionPairs  selectionPairs
 	externalSignals bool
 	// serviceOperations is set when the Server lists start_service_operation.
 	serviceOperations bool
@@ -337,6 +340,9 @@ type workerSelectionCapabilities struct {
 	ActivityTimerSelection json.RawMessage `json:"activity_timer_selection"`
 	SupportedCommands      []string        `json:"supported_workflow_task_commands"`
 	ExternalSignals        json.RawMessage `json:"signal_external_workflow"`
+	// SelectionMemberPairs lists the selection pairs Native 3.67.0 and
+	// later admit (Server #1808).
+	SelectionMemberPairs json.RawMessage `json:"selection_member_pairs"`
 }
 
 // supportsExternalSignals reads the signal_external_workflow flag, as a
@@ -851,6 +857,8 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		stagedPatches:   turnHistory && offerStaged && response.ServerCapabilities.StagedPatches.supportsWorkflowTurns(),
 		timerSelection: ad.ServerCapabilities.supportsActivityTimerSelection() &&
 			response.ServerCapabilities.supportsActivityTimerSelection(),
+		selectionPairs: readSelectionPairs(ad.ServerCapabilities.SelectionMemberPairs).
+			intersect(readSelectionPairs(response.ServerCapabilities.SelectionMemberPairs)),
 		externalSignals: ad.ServerCapabilities.supportsExternalSignals() &&
 			response.ServerCapabilities.supportsExternalSignals(),
 		serviceOperations: ad.ServerCapabilities.supportsServiceOperations() &&

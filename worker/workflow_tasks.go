@@ -415,6 +415,7 @@ func (r *Registration) claimReplayOptions(claim *workflowClaim, history workflow
 		reader: r.payloadReader(), turnPlan: turns, cancellation: cancel,
 		cooperativeCancellation: r.workflowCancellation,
 		timerSelection:          r.timerSelection,
+		selectionPairs:          r.selectionPairs,
 		externalSignals:         r.externalSignals,
 		serviceOperations:       r.serviceOperations,
 		cancellationScopes:      r.cancellationScopes,

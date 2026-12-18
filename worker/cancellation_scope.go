@@ -471,6 +471,10 @@ func collectScopeEvent(event historyEvent, scopes *scopeHistory, steps, held *[]
 		if step.cancellationKind() != kind || !scopes.descendsFrom(scopes.scope(step.scope), scope) {
 			return true, errors.New("cancellation scope stop does not match a scoped operation")
 		}
+		if step.scopedAbandon() {
+			// Native never fences an abandon activity (Server #1808).
+			return true, errors.New("cancellation scope stop fences an abandon activity")
+		}
 		step.scopeStopped = true
 		if kind != "child" && step.resolved.IsZero() {
 			step.resolved, step.resolvedAt = event.Recorded, event.Sequence
@@ -720,6 +724,9 @@ func (r *workflowReplay) scopeLists() *cancellationScopeCapability {
 		if scopedWaitsRecorded(r.steps) {
 			lists.MemberKinds = append(lists.MemberKinds, signalWaitMember, conditionWaitMember)
 		}
+		if scopedAbandonRecorded(r.steps) {
+			lists.ActivityPolicies = append(lists.ActivityPolicies, "abandon")
+		}
 		return lists
 	}
 	return r.cancellationScopes
@@ -763,11 +770,14 @@ func (r *workflowReplay) scopePolicy(scope, kind, policy string) error {
 	if scope == rootScope || policy == "" || r.cursor < len(r.steps) {
 		return nil
 	}
-	if kind == "activity" && policy == "abandon" {
-		return scopeRefusal(workflow.CancellationScopeActivityAbandonNotSupported,
-			"an activity in a cancellation scope cannot use ActivityCancellationAbandon")
-	}
 	lists := r.scopeLists()
+	if kind == "activity" && policy == "abandon" && (lists == nil || !slices.Contains(lists.ActivityPolicies, policy)) {
+		// Native 3.67.0 lists abandon (Server #1808). Earlier Servers
+		// refuse a scoped abandon activity.
+		return scopeRefusal(workflow.CancellationScopeActivityAbandonNotSupported,
+			"an activity in a cancellation scope can use ActivityCancellationAbandon only when the Server lists abandon "+
+				"in activity_cancellation_policies")
+	}
 	if lists == nil {
 		return nil
 	}

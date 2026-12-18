@@ -20,7 +20,8 @@ const (
 	// them as scope members (Native 3.63.0 and later).
 	CancellationScopeMemberNotSupported = "cancellation_scope_member_not_supported"
 	// CancellationScopeActivityAbandonNotSupported: an activity in a scope
-	// cannot use ActivityCancellationAbandon.
+	// can use ActivityCancellationAbandon only when the Server lists abandon
+	// for scoped activities (Native 3.67.0 and later).
 	CancellationScopeActivityAbandonNotSupported = "cancellation_scope_activity_abandon_not_supported"
 	// CancellationScopePolicyNotSupported: the Server does not list the
 	// activity or child cancellation policy for scoped operations.
@@ -98,7 +99,8 @@ type ScopeCancelOptions struct {
 // The request is recorded when the current workflow task completes. The
 // cancellation is not raised by Cancel itself: the Server delivers it at
 // the next wait on an operation in the scope, which then returns a
-// *CancellationError whose ScopeID is this scope. Open activities, timers,
+// *CancellationError whose ScopeID is this scope. Open activities (except
+// those under ActivityCancellationAbandon, which keep running), timers,
 // signal waits and condition waits in the scope are cancelled, and each
 // child workflow is handled by its ChildCancellationPolicy. Operations that
 // already finished keep their results. Cancelling a scope that already has a request, including one
@@ -140,9 +142,19 @@ func (scope *CancellationScope) Cancel(ctx Context, options ScopeCancelOptions) 
 // CancellationScopeNotSupported and runs nothing.
 //
 // Inside a scope, Parallel, All and Select return a
-// *CancellationScopeError, and activities cannot use
-// ActivityCancellationAbandon. Use the context from outside the scope for
-// them.
+// *CancellationScopeError. Use the context from outside the scope for them.
+//
+// An activity in a scope can use ActivityCancellationAbandon when the Server
+// lists abandon in its scoped activity cancellation policies (Native 3.67.0
+// and later); otherwise it returns a *CancellationScopeError with reason
+// CancellationScopeActivityAbandonNotSupported. The scope's cancellation
+// does not stop such an activity: it keeps running until its
+// schedule-to-close timeout, and its outcome is recorded. Awaiting it
+// returns its outcome when the activity finished before the cancellation
+// was delivered at that wait, and the scope's *CancellationError
+// otherwise. An outcome recorded later doesn't change what the wait
+// returned. If the run completes while the activity still runs, the Server
+// cancels it with the run's other open work.
 //
 // Signal and condition waits join the scope when the Server lists
 // signal_wait and condition_wait as scope members (Native 3.63.0 and

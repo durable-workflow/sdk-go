@@ -157,9 +157,16 @@ func TestSelectionRefusesUnsupportedPairs(t *testing.T) {
 	activity := dw.Activity[selectPairItem, string]("pair.echo")
 	first := dw.Signal[selectPairItem]("pair.first")
 	for name, futures := range map[string]func() ([]workflow.Awaitable, error){
-		"child and timer": func() ([]workflow.Awaitable, error) {
+		"two timers": func() ([]workflow.Awaitable, error) {
+			return []workflow.Awaitable{workflow.PrepareTimer(time.Second), workflow.PrepareTimer(2 * time.Second)}, nil
+		},
+		"child and activity": func() ([]workflow.Awaitable, error) {
 			child, err := workflow.PrepareChildWorkflow(childFlow, selectPairItem{})
-			return []workflow.Awaitable{child, workflow.PrepareTimer(time.Second)}, err
+			if err != nil {
+				return nil, err
+			}
+			call, err := workflow.PrepareActivity(activity, selectPairItem{})
+			return []workflow.Awaitable{child, call}, err
 		},
 		"activity and signal": func() ([]workflow.Awaitable, error) {
 			call, err := workflow.PrepareActivity(activity, selectPairItem{})

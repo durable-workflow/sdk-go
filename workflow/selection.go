@@ -26,8 +26,8 @@ func (selection Selection) Index() int {
 // CancelLosers asks the Server to cancel the losing operations that are
 // still open. Repeating the call has no effect. A loser that already
 // settled keeps its outcome. The Server cancels only activity and timer
-// losers: on a selection with a child or signal member, CancelLosers
-// returns an error.
+// losers: when the loser is a child, a child group, a signal or a
+// condition, CancelLosers returns an error.
 func (selection Selection) CancelLosers() error {
 	if selection.cancel == nil {
 		return errors.New("workflow selection did not reach a recorded winner")
@@ -48,10 +48,14 @@ func (selection Selection) CancelLosers() error {
 //   - a child workflow and a signal;
 //   - two signals with different names;
 //   - a child workflow or a child group and a condition;
-//   - a child group and a signal.
+//   - a child group and a signal;
+//   - a child workflow or a child group and a timer, and a timer and a
+//     condition, when the Server lists the pair in
+//     selection_member_pairs (Native 3.67.0 or later).
 //
-// Other combinations return an error before any operation starts. Later
-// releases accept more members without changing this signature.
+// Other combinations return an error before any operation starts, and so
+// does a pair the Server doesn't list. Later releases accept more members
+// without changing this signature.
 //
 // PrepareCondition makes a condition member and PrepareChildGroup a child
 // group member. A condition wins when a signal handler makes its predicate
@@ -62,10 +66,11 @@ func (selection Selection) CancelLosers() error {
 // or at its first child failure.
 //
 // A losing child, or each child of a losing group, keeps running under its
-// parent-close policy. A losing signal wait stays open: the next
-// AwaitSignal of that name receives the next input of that signal. A losing
-// condition is not evaluated again; signals that arrive later still run
-// their handlers.
+// parent-close policy. A timer that loses to a child, a group or a
+// condition keeps running until CancelLosers cancels it. A losing signal
+// wait stays open: the next AwaitSignal of that name receives the next
+// input of that signal. A losing condition is not evaluated again; signals
+// that arrive later still run their handlers.
 //
 // When the run receives cooperative cancellation while an activity/timer
 // selection waits, the Server cancels both members and Select returns the
@@ -80,7 +85,8 @@ func (selection Selection) CancelLosers() error {
 func Select(ctx Context, futures ...Awaitable) (Selection, error) {
 	defer workflowcontext.Pause(ctx.state())()
 	if len(futures) != 2 || futures[0] == nil || futures[1] == nil || !selectablePair(futures[0].prepared(), futures[1].prepared()) {
-		return Selection{}, errors.New("workflow selection takes an activity and a timer, a child workflow and a signal, two signals with different names, a child workflow or child group and a condition, or a child group and a signal")
+		return Selection{}, errors.New("workflow selection takes an activity and a timer, a child workflow and a signal, two signals with different names, " +
+			"a child workflow or child group and a condition, a child group and a signal, a child workflow or child group and a timer, or a timer and a condition")
 	}
 	for i, future := range futures {
 		if err := future.claimSelection(); err != nil {
@@ -132,7 +138,11 @@ func selectablePair(first, second preparedOperation) bool {
 	case [2]operationKind{activityOperation, timerOperation}, [2]operationKind{timerOperation, activityOperation},
 		[2]operationKind{childOperation, signalOperation}, [2]operationKind{signalOperation, childOperation},
 		[2]operationKind{childOperation, conditionOperation}, [2]operationKind{conditionOperation, childOperation},
-		[2]operationKind{groupOperation, conditionOperation}, [2]operationKind{conditionOperation, groupOperation}:
+		[2]operationKind{groupOperation, conditionOperation}, [2]operationKind{conditionOperation, groupOperation},
+		// Native 3.67.0 pairs; the worker checks selection_member_pairs.
+		[2]operationKind{childOperation, timerOperation}, [2]operationKind{timerOperation, childOperation},
+		[2]operationKind{groupOperation, timerOperation}, [2]operationKind{timerOperation, groupOperation},
+		[2]operationKind{timerOperation, conditionOperation}, [2]operationKind{conditionOperation, timerOperation}:
 		return true
 	case [2]operationKind{groupOperation, signalOperation}, [2]operationKind{signalOperation, groupOperation}:
 		// A signal's selection key is its name, and a group's is "group".
