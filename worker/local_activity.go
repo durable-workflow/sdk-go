@@ -319,7 +319,7 @@ func (local *localActivities) run(name, arguments string, options workflowcontex
 			DurationMS: time.Since(attemptStart).Milliseconds(), Heartbeats: heartbeats,
 		}
 		if failed == nil && timeoutKind == "" {
-			value, err := avro.DecodeValue(result)
+			value, err := local.registration.payloadCodec.DecodeOptions.DecodeValue(result)
 			if err == nil {
 				report.Outcome = "completed"
 				command.Attempts = append(command.Attempts, report)
@@ -365,7 +365,7 @@ func (local *localActivities) run(name, arguments string, options workflowcontex
 		} else {
 			cause := &dw.ApplicationError{Type: app.Type, Message: message, NonRetryable: nonRetryable}
 			if details := app.Details; details != nil && details.Codec == "avro" && len(details.Blob) <= maxLocalFailureDetailsBytes {
-				if value, err := avro.DecodeBlob(details.Blob); err == nil {
+				if value, err := local.registration.payloadCodec.DecodeOptions.DecodeBlob(details.Blob); err == nil {
 					command.FailureDetails, cause.Details = details, value.Interface()
 				}
 			}
@@ -556,7 +556,7 @@ func (r *workflowReplay) callLocalActivity(name, arguments string, options workf
 		return err
 	}
 	activity := step.activity
-	if !activity.matchesLocal(name, arguments, options) {
+	if !activity.matchesLocal(name, arguments, options, r.reader.codec.DecodeOptions) {
 		r.fault = shapeMismatch(r.cursor+1, "local activity", "local activity", "activity_identity_mismatch",
 			"workflow changed the local activity type, arguments, or retry policy", source)
 		return r.fault
@@ -593,7 +593,7 @@ func (r *workflowReplay) callLocalActivity(name, arguments string, options workf
 
 // matchesLocal compares a local call with its recorded schedule. Native
 // records the retry policy a local call sent, but not its timeouts.
-func (activity *activityStep) matchesLocal(name, arguments string, options workflowcontext.ActivityOptions) bool {
+func (activity *activityStep) matchesLocal(name, arguments string, options workflowcontext.ActivityOptions, decode avro.DecodeOptions) bool {
 	if activity.name != name {
 		return false
 	}
@@ -605,8 +605,8 @@ func (activity *activityStep) matchesLocal(name, arguments string, options workf
 		}
 	}
 	if activity.recordedArguments == nil {
-		return activity.inlineArguments == arguments || sameDecodedAvroBlob(activity.inlineArguments, arguments)
+		return activity.inlineArguments == arguments || sameDecodedAvroBlob(activity.inlineArguments, arguments, decode)
 	}
-	actual, err := avro.DecodeBlob(arguments)
+	actual, err := decode.DecodeBlob(arguments)
 	return err == nil && activity.recordedArguments.Equal(actual)
 }

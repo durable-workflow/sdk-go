@@ -85,9 +85,14 @@ type Protector interface {
 // Codec encodes and decodes one logical Avro payload. Its zero value uses
 // ordinary Value frames. AllowPlainRead enables migration reads when a
 // Protector is set. Writes with a Protector always produce protected frames.
+//
+// DecodeOptions bounds every frame the codec decodes, plain or opened, and
+// the clients and workers that hold the codec apply it to every payload they
+// decode. Its zero value applies the avro package defaults.
 type Codec struct {
 	Protector      Protector
 	AllowPlainRead bool
+	DecodeOptions  avro.DecodeOptions
 }
 
 // Encode encodes a new value at its admission or commit boundary.
@@ -109,7 +114,7 @@ func (codec Codec) Commit(ctx Context, blob string) (string, error) {
 	if err != nil {
 		return "", ErrPlaintextInvalid
 	}
-	if _, err = avro.DecodeValue(frame); err != nil {
+	if _, err = codec.DecodeOptions.DecodeValue(frame); err != nil {
 		return "", ErrPlaintextInvalid
 	}
 	return codec.seal(ctx, frame)
@@ -138,7 +143,7 @@ func (codec Codec) seal(ctx Context, frame []byte) (string, error) {
 // Decode reads at the same boundary used to encode the value.
 func (codec Codec) Decode(ctx Context, blob string) (avro.Value, error) {
 	if codec.Protector == nil {
-		return avro.DecodeBlob(blob)
+		return codec.DecodeOptions.DecodeBlob(blob)
 	}
 	if !ctx.valid() {
 		return avro.Value{}, ErrInvalidContext
@@ -148,7 +153,7 @@ func (codec Codec) Decode(ctx Context, blob string) (avro.Value, error) {
 		return avro.Value{}, &avro.Error{Code: avro.CodeInvalidPayloadFraming, Message: "invalid base64 Avro frame"}
 	}
 	if !avro.IsProtectedValue(frame) {
-		plain, err := avro.DecodeValue(frame)
+		plain, err := codec.DecodeOptions.DecodeValue(frame)
 		if err == nil && !codec.AllowPlainRead {
 			return avro.Value{}, ErrProtectionRequired
 		}
@@ -168,7 +173,7 @@ func (codec Codec) Decode(ctx Context, blob string) (avro.Value, error) {
 	if err != nil {
 		return avro.Value{}, ErrAuthenticationFailed
 	}
-	value, err := avro.DecodeValue(plaintext)
+	value, err := codec.DecodeOptions.DecodeValue(plaintext)
 	if err != nil {
 		return avro.Value{}, ErrPlaintextInvalid
 	}

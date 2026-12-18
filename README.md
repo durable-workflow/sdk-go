@@ -333,6 +333,48 @@ The Go codec in the `avro` package is hand-written, matches the shared golden
 vectors and malformed frames byte for byte, and maps Go values to and from the
 eight schema branches. See the [mapping design note](docs/design/avro-value-mapping.md).
 
+### Decode limits
+
+Every binary Avro payload the SDK decodes is bounded, so a small hostile frame
+can't expand into millions of allocations. The defaults are the same in every
+Durable Workflow SDK:
+
+| Limit | Default | Refusal |
+| --- | --- | --- |
+| Decoded values per payload | 1,048,576 (`avro.DefaultMaxValues`) | `avro_value_limit_exceeded` |
+| Array and map nesting | 1,024 levels (`avro.MaxDepth`) | `invalid_payload_framing` |
+| Array or map block count | no more than the bytes left in the frame | `avro_block_count_exceeds_input` |
+
+Each `Value` counts once toward the value limit (the top-level value, every
+array item and every map value), and so does each map key. The count belongs
+to one decode call. A block count larger than the remaining input is refused
+before anything is allocated, because every item takes at least one byte.
+Refusals are `*avro.Error` values with the codes above, so
+`errors.Is(err, &avro.Error{Code: avro.CodeValueLimitExceeded})` detects one.
+A protected payload whose opened plaintext is over a limit reports
+`payload.ErrPlaintextInvalid`, like any other invalid plaintext.
+
+Set the limits for one decode with `avro.DecodeOptions`, or for everything a
+client, worker or offline replay decodes with the payload codec:
+
+```go
+limits := avro.DecodeOptions{MaxValues: 4 << 20, MaxDepth: 64}
+value, err := limits.DecodeBlob(blob)
+
+codec := payload.Codec{DecodeOptions: limits}
+c, err := client.New(client.Config{Endpoint: endpoint, Token: token, PayloadCodec: codec})
+w := worker.New(&registry, worker.Config{Endpoint: endpoint, Token: token, TaskQueue: "orders", PayloadCodec: codec})
+err = worker.ReplayExportWithOptions(ctx, &registry, export, worker.ReplayOptions{PayloadCodec: codec})
+```
+
+A zero field keeps its default. `MaxDepth` can only lower the nesting limit:
+64 matches the Server's Avro JSON bound, and anything above 1,024 stays
+1,024, the deepest value the encoder writes. Lowering either limit also
+refuses payloads already recorded in histories, so check what your workflows
+have stored first. A saved `PreparedSignal` or `PreparedUpdate` checks its
+inline input against the defaults when it is read back, because no client is
+known yet.
+
 ### Large payloads
 
 Native Server stores large payloads outside history when the namespace has

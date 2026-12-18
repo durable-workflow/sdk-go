@@ -31,6 +31,14 @@ const (
 	// CodeUnknownField reports a map key with no matching struct field when
 	// decoding in strict mode.
 	CodeUnknownField Code = "unknown_field"
+	// CodeValueLimitExceeded reports a frame that decodes to more values than
+	// DecodeOptions.MaxValues allows.
+	CodeValueLimitExceeded Code = "avro_value_limit_exceeded"
+	// CodeBlockCountExceedsInput reports an array or map block whose item
+	// count is larger than the bytes left in the frame, or than the block's
+	// declared byte size. Every item takes at least one byte, so the frame is
+	// refused before the count can drive an allocation.
+	CodeBlockCountExceedsInput Code = "avro_block_count_exceeds_input"
 )
 
 // Error is the error type returned by every function in this package.

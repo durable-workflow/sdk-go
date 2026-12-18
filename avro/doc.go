@@ -19,6 +19,12 @@
 //   - [ValueOf], [Value.Decode] and [Value.Interface] map Go values to and from
 //     a Value. [Marshal] and [Unmarshal] combine both layers.
 //
+// Decoding is bounded. A frame may decode to at most [DefaultMaxValues]
+// values, counting each Value and each map key, and nest arrays and maps at
+// most [MaxDepth] deep. An array or map block may not declare more items than
+// the bytes left in the frame. [DecodeOptions] sets other limits for one
+// decode, and payload.Codec carries them to clients and workers.
+//
 // Go values map as follows:
 //
 //   - bool and string encode as boolean and string. Strings must be valid

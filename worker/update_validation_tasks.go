@@ -146,7 +146,7 @@ func (r *Registration) executeUpdateValidation(ctx context.Context, task *update
 		return nil, err, false
 	}
 	reader := r.payloadReader()
-	reader.codec = payload.Codec{}
+	reader.codec = payload.Codec{DecodeOptions: reader.codec.DecodeOptions}
 	args, err := reader.handlerArgument(ctx, payload.UpdateInput, task.Codec, task.Arguments, false)
 	if err != nil {
 		var referenceFailure *payloadReferenceReadError

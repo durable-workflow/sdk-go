@@ -138,7 +138,7 @@ func readContinuation(ctx context.Context, first, next *exportedHistoryBundle, r
 	return recordedContinuation{sequence: closed.Sequence, input: input}, nil
 }
 
-func (r recordedContinuation) match(command *workflowCommand, historySequence int, source workflowcontext.Source) error {
+func (r recordedContinuation) match(command *workflowCommand, historySequence int, source workflowcontext.Source, decode avro.DecodeOptions) error {
 	if command == nil {
 		return shapeMismatch(historySequence, "continue_as_new", "workflow continuation",
 			"recorded_command_mismatch", "workflow suspended before replaying its continuation", source)
@@ -147,7 +147,7 @@ func (r recordedContinuation) match(command *workflowCommand, historySequence in
 		return shapeMismatch(historySequence, command.Type, "continue_as_new",
 			"recorded_command_mismatch", "workflow command differs from the recorded continuation", command.source)
 	}
-	input, err := avro.DecodeBlob(command.Arguments.Blob)
+	input, err := decode.DecodeBlob(command.Arguments.Blob)
 	if err != nil {
 		return err
 	}

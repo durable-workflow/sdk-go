@@ -29,9 +29,51 @@ var singleObjectMagic = [2]byte{0xc3, 0x01}
 // frameHeaderLen is the length of the magic plus the fingerprint.
 const frameHeaderLen = 10
 
-// MaxDepth is the deepest nesting of arrays and maps the codec encodes or
-// decodes. Deeper values are refused, which bounds stack use on hostile input.
+// MaxDepth is the deepest nesting of arrays and maps the codec encodes, and
+// the default nesting limit for decoding. Deeper values are refused, which
+// bounds stack use on hostile input. [DecodeOptions.MaxDepth] can set a
+// different decode limit.
 const MaxDepth = 1024
+
+// DefaultMaxValues is the default limit on the values one decode produces.
+// It is the same in every Durable Workflow SDK. A frame of a few bytes per
+// value could otherwise expand into millions of heap allocations.
+const DefaultMaxValues = 1 << 20
+
+// DecodeOptions bounds the work of decoding one binary Value frame. The zero
+// value applies the defaults, which [DecodeValue], [DecodeBlob] and
+// [Unmarshal] use. The limits apply to each decode call on its own.
+type DecodeOptions struct {
+	// MaxValues limits the values one frame may decode to. Each Value counts
+	// once, whatever its kind: the top-level Value, every array item, and
+	// every map value, nested ones included. Each map key counts once as
+	// well. A frame over the limit is refused with CodeValueLimitExceeded.
+	// Zero or a negative number selects DefaultMaxValues.
+	MaxValues int
+	// MaxDepth lowers the nesting limit for arrays and maps, counted as for
+	// the package MaxDepth: a limit of n admits n nested arrays or maps. A
+	// deeper frame is refused with CodeInvalidPayloadFraming. Zero, a
+	// negative number, or a number above MaxDepth selects MaxDepth, since the
+	// encoder never writes deeper Values. Setting 64 matches the Server's
+	// limit for Avro JSON payloads. A lower limit also refuses deeper values
+	// already recorded in workflow histories, so lower it only when no
+	// recorded payload is that deep.
+	MaxDepth int
+}
+
+func (o DecodeOptions) maxValues() int {
+	if o.MaxValues <= 0 {
+		return DefaultMaxValues
+	}
+	return o.MaxValues
+}
+
+func (o DecodeOptions) maxDepth() int {
+	if o.MaxDepth <= 0 || o.MaxDepth > MaxDepth {
+		return MaxDepth
+	}
+	return o.MaxDepth
+}
 
 // Union branch indexes of the Value schema, in schema order.
 const (

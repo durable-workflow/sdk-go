@@ -13,7 +13,9 @@ import (
 )
 
 // replayPayloadReader reads recorded values without altering their envelopes.
-// The namespace comes from the registration or trusted offline caller.
+// The namespace comes from the registration or trusted offline caller. Every
+// payload replay decodes, including those it only compares, uses the codec's
+// DecodeOptions.
 type replayPayloadReader struct {
 	codec         payload.Codec
 	namespace     string

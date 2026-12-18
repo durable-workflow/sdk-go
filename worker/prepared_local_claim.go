@@ -537,7 +537,7 @@ func (s *preparedSupervisor) returned(returned preparedReturn) {
 	attempt := returned.attempt
 	switch attempt.state {
 	case attemptRunning:
-		attempt.state, attempt.report = attemptReturned, localReport(returned.result, returned.err)
+		attempt.state, attempt.report = attemptReturned, localReport(returned.result, returned.err, s.r.payloadCodec.DecodeOptions)
 	case attemptStopping:
 		s.acknowledge(attempt)
 	}
@@ -638,9 +638,9 @@ func (s *preparedSupervisor) recordOutcome(attempt *preparedAttempt) {
 }
 
 // localReport is the outcome report of a callback's return.
-func localReport(result []byte, failed error) map[string]any {
+func localReport(result []byte, failed error, decode avro.DecodeOptions) map[string]any {
 	if failed == nil {
-		if _, err := avro.DecodeValue(result); err != nil {
+		if _, err := decode.DecodeValue(result); err != nil {
 			failed = &dw.ApplicationError{Type: "ActivityCodecError", Message: err.Error(), NonRetryable: true}
 		} else {
 			return map[string]any{

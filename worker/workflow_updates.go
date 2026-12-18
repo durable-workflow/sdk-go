@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	"go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/worker/internal/failure"
@@ -140,7 +139,7 @@ func (r *workflowReplay) applyRecordedUpdates() error {
 				"workflow update no longer reproduces its recorded success", source)
 			return r.fault
 		}
-		actual, err := avro.DecodeBlob(outcome.Result.Blob)
+		actual, err := r.reader.codec.DecodeOptions.DecodeBlob(outcome.Result.Blob)
 		if err != nil {
 			r.fault = &workflowHistoryDecodeError{
 				event: "UpdateCompleted", sequence: recorded.finishedAt, reason: "payload_type_mismatch", cause: err,

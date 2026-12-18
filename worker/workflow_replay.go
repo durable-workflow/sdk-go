@@ -653,7 +653,7 @@ func (r *workflowReplay) callActivity(name, arguments string, options workflowco
 		return err
 	}
 	activity := step.activity
-	if !activity.matches(name, arguments, options) {
+	if !activity.matches(name, arguments, options, r.reader.codec.DecodeOptions) {
 		r.fault = shapeMismatch(r.cursor+1, "activity", "activity", "activity_identity_mismatch",
 			"workflow changed the activity type, arguments, or options", source)
 		return r.fault
@@ -685,7 +685,7 @@ func activityCommand(name, arguments string, options workflowcontext.ActivityOpt
 	}
 }
 
-func (activity *activityStep) matches(name, arguments string, options workflowcontext.ActivityOptions) bool {
+func (activity *activityStep) matches(name, arguments string, options workflowcontext.ActivityOptions, decode avro.DecodeOptions) bool {
 	if activity.reused {
 		return activity.name == name
 	}
@@ -695,9 +695,9 @@ func (activity *activityStep) matches(name, arguments string, options workflowco
 	if activity.recordedArguments == nil {
 		// Writers, and Avro JSON workflow-task responses, can spell equal
 		// Avro maps in different key orders, so equal Values match.
-		return activity.inlineArguments == arguments || sameDecodedAvroBlob(activity.inlineArguments, arguments)
+		return activity.inlineArguments == arguments || sameDecodedAvroBlob(activity.inlineArguments, arguments, decode)
 	}
-	actual, err := avro.DecodeBlob(arguments)
+	actual, err := decode.DecodeBlob(arguments)
 	return err == nil && activity.recordedArguments.Equal(actual)
 }
 

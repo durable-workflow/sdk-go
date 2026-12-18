@@ -131,7 +131,7 @@ func recordedServiceCall(ctx context.Context, event historyEvent, reader replayP
 		return replayStep{}, &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence,
 			cause: errors.New("service call request must be an inline Avro payload")}
 	}
-	request, err := avro.DecodeBlob(envelope.blob)
+	request, err := reader.codec.DecodeOptions.DecodeBlob(envelope.blob)
 	if err != nil {
 		return replayStep{}, &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence, cause: err}
 	}
@@ -225,11 +225,11 @@ func opensServiceCall(kind string, sequence int, steps []replayStep) bool {
 
 // mismatch names what the workflow changed about a recorded call, or
 // returns "".
-func (call *serviceCallStep) mismatch(operation workflowcontext.ServiceOperation) string {
+func (call *serviceCallStep) mismatch(operation workflowcontext.ServiceOperation, decode avro.DecodeOptions) string {
 	if call.endpoint != operation.Endpoint || call.service != operation.Service || call.operation != operation.Operation {
 		return "workflow changed the service operation's endpoint, service or operation"
 	}
-	request, err := avro.DecodeBlob(operation.Request)
+	request, err := decode.DecodeBlob(operation.Request)
 	if err != nil || !call.request.Equal(request) {
 		return "workflow changed the service operation's request"
 	}
@@ -282,7 +282,7 @@ func (r *workflowReplay) callServiceOperation(operation workflowcontext.ServiceO
 		return none, r.wrongCommand("service operation", step.kind(), source)
 	}
 	call := step.service
-	if detail := call.mismatch(operation); detail != "" {
+	if detail := call.mismatch(operation, r.reader.codec.DecodeOptions); detail != "" {
 		r.fault = shapeMismatch(r.cursor+1, "service operation", "service operation", "recorded_command_detail_mismatch", detail, source)
 		return none, r.fault
 	}

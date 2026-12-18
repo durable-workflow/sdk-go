@@ -104,13 +104,29 @@ func appendLong(buf []byte, n int64) []byte {
 	return binary.AppendUvarint(buf, uint64(n<<1)^uint64(n>>63))
 }
 
-// DecodeValue decodes one single-object frame.
+// DecodeValue decodes one single-object frame with the default
+// [DecodeOptions].
 //
 // The frame must start with the Avro single-object magic and the Value schema
 // fingerprint, hold exactly one well-formed datum, and end there. Decoded
 // doubles must be finite and strings and map keys valid UTF-8. Every failure
-// is an *Error; malformed bytes report CodeInvalidPayloadFraming.
+// is an *Error; malformed bytes report CodeInvalidPayloadFraming, and a datum
+// over the decode limits reports CodeValueLimitExceeded or
+// CodeBlockCountExceedsInput.
 func DecodeValue(frame []byte) (Value, error) {
+	return DecodeOptions{}.DecodeValue(frame)
+}
+
+// DecodeBlob decodes the strict standard base64 text of a single-object
+// frame, as carried in a payload envelope's blob, with the default
+// [DecodeOptions].
+func DecodeBlob(blob string) (Value, error) {
+	return DecodeOptions{}.DecodeBlob(blob)
+}
+
+// DecodeValue decodes one single-object frame as the package DecodeValue
+// does, within o's limits.
+func (o DecodeOptions) DecodeValue(frame []byte) (Value, error) {
 	if len(frame) < frameHeaderLen || frame[0] != singleObjectMagic[0] || frame[1] != singleObjectMagic[1] {
 		return Value{}, framingError("expected Avro single-object magic c301")
 	}
@@ -122,7 +138,7 @@ func DecodeValue(frame []byte) (Value, error) {
 	default:
 		return Value{}, newError(CodeUnsupportedPayloadSchema, "", "unknown CRC-64-AVRO fingerprint %x", fingerprint[:])
 	}
-	d := decoder{data: frame[frameHeaderLen:]}
+	d := decoder{data: frame[frameHeaderLen:], maxValues: o.maxValues(), maxDepth: o.maxDepth()}
 	v, err := d.value(0)
 	if err != nil {
 		return Value{}, err
@@ -134,8 +150,8 @@ func DecodeValue(frame []byte) (Value, error) {
 }
 
 // DecodeBlob decodes the strict standard base64 text of a single-object
-// frame, as carried in a payload envelope's blob.
-func DecodeBlob(blob string) (Value, error) {
+// frame as the package DecodeBlob does, within o's limits.
+func (o DecodeOptions) DecodeBlob(blob string) (Value, error) {
 	if blob == "" {
 		return Value{}, framingError("Avro payload is empty")
 	}
@@ -143,12 +159,28 @@ func DecodeBlob(blob string) (Value, error) {
 	if err != nil {
 		return Value{}, framingError("payload blob is not strict base64 Avro single-object bytes: %v", err)
 	}
-	return DecodeValue(frame)
+	return o.DecodeValue(frame)
 }
 
+// Unmarshal decodes a single-object frame within o's limits into the Go
+// value out points to, as the package Unmarshal does.
+func (o DecodeOptions) Unmarshal(frame []byte, out any) error {
+	value, err := o.DecodeValue(frame)
+	if err != nil {
+		return err
+	}
+	return value.Decode(out)
+}
+
+// decoder reads one datum. Its value count and limits belong to a single
+// decode call. DecodeProtectedValue reads only longs and lengths, so its
+// zero limits are never consulted.
 type decoder struct {
-	data []byte
-	pos  int
+	data      []byte
+	pos       int
+	values    int
+	maxValues int
+	maxDepth  int
 }
 
 var errTruncated = framingError("truncated Avro Value datum")
@@ -193,6 +225,13 @@ func (d *decoder) length() (int, error) {
 // followed by the block's byte size, as the Avro specification allows; size
 // is that declared size, or -1 when the header has none. The caller must
 // check the declared size with endBlock once the block's items are decoded.
+//
+// Every array item and map entry of the Value schema occupies at least one
+// byte, its union branch, so a count beyond the bytes left cannot be honest.
+// It is refused here with CodeBlockCountExceedsInput, before it can drive an
+// allocation or a decode loop. A count that disagrees with its declared byte
+// size fails endBlock as framing. Checking each count and size against the
+// bytes left also keeps it within the platform int.
 func (d *decoder) blockCount() (count, size int, err error) {
 	n, err := d.long()
 	if err != nil {
@@ -216,10 +255,8 @@ func (d *decoder) blockCount() (count, size int, err error) {
 		}
 		size = int(declared)
 	}
-	// Every item occupies at least one byte, so a count beyond the input is
-	// truncated and must not drive an allocation.
 	if n > int64(d.remaining()) {
-		return 0, -1, errTruncated
+		return 0, -1, newError(CodeBlockCountExceedsInput, "", "Avro block count %d exceeds the %d remaining bytes", n, d.remaining())
 	}
 	return int(n), size, nil
 }
@@ -233,7 +270,19 @@ func (d *decoder) endBlock(start, size int) error {
 	return nil
 }
 
+// count records one more decoded value and refuses it past the limit.
+func (d *decoder) count() error {
+	d.values++
+	if d.values > d.maxValues {
+		return newError(CodeValueLimitExceeded, "", "Avro Value datum holds more than %d values", d.maxValues)
+	}
+	return nil
+}
+
 func (d *decoder) value(depth int) (Value, error) {
+	if err := d.count(); err != nil {
+		return Value{}, err
+	}
 	branch, err := d.long()
 	if err != nil {
 		return Value{}, err
@@ -304,8 +353,8 @@ func (d *decoder) text() (string, error) {
 }
 
 func (d *decoder) array(depth int) (Value, error) {
-	if depth >= MaxDepth {
-		return Value{}, framingError("Avro Value nesting exceeds %d levels", MaxDepth)
+	if depth >= d.maxDepth {
+		return Value{}, framingError("Avro Value nesting exceeds %d levels", d.maxDepth)
 	}
 	items := []Value{}
 	for {
@@ -331,8 +380,8 @@ func (d *decoder) array(depth int) (Value, error) {
 }
 
 func (d *decoder) mapValue(depth int) (Value, error) {
-	if depth >= MaxDepth {
-		return Value{}, framingError("Avro Value nesting exceeds %d levels", MaxDepth)
+	if depth >= d.maxDepth {
+		return Value{}, framingError("Avro Value nesting exceeds %d levels", d.maxDepth)
 	}
 	entries := []Entry{}
 	index := map[string]int{}
@@ -346,6 +395,9 @@ func (d *decoder) mapValue(depth int) (Value, error) {
 		}
 		start := d.pos
 		for range n {
+			if err := d.count(); err != nil {
+				return Value{}, err
+			}
 			key, err := d.text()
 			if err != nil {
 				return Value{}, err

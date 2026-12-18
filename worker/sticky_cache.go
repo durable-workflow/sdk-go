@@ -7,6 +7,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"go.durable-workflow.com/sdk/avro"
 )
 
 // Sticky execution (Native sticky_execution and sticky_history_suffix v1,
@@ -316,7 +318,7 @@ func stickyClosesRun(commands []workflowCommand) bool {
 // record, once the signal has been applied (store.rs
 // with_signal_sequences_at). A copy kept from before the signal was applied
 // lacks it. The Go worker does not read the member.
-func sameSignalReceiptIgnoringLateSequence(before, after historyEvent) bool {
+func sameSignalReceiptIgnoringLateSequence(before, after historyEvent, decode avro.DecodeOptions) bool {
 	if before.Kind != "SignalReceived" || after.Kind != "SignalReceived" {
 		return false
 	}
@@ -333,7 +335,7 @@ func sameSignalReceiptIgnoringLateSequence(before, after historyEvent) bool {
 	}
 	for name, value := range earlier {
 		other, found := later[name]
-		if !found || !sameHistoryPayload(value, other) {
+		if !found || !sameHistoryPayload(value, other, decode) {
 			return false
 		}
 	}

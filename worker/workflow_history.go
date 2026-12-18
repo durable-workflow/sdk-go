@@ -851,7 +851,7 @@ func recordedStep(ctx context.Context, event historyEvent, payload stepEvent, re
 		return recordedChildStep(payload)
 	}
 	if kind == "ExternalSignalRequested" {
-		return recordedExternalSignal(event)
+		return recordedExternalSignal(event, reader.codec.DecodeOptions)
 	}
 	if strings.HasPrefix(kind, "ServiceCall") {
 		return recordedServiceCall(ctx, event, reader)
@@ -1024,7 +1024,7 @@ func recordedApplicationFailure(event historyEvent, payload stepEvent, operation
 			return nil, &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence,
 				cause: errors.New(operation + " failure details require an Avro envelope")}
 		}
-		value, err := avro.DecodeBlob(envelope.Blob)
+		value, err := reader.codec.DecodeOptions.DecodeBlob(envelope.Blob)
 		if err != nil {
 			return nil, &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence, cause: err}
 		}
