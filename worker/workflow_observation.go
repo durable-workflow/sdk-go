@@ -64,6 +64,7 @@ func (r *Registration) replayObservation(ctx context.Context, task *workflowObse
 		signalHandlers: r.signals[task.Workflow],
 		reader:         reader, turnPlan: turns, behaviorFlags: flags,
 		observeContext: true,
+		selectionPairs: r.selectionPairs,
 		closingTask:    workflowClosingTask(tail.Kind, tail.TaskID),
 	})
 	return replay.observation, replay.err, abandoned

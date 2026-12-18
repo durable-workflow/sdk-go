@@ -47,17 +47,85 @@ type selectionMember struct {
 }
 
 // selectionPair reports whether two member kinds form a selection Native
-// admits, and that selection's group kind.
+// admits, and that selection's group kind. It includes the pairs Native
+// 3.67.0 added (see selectionPairAdded).
 func selectionPair(first, second string) (string, bool) {
 	switch first + "+" + second {
 	case "activity+timer", "timer+activity", "child+signal", "signal+child",
 		"child+condition", "condition+child", "group+condition", "condition+group",
-		"group+signal", "signal+group":
+		"group+signal", "signal+group",
+		"child+timer", "timer+child", "group+timer", "timer+group", "timer+condition", "condition+timer":
 		return "mixed", true
 	case "signal+signal":
 		return "signal", true
 	}
 	return "", false
+}
+
+// selectionPairAdded reports a pair that a Server admits only when its
+// server_capabilities.selection_member_pairs lists it (Server #1808, Native
+// 3.67.0). A Server without the list admits only the original six.
+func selectionPairAdded(first, second string) bool {
+	switch first + "+" + second {
+	case "child+timer", "timer+child", "group+timer", "timer+group", "timer+condition", "condition+timer":
+		return true
+	}
+	return false
+}
+
+// selectionMemberKinds are the kinds a selection_member_pairs entry names.
+var selectionMemberKinds = []string{"activity", "child", "group", "timer", "signal", "condition"}
+
+// selectionPairs is a Server's selection_member_pairs: each listed pair, in
+// both orders. A nil set stands for a Server without the list.
+type selectionPairs map[string]bool
+
+// readSelectionPairs reads selection_member_pairs. An absent or null list
+// is nil. A malformed list admits no pair.
+func readSelectionPairs(raw json.RawMessage) selectionPairs {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	pairs := selectionPairs{}
+	var listed [][]string
+	if json.Unmarshal(raw, &listed) != nil {
+		return pairs
+	}
+	for _, pair := range listed {
+		if len(pair) != 2 {
+			continue
+		}
+		if _, known := selectionPair(pair[0], pair[1]); known {
+			pairs[pair[0]+"+"+pair[1]], pairs[pair[1]+"+"+pair[0]] = true, true
+		}
+	}
+	return pairs
+}
+
+// lists reports whether the Server admits the pair, in either order.
+func (pairs selectionPairs) lists(first, second string) bool {
+	if pairs == nil {
+		_, admitted := selectionPair(first, second)
+		return admitted && !selectionPairAdded(first, second)
+	}
+	return pairs[first+"+"+second]
+}
+
+// intersect keeps the pairs that both lists admit. A registration reads the
+// list from discovery and from its registration reply.
+func (pairs selectionPairs) intersect(other selectionPairs) selectionPairs {
+	if pairs == nil && other == nil {
+		return nil
+	}
+	result := selectionPairs{}
+	for _, first := range selectionMemberKinds {
+		for _, second := range selectionMemberKinds {
+			if pairs.lists(first, second) && other.lists(first, second) {
+				result[first+"+"+second] = true
+			}
+		}
+	}
+	return result
 }
 
 func (member selectionMember) id() string {

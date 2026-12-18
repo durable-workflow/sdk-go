@@ -472,6 +472,12 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			fallthrough
 		case "ActivityCancellationAcknowledged":
 			if i >= barrierCleanup && payload.CancellationReason == "run_closed" {
+				if abandoned, err := recordAbandonedCloseCleanup(event, payload, steps); abandoned {
+					if err != nil {
+						return nil, nil, err
+					}
+					continue
+				}
 				if err := recordBarrierCloseCleanup(event, payload, steps); err != nil {
 					return nil, nil, err
 				}
@@ -526,12 +532,22 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 				}
 				continue
 			}
+			if step.abandonedAfterDelivery() {
+				// The workflow went on after the scope's delivery while the
+				// abandoned activity kept running.
+				if err := step.recordAbandonedActivity(ctx, event, payload, options.reader); err != nil {
+					return nil, nil, err
+				}
+				continue
+			}
 			member, err := payload.parallelGroup.barrier(payload.Index, "activity")
 			if err != nil {
 				return nil, nil, err
 			}
 			group := step.parallelBarrier
-			if group.base == 0 && (payload.Index != len(steps) || member.base != 0) ||
+			// An update handler can request a scope's cancellation while
+			// the activity runs. The request step follows the activity's.
+			if group.base == 0 && (payload.Index != lastOperation(steps) || member.base != 0) ||
 				group.base != 0 && (len(steps)-group.base+1 < group.size || member.base != 0 && member != group) {
 				return nil, nil, errors.New("workflow event has no matching schedule")
 			}

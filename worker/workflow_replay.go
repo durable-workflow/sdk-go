@@ -219,6 +219,9 @@ type activityStep struct {
 	local bool
 	// started counts the attempts history records as started.
 	started int
+	// lateOutcome marks a scoped abandon activity whose outcome history
+	// records after its scope's delivery.
+	lateOutcome bool
 }
 
 type replayResult struct {
@@ -282,6 +285,7 @@ type workflowReplay struct {
 
 	cooperativeCancellation bool
 	timerSelection          bool
+	selectionPairs          selectionPairs
 	externalSignals         bool
 	serviceOperations       bool
 
@@ -334,6 +338,7 @@ type replayOptions struct {
 
 	cooperativeCancellation bool
 	timerSelection          bool
+	selectionPairs          selectionPairs
 	externalSignals         bool
 	serviceOperations       bool
 
@@ -408,7 +413,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		signalHandlers: options.signalHandlers, deliveries: recorded.deliveries, anchorConditions: options.anchorConditions,
 		conditionUpdateWait: options.conditionUpdateWait, conditionBindings: options.conditionBindings,
 		cancellation: options.cancellation, cooperativeCancellation: options.cooperativeCancellation,
-		timerSelection: options.timerSelection, externalSignals: options.externalSignals,
+		timerSelection: options.timerSelection, selectionPairs: options.selectionPairs, externalSignals: options.externalSignals,
 		serviceOperations: options.serviceOperations,
 		scopes:            recorded.scopes, cancellationScopes: options.cancellationScopes, scopeDelivery: options.scopeDelivery,
 		local: options.local, prepared: options.prepared, streamIdentity: options.streamIdentity, streamDirectives: options.streamDirectives,
@@ -658,8 +663,12 @@ func (r *workflowReplay) callActivity(name, arguments string, options workflowco
 			"workflow changed the activity type, arguments, or options", source)
 		return r.fault
 	}
-	if err := r.atWait(step, "activity", source); err != nil {
-		return err
+	// A scoped abandon activity that finished before its scope's delivery
+	// returns its outcome (Server #1808).
+	if !step.abandonedOutcomeFirst() {
+		if err := r.atWait(step, "activity", source); err != nil {
+			return err
+		}
 	}
 	if step.resolved.IsZero() {
 		return r.yield(nil)

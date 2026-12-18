@@ -6,6 +6,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `workflow.Select` takes a child workflow or a child group with a timer,
+  and a timer with a condition, when the Server lists the pair in
+  `server_capabilities.selection_member_pairs` (Native 3.67.0)
+  ([#424](https://github.com/durable-workflow/sdk-go/issues/424)). The
+  worker reads the list from discovery and from its registration reply; a
+  Server without it admits only the original six pairs, and `Select` over
+  a new pair then returns an error before anything starts, as before. A
+  timer that loses to a child, a group or a condition keeps running until
+  `CancelLosers` cancels it. `Select` is still refused inside a
+  cancellation scope.
+- An activity in a cancellation scope can use `ActivityCancellationAbandon`
+  when the Server lists `abandon` in
+  `cancellation_scopes.activity_cancellation_policies` (Native 3.67.0)
+  ([#424](https://github.com/durable-workflow/sdk-go/issues/424)). The
+  scope's delivery leaves the activity running until its schedule-to-close
+  timeout. Awaiting it returns its outcome when history records the outcome
+  before the scope's `CancellationScopeDelivered`, and the scope's
+  `*workflow.CancellationError` otherwise; an outcome recorded later is
+  read but doesn't change that. With an older Server the activity is still
+  refused with `cancellation_scope_activity_abandon_not_supported`.
+- Native 3.67.0 exports of each new selection pair, and of scoped abandon
+  activities that finish before and after the delivery or are still
+  running when the run closes, with replay tests that refuse changed
+  workflows and histories.
+
+### Fixed
+
+- Replay reads an activity's outcome that history records after a scope
+  cancellation request an update handler made while the activity ran, and
+  before the scope's delivery. It was refused as having no matching
+  schedule ([#424](https://github.com/durable-workflow/sdk-go/issues/424)).
+
 ## [1.16.1] - 2026-12-18
 
 Go workers now ask the Server for its capabilities digest instead of the

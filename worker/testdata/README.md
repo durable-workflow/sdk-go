@@ -567,3 +567,58 @@ workflow task of each default export from the history it claimed.
 `TestServiceOperationReplayRefusesChangedHistory` refuse a changed endpoint,
 operation, request, target namespace or `WaitFor`, and edited call
 identities, statuses, requests and results.
+
+## Native 3.67.0 selection pairs and scoped abandon activities
+
+The `native-3.67.0-*-export.json` files are unmodified history exports from
+`ghcr.io/durable-workflow/server:3.67.0` (digest
+`sha256:84fb7f553cac110169e07e5e21e355325ac251b65752ce037236131188cbd70e`,
+schema version 2, SQLite, no turn enrollment), recorded for
+[#424](https://github.com/durable-workflow/sdk-go/issues/424) by the Go worker
+of this change (branched from `a0ea83607fb5ac33605f90d0f1c0a1333d7a987b`).
+The Server listed every pair in `selection_member_pairs` and `abandon` in
+`cancellation_scopes.activity_cancellation_policies`.
+`native_pairs_abandon_test.go` defines the workflows.
+
+`pairs424.select` selects over one of the pairs Native 3.67.0 added. A
+`fast` child returns at once, a `medium` child sleeps 2 seconds and a `slow`
+child 3 seconds. The condition waits, without a timeout, for an `approve`
+signal. After the winner, the workflow calls `CancelLosers`: it cancels a
+losing timer, and returns an error for a losing child, group or condition.
+
+| Export | What the run recorded | SHA-256 |
+| --- | --- | --- |
+| `select-child-beats-timer` | A `fast` child and a one-minute timer. The child wins, and `CancelLosers` records `TimerCancelled` and `SelectionOperationCancelled` at sequence 2. | `005f2764c9f8d848cdad34ab8262a2d56bf34390d4811c5ad88cd57408496423` |
+| `select-timer-beats-child` | A `slow` child and a one-second timer. The timer wins. The child keeps running and completes during the six-second sleep that follows. | `5663f7797066e84f7f000a9e11ef3a823b13f7ffbf57a8698e687b780f82a840` |
+| `select-group-beats-timer` | A group of a `fast` and a `medium` child, and a one-minute timer. The group wins when the `medium` child completes, and the timer is cancelled at the selection's last sequence, 3. | `0020f561822c44a6369a7b969883192f01b61d0368943820d863539be878a154` |
+| `select-timer-beats-condition` | A one-second timer and the condition. The timer wins. | `04af847bf7b08e9b30a2b5338f1d278e649586c869d46325f07ad787979fc1bd` |
+| `select-condition-beats-timer` | A one-minute timer and the condition. `approve` makes the predicate true, the condition wins, and the timer is cancelled at sequence 1. | `b6ccf22a405da7d709e32564bba388666d99cf0f646dc7d7348e98268f33e16e` |
+
+No export records `SelectionCandidateReady`: Go conditions don't request
+`condition_wait_input_order`, so a timer never races a receipt-ordered
+condition.
+
+`abandon424.scoped` awaits the `slow` activity under
+`ActivityCancellationAbandon`, with a one-minute schedule-to-close timeout,
+in a cancellation scope. The `cancel-scope` update cancels the scope while
+the activity runs. Native's delivery writes nothing for the activity: no
+`ActivityCancelled` with a `cancellation_scope`.
+
+| Export | What the run recorded | SHA-256 |
+| --- | --- | --- |
+| `scope-abandon-before` | The worker's `deliver` call was held until the activity completed, so `ActivityCompleted` comes after `CancellationScopeDeliveryPrepared` and before `CancellationScopeDelivered`. The await returns the activity's result, and an `echo` activity follows outside the scope. | `005d7550daf27e66f069b11f924520d3aa924b68bccbd1b59b391293dee7b07c` |
+| `scope-abandon-after` | The await returns the scope's cancellation, and the workflow waits for a `finish` signal outside the scope. The activity completes during that wait (`ActivityCompleted` after `SignalWaitOpened`), which wakes the run without a new command. `finish` then arrives, and `echo` follows. | `cb76d31e50f954088a09d2622c702b1c072ed99ff74507cef30700283f84aae8` |
+| `scope-abandon-open` | The await returns the scope's cancellation and the workflow returns while the activity still runs. Native settles it with a `run_closed` `ActivityCancelled` before `WorkflowCompleted`. | `c7b855130ac3bb8362215a64f838c823e803fb951e533699635830e7e0b44eb9` |
+
+`TestNative367SelectionPairExportsReplay` and
+`TestNative367ScopedAbandonExportsReplay` replay each one, and
+`TestNative367ScopedAbandonClaims` replays the delivering task of `before`
+and the task the late result woke in `after` as live claims.
+`TestNative367SelectionPairExportsReplay` refuses each selection with its
+members in the other order, and
+`TestNative367ScopedAbandonReplayRefusesAChangedWorkflow` refuses each
+abandon export under `try_cancel`.
+`TestNative367SelectionPairReplayRefusesChangedHistory` and
+`TestNative367ScopedAbandonReplayRefusesChangedHistory` refuse edited loser
+coordinates and winners, an activity outcome moved across the delivery, and
+a scope fence on the abandoned activity.
