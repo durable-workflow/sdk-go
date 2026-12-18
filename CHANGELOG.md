@@ -196,6 +196,25 @@ cancellation; durable-workflow/server#1882 tracks the Native fix.
     replays.
   - `worker.ActivityInfo.WorkerSessionID` names the activity's session.
 
+## [workflowtest Unreleased]
+
+### Changed
+
+- `workflowtest` downloads CLI 2.30.0 (was 2.29.0). Its development server
+  embeds Native Server 3.66.0:
+  - `GET /api/workflows` lists runs pinned to a build instead of refusing the
+    whole page with `409 unqualified_build_visibility`
+    (durable-workflow/server#1791, durable-workflow/server#1919);
+  - query tasks, update-validation tasks and activity continuations give
+    every history event its `namespace`, and query and update-validation
+    history add a `SignalReceived` event's late `workflow_sequence` once the
+    delivered history applies that signal (durable-workflow/server#1920,
+    durable-workflow/server#1921, durable-workflow/server#1922,
+    durable-workflow/server#1923);
+  - worker answers cost about 5 to 10 times less to build, with unchanged
+    bytes (durable-workflow/server#1915, durable-workflow/server#1916,
+    durable-workflow/server#1918).
+
 ## [workflowtest 1.18.2] - 2026-12-18
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.18.2,
