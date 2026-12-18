@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-18
+
+Hardens binary Avro decoding against payloads that expand into millions of
+allocations (sdk-go#400), with limits shared by every Durable Workflow SDK.
+Legitimate payloads and recorded histories decode unchanged. The release
+passed cross-release replay against v1.15.0 in both directions before
+tagging.
+
 ### Security
 
 - The binary Avro decoder limits the values one payload decodes to
@@ -2107,7 +2115,8 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.15.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.16.0...HEAD
+[1.16.0]: https://github.com/durable-workflow/sdk-go/compare/v1.15.0...v1.16.0
 [1.15.0]: https://github.com/durable-workflow/sdk-go/compare/v1.14.1...v1.15.0
 [1.14.1]: https://github.com/durable-workflow/sdk-go/compare/v1.14.0...v1.14.1
 [1.14.0]: https://github.com/durable-workflow/sdk-go/compare/v1.13.0...v1.14.0
