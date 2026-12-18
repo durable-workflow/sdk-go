@@ -6,6 +6,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Performance
+
+- Workers send `X-Durable-Workflow-Server-Capabilities-Digest` on
+  worker-plane requests, as the PHP, Python and Rust SDKs do
+  ([#416](https://github.com/durable-workflow/sdk-go/issues/416)). A Server
+  that supports it (Native 3.17.0 and later) then replaces the ~19 KB
+  `server_capabilities` object in each answer, including the copies inside
+  carried polls, with its 71-byte digest. The transport puts the object back
+  before anything decodes the answer, so the worker behaves as before. On
+  the pinned dev server, one workflow with one activity read 168 KB of worker
+  answers after registration without the header and 17 KB with it.
+  The worker sends `none` until a full copy tagged with a `digest` member
+  arrives, and learns each new digest from such a copy. Each answer is
+  resolved against the digest its request was sent with, so overlapping
+  requests during a rolling deploy stay correct. If an answer names a digest
+  the worker cannot resolve, the worker keeps the answer, reads the
+  capabilities from `GET /api/cluster/info` instead, and sends `none` again.
+  It never repeats the request. Older Servers ignore the header.
+
 ## [1.16.0] - 2026-12-18
 
 Hardens binary Avro decoding against payloads that expand into millions of
