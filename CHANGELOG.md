@@ -136,7 +136,31 @@ cancellation; durable-workflow/server#1882 tracks the Native fix.
     replays.
   - `worker.ActivityInfo.WorkerSessionID` names the activity's session.
 
-## [workflowtest Unreleased]
+## [workflowtest 1.18.0] - 2026-12-18
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.18.0,
+tagged `workflowtest/v1.18.0`.
+
+### Added
+
+- The published development server runs Go SDK v1.15.0's service operations
+  (Nexus, sdk-go#295). A Go workflow calls operations that a second
+  namespace publishes in its service catalog: a started workflow's result,
+  an update and a signal on a running workflow, an activity, the typed
+  failures (the target's own exception type, `invocable_carrier_unavailable`
+  and `unknown_target`), an accepted call that returns before the result,
+  cooperative cancellation of the caller, which cancels the workflow the
+  call started, and a caller worker replaced while its call is open. The
+  test creates the namespace and publishes the catalog service itself.
+
+### Changed
+
+- `workflowtest` requires Go SDK v1.15.0 (was v1.14.1).
+
+## [workflowtest 1.17.3] - 2026-12-18
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.17.3,
+tagged `workflowtest/v1.17.3`.
 
 ### Changed
 
