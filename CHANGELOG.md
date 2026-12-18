@@ -90,6 +90,22 @@ cancellation; durable-workflow/server#1882 tracks the Native fix.
     replays.
   - `worker.ActivityInfo.WorkerSessionID` names the activity's session.
 
+## [workflowtest Unreleased]
+
+### Changed
+
+- `workflowtest` downloads CLI 2.28.0 (was 2.27.1). Its development server
+  embeds Native Server 3.64.0:
+  - a signal used by a scope-cancelled condition wait gets its own workflow
+    task before the run can close, also when the run has no recorded signal
+    contract (durable-workflow/server#1895, durable-workflow/server#1901);
+  - database errors no longer reach HTTP reports and logs
+    (durable-workflow/server#1894);
+  - workflow code can call services in other namespaces (Nexus,
+    durable-workflow/server#1746), and failed authentication is rate-limited
+    per client IP (durable-workflow/server#1888). The Go SDK has no
+    service-call caller yet (sdk-go#295).
+
 ## [workflowtest 1.17.2] - 2026-12-17
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.17.2,
