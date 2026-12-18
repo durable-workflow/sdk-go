@@ -129,6 +129,7 @@ type workflowCommand struct {
 	updateCommand
 	conditionFields
 	localActivityFields
+	*serviceOperationFields
 	WorkflowStream *workflowStreamDirective `json:"workflow_stream,omitempty"`
 	workflowcontext.ActivityTimeouts
 	TaskQueue          string                               `json:"queue,omitempty"`
@@ -177,6 +178,7 @@ type replayStep struct {
 	child                   *childStep
 	sideEffect              *sideEffectStep
 	external                *externalSignalStep
+	service                 *serviceCallStep
 	patch                   *workflowPatchMarker
 	numericVersion          bool
 	signal                  *signalStep
@@ -281,6 +283,7 @@ type workflowReplay struct {
 	cooperativeCancellation bool
 	timerSelection          bool
 	externalSignals         bool
+	serviceOperations       bool
 
 	scopes             *scopeHistory
 	cancellationScopes *cancellationScopeCapability
@@ -332,6 +335,7 @@ type replayOptions struct {
 	cooperativeCancellation bool
 	timerSelection          bool
 	externalSignals         bool
+	serviceOperations       bool
 
 	// cancellationScopes is the Server's scope capability, and scopeDelivery
 	// lets a live claim prepare and deliver scope cancellations.
@@ -405,7 +409,8 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		conditionUpdateWait: options.conditionUpdateWait, conditionBindings: options.conditionBindings,
 		cancellation: options.cancellation, cooperativeCancellation: options.cooperativeCancellation,
 		timerSelection: options.timerSelection, externalSignals: options.externalSignals,
-		scopes: recorded.scopes, cancellationScopes: options.cancellationScopes, scopeDelivery: options.scopeDelivery,
+		serviceOperations: options.serviceOperations,
+		scopes:            recorded.scopes, cancellationScopes: options.cancellationScopes, scopeDelivery: options.scopeDelivery,
 		local: options.local, prepared: options.prepared, streamIdentity: options.streamIdentity, streamDirectives: options.streamDirectives,
 	}
 	if origin, ok := scheduleOrigin(commands); ok {
@@ -493,6 +498,7 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 	ctx = workflowcontext.WithLocalActivityRuntime(ctx, r.callLocalActivity)
 	ctx = workflowcontext.WithStreamRuntime(ctx, r.emitStream)
 	ctx = workflowcontext.WithExternalSignalRuntime(ctx, r.signalExternal)
+	ctx = workflowcontext.WithServiceOperationRuntime(ctx, r.callServiceOperation)
 	ctx = workflowcontext.WithParallelRuntime(ctx, r.parallel)
 	ctx = workflowcontext.WithSelectionRuntime(ctx, r.selectMembers)
 	ctx = workflowcontext.WithPatchRuntime(ctx, func(id string, source workflowcontext.Source) (bool, error) {
@@ -791,6 +797,9 @@ func (step replayStep) kind() string {
 	}
 	if step.external != nil {
 		return "external signal"
+	}
+	if step.service != nil {
+		return "service operation"
 	}
 	if step.patch != nil {
 		return "version marker"

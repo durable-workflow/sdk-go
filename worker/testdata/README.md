@@ -519,3 +519,51 @@ to its own wait and replays both.
 `TestScopedWaitReplayRefusesChangedHistory` refuse a wait moved out of or
 between scopes, a changed timeout, and edited `wait_members`, wait
 cancellations and wait scopes.
+
+## Native service operations
+
+The `native-3.64.0-service-operation-*-export.json` files are unmodified
+portable history exports (`client.Handle.ExportPortableHistory`) from
+`ghcr.io/durable-workflow/server:3.64.0` (digest
+`sha256:2be33997b24bab2f9d7d6fd1503ac1897738bc288cd6a743cf3d806b6331a859`,
+schema version 2, SQLite), recorded for
+[#295](https://github.com/durable-workflow/sdk-go/issues/295) by the Go
+workers of this change (branched from
+`b5535aabc0c57e7f0bdfed4061d460990a670c52`). The `-turns` files come from the
+same image with `DW_WORKFLOW_TURN_ENROLLMENT=true`. Their bodies carry
+`workflow_task_turns` and no `workflow_task_turn_inputs`: Native records no
+input application for a service call, so each call resolves on the first
+turn at or after its outcome.
+
+The caller, `go295.caller` on queue `go295.caller` in namespace `default`,
+is `svcCallerWorkflow` in `native_service_operation_test.go`. Every call
+targets endpoint `pay`, service `invoices` in namespace `billing`, where a
+Go worker serves queue `go295.billing`:
+
+| Operation | Binding |
+| --- | --- |
+| `invoice` | `start_workflow` of `go295.invoice`, which returns a receipt. |
+| `decline` | `start_workflow` of `go295.decline`, which fails with the non-retryable application error `CardDeclined`. |
+| `hold` | `start_workflow` of `go295.hold`, which waits for a `release` signal, under a `cancellation_policy` that allows cancel and propagates it. |
+| `charge` | `activity_execution` of the activity `go295.charge`. |
+| `adjust` | `update_workflow` of `adjust` on `go295.ledger`. |
+| `approve` | `signal_workflow` of `approve` on `go295.ledger`. |
+| `notify` | `invocable_http`. |
+
+| Export | What the run recorded | Default SHA-256 | `-turns` SHA-256 |
+| --- | --- | --- | --- |
+| `start` | `invoice` waits for completion: `ServiceCallStarted`, then `ServiceCallCompleted` at sequence 1 with the receipt. | `fc2c64abd140fae53f0982aeb7331bd6dce8b6fb0aedc119ce90a69496901908` | `74ad37efe2ec2dd926cf71494520f11ec5393e51dc22f8f9dcdd3a7832282e83` |
+| `signal-update` | `adjust` on a running ledger returns its total, `150`. `approve` then completes at admission with one `ServiceCallCompleted` whose result is Avro null. | `6fc28d5edd0a5524516c2523633dd0706eb40abdc6d67182ac8e48c8dc1919e9` | `890d2a47bc1d76e8e2764f6d49c740e5df4217b2414233c58740f9cf03980163` |
+| `activity` | `charge` runs as a standalone activity in `billing` and completes with `charged:o-3`. | `7f1651320da52238ac766bcae6059fefb0f78b54bf66eade6ea78eac84c7bacb` | `1d86bfdcef5b60e70609348d819d69165ebafdf84452086614abc94e326db3ef` |
+| `failure` | `decline` fails with `handler_failed`, type `CardDeclined`. `notify` and the unknown `missing` fail at admission with `invocable_carrier_unavailable` and `unknown_target` (`rejected_not_found`). | `af5d2ef03ab54848ab55de44c30261aec012678ecab72e390c42249c1caeea21` | `ecdcec00d5e12c531f8e48d236b05ff190c04452626cab99c82d4b4a45a9e14e` |
+| `accepted` | `invoice` with `WaitFor` accepted resolves at `ServiceCallStarted`. No terminal event follows. | `4bd2a32df93c3312e495933ccc14d864f2dc1d179ba8b2f735fdda5f9fe1db7b` | `9aef7a2c562e77c162a2ccf327d05240d2a5310c240835227cfbcd10e5cceb91` |
+| `cancellation` | A cooperative cancellation is requested while `hold` waits. The caller's delivery at the call waits (`cancellation_waiting_for_service_operation`) while Native cancels the target under the same request. `ServiceCallCancelled` and then `CooperativeCancellationDelivered` follow, and the run closes cancelled. | `5760b29a42f117459efe799102782eed172123ca1dd189d14b40cc216d771cc6` | `57577d30d8e7b691194980d84cdd1909679f30ae908b0e583478c3db37d5544e` |
+| `restart` | `hold` through `PrepareServiceOperation` and `Get`. The caller's worker process is killed (SIGKILL) once the call is started, the target is released, and a new worker process replays the run from `ServiceCallStarted` and `ServiceCallCompleted` and completes it. | `60ac463a379f28f837a17ce5ec00c55ca0fbfbb166f986be2c441b3afd501446` | `a2d3fca0c3ec8a19eed15ebcd5f1ddbd8362f7d0564e183e80c314d358f1b756` |
+
+`TestNativeServiceOperationExportsReplay` replays all fourteen, and
+`TestNativeServiceOperationClaimsReplayTheirRecordedCommands` replays every
+workflow task of each default export from the history it claimed.
+`TestServiceOperationReplayRefusesAChangedCall` and
+`TestServiceOperationReplayRefusesChangedHistory` refuse a changed endpoint,
+operation, request, target namespace or `WaitFor`, and edited call
+identities, statuses, requests and results.

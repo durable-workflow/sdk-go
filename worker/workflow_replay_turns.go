@@ -181,6 +181,12 @@ func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep, deli
 			waiting = true
 			break
 		}
+		if step.service != nil {
+			if turnIndex, err = projection.bindServiceCall(step, applications, turnIndex, updateTurn, lastTurn); err != nil {
+				return err
+			}
+			continue
+		}
 		if step.condition != nil && step.condition.updateReceipt != 0 {
 			if len(step.updates) == 0 || step.updates[len(step.updates)-1].accepted.sequence != step.condition.updateReceipt {
 				return errors.New("condition settlement does not identify its committed update")

@@ -416,6 +416,7 @@ func (r *Registration) claimReplayOptions(claim *workflowClaim, history workflow
 		cooperativeCancellation: r.workflowCancellation,
 		timerSelection:          r.timerSelection,
 		externalSignals:         r.externalSignals,
+		serviceOperations:       r.serviceOperations,
 		cancellationScopes:      r.cancellationScopes,
 		scopeDelivery:           r.cancellationScopes != nil,
 	}
