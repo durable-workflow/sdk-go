@@ -169,6 +169,24 @@ cancellation; durable-workflow/server#1882 tracks the Native fix.
     replays.
   - `worker.ActivityInfo.WorkerSessionID` names the activity's session.
 
+## [workflowtest Unreleased]
+
+### Changed
+
+- `workflowtest` downloads CLI 2.29.0 (was 2.28.0). Its development server
+  embeds Native Server 3.65.0:
+  - history import accepts `ExternalSignalRequested`,
+    `ExternalSignalDelivered`, `ExternalSignalFailed`, `ChildWorkflowAwaited`,
+    `ScopeCancellationRequested` and `SelectionCandidateReady`, and the
+    embedded v2 import refuses event types it can't carry instead of dropping
+    them (durable-workflow/server#1908, durable-workflow/server#1909,
+    durable-workflow/server#1910, durable-workflow/server#1911);
+  - Native can record a turn input when a service call or an external signal
+    resumes a run, for workers that negotiate `command_outcome_turn_inputs`
+    (durable-workflow/server#1906, durable-workflow/server#1907). The
+    development server leaves turn enrollment off, so its histories are
+    unchanged.
+
 ## [workflowtest 1.18.0] - 2026-12-18
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.18.0,
