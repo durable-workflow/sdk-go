@@ -32,6 +32,7 @@ func TestReferencesCarryExplicitNames(t *testing.T) {
 		{durableworkflow.Signal[invoiceInput]("memo-received"), "memo-received"},
 		{durableworkflow.Query[struct{}, invoiceResult]("status"), "status"},
 		{durableworkflow.Update[invoiceInput, invoiceResult]("change-address"), "change-address"},
+		{durableworkflow.ServiceOperation[invoiceInput, invoiceResult]("pay", "invoices", "create"), "pay/invoices/create"},
 	}
 	for _, test := range tests {
 		if got := test.ref.Name(); got != test.name {

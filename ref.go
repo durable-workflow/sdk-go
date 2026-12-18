@@ -54,3 +54,32 @@ func Query[In, Out any](name string) QueryRef[In, Out] {
 func Update[In, Out any](name string) UpdateRef[In, Out] {
 	return UpdateRef[In, Out]{Ref[In, Out]{name: name}}
 }
+
+// ServiceOperationRef is a typed reference to an operation in the service
+// catalog (Nexus): an endpoint, a service under it and an operation on that
+// service. In is the request and Out the result. The target namespace is a
+// call option, so one reference can address the same operation in any
+// namespace that publishes it.
+type ServiceOperationRef[In, Out any] struct {
+	endpoint, service, operation string
+}
+
+// ServiceOperation names a service operation by its catalog endpoint,
+// service and operation names.
+func ServiceOperation[In, Out any](endpoint, service, operation string) ServiceOperationRef[In, Out] {
+	return ServiceOperationRef[In, Out]{endpoint: endpoint, service: service, operation: operation}
+}
+
+// Endpoint returns the catalog endpoint name.
+func (r ServiceOperationRef[In, Out]) Endpoint() string { return r.endpoint }
+
+// Service returns the catalog service name.
+func (r ServiceOperationRef[In, Out]) Service() string { return r.service }
+
+// Operation returns the catalog operation name.
+func (r ServiceOperationRef[In, Out]) Operation() string { return r.operation }
+
+// Name returns endpoint/service/operation, for logs and errors.
+func (r ServiceOperationRef[In, Out]) Name() string {
+	return r.endpoint + "/" + r.service + "/" + r.operation
+}

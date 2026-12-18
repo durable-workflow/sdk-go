@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	dw "go.durable-workflow.com/sdk"
@@ -294,7 +295,21 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			if err := steps[len(steps)-1].recordExternalSignalOutcome(event, payload.Index); err != nil {
 				return nil, nil, err
 			}
-		case "TimerScheduled", "ActivityScheduled", "ChildWorkflowScheduled", "SideEffectRecorded", "SignalWaitOpened", "ConditionWaitOpened", "VersionMarkerRecorded", "ExternalSignalRequested":
+		case "ServiceOperationScheduled":
+			// Native records the inline (protocol 1.20) shape and never
+			// schedules a service call after commit.
+			return nil, nil, errors.New("service call history records ServiceOperationScheduled, which Go replay does not read")
+		case "ServiceCallCompleted", "ServiceCallFailed", "ServiceCallCancelled":
+			if !opensServiceCall(event.Kind, payload.Index, steps) {
+				if err := steps[len(steps)-1].recordServiceCallOutcome(ctx, event, options.reader); err != nil {
+					return nil, nil, err
+				}
+				continue
+			}
+			// An admission that closed the call at once opens and resolves it.
+			fallthrough
+		case "TimerScheduled", "ActivityScheduled", "ChildWorkflowScheduled", "SideEffectRecorded", "SignalWaitOpened", "ConditionWaitOpened", "VersionMarkerRecorded", "ExternalSignalRequested",
+			"ServiceCallStarted":
 			var conditionMember parallelConditionMember
 			var selected selectionMember
 			if event.Kind == "ConditionWaitOpened" {
@@ -837,6 +852,9 @@ func recordedStep(ctx context.Context, event historyEvent, payload stepEvent, re
 	}
 	if kind == "ExternalSignalRequested" {
 		return recordedExternalSignal(event)
+	}
+	if strings.HasPrefix(kind, "ServiceCall") {
+		return recordedServiceCall(ctx, event, reader)
 	}
 	if kind == "TimerScheduled" {
 		if payload.TimerID == "" || payload.Delay <= 0 {

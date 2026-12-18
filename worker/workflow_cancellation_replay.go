@@ -26,7 +26,7 @@ type cancellationBoundary struct {
 
 func (boundary cancellationBoundary) supported() bool {
 	switch boundary.Kind {
-	case "timer", "signal", "activity", "condition", "child":
+	case "timer", "signal", "activity", "condition", "child", serviceOperationKind:
 		return boundary.Operation > 0 && boundary.Span == 0
 	case "parallel":
 		return boundary.Operation > 0 && boundary.Span >= 1 && boundary.Span <= parallelBatchLimit
@@ -378,6 +378,9 @@ func (cancel *cancellationReplay) checkTimer(event historyEvent, payload stepEve
 func (step replayStep) cancellationKind() string {
 	if step.child != nil {
 		return "child"
+	}
+	if step.service != nil {
+		return serviceOperationKind
 	}
 	if step.condition != nil {
 		return "condition"

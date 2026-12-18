@@ -248,14 +248,16 @@ type Registration struct {
 	stagedPatches   bool
 	timerSelection  bool
 	externalSignals bool
-	patchIDs        map[string]struct{}
-	metrics         metrics.Recorder
-	readyAge        bool
-	payloadLimits   workerPayloadLimits
-	payloadCodec    payload.Codec
-	namespace       string
-	externalPayload transport.ExternalPayloadTransport
-	payloadStorage  transport.ExternalPayloadNamespace
+	// serviceOperations is set when the Server lists start_service_operation.
+	serviceOperations bool
+	patchIDs          map[string]struct{}
+	metrics           metrics.Recorder
+	readyAge          bool
+	payloadLimits     workerPayloadLimits
+	payloadCodec      payload.Codec
+	namespace         string
+	externalPayload   transport.ExternalPayloadTransport
+	payloadStorage    transport.ExternalPayloadNamespace
 	// offloadResults extends result offload to unprotected payloads.
 	// Protected results are always eligible; see offloadsResults.
 	offloadResults bool
@@ -326,6 +328,7 @@ type Registration struct {
 
 type workerCancellationCapabilities struct {
 	CooperativeCancellation         bool `json:"cooperative_cancellation"`
+	NexusCancellation               bool `json:"nexus_cooperative_cancellation"`
 	CancellationAcknowledgement     bool `json:"activity_cancellation_acknowledgement"`
 	WorkflowCancellationTurnRelease bool `json:"workflow_cancellation_turn_release"`
 }
@@ -346,6 +349,12 @@ func (capabilities workerSelectionCapabilities) supportsExternalSignals() bool {
 	flag := string(capabilities.ExternalSignals) == "true" ||
 		(json.Unmarshal(capabilities.ExternalSignals, &declaration) == nil && declaration.Supported)
 	return flag && slices.Contains(capabilities.SupportedCommands, externalSignalCommand)
+}
+
+// supportsServiceOperations reads start_service_operation in the supported
+// workflow-task commands, as the PHP and Python SDKs do.
+func (capabilities workerSelectionCapabilities) supportsServiceOperations() bool {
+	return slices.Contains(capabilities.SupportedCommands, serviceOperationCommand)
 }
 
 // activityFailureCauses is the v1 cause list bound this registration's
@@ -694,6 +703,13 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 	if cooperativeActivity || cooperativeWorkflow {
 		request.Capabilities = append(request.Capabilities, "cooperative_cancellation")
 	}
+	// A cooperative workflow worker replays a cancellation delivered at an
+	// open service call, which Native offers only to a worker that declares
+	// nexus_cooperative_cancellation.
+	offerNexusCancellation := cooperativeWorkflow && ad.ServerCapabilities.NexusCancellation
+	if offerNexusCancellation {
+		request.Capabilities = append(request.Capabilities, nexusCancellationCapability)
+	}
 	// Prepared local activities need a cooperative claim. The Server admits
 	// each attempt before its callback runs, so a local activity can join a
 	// cancellation scope or a parallel group.
@@ -837,6 +853,8 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 			response.ServerCapabilities.supportsActivityTimerSelection(),
 		externalSignals: ad.ServerCapabilities.supportsExternalSignals() &&
 			response.ServerCapabilities.supportsExternalSignals(),
+		serviceOperations: ad.ServerCapabilities.supportsServiceOperations() &&
+			response.ServerCapabilities.supportsServiceOperations(),
 		patchIDs:             patchIDs,
 		metrics:              config.Metrics,
 		readyAge:             string(ad.ServerCapabilities.ClaimedTaskReadyAge) == "true",
