@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/metrics"
 	"go.durable-workflow.com/sdk/workflow"
 )
@@ -647,7 +648,7 @@ func TestCancellationRefreshAcceptsALateSignalSequence(t *testing.T) {
 	}
 	before := received(`{"signal_id":"s1","signal_name":"go","arguments":{"codec":"avro","blob":"AA=="}}`)
 	later := received(`{"signal_name":"go","workflow_sequence":4,"signal_id":"s1","arguments":{"codec":"avro","blob":"AA=="}}`)
-	if !sameCancellationHistoryEvent(before, later) {
+	if !sameCancellationHistoryEvent(before, later, avro.DecodeOptions{}) {
 		t.Fatal("a SignalReceived that gained workflow_sequence was treated as replaced")
 	}
 	for name, after := range map[string]historyEvent{
@@ -660,14 +661,14 @@ func TestCancellationRefreshAcceptsALateSignalSequence(t *testing.T) {
 		if name == "changed sequence" {
 			earlier = received(`{"signal_id":"s1","signal_name":"go","workflow_sequence":4,"arguments":{"codec":"avro","blob":"AA=="}}`)
 		}
-		if sameCancellationHistoryEvent(earlier, after) {
+		if sameCancellationHistoryEvent(earlier, after, avro.DecodeOptions{}) {
 			t.Fatalf("%s: accepted a replaced SignalReceived", name)
 		}
 	}
 	timer := timerEvent(3, "TimerFired", 1, "t", 1, time.Time{})
 	other := timer
 	other.Payload = json.RawMessage(`{"timer_id":"t","sequence":1,"delay_seconds":1,"workflow_sequence":4}`)
-	if sameCancellationHistoryEvent(timer, other) {
+	if sameCancellationHistoryEvent(timer, other, avro.DecodeOptions{}) {
 		t.Fatal("the late sequence was accepted on another event type")
 	}
 }

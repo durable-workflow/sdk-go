@@ -204,7 +204,7 @@ func (r *Registration) refreshCancellationHistory(ctx context.Context, path stri
 			if event.Sequence != index+1 {
 				return workflowHistoryPage{}, errors.New("workflow cancellation history is incomplete or reordered")
 			}
-			if index < len(prefix.Events) && !sameCancellationHistoryEvent(prefix.Events[index], event) {
+			if index < len(prefix.Events) && !sameCancellationHistoryEvent(prefix.Events[index], event, r.payloadCodec.DecodeOptions) {
 				return workflowHistoryPage{}, errors.New("workflow cancellation history replaced an earlier event")
 			}
 		}
@@ -224,8 +224,8 @@ func (r *Registration) refreshCancellationHistory(ctx context.Context, path stri
 	return history, nil
 }
 
-func sameCancellationHistoryEvent(before, after historyEvent) bool {
+func sameCancellationHistoryEvent(before, after historyEvent, decode avro.DecodeOptions) bool {
 	return before.Sequence == after.Sequence && before.ID == after.ID && before.Kind == after.Kind &&
 		before.CommandID == after.CommandID && before.Recorded.Equal(after.Recorded) &&
-		(sameHistoryPayload(before.Payload, after.Payload) || sameSignalReceiptIgnoringLateSequence(before, after))
+		(sameHistoryPayload(before.Payload, after.Payload, decode) || sameSignalReceiptIgnoringLateSequence(before, after, decode))
 }

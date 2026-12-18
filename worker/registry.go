@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"runtime"
 	"slices"
@@ -86,10 +87,16 @@ func boundedHandlerText(text string, limit int) string {
 	return result.String()
 }
 
+// handlerFrames decodes handler argument frames. The worker builds each frame
+// by re-encoding part of a payload that its codec already decoded within the
+// configured DecodeOptions, so the value count is not limited a second time:
+// a raised limit must reach the handler too. The encoder bounds the depth.
+var handlerFrames = avro.DecodeOptions{MaxValues: math.MaxInt}
+
 func bindHandler[C, In, Out any](site RegistrationSite, handler func(C, In) (Out, error)) registeredHandler[C] {
 	decode := func(frame []byte) (In, error) {
 		var in In
-		if err := avro.Unmarshal(frame, &in); err != nil {
+		if err := handlerFrames.Unmarshal(frame, &in); err != nil {
 			return in, &handlerInputError{cause: err}
 		}
 		return in, nil

@@ -20,7 +20,7 @@ import (
 // JSON response presents them as envelopes, so a bare frame also matches an
 // envelope with the same Value. A blob that does not decode, such as a
 // protected frame, compares by its exact text.
-func sameHistoryPayload(left, right json.RawMessage) bool {
+func sameHistoryPayload(left, right json.RawMessage, decode avro.DecodeOptions) bool {
 	if bytes.Equal(left, right) {
 		return true
 	}
@@ -29,20 +29,20 @@ func sameHistoryPayload(left, right json.RawMessage) bool {
 		return false
 	}
 	second, err := decodeHistoryJSON(right)
-	return err == nil && sameHistoryJSON(first, second)
+	return err == nil && sameHistoryJSON(first, second, decode)
 }
 
-func sameHistoryJSON(left, right any) bool {
+func sameHistoryJSON(left, right any, decode avro.DecodeOptions) bool {
 	if blob, bare := left.(string); bare {
 		if envelope, ok := right.(map[string]any); ok {
 			other, ok := inlineAvroBlob(envelope)
-			return ok && sameDecodedAvroBlob(blob, other)
+			return ok && sameDecodedAvroBlob(blob, other, decode)
 		}
 	}
 	if blob, bare := right.(string); bare {
 		if envelope, ok := left.(map[string]any); ok {
 			other, ok := inlineAvroBlob(envelope)
-			return ok && sameDecodedAvroBlob(other, blob)
+			return ok && sameDecodedAvroBlob(other, blob, decode)
 		}
 	}
 	switch l := left.(type) {
@@ -53,11 +53,11 @@ func sameHistoryJSON(left, right any) bool {
 		}
 		if leftBlob, ok := inlineAvroBlob(l); ok {
 			rightBlob, ok := inlineAvroBlob(r)
-			return ok && sameAvroBlob(leftBlob, rightBlob)
+			return ok && sameAvroBlob(leftBlob, rightBlob, decode)
 		}
 		for key, value := range l {
 			other, ok := r[key]
-			if !ok || !sameHistoryJSON(value, other) {
+			if !ok || !sameHistoryJSON(value, other, decode) {
 				return false
 			}
 		}
@@ -68,7 +68,7 @@ func sameHistoryJSON(left, right any) bool {
 			return false
 		}
 		for i := range l {
-			if !sameHistoryJSON(l[i], r[i]) {
+			if !sameHistoryJSON(l[i], r[i], decode) {
 				return false
 			}
 		}
@@ -91,16 +91,16 @@ func inlineAvroBlob(object map[string]any) (string, bool) {
 	return blob, ok
 }
 
-func sameAvroBlob(left, right string) bool {
-	return left == right || sameDecodedAvroBlob(left, right)
+func sameAvroBlob(left, right string, decode avro.DecodeOptions) bool {
+	return left == right || sameDecodedAvroBlob(left, right, decode)
 }
 
 // sameDecodedAvroBlob reports whether two blobs decode to equal Values.
-func sameDecodedAvroBlob(left, right string) bool {
-	first, err := avro.DecodeBlob(left)
+func sameDecodedAvroBlob(left, right string, decode avro.DecodeOptions) bool {
+	first, err := decode.DecodeBlob(left)
 	if err != nil {
 		return false
 	}
-	second, err := avro.DecodeBlob(right)
+	second, err := decode.DecodeBlob(right)
 	return err == nil && first.Equal(second)
 }

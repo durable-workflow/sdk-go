@@ -385,13 +385,13 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 		return matchCancelledReplay(replayed, recordedCancellation, bundle.Workflow.Last, source)
 	}
 	if recordedFailure != nil {
-		return matchExportFailure(replayed, recordedFailure, bundle.Workflow.Last, source)
+		return matchExportFailure(replayed, recordedFailure, bundle.Workflow.Last, source, reader.codec.DecodeOptions)
 	}
 	if replayed.err != nil {
 		return replayed.err
 	}
 	if continuation != nil {
-		return continuation.match(replayed.command, bundle.Workflow.Last, source)
+		return continuation.match(replayed.command, bundle.Workflow.Last, source, reader.codec.DecodeOptions)
 	}
 	if replayed.command == nil {
 		return shapeMismatch(bundle.Workflow.Last, "complete_workflow", "workflow completion",
@@ -403,7 +403,7 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 	}
 	if replayed.command.Result.Blob != outputBlob {
 		// Writers can encode equivalent Avro maps in different key orders.
-		output, err := avro.DecodeBlob(replayed.command.Result.Blob)
+		output, err := reader.codec.DecodeOptions.DecodeBlob(replayed.command.Result.Blob)
 		if err != nil {
 			return err
 		}
@@ -464,14 +464,14 @@ func readExportFailure(terminal exportedHistoryEvent, output exportedPayload, re
 		if details.Codec != "avro" {
 			return nil, errors.New("workflow failure details require the Avro codec")
 		}
-		if _, err := avro.DecodeBlob(details.Blob); err != nil {
+		if _, err := reader.codec.DecodeOptions.DecodeBlob(details.Blob); err != nil {
 			return nil, err
 		}
 	}
 	return &failure.Application{Type: event.Type, Message: event.Message, NonRetryable: *event.NonRetryable, Details: details}, nil
 }
 
-func matchExportFailure(replayed replayResult, recorded *failure.Application, sequence int, source workflowcontext.Source) error {
+func matchExportFailure(replayed replayResult, recorded *failure.Application, sequence int, source workflowcontext.Source, decode avro.DecodeOptions) error {
 	if replayed.err != nil && !replayed.workflowReturnedError {
 		return replayed.err
 	}
@@ -481,22 +481,22 @@ func matchExportFailure(replayed replayResult, recorded *failure.Application, se
 	}
 	actual := workflowRunFailure(replayed.err)
 	if actual.Type != recorded.Type || actual.Message != recorded.Message || actual.NonRetryable != recorded.NonRetryable ||
-		!sameFailureDetails(actual.Details, recorded.Details) {
+		!sameFailureDetails(actual.Details, recorded.Details, decode) {
 		return shapeMismatch(sequence, "workflow failure", "workflow failure", "recorded_command_detail_mismatch",
 			"workflow failure differs from its recorded outcome", source)
 	}
 	return nil
 }
 
-func sameFailureDetails(left, right *failure.Details) bool {
+func sameFailureDetails(left, right *failure.Details, decode avro.DecodeOptions) bool {
 	if left == nil || right == nil {
 		return left == right
 	}
 	if left.Blob == right.Blob {
 		return true
 	}
-	first, firstErr := avro.DecodeBlob(left.Blob)
-	second, secondErr := avro.DecodeBlob(right.Blob)
+	first, firstErr := decode.DecodeBlob(left.Blob)
+	second, secondErr := decode.DecodeBlob(right.Blob)
 	return firstErr == nil && secondErr == nil && first.Equal(second)
 }
 

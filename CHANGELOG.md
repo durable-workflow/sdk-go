@@ -6,6 +6,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- The binary Avro decoder limits the values one payload decodes to
+  1,048,576 by default, the same in every Durable Workflow SDK
+  ([#400](https://github.com/durable-workflow/sdk-go/issues/400)). Each
+  `Value` counts once, and so does each map key. A frame over the limit is
+  refused with the new `avro_value_limit_exceeded` code
+  (`avro.CodeValueLimitExceeded`), before a compact frame of cheap items can
+  expand into millions of heap allocations.
+- An array or map block whose count is larger than the bytes left in the
+  frame is refused with the new `avro_block_count_exceeds_input` code
+  (`avro.CodeBlockCountExceedsInput`) before anything is allocated. Such a
+  frame was refused as `invalid_payload_framing` before.
+
+### Added
+
+- `avro.DecodeOptions` sets the value limit (`MaxValues`) and lowers the
+  nesting limit (`MaxDepth`, still 1,024 by default; 64 matches the Server's
+  Avro JSON bound) for one decode, with `DecodeValue`, `DecodeBlob` and
+  `Unmarshal` methods. `payload.Codec.DecodeOptions` applies the limits to
+  everything a client, worker or offline replay decodes. The zero value keeps
+  the defaults, so histories recorded by v1.15.0 replay unchanged unless a
+  payload holds more than 1,048,576 values. See
+  [Decode limits](README.md#decode-limits).
+
 ## [1.15.0] - 2026-12-18
 
 Go workflows can call cross-namespace service operations (Nexus) on Native

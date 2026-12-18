@@ -128,7 +128,7 @@ func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, v
 		matches = step.selection == leaf.planned
 		switch leaf.Kind {
 		case "activity":
-			matches = matches && step.activity != nil && step.activity.matches(leaf.Name, leaf.Arguments, leaf.Activity)
+			matches = matches && step.activity != nil && step.activity.matches(leaf.Name, leaf.Arguments, leaf.Activity, r.reader.codec.DecodeOptions)
 		case "timer":
 			matches = matches && step.delay == delays[index]
 		case "child":

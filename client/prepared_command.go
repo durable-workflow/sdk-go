@@ -89,7 +89,7 @@ func readPreparedCommand(raw []byte, operation string, boundary payload.Boundary
 		command.Input.External = &raw
 		return command, nil
 	}
-	command.protected, err = validatePreparedFrame(command.Input.Blob)
+	command.protected, err = validatePreparedFrame(command.Input.Blob, avro.DecodeOptions{})
 	if err != nil {
 		return preparedCommand{}, err
 	}
@@ -108,7 +108,11 @@ func validPreparedName(name string) bool {
 	return names.Valid(name) && names.TrimWire(name) == name && name != "." && name != ".."
 }
 
-func validatePreparedFrame(blob string) (bool, error) {
+// validatePreparedFrame checks a prepared command's input frame. A saved
+// document is read before any client is known, so its inline input is
+// checked within the default DecodeOptions; referenced input is checked with
+// the submitting client's codec options.
+func validatePreparedFrame(blob string, decode avro.DecodeOptions) (bool, error) {
 	frame, err := base64.StdEncoding.Strict().DecodeString(blob)
 	if err != nil || base64.StdEncoding.EncodeToString(frame) != blob {
 		return false, errors.New("invalid prepared command Avro frame")
@@ -117,7 +121,7 @@ func validatePreparedFrame(blob string) (bool, error) {
 		_, err := avro.DecodeProtectedValue(frame)
 		return true, err
 	}
-	value, err := avro.DecodeValue(frame)
+	value, err := decode.DecodeValue(frame)
 	if err != nil {
 		return false, err
 	}
@@ -172,7 +176,7 @@ func (p preparedCommand) checkClient(ctx context.Context, c *Client) error {
 		if err != nil {
 			return err
 		}
-		protected, err = validatePreparedFrame(string(data))
+		protected, err = validatePreparedFrame(string(data), c.payloadCodec.DecodeOptions)
 		if err != nil {
 			return err
 		}

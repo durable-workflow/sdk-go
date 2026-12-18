@@ -379,7 +379,7 @@ func TestSameHistoryPayloadComparesDecodedAvroValues(t *testing.T) {
 		{`{"result":{"codec":"avro","blob":"protected"}}`, `{"result":{"codec":"avro","blob":"Protected"}}`, false},
 		{`{"result":1}`, `{"result":1,"extra":2}`, false},
 	} {
-		if got := sameHistoryPayload(json.RawMessage(test.left), json.RawMessage(test.right)); got != test.same {
+		if got := sameHistoryPayload(json.RawMessage(test.left), json.RawMessage(test.right), avro.DecodeOptions{}); got != test.same {
 			t.Errorf("sameHistoryPayload(%s, %s) = %t, want %t", test.left, test.right, got, test.same)
 		}
 	}
@@ -441,16 +441,16 @@ func TestActivityScheduleMatchesEqualArgumentsInAnyMapOrder(t *testing.T) {
 	}
 	options := workflowcontext.ActivityOptions{}
 	recorded := activityStep{name: "example.echo", inlineArguments: reordered}
-	if !recorded.matches("example.echo", ordered, options) {
+	if !recorded.matches("example.echo", ordered, options, avro.DecodeOptions{}) {
 		t.Fatal("equal arguments in another map order did not match")
 	}
-	if !recorded.matches("example.echo", reordered, options) {
+	if !recorded.matches("example.echo", reordered, options, avro.DecodeOptions{}) {
 		t.Fatal("identical arguments did not match")
 	}
-	if recorded.matches("example.echo", encodeHistoryValue(t, []any{map[string]int64{"a": 1, "b": 3}}), options) {
+	if recorded.matches("example.echo", encodeHistoryValue(t, []any{map[string]int64{"a": 1, "b": 3}}), options, avro.DecodeOptions{}) {
 		t.Fatal("different arguments matched")
 	}
-	if recorded.matches("example.other", ordered, options) {
+	if recorded.matches("example.other", ordered, options, avro.DecodeOptions{}) {
 		t.Fatal("a different activity matched")
 	}
 }

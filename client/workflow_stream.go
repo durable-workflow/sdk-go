@@ -280,7 +280,7 @@ func (h *WorkflowStreamHandle) Read(ctx context.Context, from int64, options Wor
 	page := WorkflowStreamPage{Stream: response.Stream, NextOffset: response.NextOffset, Terminal: response.Terminal,
 		Items: make([]WorkflowStreamItem, 0, len(response.Items))}
 	for _, wire := range response.Items {
-		item, err := wire.item()
+		item, err := wire.item(h.client.payloadCodec.DecodeOptions)
 		if err != nil {
 			return WorkflowStreamPage{}, &Error{Operation: operation, Endpoint: h.client.http.Endpoint(), Code: "invalid_workflow_stream_item", cause: err}
 		}
@@ -302,7 +302,7 @@ type workflowStreamWireItem struct {
 	EmittedAt        *time.Time      `json:"emitted_at"`
 }
 
-func (wire workflowStreamWireItem) item() (WorkflowStreamItem, error) {
+func (wire workflowStreamWireItem) item(decode avro.DecodeOptions) (WorkflowStreamItem, error) {
 	text := func(value *string) string {
 		if value == nil {
 			return ""
@@ -330,7 +330,7 @@ func (wire workflowStreamWireItem) item() (WorkflowStreamItem, error) {
 	if envelope.Codec != "" && envelope.Codec != "avro" {
 		return item, fmt.Errorf("item at offset %d uses payload codec %q", wire.Offset, envelope.Codec)
 	}
-	value, err := avro.DecodeBlob(envelope.Blob)
+	value, err := decode.DecodeBlob(envelope.Blob)
 	if err != nil {
 		return item, fmt.Errorf("item at offset %d: %w", wire.Offset, err)
 	}

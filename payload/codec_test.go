@@ -135,3 +135,48 @@ func TestProtectedFrameMatchesSharedVector(t *testing.T) {
 		t.Fatalf("invalid inner frame was accepted: %v", err)
 	}
 }
+
+// DecodeOptions bounds every frame the codec decodes: plain reads, migration
+// reads, commits and opened plaintext.
+func TestCodecAppliesDecodeOptions(t *testing.T) {
+	ctx := Context{Namespace: "default", Boundary: WorkflowInput}
+	value := avro.Array(avro.Long(1), avro.Long(2), avro.Long(3))
+	plain, err := avro.EncodeValue(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob := base64.StdEncoding.EncodeToString(plain)
+	tight := avro.DecodeOptions{MaxValues: 3}
+	roomy := avro.DecodeOptions{MaxValues: 4}
+
+	if decoded, err := (Codec{}).Decode(ctx, blob); err != nil || !decoded.Equal(value) {
+		t.Fatalf("default limits refused a small payload: %v", err)
+	}
+	if _, err := (Codec{DecodeOptions: tight}).Decode(ctx, blob); !errors.Is(err, &avro.Error{Code: avro.CodeValueLimitExceeded}) {
+		t.Fatalf("plain read over the limit: %v", err)
+	}
+	if decoded, err := (Codec{DecodeOptions: roomy}).Decode(ctx, blob); err != nil || !decoded.Equal(value) {
+		t.Fatalf("plain read at the limit: %v", err)
+	}
+
+	sealed := avro.ProtectedValue{KeyID: "key-1", Nonce: make([]byte, 24), Ciphertext: make([]byte, 16)}
+	provider := &vectorProtector{t: t, context: ctx, plaintext: plain, value: sealed}
+	protected := Codec{Protector: provider, AllowPlainRead: true, DecodeOptions: tight}
+	if _, err := protected.Decode(ctx, blob); !errors.Is(err, &avro.Error{Code: avro.CodeValueLimitExceeded}) {
+		t.Fatalf("migration read over the limit: %v", err)
+	}
+	if _, err := protected.Commit(ctx, blob); !errors.Is(err, ErrPlaintextInvalid) {
+		t.Fatalf("commit over the limit: %v", err)
+	}
+	outer, err := (Codec{Protector: provider, DecodeOptions: roomy}).Commit(ctx, blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := protected.Decode(ctx, outer); !errors.Is(err, ErrPlaintextInvalid) {
+		t.Fatalf("opened plaintext over the limit: %v", err)
+	}
+	protected.DecodeOptions = roomy
+	if decoded, err := protected.Decode(ctx, outer); err != nil || !decoded.Equal(value) {
+		t.Fatalf("opened plaintext at the limit: %v", err)
+	}
+}

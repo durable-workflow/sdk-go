@@ -36,7 +36,7 @@ type externalSignalEvent struct {
 	Message    *string         `json:"message"`
 }
 
-func recordedExternalSignal(event historyEvent) (replayStep, error) {
+func recordedExternalSignal(event historyEvent, decode avro.DecodeOptions) (replayStep, error) {
 	var request externalSignalEvent
 	if json.Unmarshal(event.Payload, &request) != nil || request.Sequence < 1 || request.WorkflowID == "" ||
 		request.SignalName == "" || request.RequestID == "" || event.Recorded.IsZero() {
@@ -46,7 +46,7 @@ func recordedExternalSignal(event historyEvent) (replayStep, error) {
 	if err != nil || envelope.blob == "" {
 		return replayStep{}, &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence, cause: errors.New("external signal arguments must be an inline Avro envelope")}
 	}
-	arguments, err := avro.DecodeBlob(envelope.blob)
+	arguments, err := decode.DecodeBlob(envelope.blob)
 	if err != nil {
 		return replayStep{}, &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence, cause: err}
 	}
@@ -111,7 +111,7 @@ func (r *workflowReplay) signalExternal(signal workflowcontext.ExternalSignal, s
 		return workflowcontext.ExternalSignalOutcome{}, r.wrongCommand("external signal", step.kind(), source)
 	}
 	recorded := step.external
-	arguments, err := avro.DecodeBlob(signal.Arguments)
+	arguments, err := r.reader.codec.DecodeOptions.DecodeBlob(signal.Arguments)
 	if err != nil || recorded.workflowID != signal.WorkflowID || recorded.runID != signal.RunID ||
 		recorded.name != signal.SignalName || !recorded.arguments.Equal(arguments) {
 		r.fault = shapeMismatch(r.cursor+1, "external signal", "external signal", "recorded_command_detail_mismatch",
