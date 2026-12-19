@@ -311,10 +311,12 @@ func emptyStructPointer(destination any) bool {
 	return target != nil && target.Kind() == reflect.Pointer && target.Elem().Kind() == reflect.Struct && target.Elem().NumField() == 0
 }
 
-// bindServiceCall binds a call to the turn that reads its outcome. Native
-// records no input application for it: the outcome is read by the first
+// bindServiceCall binds a call to the turn that reads its outcome: the first
 // turn that starts at or after the event that resolved the call, which is
-// the next turn for an outcome recorded with the command.
+// the next turn for an outcome recorded with the command. Native 3.65.0 and
+// later record that outcome as the turn's input for a worker that negotiates
+// command_outcome_turn_inputs. Older histories have no input, so the turn
+// is inferred, and a recorded input must name the same turn.
 func (projection workflowTurnProjection) bindServiceCall(step *replayStep, applications map[int]int, turnIndex, updateTurn, lastTurn int) (int, error) {
 	resume := -1
 	for index := turnIndex + 1; index <= lastTurn; index++ {

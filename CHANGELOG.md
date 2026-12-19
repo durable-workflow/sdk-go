@@ -6,6 +6,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- With workflow turns, a worker negotiates `command_outcome_turn_inputs`
+  when the Server advertises it (Native 3.65.0 and later), and replay reads
+  the turn input Native then records when a service call or an external
+  signal resumes the run: `ServiceCallStarted`, `ServiceCallCompleted`,
+  `ServiceCallFailed`, `ServiceCallCancelled`, `ExternalSignalDelivered` or
+  `ExternalSignalFailed`, committed or pending on the claim
+  ([#415](https://github.com/durable-workflow/sdk-go/issues/415),
+  durable-workflow/server#1906). The input names the turn replay already
+  infers, the first turn that starts at or after the outcome, and replay
+  refuses one on any other turn. Histories without it, such as those from
+  Native 3.64.0 or from earlier Go workers, replay through the inferred turn
+  as before. Native 3.67.0 exports of each service-operation case and of
+  external signals come with replay, claim and changed-history tests.
+
 ## [1.17.1] - 2026-12-19
 
 Fixes a scoped timer, condition timeout, child or signal-wait outcome that

@@ -81,7 +81,7 @@ func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep, deli
 		switch event.Kind {
 		case "TimerFired", "ActivityCompleted", "ActivityFailed", "ActivityTimedOut", "SignalReceived":
 		default:
-			if !projection.acceptsChildInput(event, lastTurn) {
+			if !projection.acceptsChildInput(event, lastTurn) && !projection.acceptsCommandOutcomeInput(event, lastTurn) {
 				return errors.New("workflow claim pending input does not identify a resume outcome or receipt")
 			}
 		}

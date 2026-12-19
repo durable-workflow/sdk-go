@@ -31,6 +31,7 @@ const (
 	workflowTurnsCapability  = "workflow_task_turns"
 	flagReaderCapability     = "sdk_behavior_flags_reader"
 	childTurnInputCapability = "plain_child_turn_inputs"
+	outcomeInputCapability   = "command_outcome_turn_inputs"
 	stagedPatchesCapability  = "staged_workflow_patches"
 	workerPollResponseBudget = 5 * time.Second
 )
@@ -518,6 +519,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 				WorkflowTurns             capabilityDeclaration              `json:"workflow_task_turns"`
 				FlagReader                capabilityDeclaration              `json:"sdk_behavior_flags_reader"`
 				ChildTurnInputs           capabilityDeclaration              `json:"plain_child_turn_inputs"`
+				OutcomeTurnInputs         capabilityDeclaration              `json:"command_outcome_turn_inputs"`
 				StagedPatches             capabilityDeclaration              `json:"staged_workflow_patches"`
 				ConditionDeadline         bool                               `json:"condition_wait_occurrence_deadline"`
 				UpdateConditionSettlement bool                               `json:"condition_wait_update_settlement"`
@@ -778,6 +780,12 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 	offerChildInputs := offerTurns && ad.ServerCapabilities.ChildTurnInputs.supportsWorkflowTurns()
 	if offerChildInputs {
 		request.CapabilityManifest[childTurnInputCapability] = request.CapabilityManifest[workflowTurnsCapability]
+	}
+	// The turn reader accepts a service call's or external signal's outcome
+	// as a recorded turn input and still infers the turn without one, so
+	// whether Native acknowledges the offer doesn't change replay.
+	if offerTurns && ad.ServerCapabilities.OutcomeTurnInputs.supportsWorkflowTurns() {
+		request.CapabilityManifest[outcomeInputCapability] = request.CapabilityManifest[workflowTurnsCapability]
 	}
 	offerStaged := offerTurns && config.SupportedPatchIDs != nil && ad.ServerCapabilities.StagedPatches.supportsWorkflowTurns()
 	if offerStaged {
