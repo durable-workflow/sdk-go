@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.17.1] - 2026-12-19
+
+Fixes a scoped timer, condition timeout, child or signal-wait outcome that
+lands between an update's scope cancellation request and its delivery, which
+failed replay on every attempt and left the run stuck (sdk-go#426). Histories
+recorded by v1.17.0 replay unchanged. The release passed cross-release replay
+against v1.17.0 in both directions before tagging.
+
 ### Fixed
 
 - Replay reads a scoped timer's firing, a scoped condition wait's timeout,
@@ -2298,7 +2306,8 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.17.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.17.1...HEAD
+[1.17.1]: https://github.com/durable-workflow/sdk-go/compare/v1.17.0...v1.17.1
 [1.17.0]: https://github.com/durable-workflow/sdk-go/compare/v1.16.1...v1.17.0
 [1.16.1]: https://github.com/durable-workflow/sdk-go/compare/v1.16.0...v1.16.1
 [1.16.0]: https://github.com/durable-workflow/sdk-go/compare/v1.15.0...v1.16.0
