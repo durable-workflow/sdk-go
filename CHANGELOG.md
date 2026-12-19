@@ -238,6 +238,33 @@ cancellation; durable-workflow/server#1882 tracks the Native fix.
     replays.
   - `worker.ActivityInfo.WorkerSessionID` names the activity's session.
 
+## [workflowtest 1.19.0] - 2026-12-19
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.0,
+tagged `workflowtest/v1.19.0`.
+
+### Changed
+
+- `workflowtest` requires Go SDK v1.17.0 (was v1.16.1), which uses the
+  selection pairs and scoped `abandon` activities of the pinned development
+  server's Native 3.67.0 (sdk-go#424, sdk-go#425). New live tests against
+  the published development server (CLI 2.31.0):
+  - `Select` races a child workflow and a timer, a child group and a timer,
+    and a timer and a condition, in both orders and with each winner.
+    `CancelLosers` cancels a losing timer and refuses any other loser, and
+    a false condition wake reopens the condition while its timer keeps
+    running.
+  - An `abandon` activity in a cancellation scope returns its result when
+    the scope isn't cancelled. When an update handler cancels the scope
+    while it runs, the await returns the scope's cancellation and the
+    activity keeps running: a later result is recorded without changing
+    that, and when the run completes first, Native cancels the activity
+    with `run_closed`.
+
+  The scope refusal test no longer expects
+  `cancellation_scope_activity_abandon_not_supported`, because Native 3.67.0
+  lists `abandon`.
+
 ## [workflowtest 1.18.4] - 2026-12-18
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.18.4,

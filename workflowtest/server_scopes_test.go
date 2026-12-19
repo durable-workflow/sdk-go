@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -23,7 +22,8 @@ type scopeCase struct {
 // while the parent continues; a cancelled outer scope reaches its nested
 // scope and a shielded scope then runs cleanup; run cancellation leaves a
 // shielded scope's timer running; and the worker refuses members a scope
-// cannot hold (#337).
+// cannot hold (#337). Abandon activities join a scope since Native 3.67.0
+// (SDK v1.17.0, sdk-go#424): see TestPublishedDevServerRunsScopedAbandonActivities.
 func TestPublishedDevServerRunsCancellationScopes(t *testing.T) {
 	server, sdk, ctx := requireDevServer(t)
 	if version := clusterVersion(ctx, t, server); !nativeAtLeast358(version) {
@@ -138,28 +138,19 @@ func TestPublishedDevServerRunsCancellationScopes(t *testing.T) {
 			_, err = call(ctx, "root")
 			return "", err
 		case "refusals":
-			// A scope cannot hold a parallel group or an abandoned activity.
-			// The worker refuses them before anything reaches history. Signal
-			// waits join the scope since Native 3.63.0 (SDK v1.14.0).
+			// A scope cannot hold a parallel group. The worker refuses it
+			// before anything reaches history. Signal waits join the scope
+			// since Native 3.63.0 (SDK v1.14.0), and abandon activities since
+			// Native 3.67.0 (SDK v1.17.0).
 			group := workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
 				_, err := workflow.Parallel(ctx, func(ctx workflow.Context) (string, error) { return call(ctx, "branch") })
 				return err
 			})
-			abandon := workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
-				_, err := workflow.CallActivityWithOptions(ctx, echo, item{Name: "x"}, workflow.ActivityOptions{
-					CancellationPolicy: workflow.ActivityCancellationAbandon, ScheduleToCloseTimeout: time.Minute,
-				})
-				return err
-			})
-			var reasons []string
-			for _, err := range []error{group, abandon} {
-				var refused *workflow.CancellationScopeError
-				if !errors.As(err, &refused) {
-					return "", fmt.Errorf("refusals: expected a refusal, got %v", err)
-				}
-				reasons = append(reasons, refused.Reason)
+			var refused *workflow.CancellationScopeError
+			if !errors.As(group, &refused) {
+				return "", fmt.Errorf("refusals: expected a refusal, got %v", group)
 			}
-			return strings.Join(reasons, " "), nil
+			return refused.Reason, nil
 		}
 		return "", fmt.Errorf("unknown case %q", in.Case)
 	}); err != nil {
@@ -228,7 +219,7 @@ func TestPublishedDevServerRunsCancellationScopes(t *testing.T) {
 	})
 
 	t.Run("refuses members a scope cannot hold", func(t *testing.T) {
-		want := workflow.CancellationScopeMemberNotSupported + " " + workflow.CancellationScopeActivityAbandonNotSupported
+		want := workflow.CancellationScopeMemberNotSupported
 		if got, err := start("refusals").Result(ctx); err != nil || got != want {
 			t.Fatalf("result = %q, %v; want %q", got, err, want)
 		}
