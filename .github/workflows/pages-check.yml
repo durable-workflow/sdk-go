@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     container:
-      # Same image and doc2go version as the Pages deploy workflow.
+      # Same image as the Pages deploy workflow; site/tools locks doc2go.
       image: golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5
       env:
         GOTOOLCHAIN: local
@@ -33,9 +33,5 @@ jobs:
           persist-credentials: false
       - name: Trust the checkout inside the job container
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - name: Install doc2go
-        run: |
-          go install go.abhg.dev/doc2go@v0.12.2
-          echo "DOC2GO=$(go env GOPATH)/bin/doc2go" >> "$GITHUB_ENV"
       - name: Build and check the landing page and API reference
         run: bash site/ci.sh "$RUNNER_TEMP/go-pages"

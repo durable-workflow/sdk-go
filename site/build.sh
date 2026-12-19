@@ -7,7 +7,8 @@
 # STABLE_TAG selects a released vX.Y.Z tag of go.durable-workflow.com/sdk
 # instead of the latest one. Nested modules (workflowtest, otel, ...) always
 # use their own latest release tag, as pkg.go.dev does. DOC2GO names the
-# doc2go binary (default: doc2go on PATH).
+# doc2go binary (default: doc2go on PATH); site/ci.sh builds the version
+# locked in site/tools.
 set -euo pipefail
 
 site_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
