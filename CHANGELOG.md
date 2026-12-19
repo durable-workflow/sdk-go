@@ -275,6 +275,27 @@ cancellation; durable-workflow/server#1882 tracks the Native fix.
     replays.
   - `worker.ActivityInfo.WorkerSessionID` names the activity's session.
 
+## [workflowtest 1.19.2] - 2026-12-19
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.2,
+tagged `workflowtest/v1.19.2`.
+
+### Changed
+
+- `workflowtest` downloads CLI 2.32.0 (was 2.31.0). Its development server
+  embeds Native Server 3.68.0:
+  - a service call bound to an invocable carrier (`invocable_http`) is sent
+    to a carrier configured with `DW_INVOCABLE_CARRIERS_PATH`; without the
+    setting, such a call still fails with `invocable_carrier_unavailable`
+    (durable-workflow/server#1746, durable-workflow/server#1932);
+  - a service call whose request payload is stored by reference runs,
+    where it used to fail with `external_request_payload_unsupported`
+    (durable-workflow/server#1746, durable-workflow/server#1934);
+  - claiming a workflow task makes fewer database round trips
+    (durable-workflow/server#1683, durable-workflow/server#1933).
+
+  `workflowtest` still requires Go SDK v1.17.1.
+
 ## [workflowtest 1.19.1] - 2026-12-19
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.1,
