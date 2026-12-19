@@ -48,3 +48,9 @@ changelog heading, such as `[workflowtest 0.3.0]`, and create an annotated
 `<directory>/vX.Y.Z` tag on the merged commit. A companion release that only
 follows a new core keeps its own version sequence; it doesn't copy the core's
 version.
+
+The Laravel Go integration requires one exact `go.laravel.com` version. The
+daily [Laravel Go canary](.github/workflows/laravel-go-canary.yml) tests it
+against the newest Laravel Go release on the module proxy. When a newer
+release appears, it keeps one tracking issue current and pushes an
+`automation/laravel-go-<version>` branch that moves the requirement.
