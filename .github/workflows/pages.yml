@@ -1,30 +1,88 @@
 name: Go SDK Pages
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - '.github/workflows/pages.yml'
+  # Publishes a new module release without a manual dispatch. The deploy is
+  # skipped when the live site already documents the same module versions.
+  schedule:
+    - cron: '23 5 * * *'
   workflow_dispatch:
+    inputs:
+      stable_tag:
+        description: 'Released vX.Y.Z tag of go.durable-workflow.com/sdk to publish, or empty for the latest'
+        type: string
+        required: false
 
 permissions:
   contents: read
 
+concurrency:
+  group: go-sdk-pages
+  cancel-in-progress: false
+
 jobs:
   build:
-    name: Build the Go SDK Pages site
+    name: Build the Go SDK documentation portal
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
+    outputs:
+      publish: ${{ steps.freshness.outputs.publish }}
+    container:
+      # integrations/laravel needs Go 1.27; same pinned image as CI.
+      image: golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5
+      env:
+        GOTOOLCHAIN: local
+        GOFLAGS: -mod=readonly
     steps:
+      - name: Validate the selected stable tag
+        if: inputs.stable_tag != ''
+        env:
+          STABLE_TAG: ${{ inputs.stable_tag }}
+        run: |
+          if ! printf '%s' "$STABLE_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo 'stable_tag must name an exact released vX.Y.Z tag' >&2
+            exit 1
+          fi
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - name: Build the vanity import pages
-        run: bash site/build.sh "$RUNNER_TEMP/go-pages"
+      - name: Trust the checkout inside the job container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Build and check the landing page and API reference
+        env:
+          STABLE_TAG: ${{ inputs.stable_tag }}
+          CLOUDFLARE_WEB_ANALYTICS_TOKEN: ${{ vars.CLOUDFLARE_WEB_ANALYTICS_TOKEN }}
+          REQUIRE_ANALYTICS_TOKEN: '1'
+        run: bash site/ci.sh "$RUNNER_TEMP/go-pages"
+      - name: Decide whether to publish
+        id: freshness
+        run: |
+          publish=true
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            live=$(curl --proto '=https' --tlsv1.2 -fsSL --max-time 30 https://go.durable-workflow.com/build.json || true)
+            publish=$(LIVE="$live" python3 -B -c 'import json, os, sys
+          built = json.load(open(sys.argv[1]))["modules"]
+          try:
+              live = json.loads(os.environ["LIVE"])["modules"]
+          except (KeyError, ValueError):
+              live = None
+          print("false" if live == built else "true")' "$RUNNER_TEMP/go-pages/build.json")
+          fi
+          echo "publish=$publish" | tee -a "$GITHUB_OUTPUT"
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9  # v5
+        if: steps.freshness.outputs.publish == 'true'
         with:
           path: ${{ runner.temp }}/go-pages
 
   deploy:
     name: Deploy the Go SDK Pages site
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && needs.build.outputs.publish == 'true'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
