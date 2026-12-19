@@ -1,0 +1,134 @@
+name: Laravel Go canary
+
+# Builds and tests integrations/laravel against the newest published
+# go.laravel.com. Laravel Go is before v1.0 and can change its API in any
+# minor release. The integration keeps its exact requirement; this run only
+# reports. `canary` compiles third-party code with a read-only token.
+# `report` runs no module code: it keeps one tracking issue current and pushes
+# an automation/laravel-go-<version> branch, because Actions in this
+# repository cannot open pull requests.
+on:
+  schedule:
+    - cron: "47 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: laravel-go-canary
+  cancel-in-progress: false
+
+jobs:
+  canary:
+    name: Build and test against the newest Laravel Go
+    if: ${{ github.repository == 'durable-workflow/sdk-go' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      pinned: ${{ steps.resolve.outputs.pinned }}
+      latest: ${{ steps.resolve.outputs.latest }}
+      newer: ${{ steps.resolve.outputs.newer }}
+    # The same Go 1.27 image as CI's Laravel Go step; resolve fails on drift.
+    container:
+      image: golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5
+      env:
+        GOTOOLCHAIN: local
+        GOFLAGS: -mod=readonly
+        GOPROXY: https://proxy.golang.org
+        GOSUMDB: sum.golang.org
+    defaults:
+      run:
+        working-directory: integrations/laravel
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+        with:
+          persist-credentials: false
+      - name: Compare the requirement with the newest published release
+        id: resolve
+        working-directory: .
+        run: python3 -I scripts/ci/laravel-go-canary.py resolve
+      - name: Move the requirement and go.sum to the newest release
+        if: ${{ steps.resolve.outputs.newer == 'true' }}
+        working-directory: .
+        env:
+          LATEST: ${{ steps.resolve.outputs.latest }}
+        run: |
+          python3 -I scripts/ci/laravel-go-canary.py bump "$LATEST"
+          git -c safe.directory="$PWD" diff --stat
+      - if: ${{ steps.resolve.outputs.newer == 'true' }}
+        run: |
+          test "$(go list -m)" = go.durable-workflow.com/sdk/integrations/laravel
+          go mod verify
+          unformatted="$(gofmt -l .)"
+          test -z "$unformatted" || { echo "gofmt reports unformatted files:" >&2; echo "$unformatted" >&2; exit 1; }
+      - if: ${{ steps.resolve.outputs.newer == 'true' }}
+        run: go vet ./...
+      - name: Test the integration, including its dev-server tests
+        if: ${{ steps.resolve.outputs.newer == 'true' }}
+        env:
+          DW_TEST_DEV_SERVER: "1"
+        run: |
+          set -o pipefail
+          go test -p 1 -race -count=1 ./... 2>&1 | tee laravel-go-canary-results.log
+      - name: Build the example Laravel Go applications
+        if: ${{ steps.resolve.outputs.newer == 'true' }}
+        run: go build -buildvcs=false -o /dev/null ./examples/... ./cmd/...
+      - name: Summarize the comparison
+        if: ${{ always() && steps.resolve.outcome == 'success' }}
+        env:
+          PINNED: ${{ steps.resolve.outputs.pinned }}
+          LATEST: ${{ steps.resolve.outputs.latest }}
+          NEWER: ${{ steps.resolve.outputs.newer }}
+        run: |
+          if [ "$NEWER" = true ]; then
+            printf 'Tested go.laravel.com %s against the integration, which requires %s.\n' "$LATEST" "$PINNED" >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf 'go.laravel.com %s is the newest published release; CI already tests it.\n' "$PINNED" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Retain bounded canary evidence
+        if: ${{ always() && steps.resolve.outputs.newer == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7
+        with:
+          name: laravel-go-canary-${{ steps.resolve.outputs.latest }}-${{ github.run_id }}
+          path: |
+            integrations/laravel/go.mod
+            integrations/laravel/go.sum
+            integrations/laravel/laravel-go-canary-results.log
+          retention-days: 14
+          if-no-files-found: warn
+
+  report:
+    name: Update the tracking issue and bump branch
+    needs: canary
+    if: >-
+      ${{
+        always() &&
+        github.repository == 'durable-workflow/sdk-go' &&
+        github.ref == 'refs/heads/main' &&
+        needs.canary.outputs.latest != ''
+      }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      issues: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+        with:
+          persist-credentials: false
+      - name: Report the result
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUTCOME: ${{ needs.canary.result }}
+          PINNED: ${{ needs.canary.outputs.pinned }}
+          LATEST: ${{ needs.canary.outputs.latest }}
+          # The bump branch resolves modules in CI's Go image; it builds nothing.
+          CANARY_GO_IN_DOCKER: "1"
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          /usr/bin/python3 -I scripts/ci/laravel-go-canary.py report \
+            --pinned "$PINNED" --latest "$LATEST" --outcome "$OUTCOME"
