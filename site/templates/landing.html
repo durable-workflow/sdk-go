@@ -1,0 +1,37 @@
+<main id="main-content" tabindex="-1">
+  <header class="dw-page-heading">
+    <p class="dw-kicker">Go SDK</p>
+    <h1>Durable workflows in Go.</h1>
+    <p data-landing-lead>Write typed workflows and activities, run workers against Durable Workflow Server, and replay recorded histories with the same Go workflow code.</p>
+    <p class="dw-version"><strong>Release $sdk_version</strong><span>Go $go_version or newer</span><span>Semantic versioning</span></p>
+    <div class="dw-actions"><a class="dw-button dw-button--primary" href="/sdk/">Browse the API reference <span aria-hidden="true">→</span></a><a class="dw-button" href="https://github.com/durable-workflow/sdk-go#run-your-first-workflow">Run your first workflow</a></div>
+  </header>
+  <section class="dw-quickstart" aria-labelledby="install-title">
+    <div class="dw-section-heading"><p class="dw-kicker">Start here</p><h2 id="install-title">Install</h2><p>Add the published module to your Go module. The quickstart also runs from a checkout.</p></div>
+    <ol class="dw-steps">
+      <li><span class="dw-step-number">01</span><h3>Add the SDK</h3><p>Use Go $go_version or newer.</p><div class="dw-code"><pre><code><span aria-hidden="true">$$ </span><span id="dw-command-install">go get go.durable-workflow.com/sdk@latest</span></code></pre><button type="button" class="dw-copy" data-dw-copy="dw-command-install" aria-label="Copy install command">Copy</button></div></li>
+      <li><span class="dw-step-number">02</span><h3>Write a workflow</h3><p>Define workflows with package workflow, register them on a worker, and start runs with the client.</p><div class="dw-example-links"><a href="/sdk/workflow/">package workflow <span aria-hidden="true">→</span></a><a href="/sdk/worker/">package worker <span aria-hidden="true">→</span></a><a href="/sdk/client/">package client <span aria-hidden="true">→</span></a></div></li>
+      <li><span class="dw-step-number">03</span><h3>Run your first workflow</h3><p>Start a local server, run the worker and start a workflow from the README quickstart.</p><div class="dw-example-links"><a href="https://github.com/durable-workflow/sdk-go#run-your-first-workflow">Quickstart <span aria-hidden="true">→</span></a><a href="https://github.com/durable-workflow/sdk-go/tree/$sdk_version/examples">Examples <span aria-hidden="true">→</span></a></div></li>
+    </ol>
+    <output class="dw-sr-only" data-dw-copy-feedback aria-live="polite"></output>
+  </section>
+  <section aria-labelledby="reference-title">
+    <div class="dw-section-heading"><p class="dw-kicker">API reference</p><h2 id="reference-title">Modules</h2><p>Generated from the released source of each module.</p></div>
+    <ul class="dw-package-list">
+$modules
+    </ul>
+  </section>
+  <section aria-labelledby="stability-title">
+    <div class="dw-section-heading"><h2 id="stability-title">Stability</h2></div>
+    <div class="dw-stability">
+      <p>From v1.0.0 the API follows semantic versioning. Identifiers marked Experimental can still change in a minor release.</p>
+      <p>Every release passes cross-release replay in both directions, decode recovery and the installed worker lifecycle matrix. <a href="https://github.com/durable-workflow/sdk-go/issues/245">Read the v1.0.0 qualification record</a>.</p>
+    </div>
+  </section>
+  <section class="dw-runtime" aria-labelledby="runtime-title">
+    <div class="dw-section-heading"><h2 id="runtime-title">Self-hosted Server</h2><p>Connect your Go workers to the standalone Durable Workflow Server with your own database and credentials.</p></div>
+    <div class="dw-runtime-cards">
+      <article><p class="dw-kicker">Your infrastructure · no account</p><h3>Self-hosted Server</h3><p>Run the published Server image with your database, auth policy and operational controls.</p><a href="https://durable-workflow.com/docs/polyglot/server/">Run Server <span aria-hidden="true">→</span></a></article>
+    </div>
+  </section>
+</main>
