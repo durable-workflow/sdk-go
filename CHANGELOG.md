@@ -309,6 +309,20 @@ cancellation; durable-workflow/server#1882 tracks the Native fix.
     replays.
   - `worker.ActivityInfo.WorkerSessionID` names the activity's session.
 
+## [workflowtest 1.19.4] - 2026-12-19
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.4,
+tagged `workflowtest/v1.19.4`.
+
+### Changed
+
+- `workflowtest` requires Go SDK v1.18.0 (was v1.17.1). Its workers negotiate
+  `command_outcome_turn_inputs` with the pinned development server's Native
+  3.69.0 and read the turn input it records when a service call or an
+  external signal resumes a run (sdk-go#415), and their payload codec refuses
+  blobs with line breaks
+  ([.github issue 824](https://github.com/durable-workflow/.github/issues/824)).
+
 ## [workflowtest 1.19.3] - 2026-12-19
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.3,
