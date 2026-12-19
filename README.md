@@ -59,6 +59,7 @@ DURABLE_WORKFLOW_SERVER_URL="http://127.0.0.1:PORT" DURABLE_WORKFLOW_AUTH_TOKEN=
 
 ## Documentation
 
+- [Go SDK site and API reference](https://go.durable-workflow.com/)
 - [Durable Workflow documentation](https://durable-workflow.com/docs/2.0/)
 - [Capability matrix](https://durable-workflow.com/docs/2.0/capabilities/)
 - [Compatibility guide](https://durable-workflow.com/docs/2.0/compatibility/)
