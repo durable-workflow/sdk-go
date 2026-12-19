@@ -259,6 +259,19 @@ cancellation; durable-workflow/server#1882 tracks the Native fix.
     replays.
   - `worker.ActivityInfo.WorkerSessionID` names the activity's session.
 
+## [workflowtest 1.19.1] - 2026-12-19
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.1,
+tagged `workflowtest/v1.19.1`.
+
+### Changed
+
+- `workflowtest` requires Go SDK v1.17.1 (was v1.17.0). Its workers replay a
+  scoped timer's firing, a condition wait's timeout, a child's outcome or a
+  signal-wait's signal that history records between an update handler's
+  scope cancellation request and the delivery, instead of failing every
+  attempt and leaving the run stuck (sdk-go#426, sdk-go#431).
+
 ## [workflowtest 1.19.0] - 2026-12-19
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.0,
