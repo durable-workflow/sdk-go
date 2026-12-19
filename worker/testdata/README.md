@@ -570,7 +570,8 @@ identities, statuses, requests and results.
 
 ## Native 3.67.0 selection pairs and scoped abandon activities
 
-The `native-3.67.0-*-export.json` files are unmodified history exports from
+The `native-3.67.0-select-*-export.json` and
+`native-3.67.0-scope-abandon-*-export.json` files are unmodified history exports from
 `ghcr.io/durable-workflow/server:3.67.0` (digest
 `sha256:84fb7f553cac110169e07e5e21e355325ac251b65752ce037236131188cbd70e`,
 schema version 2, SQLite, no turn enrollment), recorded for
@@ -662,3 +663,53 @@ delivery, which schedules `echo`.
 `TestNative367ScopedOutcomeWindowRefusesAnotherSequence` refuses a timer,
 condition timeout or child outcome moved to the scope's opening or to the
 update's request step.
+
+## Native 3.67.0 command outcome turn inputs
+
+The `native-3.67.0-*-turn-inputs-export.json` files are unmodified portable
+history exports (`client.Handle.ExportPortableHistory`) from
+`ghcr.io/durable-workflow/server:3.67.0` (digest
+`sha256:84fb7f553cac110169e07e5e21e355325ac251b65752ce037236131188cbd70e`,
+schema version 2, SQLite, `DW_WORKFLOW_TURN_ENROLLMENT=true`), recorded for
+[#415](https://github.com/durable-workflow/sdk-go/issues/415) by the Go
+workers of this change (branched from
+`d75ee44d6197d6b71fa142596fddd425d47ea3ba`). The caller's worker negotiated
+`command_outcome_turn_inputs`, so Native recorded each service call's or
+external signal's outcome as the input of the turn it resumed
+(durable-workflow/server#1906): the first turn that starts at or after the
+outcome. The live worker read each one as its claim's pending input.
+
+The service-operation files repeat the seven
+[Native service operations](#native-service-operations) runs, with the same
+caller, service workers, endpoint and operations. Each run has the turn
+table and event types of its 3.64.0 `-turns` export, and adds the inputs:
+
+| Export | Recorded outcome inputs (`history_sequence` → `turn_sequence`) | SHA-256 |
+| --- | --- | --- |
+| `service-operation-start` | `ServiceCallCompleted` 4 → 2 | `e912faf1741ed3d7371cd24941fe04ada8cc526adaab7349a025befe33a24030` |
+| `service-operation-signal-update` | `ServiceCallCompleted` 4 → 2, 5 → 3 | `5bbeaeba6e5d0aa62c4b3d17f7025e4f67543660defe04ca92300b2eb68e8563` |
+| `service-operation-activity` | `ServiceCallCompleted` 4 → 2 | `f9872d0cac498a1bc3c02cbeca49b6f4ca842c2f56589df6f84000f8f6c5a2b3` |
+| `service-operation-failure` | `ServiceCallFailed` 4 → 2, 5 → 3, 6 → 4 | `0735f161b20c24621f8618358256e970be82f8c5f19d0ee2864e5c04f28e2419` |
+| `service-operation-accepted` | `ServiceCallStarted` 3 → 2 (the call resolves at admission) | `96b40d1d5354020ee3169c39e2cb3b7f3e905675b7cdc97dde002c0480ae1452` |
+| `service-operation-cancellation` | `ServiceCallCancelled` 5 → 3, the turn that also applies `CooperativeCancellationDelivered` | `189a8104db3a6729da57f2bac4534f27db8a2b793023393aa3c5a42bd368c82d` |
+| `service-operation-restart` | `ServiceCallCompleted` 4 → 2, read by the replacement worker | `bc33dc825cae5a91f8f0198507be44d4cddb2f641077cbf66d4574974bb585ee` |
+
+`external-signal` is `goparity.sender.plan` from
+[Native external signals](#native-external-signals) with `Parallel` set. Its
+target declares the `release` signal, so the undeclared `nope` is
+`rejected`/`unknown_signal` here. It records `TimerFired` 6 → 2 for the
+timer barrier, the seven outcomes `ExternalSignalFailed` or
+`ExternalSignalDelivered` at 8, 10, …, 20 → turns 3 to 9, and `TimerFired`
+22 → 10. SHA-256
+`b743d91d0480eaf19ccae60fee9173f4748362b7c35dbab28dd6faccec2af79e`.
+
+`TestNativeCommandOutcomeTurnInputExportsReplay` replays each export, then
+again without its outcome inputs, through the inferred turns.
+`TestCommandOutcomeTurnInputsMatchOlderHistories` places the recorded
+inputs on the 3.64.0 `-turns` histories, which replay too.
+`TestCommandOutcomeTurnInputClaimsMatchInference` replays every task an
+outcome resumed, except the cancellation delivery, as a live claim with the
+input pending, and checks it authors the command the same claim authors
+without any outcome input. `TestCommandOutcomeTurnInputOnAnotherTurnIsRefused`
+refuses each input moved to the turn before or after, an admission that
+doesn't resolve its call, and an outcome outside the applying turn's window.

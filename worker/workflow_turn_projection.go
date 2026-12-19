@@ -170,6 +170,37 @@ func (projection workflowTurnProjection) acceptsChildInput(event historyEvent, t
 		payload.RunID != "" && len(payload.Group) == 0
 }
 
+// isCommandOutcomeEvent reports whether kind resolves a service call or an
+// external signal.
+func isCommandOutcomeEvent(kind string) bool {
+	switch kind {
+	case "ServiceCallStarted", "ServiceCallCompleted", "ServiceCallFailed", "ServiceCallCancelled",
+		"ExternalSignalDelivered", "ExternalSignalFailed":
+		return true
+	default:
+		return false
+	}
+}
+
+// acceptsCommandOutcomeInput reports whether event can be the recorded input
+// of the turn at turnIndex. For a worker that negotiates
+// command_outcome_turn_inputs, Native records a service call's or external
+// signal's outcome as the input of the turn it resumes, only when the outcome
+// lies after the previous turn's start and no later than this turn's start
+// (Server #1906). That is the first turn starting at or after the outcome,
+// the turn bindServiceCall and bindExternalSignal infer when the input is
+// absent, and they refuse an input on any other turn.
+func (projection workflowTurnProjection) acceptsCommandOutcomeInput(event historyEvent, turnIndex int) bool {
+	if !isCommandOutcomeEvent(event.Kind) || turnIndex < 1 || turnIndex >= len(projection.Turns) ||
+		event.Sequence <= projection.Turns[turnIndex-1].HistoryStart || event.Sequence > projection.Turns[turnIndex].HistoryStart {
+		return false
+	}
+	var payload struct {
+		Sequence int `json:"sequence"`
+	}
+	return json.Unmarshal(event.Payload, &payload) == nil && payload.Sequence > 0
+}
+
 // groupInputs preserves every logical turn even when its cuts and command
 // cursor equal its predecessor's. Each entry contains portable history
 // references in their original order.
@@ -342,7 +373,8 @@ func (projection workflowTurnProjection) groupInputs(history []historyEvent) ([]
 			_, settledActivity := settledActivities[input.HistorySequence]
 			plainWake := (settledActivity || fired && timer.InputOrder == "") &&
 				input.HistorySequence <= projection.Turns[index].HistoryStart
-			if !plainWake && !projection.acceptsChildInput(history[input.HistorySequence-1], index) {
+			event := history[input.HistorySequence-1]
+			if !plainWake && !projection.acceptsChildInput(event, index) && !projection.acceptsCommandOutcomeInput(event, index) {
 				return nil, errors.New("workflow input reference does not name a recorded application")
 			}
 		}

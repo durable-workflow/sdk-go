@@ -29,6 +29,7 @@ func TestWorkflowTurnProtocolRequiresRegistrationAcknowledgement(t *testing.T) {
 		selected                   string
 		childDiscovery, childAck   bool
 		flagDiscovery, flagAck     bool
+		outcomeDiscovery           bool
 		registrationMismatch       bool
 	}{
 		{name: "confirmed", discovery: true, acknowledgement: true, selected: workflowTurnsProtocol},
@@ -43,6 +44,8 @@ func TestWorkflowTurnProtocolRequiresRegistrationAcknowledgement(t *testing.T) {
 		{name: "flag reader needs turn acknowledgement", discovery: true, flagDiscovery: true, flagAck: true, registrationMismatch: true},
 		{name: "flag reader unsolicited", discovery: true, acknowledgement: true, selected: workflowTurnsProtocol, flagAck: true},
 		{name: "flag reader cannot negotiate without turns", selected: protocolVersion, flagDiscovery: true, flagAck: true},
+		{name: "command outcome inputs offered", discovery: true, acknowledgement: true, selected: workflowTurnsProtocol, outcomeDiscovery: true},
+		{name: "command outcome inputs need workflow turns", selected: protocolVersion, outcomeDiscovery: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var registry Registry
@@ -67,6 +70,9 @@ func TestWorkflowTurnProtocolRequiresRegistrationAcknowledgement(t *testing.T) {
 					if test.flagDiscovery {
 						capabilities[flagReaderCapability] = capability
 					}
+					if test.outcomeDiscovery {
+						capabilities[outcomeInputCapability] = capability
+					}
 					_ = json.NewEncoder(w).Encode(map[string]any{"worker_protocol": map[string]any{"version": protocolVersion, "server_capabilities": capabilities}})
 				case "/api/worker/register":
 					var offer struct {
@@ -75,7 +81,8 @@ func TestWorkflowTurnProtocolRequiresRegistrationAcknowledgement(t *testing.T) {
 					if err := json.NewDecoder(r.Body).Decode(&offer); err != nil || r.Header.Get(protocolHeader) != protocolVersion ||
 						offer.Manifest[workflowTurnsCapability].supportsWorkflowTurns() != test.discovery ||
 						offer.Manifest[childTurnInputCapability].supportsWorkflowTurns() != (test.discovery && test.childDiscovery) ||
-						offer.Manifest[flagReaderCapability].supportsWorkflowTurns() != (test.discovery && test.flagDiscovery) {
+						offer.Manifest[flagReaderCapability].supportsWorkflowTurns() != (test.discovery && test.flagDiscovery) ||
+						offer.Manifest[outcomeInputCapability].supportsWorkflowTurns() != (test.discovery && test.outcomeDiscovery) {
 						t.Errorf("incorrect turn capability offer: %+v, %v", offer, err)
 					}
 					receipt := workerReceipt()
