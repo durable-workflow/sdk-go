@@ -6,6 +6,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [Laravel Go integration 0.14.0] - 2026-12-19
+
+These entries ship in `go.durable-workflow.com/sdk/integrations/laravel`
+v0.14.0, tagged `integrations/laravel/v0.14.0`.
+
+### Changed
+
+- The module requires Laravel Go v0.4.0 (`go.laravel.com`, was v0.3.0), the
+  newest release on the module proxy. The integration's API is unchanged, and
+  its tests, including the dev-server tests, and its examples pass on v0.4.0.
+  Laravel Go v0.4.0 changes some application APIs, such as renaming
+  `r.OnFinish` to `r.AfterResponse` and generating lowercase ULIDs. Follow its
+  [upgrade guide](https://github.com/laravel/go-framework/blob/v0.4.0/docs/upgrade.md)
+  when you move an application to this release. The daily Laravel Go canary
+  found the release (#444).
+
 ## [1.18.0] - 2026-12-19
 
 Go workers read the turn input that Native 3.65.0 and later record when a
@@ -2416,6 +2432,7 @@ no environment variables.
 [1.3.0]: https://github.com/durable-workflow/sdk-go/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/durable-workflow/sdk-go/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/durable-workflow/sdk-go/compare/v1.0.0...v1.1.0
+[Laravel Go integration 0.14.0]: https://github.com/durable-workflow/sdk-go/compare/integrations/laravel/v0.13.1...integrations/laravel/v0.14.0
 [Laravel Go integration 0.13.1]: https://github.com/durable-workflow/sdk-go/compare/integrations/laravel/v0.13.0...integrations/laravel/v0.13.1
 [Laravel Go integration 0.13.0]: https://github.com/durable-workflow/sdk-go/compare/integrations/laravel/v0.12.0...integrations/laravel/v0.13.0
 [workflowtest 1.0.0]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v0.4.0...workflowtest/v1.0.0
