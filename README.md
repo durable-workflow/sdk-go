@@ -16,11 +16,11 @@ lifecycle matrix. [v1.0.0 plan and qualification](https://github.com/durable-wor
 
 ## Run your first workflow
 
-Use Go 1.26 or 1.27 and [Durable Workflow CLI 2.32.0](https://github.com/durable-workflow/cli/releases/tag/2.32.0).
+Use Go 1.26 or 1.27 and [Durable Workflow CLI 2.33.0](https://github.com/durable-workflow/cli/releases/tag/2.33.0).
 On Linux x86-64, download and verify the CLI in one command.
 
 ```sh
-curl -fsSLo dw https://github.com/durable-workflow/cli/releases/download/2.32.0/dw-linux-x86_64 && printf '%s  dw\n' 6c801f29f31bd07f7f3fdaf2133cc74dd3926c27a475a126b93e877883cfcd32 | sha256sum -c - && chmod +x dw
+curl -fsSLo dw https://github.com/durable-workflow/cli/releases/download/2.33.0/dw-linux-x86_64 && printf '%s  dw\n' c49ee0aa102777449fed0d10138ad3b5a61b4e094f9fd1beefb154d780ba0e6c | sha256sum -c - && chmod +x dw
 ```
 
 In a Bash terminal, start the development server with a private token file

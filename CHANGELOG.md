@@ -275,6 +275,26 @@ cancellation; durable-workflow/server#1882 tracks the Native fix.
     replays.
   - `worker.ActivityInfo.WorkerSessionID` names the activity's session.
 
+## [workflowtest 1.19.3] - 2026-12-19
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.3,
+tagged `workflowtest/v1.19.3`.
+
+### Changed
+
+- `workflowtest` downloads CLI 2.33.0 (was 2.32.0). Its development server
+  embeds [Native Server 3.69.0](https://github.com/durable-workflow/server/blob/3.69.0/docs/releases/3.69.0.md):
+  - a stop acknowledgement that arrives after the workflow task that
+    prepared a held cancellation-scope delivery has ended now wakes the run,
+    which used to stay `waiting` until another event arrived;
+  - a run started before any worker registered its workflow type uses the
+    signal contract bound at registration, so a declared signal gets its
+    own workflow task;
+  - `GET /api/cluster/info` lists sdk-go (`>=1.0.0,<2.0.0`) in
+    `client_compatibility.clients`.
+
+  `workflowtest` still requires Go SDK v1.17.1.
+
 ## [workflowtest 1.19.2] - 2026-12-19
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.2,
