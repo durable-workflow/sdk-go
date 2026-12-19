@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.18.0] - 2026-12-19
+
+Go workers read the turn input that Native 3.65.0 and later record when a
+service call or an external signal resumes a run (sdk-go#415), and the
+payload codec refuses blobs with line breaks
+([.github issue 824](https://github.com/durable-workflow/.github/issues/824)).
+Histories recorded by v1.17.1 replay unchanged. The release passed
+cross-release replay against v1.17.1 in both directions before tagging.
+
 ### Added
 
 - With workflow turns, a worker negotiates `command_outcome_turn_inputs`
@@ -2385,7 +2394,8 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.17.1...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.18.0...HEAD
+[1.18.0]: https://github.com/durable-workflow/sdk-go/compare/v1.17.1...v1.18.0
 [1.17.1]: https://github.com/durable-workflow/sdk-go/compare/v1.17.0...v1.17.1
 [1.17.0]: https://github.com/durable-workflow/sdk-go/compare/v1.16.1...v1.17.0
 [1.16.1]: https://github.com/durable-workflow/sdk-go/compare/v1.16.0...v1.16.1
