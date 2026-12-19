@@ -5,10 +5,12 @@ doc2go -embed writes one HTML fragment per package with front matter from
 site/frontmatter.tmpl. This script wraps every fragment in the shared Durable
 Workflow header and footer, adds the vanity import metadata, and writes the
 landing page, the 404 page and the static assets next to the reference.
+
+site/build.sh runs it in its build directory, which holds reference/ (the
+fragments), modules.tsv, go-version.txt and highlight.css. It writes site/.
 """
 from __future__ import annotations
 
-import argparse
 from dataclasses import dataclass
 from html import escape
 import json
@@ -25,6 +27,7 @@ HOME = f'{HOST}/sdk'
 REPOSITORY = 'https://github.com/durable-workflow/sdk-go'
 SITE_NAME = 'Durable Workflow for Go'
 TOKEN_PLACEHOLDER = '__CLOUDFLARE_WEB_ANALYTICS_TOKEN__'
+INDEX = 'index.html'
 FRONT_MATTER_KEYS = ('path', 'name', 'synopsis')
 
 
@@ -104,7 +107,7 @@ def module_for(import_path: str, modules: list[Module]) -> Module:
 
 def read_pages(fragments: Path) -> list[Page]:
     pages = []
-    for path in fragments.rglob('index.html'):
+    for path in fragments.rglob(INDEX):
         relative = path.parent.relative_to(fragments).as_posix()
         pages.append(parse_fragment('' if relative == '.' else relative, path.read_text(encoding='utf-8')))
     pages.sort(key=lambda page: page.relative)
@@ -233,10 +236,10 @@ def assemble(fragments: Path, modules: list[Module], go_version: str, highlight_
         analytics = output / 'analytics' / 'analytics.js'
         analytics.write_text(analytics.read_text(encoding='utf-8').replace(TOKEN_PLACEHOLDER, token),
                              encoding='utf-8')
-    write(output / 'index.html', landing_page(pages, modules, go_version, chrome))
+    write(output / INDEX, landing_page(pages, modules, go_version, chrome))
     write(output / '404.html', not_found_page(chrome))
     for page in pages:
-        write(output / page.url.strip('/') / 'index.html', reference_page(page, pages, modules, chrome))
+        write(output / page.url.strip('/') / INDEX, reference_page(page, pages, modules, chrome))
     build = {
         'site': HOST,
         'go': go_version,
@@ -248,17 +251,12 @@ def assemble(fragments: Path, modules: list[Module], go_version: str, highlight_
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--fragments', type=Path, required=True)
-    parser.add_argument('--modules', type=Path, required=True)
-    parser.add_argument('--go-version', required=True)
-    parser.add_argument('--highlight', type=Path, required=True)
-    parser.add_argument('--output', type=Path, required=True)
-    arguments = parser.parse_args()
+    build = Path.cwd()
     token = os.environ.get('CLOUDFLARE_WEB_ANALYTICS_TOKEN') or None
-    pages = assemble(arguments.fragments, read_modules(arguments.modules), arguments.go_version,
-                     arguments.highlight.read_text(encoding='utf-8'), arguments.output, token)
-    print(f'Assembled {len(pages)} reference pages, the landing page and 404.html in {arguments.output}.')
+    pages = assemble(build / 'reference', read_modules(build / 'modules.tsv'),
+                     (build / 'go-version.txt').read_text(encoding='utf-8').strip(),
+                     (build / 'highlight.css').read_text(encoding='utf-8'), build / 'site', token)
+    print(f'Assembled {len(pages)} reference pages, the landing page and 404.html.')
 
 
 if __name__ == '__main__':

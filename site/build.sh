@@ -17,7 +17,7 @@ doc2go=${DOC2GO:-doc2go}
 home=go.durable-workflow.com/sdk
 release_pattern='^v[0-9]+\.[0-9]+\.[0-9]+$'
 
-if [ -e "$output_dir" ] && [ -n "$(ls -A "$output_dir")" ]; then
+if [[ -e "$output_dir" && -n "$(ls -A "$output_dir")" ]]; then
   echo "refusing to build into non-empty $output_dir" >&2
   exit 1
 fi
@@ -50,11 +50,11 @@ printf '%s\t%s\t%s\t%s\n' "$home" "" "$root_tag" \
 module_dirs=()
 while IFS= read -r dir; do
   tag=$(latest_tag "$dir/")
-  [ -n "$tag" ] || continue
+  [[ -n "$tag" ]] || continue
   rm -rf "${stage:?}/$dir"
   git -C "$repository" archive "refs/tags/$dir/$tag" "$dir" | tar -x -C "$stage"
   path=$(sed -n 's/^module[[:space:]]\{1,\}\([^[:space:]]*\).*$/\1/p' "$stage/$dir/go.mod")
-  if [ "$path" != "$home/$dir" ]; then
+  if [[ "$path" != "$home/$dir" ]]; then
     echo "module in $dir is $path, expected $home/$dir" >&2
     exit 1
   fi
@@ -81,10 +81,8 @@ done
     -out "$work/reference" < "$work/packages.txt"
 )
 "$doc2go" -highlight classes:github-dark -highlight-print-css > "$work/highlight.css"
+printf '%s\n' "$go_version" > "$work/go-version.txt"
 
-python3 -B "$site_dir/assemble.py" \
-  --fragments "$work/reference" \
-  --modules "$modules_file" \
-  --go-version "$go_version" \
-  --highlight "$work/highlight.css" \
-  --output "$output_dir"
+(cd "$work" && python3 -B "$site_dir/assemble.py")
+mkdir -p "$output_dir"
+cp -R "$work/site/." "$output_dir/"

@@ -14,12 +14,12 @@ output_dir=${1:?Pass the Pages output directory}
 
 python3 -B "$site_dir/test_site.py"
 bash "$site_dir/build.sh" "$output_dir"
-if [ "${REQUIRE_ANALYTICS_TOKEN:-}" = 1 ]; then
+if [[ "${REQUIRE_ANALYTICS_TOKEN:-}" == 1 ]]; then
   python3 -B "$site_dir/check_site.py" "$output_dir" --require-token
 else
   python3 -B "$site_dir/check_site.py" "$output_dir"
 fi
-if [ -w /etc/hosts ] && ! grep -q 'go\.durable-workflow\.com' /etc/hosts; then
+if [[ -w /etc/hosts ]] && ! grep -q 'go\.durable-workflow\.com' /etc/hosts; then
   echo '127.0.0.1 go.durable-workflow.com' >> /etc/hosts
 fi
 bash "$site_dir/check-go-get.sh" "$output_dir"

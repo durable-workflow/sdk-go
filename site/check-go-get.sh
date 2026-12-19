@@ -4,22 +4,24 @@
 #   site/check-go-get.sh SITE_DIR
 #
 # go.durable-workflow.com must resolve to 127.0.0.1 (an /etc/hosts entry or
-# `docker run --add-host`), and port 80 must be free. The site is served the
-# way GitHub Pages serves it; the go command then reads the go-import metadata
-# over HTTP (GOINSECURE) and clones the repository from GitHub (GOPROXY=direct).
+# `docker run --add-host`), and port 80 must be free. The go command reads the
+# go-import metadata over HTTP (GOINSECURE) from Python's static file server,
+# which redirects directories to their trailing slash like GitHub Pages, and
+# clones the repository from GitHub (GOPROXY=direct). Pages served for missing
+# paths (404.html) are covered by check_site.py; the static server answers
+# those with its own error page.
 set -euo pipefail
 
-site_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd -- "${1:?Pass the built site directory}" && pwd)
 host=go.durable-workflow.com
 
-if [ "$(python3 -c 'import socket, sys; print(socket.gethostbyname(sys.argv[1]))' "$host")" != 127.0.0.1 ]; then
+if [[ "$(python3 -c 'import socket, sys; print(socket.gethostbyname(sys.argv[1]))' "$host")" != 127.0.0.1 ]]; then
   echo "$host must resolve to 127.0.0.1 for this check" >&2
   exit 1
 fi
 
 work=$(mktemp -d)
-python3 -B "$site_dir/check_site.py" "$root" --serve 80 2> "$work/server.log" &
+python3 -m http.server 80 --bind 127.0.0.1 --directory "$root" > "$work/server.log" 2>&1 &
 server=$!
 # The module cache is read-only; go clean removes it before the work directory.
 trap 'kill "$server" 2>/dev/null || true; go clean -modcache 2>/dev/null || true; rm -rf "$work"' EXIT
@@ -35,7 +37,7 @@ mkdir -p "$HOME"
 # Every published module resolves at the version the site documents.
 while IFS=$'\t' read -r path version; do
   resolved=$(go list -m "$path@$version")
-  if [ "$resolved" != "$path $version" ]; then
+  if [[ "$resolved" != "$path $version" ]]; then
     echo "go list -m $path@$version printed '$resolved'" >&2
     exit 1
   fi
@@ -54,16 +56,3 @@ mkdir "$work/consumer"
   grep -Eq "^require $host/sdk $root_version( |$)" go.mod
 )
 echo "resolved $host/sdk/workflow through $host/sdk $root_version"
-
-# A path without a page is answered by 404.html, which still names the
-# repository: the go command finds the module and reports the missing package.
-if output=$(go list -m "$host/sdk/no/such/package@latest" 2>&1); then
-  echo "a missing package path unexpectedly resolved: $output" >&2
-  exit 1
-fi
-if grep -Eq 'unrecognized import path|no go-import meta tags|multiple meta tags' <<< "$output"; then
-  echo "the 404 page broke import path discovery: $output" >&2
-  exit 1
-fi
-echo "missing path still discovers the repository: $output"
-grep -q '?go-get=1 404' "$work/server.log"

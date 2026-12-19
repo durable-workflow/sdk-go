@@ -2,7 +2,6 @@
 """Check a built go.durable-workflow.com site before it is published.
 
     check_site.py SITE_DIR [--require-token]
-    check_site.py SITE_DIR --serve PORT
 
 The check resolves URLs the way GitHub Pages serves them: a directory needs a
 trailing slash and an index.html, and any other missing path gets 404.html with
@@ -11,16 +10,12 @@ line for the repository root, because `go get` reads it from whatever page
 answers https://go.durable-workflow.com/<path>?go-get=1. Nested modules such as
 go.durable-workflow.com/sdk/workflowtest resolve through that same root line:
 the go command refuses a page where more than one go-import prefix matches.
-
---serve answers HTTP requests the same way, for resolving module paths with
-the go command against the built site.
 """
 from __future__ import annotations
 
 import argparse
 from html.parser import HTMLParser
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import re
@@ -43,6 +38,8 @@ SDK_LINKS = (
 )
 STATUS_WORDING = re.compile(r'\b(prototype|preview|beta|not yet released)\b', re.IGNORECASE)
 TOKEN_PLACEHOLDER = '__CLOUDFLARE_WEB_ANALYTICS_TOKEN__'
+INDEX = 'index.html'
+NOT_FOUND = '404.html'
 
 
 class PageParser(HTMLParser):
@@ -82,16 +79,16 @@ def resolve(root: Path, url_path: str) -> tuple[int, Path | str]:
     """Return (status, file) as GitHub Pages serves url_path, or (301, location)."""
     parts = [part for part in unquote(url_path).split('/') if part]
     if any(part in ('.', '..') or '\\' in part for part in parts):
-        return HTTPStatus.NOT_FOUND, root / '404.html'
+        return HTTPStatus.NOT_FOUND, root / NOT_FOUND
     target = root.joinpath(*parts)
     if target.is_dir():
         if not url_path.endswith('/'):
             return HTTPStatus.MOVED_PERMANENTLY, url_path + '/'
-        if (target / 'index.html').is_file():
-            return HTTPStatus.OK, target / 'index.html'
+        if (target / INDEX).is_file():
+            return HTTPStatus.OK, target / INDEX
     elif target.is_file():
         return HTTPStatus.OK, target
-    return HTTPStatus.NOT_FOUND, root / '404.html'
+    return HTTPStatus.NOT_FOUND, root / NOT_FOUND
 
 
 def go_get_page(root: Path, import_path: str) -> tuple[int, Path]:
@@ -132,6 +129,23 @@ def chrome_region(html: str, name: str) -> str | None:
     return html.split(start, 1)[1].split(end, 1)[0]
 
 
+def sdk_link_errors(chrome: str) -> list[str]:
+    """Report missing or reordered SDK links in one chrome region."""
+    positions = []
+    for label, href in SDK_LINKS:
+        current = ' aria-current="page"' if label == 'Go' else ''
+        match = re.search(rf'<a href="{re.escape(href)}"{current}>{label}\b', chrome)
+        positions.append(match.start() if match else -1)
+    missing = [label for (label, _), position in zip(SDK_LINKS, positions) if position == -1]
+    if missing:
+        return [f'lacks SDK links {missing}']
+    if positions != sorted(positions):
+        return ['SDK links are out of order']
+    if chrome.count('aria-current="page"') != 1:
+        return ['must mark only Go as current']
+    return []
+
+
 def check_identity(html: str) -> list[str]:
     """The shared header and footer list the SDKs in order, with Go current."""
     errors = []
@@ -139,19 +153,8 @@ def check_identity(html: str) -> list[str]:
         chrome = chrome_region(html, name)
         if chrome is None:
             errors.append(f'needs exactly one shared {name}')
-            continue
-        positions = []
-        for label, href in SDK_LINKS:
-            current = ' aria-current="page"' if label == 'Go' else ''
-            match = re.search(rf'<a href="{re.escape(href)}"{current}>{label}\b', chrome)
-            positions.append(match.start() if match else -1)
-        if -1 in positions:
-            missing = [label for (label, _), position in zip(SDK_LINKS, positions) if position == -1]
-            errors.append(f'shared {name} lacks SDK links {missing}')
-        elif positions != sorted(positions):
-            errors.append(f'shared {name} SDK links are out of order')
-        if chrome.count('aria-current="page"') != 1:
-            errors.append(f'shared {name} must mark only Go as current')
+        else:
+            errors.extend(f'shared {name} {error}' for error in sdk_link_errors(chrome))
     return errors
 
 
@@ -195,7 +198,7 @@ def check_links(root: Path, path: Path, page: PageParser) -> list[str]:
 
 def check_wording(root: Path) -> list[str]:
     errors = []
-    for name in ('index.html', '404.html'):
+    for name in (INDEX, NOT_FOUND):
         text = re.sub(r'<[^>]+>', ' ', (root / name).read_text(encoding='utf-8'))
         for match in STATUS_WORDING.finditer(text):
             errors.append(f'{name}: status wording {match[0]!r}')
@@ -215,7 +218,7 @@ def check_analytics(root: Path, require_token: bool) -> list[str]:
 def check_site(root: Path, require_token: bool = False) -> list[str]:
     build = json.loads((root / 'build.json').read_text(encoding='utf-8'))
     errors = []
-    required = ['index.html', '404.html', *(page['url'].strip('/') + '/index.html' for page in build['pages'])]
+    required = [INDEX, NOT_FOUND, *(page['url'].strip('/') + '/index.html' for page in build['pages'])]
     errors.extend(f'missing {name}' for name in required if not (root / name).is_file())
     for path in sorted(root.rglob('*.html')):
         errors.extend(check_page(root, path))
@@ -224,49 +227,19 @@ def check_site(root: Path, require_token: bool = False) -> list[str]:
     for import_path in dict.fromkeys(import_paths):
         errors.extend(check_vanity(root, import_path))
     status, page = go_get_page(root, MISSING_PATH)
-    if status != HTTPStatus.NOT_FOUND or page.name != '404.html':
+    if status != HTTPStatus.NOT_FOUND or page.name != NOT_FOUND:
         errors.append(f'{MISSING_PATH} must be answered by 404.html')
     errors.extend(check_wording(root))
     errors.extend(check_analytics(root, require_token))
     return errors
 
 
-def serve(root: Path, port: int) -> None:
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:  # noqa: N802 - http.server API
-            url = urlsplit(self.path)
-            status, target = resolve(root, url.path or '/')
-            if status == HTTPStatus.MOVED_PERMANENTLY:
-                self.send_response(status)
-                self.send_header('Location', str(target) + (f'?{url.query}' if url.query else ''))
-                self.end_headers()
-                return
-            body = Path(target).read_bytes()
-            self.send_response(status)
-            self.send_header('Content-Type', 'text/html; charset=utf-8' if str(target).endswith('.html')
-                             else 'application/octet-stream')
-            self.send_header('Content-Length', str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, format: str, *args: object) -> None:  # noqa: A002 - http.server API
-            sys.stderr.write(f'pages: {self.command} {self.path} {args[1] if len(args) > 1 else ""}\n')
-
-    server = ThreadingHTTPServer(('127.0.0.1', port), Handler)
-    print(f'Serving {root} on 127.0.0.1:{port}', flush=True)
-    server.serve_forever()
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('site', type=Path)
     parser.add_argument('--require-token', action='store_true', help='require the analytics site token')
-    parser.add_argument('--serve', type=int, metavar='PORT', help='serve the site like GitHub Pages')
     arguments = parser.parse_args()
     root = arguments.site.resolve(strict=True)
-    if arguments.serve is not None:
-        serve(root, arguments.serve)
-        return
     errors = check_site(root, arguments.require_token)
     for error in errors:
         print(error, file=sys.stderr)

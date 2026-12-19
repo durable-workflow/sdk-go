@@ -38,8 +38,6 @@ jobs:
       env:
         GOTOOLCHAIN: local
         GOFLAGS: -mod=readonly
-    env:
-      DOC2GO_VERSION: v0.12.2
     steps:
       - name: Validate the selected stable tag
         if: inputs.stable_tag != ''
@@ -58,7 +56,7 @@ jobs:
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Install doc2go
         run: |
-          go install "go.abhg.dev/doc2go@$DOC2GO_VERSION"
+          go install go.abhg.dev/doc2go@v0.12.2
           echo "DOC2GO=$(go env GOPATH)/bin/doc2go" >> "$GITHUB_ENV"
       - name: Build and check the landing page and API reference
         env:
@@ -71,7 +69,7 @@ jobs:
         run: |
           publish=true
           if [ "$GITHUB_EVENT_NAME" = schedule ]; then
-            live=$(curl -fsSL --max-time 30 https://go.durable-workflow.com/build.json || true)
+            live=$(curl --proto '=https' --tlsv1.2 -fsSL --max-time 30 https://go.durable-workflow.com/build.json || true)
             publish=$(LIVE="$live" python3 -B -c 'import json, os, sys
           built = json.load(open(sys.argv[1]))["modules"]
           try:
