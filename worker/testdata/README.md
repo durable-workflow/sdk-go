@@ -622,3 +622,43 @@ abandon export under `try_cancel`.
 `TestNative367ScopedAbandonReplayRefusesChangedHistory` refuse edited loser
 coordinates and winners, an activity outcome moved across the delivery, and
 a scope fence on the abandoned activity.
+
+## Native 3.67.0 scoped outcomes between a scope request and its delivery
+
+The `native-3.67.0-scope-window-*-export.json` files are unmodified history
+exports from `ghcr.io/durable-workflow/server:3.67.0` (digest
+`sha256:84fb7f553cac110169e07e5e21e355325ac251b65752ce037236131188cbd70e`,
+schema version 2, SQLite, no turn enrollment), recorded for
+[#426](https://github.com/durable-workflow/sdk-go/issues/426) by the Go worker
+of this change (branched from `f941578b360346e48685664b7bc56cf279aba0ad`).
+`native_scoped_window_test.go` defines the workflow.
+
+`window426.scoped` awaits one member in a cancellation scope. While the
+member is open, the `cancel-scope` update cancels the scope. The recorder
+held the worker's `deliver` call until history recorded the member's
+outcome, so the outcome lands after `ScopeCancellationRequested` and
+`CancellationScopeDeliveryPrepared`, and before
+`CancellationScopeDelivered`. Each await returns the scope's cancellation,
+and an `echo` activity follows outside the scope. Before this change, Go
+replay refused each export except `condition-signal` with "no matching
+schedule" or "no pending signal wait", and the live worker failed every
+attempt of the delivering task.
+
+| Export | Member and the outcome in the window | SHA-256 |
+| --- | --- | --- |
+| `scope-window-timer` | A three-second timer. `TimerFired`. | `f211749e0132f6e94d34a99b653fc419a946c3187764a0642080e46a74fd819b` |
+| `scope-window-condition-timeout` | A condition wait with a three-second timeout whose predicate stays false. The timeout's `TimerFired`. | `ac718b3451af90ab98d8a6c4b55cb1017d686d6da009a84e0ae7542211652344` |
+| `scope-window-child` | A child that sleeps four seconds, under `try_cancel`. `ChildRunCompleted`, after which the delivery still records `ChildCancellationRequested` and `ChildCancellationResolved`. | `de425d9fbe43e1cb04ec486534853899a759d165b836cebdffd5d89ac9fadf11` |
+| `scope-window-child-abandon` | The same child under `abandon`. `ChildRunCompleted`, then `ChildCancellationRequested` only. | `9c7101150c072f02695e233c0dd2543afa9df6f3081ca97584ed5207462479ef` |
+| `scope-window-child-wait` | The same child under `wait_cancellation_completed`. `ChildRunCompleted`, then both child cancellation events. | `522824d7ce0a7d368f68d571148042816e7ad4cf364e34136399bad94a161c66` |
+| `scope-window-signal` | A `go` signal wait. `SignalReceived` for the wait. The delivery keeps the signal (no `SignalWaitCancelled`), and Native applies it to that wait after the `echo` activity is scheduled. | `0b1a881629063647f10677d78ca17eb16c3b6dd65fab79652bb02981b415e068` |
+| `scope-window-condition-signal` | An untimed condition wait that a `go` signal handler satisfies. `SignalReceived`; the delivery records `ConditionWaitCancelled`, and the signal is applied without a wait later. | `a19b450996e22adb3cd438470d9c163a95e169cd3848b23d08b618d12c2788c9` |
+
+`TestNative367ScopedOutcomeWindowExportsReplay` replays each one and checks
+the outcome's place in the window. `TestNative367ScopedOutcomeWindowClaims`
+replays the delivering task through each event of the window as a live
+claim, which still asks to deliver at the member, and the task after the
+delivery, which schedules `echo`.
+`TestNative367ScopedOutcomeWindowRefusesAnotherSequence` refuses a timer,
+condition timeout or child outcome moved to the scope's opening or to the
+update's request step.

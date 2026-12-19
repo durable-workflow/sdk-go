@@ -484,6 +484,19 @@ func collectScopeEvent(event historyEvent, scopes *scopeHistory, steps, held *[]
 	return false, nil
 }
 
+// lastOperation is the number of steps through the last operation, before
+// the scope cancellation requests that an update handler recorded while
+// that operation was open. History records an outcome of that operation,
+// such as an activity's, a timer's or a child's, or a signal for its wait,
+// after those requests and before the scope's delivery (#424, #426).
+func lastOperation(steps []replayStep) int {
+	end := len(steps)
+	for end > 0 && steps[end-1].scopeStep != nil && steps[end-1].scopeStep.request {
+		end--
+	}
+	return end
+}
+
 // settledByScope reports an event that reports a scoped operation's own
 // outcome after the scope stopped it. The workflow sees the scope's
 // cancellation at that operation instead.

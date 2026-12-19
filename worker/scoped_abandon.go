@@ -86,14 +86,3 @@ func recordAbandonedCloseCleanup(event historyEvent, payload stepEvent, steps []
 	activity.stop = &activityStopHistory{eventID: event.ID, attemptID: attempt, recordedAt: event.Recorded}
 	return true, nil
 }
-
-// lastOperation is the number of steps through the last operation, before
-// the scope cancellation requests that an update handler recorded while
-// that operation was open.
-func lastOperation(steps []replayStep) int {
-	end := len(steps)
-	for end > 0 && steps[end-1].scopeStep != nil && steps[end-1].scopeStep.request {
-		end--
-	}
-	return end
-}
