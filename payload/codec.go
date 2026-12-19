@@ -111,7 +111,7 @@ func (codec Codec) Commit(ctx Context, blob string) (string, error) {
 		return blob, nil
 	}
 	frame, err := base64.StdEncoding.Strict().DecodeString(blob)
-	if err != nil {
+	if err != nil || base64.StdEncoding.EncodeToString(frame) != blob {
 		return "", ErrPlaintextInvalid
 	}
 	if _, err = codec.DecodeOptions.DecodeValue(frame); err != nil {
@@ -153,6 +153,9 @@ func (codec Codec) Decode(ctx Context, blob string) (avro.Value, error) {
 		return avro.Value{}, &avro.Error{Code: avro.CodeInvalidPayloadFraming, Message: "invalid base64 Avro frame"}
 	}
 	if !avro.IsProtectedValue(frame) {
+		if base64.StdEncoding.EncodeToString(frame) != blob {
+			return avro.Value{}, &avro.Error{Code: avro.CodeInvalidPayloadFraming, Message: "non-canonical base64 Avro frame"}
+		}
 		plain, err := codec.DecodeOptions.DecodeValue(frame)
 		if err == nil && !codec.AllowPlainRead {
 			return avro.Value{}, ErrProtectionRequired
