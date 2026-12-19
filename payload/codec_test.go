@@ -179,4 +179,14 @@ func TestCodecAppliesDecodeOptions(t *testing.T) {
 	if decoded, err := protected.Decode(ctx, outer); err != nil || !decoded.Equal(value) {
 		t.Fatalf("opened plaintext at the limit: %v", err)
 	}
+
+	// Only the canonical base64 text is a blob, on every read and commit path.
+	for _, reader := range []Codec{{}, protected} {
+		if _, err := reader.Decode(ctx, blob+"\n"); !errors.Is(err, &avro.Error{Code: avro.CodeInvalidPayloadFraming}) {
+			t.Fatalf("read a blob with a line break: %v", err)
+		}
+	}
+	if _, err := protected.Commit(ctx, blob+"\r\n"); !errors.Is(err, ErrPlaintextInvalid) {
+		t.Fatalf("committed a blob with a line break: %v", err)
+	}
 }

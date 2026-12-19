@@ -159,6 +159,10 @@ func (o DecodeOptions) DecodeBlob(blob string) (Value, error) {
 	if err != nil {
 		return Value{}, framingError("payload blob is not strict base64 Avro single-object bytes: %v", err)
 	}
+	// Strict decoding still skips line breaks; a blob is only the canonical text.
+	if base64.StdEncoding.EncodeToString(frame) != blob {
+		return Value{}, framingError("payload blob is not canonical base64 Avro single-object bytes")
+	}
 	return o.DecodeValue(frame)
 }
 
