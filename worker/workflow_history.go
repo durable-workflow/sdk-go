@@ -229,13 +229,16 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 				}
 				continue
 			}
-			if len(steps) == 0 || payload.Index != len(steps) {
+			// An update handler can request the wait's scope cancellation
+			// before its timeout fires. The request step follows the wait's.
+			wait := lastOperation(steps)
+			if wait == 0 || payload.Index != wait {
 				return nil, nil, errors.New("condition timer event has no matching wait sequence")
 			}
-			if err := checkTimeoutScope(event, steps[len(steps)-1]); err != nil {
+			if err := checkTimeoutScope(event, steps[wait-1]); err != nil {
 				return nil, nil, err
 			}
-			if err := steps[len(steps)-1].recordConditionTimer(event, payload); err != nil {
+			if err := steps[wait-1].recordConditionTimer(event, payload); err != nil {
 				return nil, nil, err
 			}
 			continue
@@ -501,8 +504,10 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			if err != nil {
 				return nil, nil, err
 			}
+			// An update handler can request a scope's cancellation while
+			// the timer runs. The request step follows the timer's.
 			if payload.Index < 1 || payload.Index > len(steps) ||
-				(member.base == 0 && payload.Index != len(steps)) || member != steps[payload.Index-1].parallelBarrier ||
+				(member.base == 0 && payload.Index != lastOperation(steps)) || member != steps[payload.Index-1].parallelBarrier ||
 				(member.base != 0 && len(steps)-member.base+1 < member.size) {
 				return nil, nil, errors.New("timer firing has no matching schedule")
 			}
@@ -573,10 +578,12 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			}
 			// Native records each grouped child's start right after its
 			// schedule, before later members are scheduled. Outcomes follow
-			// the whole group.
+			// the whole group. An update handler can request a scope's
+			// cancellation while the child runs. The request step follows
+			// the child's.
 			group := steps[payload.Index-1].parallelBarrier
 			scheduled := event.Kind == "ChildRunStarted" || len(steps)-group.base+1 >= group.size
-			if group.base == 0 && (payload.Index != len(steps) || member.base != 0) ||
+			if group.base == 0 && (payload.Index != lastOperation(steps) || member.base != 0) ||
 				group.base != 0 && (!scheduled || member != group) {
 				return nil, nil, errors.New("child event has no matching schedule")
 			}
@@ -685,7 +692,12 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 				}
 				continue
 			}
-			at := len(steps)
+			// An update handler can request a scope's cancellation while
+			// the signal wait is open. The request step follows the wait's.
+			at := lastOperation(steps)
+			if at == 0 {
+				return nil, nil, errors.New("signal event does not have an open wait")
+			}
 			if open := openConditionStep(steps); open >= 0 {
 				at = open + 1
 			}
@@ -713,8 +725,8 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			if err := step.recordSignal(ctx, event, payload, options.reader); err != nil {
 				return nil, nil, err
 			}
-			if !steps[len(steps)-1].resolved.IsZero() {
-				steps[len(steps)-1].resolvedAt = event.Sequence
+			if !step.resolved.IsZero() {
+				step.resolvedAt = event.Sequence
 			}
 		default:
 			return nil, nil, fmt.Errorf("workflow history event %q is unsupported by sequential replay", event.Kind)

@@ -6,6 +6,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Replay reads a scoped timer's firing, a scoped condition wait's timeout,
+  a scoped child's outcome, and a signal received for a scoped signal
+  wait, when history records it after a scope cancellation request that an
+  update handler made while the operation was open, and before the scope's
+  delivery ([#426](https://github.com/durable-workflow/sdk-go/issues/426)).
+  Each was refused as having no matching schedule or wait, so every
+  attempt of the run's workflow task failed and the run stopped. The await
+  returns the scope's `*workflow.CancellationError`, as the delivery
+  recorded. v1.17.0 fixed the same gap for activities. Native 3.67.0
+  exports of each case come with replay, claim and changed-history tests.
+
 ## [1.17.0] - 2026-12-18
 
 Go workflows can race a child or a group of children against a timer, and a
