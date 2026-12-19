@@ -22,6 +22,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as before. Native 3.67.0 exports of each service-operation case and of
   external signals come with replay, claim and changed-history tests.
 
+### Fixed
+
+- A payload blob with a line break, such as a trailing `\n`, is refused with
+  `invalid_payload_framing`. Go's strict base64 decoder skips `\r` and `\n`,
+  so the codec accepted those blobs while the Python, Rust and TypeScript
+  SDKs refused them
+  ([.github issue 824](https://github.com/durable-workflow/.github/issues/824)).
+  The tests decode the shared framing vectors.
+
 ## [1.17.1] - 2026-12-19
 
 Fixes a scoped timer, condition timeout, child or signal-wait outcome that

@@ -20,6 +20,12 @@ standard library. The tests check it against the shared golden vectors in
   sorted order;
 - every malformed frame fails with the fixture's error code.
 
+`schema/avro-value-framing-v1.json` is an unmodified copy of the shared
+[framing vectors](https://github.com/durable-workflow/.github/blob/main/conformance/payloads/avro-value-framing-v1.json).
+Every valid case decodes and re-encodes to the same blob, and every invalid
+case fails with `invalid_payload_framing`: bytes left over after the datum, a
+datum cut short, and any base64 text other than the canonical padded spelling.
+
 The tests also recompute the schema fingerprint from the parsing canonical form
 and check that `SchemaJSON` equals the published schema file.
 
