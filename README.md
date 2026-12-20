@@ -228,6 +228,34 @@ query. Intervals, jitter and timeouts are whole seconds. Inside a run that a
 schedule started, `workflow.ScheduleOriginOf(ctx)` returns the schedule ID,
 occurrence time and trigger number of the fire.
 
+### Ranged versions
+
+`workflow.GetVersion` selects one of several versions of a change point,
+where `workflow.Patched` chooses between two:
+
+```go
+version, err := workflow.GetVersion(ctx, "pricing", workflow.DefaultVersion, 2)
+switch version {
+case workflow.DefaultVersion:
+	// The run reached this point before the change.
+case 1:
+	// The first revision.
+default:
+	// The current revision.
+}
+```
+
+A run that reaches the change point for the first time records the maximum
+in a `record_version_marker` command and keeps it. Replay returns the
+recorded version, and a run that passed the point before the marker existed
+gets `workflow.DefaultVersion`. GetVersion shares `Patched`'s replay rules,
+and a change ID belongs to one of them. Raise the minimum once no open run
+needs the old branch; `sdk.WorkflowVersionUsage` below reports which runs
+still do. A recorded version outside the range fails replay with
+`version_marker_incompatible_range`, and a marker with another change ID with
+`version_change_id_mismatch`. The PHP, Python, Rust and TypeScript SDKs
+record the same marker.
+
 ### Version usage
 
 `sdk.WorkflowVersionUsage` reports which open runs of a workflow type still

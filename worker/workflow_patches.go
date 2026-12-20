@@ -3,6 +3,7 @@ package worker
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 
@@ -142,6 +143,10 @@ func (r *workflowReplay) stagedPatch(changeID string, turn workflowTaskTurn, sta
 	}
 	if active, known := r.patchDecisions[changeID]; known {
 		return active, nil
+	}
+	if _, ranged := r.versionDecisions[changeID]; ranged {
+		r.fault = fmt.Errorf("change ID %q has a ranged version, so Patched can't select it", changeID)
+		return false, r.fault
 	}
 	if r.cursor < len(r.steps) {
 		step := r.steps[r.cursor]

@@ -432,7 +432,7 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			if options.embeddedHistory && step.condition != nil {
 				step.condition.keepTimeoutClock = payload.ConditionInputOrder == "durable_receipt_order"
 			}
-			if options.offline && options.turnPlan == nil && step.patch != nil {
+			if step.patch != nil {
 				step.numericVersion = hasNumericVersionFields(event.Payload)
 			}
 			if step.signal != nil {

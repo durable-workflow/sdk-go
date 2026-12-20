@@ -532,6 +532,7 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 		}
 		return r.stagedPatch(id, turn, r.patchStates[id], source)
 	})
+	ctx = workflowcontext.WithGetVersionRuntime(ctx, r.getVersion)
 	if r.offline && len(r.turns) == 0 {
 		ctx = workflowcontext.WithVersionReader(ctx, r.readRecordedVersion)
 	}

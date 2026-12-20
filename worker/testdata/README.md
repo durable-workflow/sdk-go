@@ -784,3 +784,23 @@ were recorded with `DW_WORKFLOW_TURN_ENROLLMENT=true` and exported with
 | `native-3.71.0-cancel-turns-export.json` | `67fc86cd5904568c04fb16067427ee3b99a5ab73c854dc6324729076c5fcb04b` | The same, with workflow task turns. |
 | `native-3.71.0-terminate-export.json` | `3535881d8a446636214a9dae5230d4bddcf4eb4085ee0b6db00caa88a359363f` | `Handle.Terminate`: `TerminateRequested` and `WorkflowTerminated` after the signal wait. |
 | `native-3.71.0-terminate-turns-export.json` | `bd860f6e9a34447baff4d8872e83879ac6a34803d6eb960beaa15b9cfb91261f` | The same, with workflow task turns. |
+
+## Native ranged versions
+
+These four files are unmodified Native 3.71.0 history exports (the published
+`ghcr.io/durable-workflow/server:3.71.0` image, SQLite, default settings).
+workflowtest's `TestPublishedDevServerSelectsRangedVersions` recorded them,
+and `replay_get_version_test.go` defines the same workflow.
+`fixture.dev-server-version` calls `GetVersion("pricing", -1, 2)`, waits for a
+`release` signal, then calls `GetVersion("zero", 0, 0)` and
+`GetVersion("pricing", -1, 2)` again. The legacy run started on a deploy
+without the first call, so the current code reads `DefaultVersion` there. The
+`-turns` files were recorded with `DW_WORKFLOW_TURN_ENROLLMENT=true` and
+exported with `schema_version=3`.
+
+| File | SHA-256 | History |
+| --- | --- | --- |
+| `native-3.71.0-version-new-export.json` | `848b3c0e78094461d33dea4e50decb62ad0bfbaa7a6bfd236751e517ab3e7bb4` | `VersionMarkerRecorded` for `pricing` (2 in -1..2) at sequence 3 and `zero` (0 in 0..0) at sequence 8. The result is `2/0/2/b`. |
+| `native-3.71.0-version-new-turns-export.json` | `4df807869fcd506182afd4331806397d99b79240804289e3a85083c679ffc448` | The same, with workflow task turns. |
+| `native-3.71.0-version-legacy-export.json` | `b06468dc7920923201d37b88376f0d11b514b900f1a9d64c2a66e68883a0c3bf` | No `pricing` marker; `zero` at sequence 7. The result is `-1/0/-1/a`. |
+| `native-3.71.0-version-legacy-turns-export.json` | `866aed12d1c45f7adf64c230d7aaf6374a4a6eb438fc4fc97c193ce59342ac16` | The same, with workflow task turns. |
