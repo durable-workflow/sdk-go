@@ -251,7 +251,7 @@ token.
 ### Update the memo and search attributes
 
 Workflow code changes its run's memo and search attributes as it goes, and
-`client.Describe` reads them back:
+`handle.Describe` reads them back:
 
 ```go
 err := workflow.UpsertMemo(ctx, map[string]any{"stage": "shipped", "draft": nil})
@@ -261,7 +261,7 @@ err = workflow.UpsertSearchAttributes(ctx,
 	workflow.RemoveSearchAttribute("Attempts"),
 )
 
-description, err := client.Describe(ctx, handle)
+description, err := handle.Describe(ctx)
 memo, attributes := description.Memo(), description.SearchAttributes()
 ```
 
