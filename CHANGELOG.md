@@ -105,6 +105,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cursor advances and signal rejections Native records after a run's
   outcome. The runtime signal `__durable_workflow_message_stream` can't be
   declared, awaited or sent as a signal.
+- `workflow.ChildWorkflowOptions` takes the child's `WorkflowID`,
+  `TaskQueue`, `RetryPolicy` (a new `workflow.ChildWorkflowRetryPolicy`),
+  `ExecutionTimeout`, `RunTimeout` and `TimeoutCleanup`
+  ([#452](https://github.com/durable-workflow/sdk-go/issues/452)). They are
+  checked as the Server checks them and sent on `start_child_workflow`. A
+  workflow ID needs a Server that advertises `child_workflow_explicit_id`,
+  and timeout cleanup one that advertises `timeout_cleanup`; otherwise the
+  workflow task fails with `child_workflow_explicit_id_unavailable` or
+  `timeout_cleanup_unavailable` before anything is sent. Replay compares the
+  ID with the recorded `requested_child_id`, where earlier releases refused
+  any recorded ID. The PHP, Python and Rust SDKs take the same options.
 
 ### Fixed
 

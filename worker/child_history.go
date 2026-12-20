@@ -159,11 +159,12 @@ func (r *workflowReplay) callChildWorkflow(name, arguments string, options workf
 			r.fault = errors.New("child workflow cancellation policy requires a negotiated cooperative worker")
 			return r.fault
 		}
-		return r.yield(&workflowCommand{
-			Type: "start_child_workflow", Sequence: r.nextSequence(), WorkflowType: name,
-			Arguments: &avroEnvelope{Codec: "avro", Blob: arguments}, CancellationPolicy: options.CancellationPolicy,
-			ParentClosePolicy: options.ParentClosePolicy, source: source, scopeCommand: memberScope(scope),
-		})
+		if err := r.checkChildOptions(options); err != nil {
+			return err
+		}
+		command := childWorkflowCommand(name, arguments, options, source)
+		command.Sequence, command.scopeCommand = r.nextSequence(), memberScope(scope)
+		return r.yield(&command)
 	}
 	step := r.steps[r.cursor]
 	if step.child == nil {
@@ -174,7 +175,7 @@ func (r *workflowReplay) callChildWorkflow(name, arguments string, options workf
 	}
 	child := step.child
 	identity := child.identity
-	if identity.WorkflowType != name || identity.RequestedID != "" ||
+	if identity.WorkflowType != name || identity.RequestedID != options.WorkflowID ||
 		childPolicy(identity.ParentClose) != childPolicy(options.ParentClosePolicy) ||
 		childPolicy(identity.Cancellation) != childPolicy(options.CancellationPolicy) {
 		r.fault = shapeMismatch(r.cursor+1, "child workflow", "child workflow", "recorded_command_detail_mismatch",

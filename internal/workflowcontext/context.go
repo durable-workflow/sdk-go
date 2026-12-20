@@ -217,6 +217,16 @@ func ReplayActivity(ctx Context, name, arguments string, destination any, source
 type ChildWorkflowOptions struct {
 	CancellationPolicy string
 	ParentClosePolicy  string
+	// WorkflowID is the requested child ID; empty lets the Server assign one.
+	WorkflowID string
+	// TaskQueue is the child's queue; empty uses the parent's.
+	TaskQueue   string
+	RetryPolicy *ActivityRetryPolicy
+	// ExecutionTimeoutSeconds, RunTimeoutSeconds and TimeoutCleanupSeconds
+	// are zero when unset.
+	ExecutionTimeoutSeconds int64
+	RunTimeoutSeconds       int64
+	TimeoutCleanupSeconds   int64
 }
 
 // WithChildRuntime provides the replay-owned child workflow call.

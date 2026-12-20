@@ -131,6 +131,7 @@ type workflowCommand struct {
 	localActivityFields
 	*serviceOperationFields
 	metadataFields
+	childTimeouts
 	WorkflowStream *workflowStreamDirective `json:"workflow_stream,omitempty"`
 	workflowcontext.ActivityTimeouts
 	TaskQueue          string                               `json:"queue,omitempty"`
@@ -329,6 +330,8 @@ type workflowReplay struct {
 	messageStreams bool
 	// historyBudget is the live workflow task's history budget reading.
 	historyBudget *historyBudgetRecord
+	// children records the child workflow options the Server advertises.
+	children childCapabilities
 }
 
 type replayOptions struct {
@@ -373,6 +376,7 @@ type replayOptions struct {
 	metadata           metadataCapabilities
 	targetBuild        bool
 	historyBudget      *historyBudgetRecord
+	children           childCapabilities
 	// identity is the run's workflow and run ID that workflow code reads.
 	identity workflowcontext.Identity
 	// messageStreams records whether the worker negotiated message streams.
@@ -452,6 +456,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		local: options.local, prepared: options.prepared, streamIdentity: options.streamIdentity, streamDirectives: options.streamDirectives,
 		identity: options.identity, metadata: options.metadata, targetBuild: options.targetBuild,
 		historyBudget: options.historyBudget,
+		children:      options.children,
 	}
 	if origin, ok := scheduleOrigin(commands); ok {
 		r.scheduleOrigin = &origin

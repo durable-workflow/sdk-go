@@ -140,7 +140,7 @@ func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, v
 			matches = matches && step.delay == delays[index]
 		case "child":
 			matches = matches && step.child != nil && step.child.identity.WorkflowType == leaf.Name &&
-				step.child.identity.RequestedID == "" && childPolicy(step.child.identity.Cancellation) == "abandon" &&
+				step.child.identity.RequestedID == leaf.Child.WorkflowID && childPolicy(step.child.identity.Cancellation) == "abandon" &&
 				childPolicy(step.child.identity.ParentClose) == childPolicy(leaf.Child.ParentClosePolicy)
 		case "signal":
 			matches = matches && step.signal != nil && step.signal.name == leaf.Name
@@ -334,10 +334,10 @@ func (r *workflowReplay) scheduleSelection(leaves []selectionLeaf, delays []int6
 				r.fault = errors.New("child workflow cancellation policy requires a negotiated cooperative worker")
 				return r.fault
 			}
-			command = workflowCommand{
-				Type: "start_child_workflow", WorkflowType: leaf.Name, Arguments: &avroEnvelope{Codec: "avro", Blob: leaf.Arguments},
-				ParentClosePolicy: leaf.Child.ParentClosePolicy, source: source,
+			if err := r.checkChildOptions(leaf.Child); err != nil {
+				return err
 			}
+			command = childWorkflowCommand(leaf.Name, leaf.Arguments, leaf.Child, source)
 		case "signal":
 			command = workflowCommand{Type: "open_signal_wait", SignalName: leaf.Name, source: source}
 		case "condition":

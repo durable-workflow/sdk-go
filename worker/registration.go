@@ -262,6 +262,7 @@ type Registration struct {
 	targetBuild bool
 	// messageStreams is set when this worker offered message_streams.
 	messageStreams  bool
+	children        childCapabilities
 	patchIDs        map[string]struct{}
 	metrics         metrics.Recorder
 	readyAge        bool
@@ -565,6 +566,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 				TimeoutCleanup        json.RawMessage `json:"timeout_cleanup"`
 				HeartbeatResume       json.RawMessage `json:"activity_heartbeat_resume"`
 				MessageStreams        json.RawMessage `json:"message_streams"`
+				ChildExplicitID       json.RawMessage `json:"child_workflow_explicit_id"`
 			} `json:"server_capabilities"`
 		} `json:"worker_protocol"`
 	}
@@ -906,6 +908,12 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 
 	deliveryConfirmed := activityDeliveryConfirmed(offerDelivery, response.ServerCapabilities.ActivityDelivery, response.Capabilities)
 	turnHistory := offerTurns && response.ProtocolVersion == workflowTurnsProtocol && response.ServerCapabilities.WorkflowTurns.supportsWorkflowTurns()
+	// Child workflow options that need a capability are refused before
+	// submission when the Server doesn't advertise it.
+	children := childCapabilities{
+		explicitID:     childExplicitIDAdvertised(ad.ServerCapabilities.ChildExplicitID),
+		timeoutCleanup: timeoutCleanupAdvertised(ad.ServerCapabilities.TimeoutCleanup),
+	}
 	registered := &Registration{
 		http: httpClient, workerID: response.WorkerID, taskQueue: response.TaskQueue, pollTimeout: pollTimeout, token: response.Token,
 		heartbeatEvery: heartbeatEvery,
@@ -932,6 +940,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		metadata: metadata,
 		targetBuild: workflowSlots > 0 && response.ServerCapabilities.TargetBuild &&
 			(response.ProtocolVersion == targetBuildProtocol || turnHistory),
+		children:             children,
 		patchIDs:             patchIDs,
 		metrics:              config.Metrics,
 		readyAge:             string(ad.ServerCapabilities.ClaimedTaskReadyAge) == "true",
