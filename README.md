@@ -638,6 +638,31 @@ in offline replay. If the Server refuses a history page with 409
 with that reason. Roll out readers first, then turn admission on, then deploy
 producers.
 
+### Repair a run
+
+`handle.Repair` asks the Server to recover the selected open run when its
+progress depends on a task that is missing, overdue, held by an expired lease
+or blocked on replay. The Server returns that task to ready, or creates the
+missing one, dispatches it and records `RepairRequested` in the run's
+history. Use it after deploying a fixed worker for a run whose workflow task
+failed replay:
+
+```go
+receipt, err := handle.Repair(ctx)
+if err != nil {
+	return err
+}
+if receipt.Outcome == client.RepairNotNeeded {
+	// The run already had the task it needed.
+}
+```
+
+The receipt's `Outcome` is `client.RepairDispatched` or
+`client.RepairNotNeeded`. A run that already closed is refused with
+`run_not_active`, and a run that is no longer current with
+`historical_run_command_rejected`, both with HTTP status 409. The PHP,
+Python and Rust SDKs send the same request.
+
 The Server exports a run that retains causes only as a portable envelope.
 `handle.ExportPortableHistory` requests it, verifies its members, revision,
 integrity, optional signature and run identity, and returns the bytes for
