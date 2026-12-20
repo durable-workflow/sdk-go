@@ -60,9 +60,9 @@ DURABLE_WORKFLOW_SERVER_URL="http://127.0.0.1:PORT" DURABLE_WORKFLOW_AUTH_TOKEN=
 ## Documentation
 
 - [Go SDK site and API reference](https://go.durable-workflow.com/)
-- [Durable Workflow documentation](https://durable-workflow.com/docs/2.0/)
-- [Capability matrix](https://durable-workflow.com/docs/2.0/capabilities/)
-- [Compatibility guide](https://durable-workflow.com/docs/2.0/compatibility/)
+- [Durable Workflow documentation](https://durable-workflow.com/docs/introduction/)
+- [Capability matrix](https://durable-workflow.com/docs/capabilities/)
+- [Compatibility guide](https://durable-workflow.com/docs/compatibility/)
 
 ### Retry a keyed signal or update
 
@@ -565,7 +565,7 @@ in either encoding but never a member order.
 
 Strict JSON-only mode isn't exposed. The SDK always ships a binary codec, so
 SDK workers use the negotiated mode with binary fallback. See
-[Avro JSON workers](https://durable-workflow.com/docs/2.0/polyglot/avro-json-workers/)
+[Avro JSON workers](https://durable-workflow.com/docs/polyglot/avro-json-workers/)
 for the Server switches, strict workers and rollback order, and the
 [Avro JSON design note](docs/design/avro-json-payloads.md) for the route table
 and the replay audit.
