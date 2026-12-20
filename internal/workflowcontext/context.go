@@ -65,11 +65,13 @@ type Context struct {
 	stream        func(StreamDirective, Source) error
 	child         func(string, string, ChildWorkflowOptions, any, Source) error
 	continuation  func(string, Source) error
-	sideEffect    func(func() (avro.Value, error), any, Source) error
-	awaitSignal   func(string, any, Source) error
-	condition     func(Condition, func() bool, ReadOnlyContext, Source) (bool, error)
-	patch         func(string, Source) (bool, error)
-	version       func(string, Source) (int, error)
+	// continueWith closes the run with successor options.
+	continueWith func(string, ContinuationOptions, Source) error
+	sideEffect   func(func() (avro.Value, error), any, Source) error
+	awaitSignal  func(string, any, Source) error
+	condition    func(Condition, func() bool, ReadOnlyContext, Source) (bool, error)
+	patch        func(string, Source) (bool, error)
+	version      func(string, Source) (int, error)
 	// getVersion records or replays a ranged version marker.
 	getVersion func(string, int, int, Source) (int, error)
 	parallel   func(Context, []func(Context) error, Source) error
@@ -236,8 +238,29 @@ func ReplayChildWorkflow(ctx Context, name, arguments string, destination any, s
 	return CallChildWorkflow(ctx, name, arguments, ChildWorkflowOptions{}, destination, source)
 }
 
+// ContinuationOptions are the successor fields of a continue_as_new
+// command. Empty fields are not sent.
+type ContinuationOptions struct {
+	WorkflowType string
+	Queue        string
+	TargetBuild  string
+}
+
+// WithContinuationRuntime binds continue-as-new with successor options.
+func WithContinuationRuntime(ctx Context, continuation func(string, ContinuationOptions, Source) error) Context {
+	ctx.continueWith = continuation
+	return ctx
+}
+
 // ContinueAsNew closes the executing run with prepared successor arguments.
-func ContinueAsNew(ctx Context, arguments string, source Source) error {
+func ContinueAsNew(ctx Context, arguments string, options ContinuationOptions, source Source) error {
+	if options != (ContinuationOptions{}) {
+		if ctx.continueWith == nil {
+			return errors.New("continue-as-new options require an executing workflow")
+		}
+		ctx.observe()
+		return ctx.continueWith(arguments, options, source)
+	}
 	if ctx.continuation == nil {
 		return errors.New("continue-as-new requires an executing workflow")
 	}

@@ -823,3 +823,18 @@ noted, the run has a 5 s run timeout with 3 s of cleanup.
 | `native-3.71.0-timeout-cleanup-fail-export.json`, `native-3.71.0-timeout-cleanup-fail-turns-export.json` | `762f2293475e712671dd26e7742062e88f962700774e236464ec6fb7e761aae2`, `cf6f6d155e8c2352b44e171113ee31ad02a27009760090a798ad642bbc2f55e7` | Mode `fail`: the workflow runs the cleanup activity and returns another error. `WorkflowTimedOut` records cleanup `failed`. |
 | `native-3.71.0-timeout-expire-export.json`, `native-3.71.0-timeout-expire-turns-export.json` | `fe1147e4a7c7120ed4388cc2fbb0c7fcd366e0faef37ceb2dae7513332d3a315`, `4bde5ceb944fcde1def617b44432cccf4d9698b2192f4f6b7dc2b4c11561fd57` | Mode `expire`, 2 s of cleanup in a 4 s run timeout: the workflow sleeps again, and the Server cancels the timer and records cleanup `expired`. |
 | `native-3.71.0-timeout-hard-export.json`, `native-3.71.0-timeout-hard-turns-export.json` | `843a0859a6d8b088fc5a77eb550476f769f0cf3ab46259917e783024a79a56ac`, `39490c9166d33509e0e6a1222ef55e3313545714a944b96cc87292eca919eae1` | Mode `hard`, a 4 s run timeout without cleanup: the Server cancels the timer and records a plain run timeout. |
+
+## Native continue-as-new options
+
+These four files are unmodified Native 3.71.0 schema 3 history exports (the
+published `ghcr.io/durable-workflow/server:3.71.0` image, SQLite,
+`DW_WORKFLOW_TURN_ENROLLMENT=true`). workflowtest's
+`TestPublishedDevServerContinuesWithOptions` recorded them, and
+`continuation_target_test.go` defines the same workflows.
+
+| File | SHA-256 | History |
+| --- | --- | --- |
+| `native-3.71.0-continue-options-turns-export.json` | `a8f5c9c523bd9b91de2c083997298a8194edeccc9e49ea54ef99e8f00b9da724` | `fixture.dev-server-continue.first` continues as `fixture.dev-server-continue.second` on queue `fixture.dev-server-continue.next` with target `inherited`. `WorkflowContinuedAsNew` records resolution `inherited`. |
+| `native-3.71.0-continue-options-successor-turns-export.json` | `9d3b0f4965ed0583d99b748845cdab0efacb818ecfe2e1558e2dc745df9fcc59` | Its successor, which returns `second:first:start`. |
+| `native-3.71.0-continue-promoted-turns-export.json` | `067f6630bed07fcef37a1a5ba3ad167e7a71f5ee1eaabadd122a40e862406982` | `fixture.dev-server-continue.promoted` on build `build-1` continues with target `promoted`. Native refused the completion with `promoted_build_unavailable` until the test promoted `build-1`; `WorkflowContinuedAsNew` records resolution `promoted`. |
+| `native-3.71.0-continue-promoted-successor-turns-export.json` | `e9dae286dd9ec72f583b8dd993541a39649c9fe997a81359056d48d71f2e1e6b` | Its successor, which returns `promoted`. |

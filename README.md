@@ -355,6 +355,32 @@ Server advertises `workflow_memo_updates` and `typed_search_attributes`
 workers. Without them an upsert fails the workflow task. The PHP, Python,
 Rust and TypeScript SDKs record the same commands.
 
+### Continue as another workflow
+
+`workflow.ContinueAsNewWithOptions` closes the run and starts its successor
+with another workflow type, on another task queue, or on the queue's
+promoted build:
+
+```go
+return "", workflow.ContinueAsNewWithOptions(ctx, workflow.ContinueAsNewOptions{
+	WorkflowType: "orders.archive",
+	TaskQueue:    "archive",
+	TargetBuild:  workflow.ContinueAsNewTargetBuildPromoted,
+}, ArchiveInput{OrderID: in.OrderID})
+```
+
+Empty fields keep the current run's type and queue, and the Server keeps the
+current build unless `TargetBuild` names one. The successor keeps the
+workflow ID and memo. A target build needs Native's
+`continue_as_new_target_build` acknowledgement, which the worker asks for at
+registration, and the worker sends that completion at protocol 1.21. Without
+it, the workflow task fails before anything is sent. When the queue has no
+promoted build, Native refuses the completion with
+`promoted_build_unavailable`; the worker fails the task with that reason and
+Native offers it again. `worker.ReplayContinuation` compares the type, queue
+and build resolution with the recorded successor. The PHP, Python and Rust
+SDKs take the same options, and TypeScript takes the type and queue.
+
 ### Update input and replay failures
 
 Register an optional admission check with `worker.RegisterUpdateValidator`

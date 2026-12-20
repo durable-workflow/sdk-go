@@ -70,6 +70,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   runs, and outside such a claim the call returns
   `worker.ErrActivityHeartbeatResumeUnavailable`. The PHP, Python and Rust
   SDKs read the same checkpoint.
+- `workflow.ContinueAsNewWithOptions` continues a run as another workflow
+  type, on another task queue, or on the queue's promoted or inherited
+  build ([#449](https://github.com/durable-workflow/sdk-go/issues/449)).
+  Workflow workers offer `continue_as_new_target_build` at registration, and
+  a target build is sent only when Native acknowledges it, in a completion
+  at protocol 1.21. A completion that Native refuses with
+  `promoted_build_unavailable` fails the workflow task with that reason, so
+  Native offers it again. `worker.ReplayContinuation` accepts a successor of
+  another workflow type and compares the command's type, queue and target
+  build with the recorded successor and build resolution. The PHP, Python
+  and Rust SDKs take the same options, and TypeScript takes the type and
+  queue.
 
 ### Fixed
 

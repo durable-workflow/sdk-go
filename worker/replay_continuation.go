@@ -14,6 +14,11 @@ import (
 type recordedContinuation struct {
 	sequence int
 	input    avro.Value
+	// The successor's workflow type and queue, the original run's, and the
+	// build resolution that Native recorded, when it recorded one.
+	successorType, successorQueue string
+	originalType, originalQueue   string
+	resolution                    string
 }
 
 // ReplayContinuation replays a continued run from a complete, unredacted
@@ -95,6 +100,9 @@ func readContinuation(ctx context.Context, first, next *exportedHistoryBundle, r
 		Number   int    `json:"continued_to_run_number"`
 		LinkID   string `json:"workflow_link_id"`
 		Reason   string `json:"closed_reason"`
+		Build    struct {
+			Resolution string `json:"resolution"`
+		} `json:"build_transition"`
 	}
 	var opened struct {
 		RunID       string `json:"workflow_run_id"`
@@ -110,7 +118,7 @@ func readContinuation(ctx context.Context, first, next *exportedHistoryBundle, r
 	}
 	if closed.Reason != "continued" || closed.Sequence <= 0 || closed.RunID == "" || closed.LinkID == "" ||
 		first.Workflow.InstanceID == "" || first.Workflow.InstanceID != next.Workflow.InstanceID ||
-		first.Workflow.Type == "" || first.Workflow.Type != next.Workflow.Type ||
+		first.Workflow.Type == "" || next.Workflow.Type == "" ||
 		first.Workflow.RunID == "" || first.Workflow.RunID == next.Workflow.RunID ||
 		first.Workflow.RunNumber < 1 || next.Workflow.RunNumber <= 1 ||
 		closed.Number != next.Workflow.RunNumber || next.Workflow.RunNumber-1 != first.Workflow.RunNumber {
@@ -135,7 +143,12 @@ func readContinuation(ctx context.Context, first, next *exportedHistoryBundle, r
 	if err != nil {
 		return recordedContinuation{}, fmt.Errorf("decode recorded successor input: %w", err)
 	}
-	return recordedContinuation{sequence: closed.Sequence, input: input}, nil
+	return recordedContinuation{
+		sequence: closed.Sequence, input: input,
+		successorType: next.Workflow.Type, successorQueue: next.Workflow.Queue,
+		originalType: first.Workflow.Type, originalQueue: first.Workflow.Queue,
+		resolution: closed.Build.Resolution,
+	}, nil
 }
 
 func (r recordedContinuation) match(command *workflowCommand, historySequence int, source workflowcontext.Source, decode avro.DecodeOptions) error {
@@ -154,6 +167,27 @@ func (r recordedContinuation) match(command *workflowCommand, historySequence in
 	if !input.Equal(r.input) {
 		return shapeMismatch(historySequence, "continue_as_new", "workflow continuation",
 			"recorded_command_detail_mismatch", "workflow continuation input differs from the recorded successor", command.source)
+	}
+	workflowType, queue := command.WorkflowType, command.TaskQueue
+	if workflowType == "" {
+		workflowType = r.originalType
+	}
+	if queue == "" {
+		queue = r.originalQueue
+	}
+	var detail string
+	switch {
+	case workflowType != r.successorType:
+		detail = "workflow continuation type differs from the recorded successor"
+	case queue != r.successorQueue && r.originalQueue != "" && r.successorQueue != "":
+		detail = "workflow continuation task queue differs from the recorded successor"
+	case r.resolution != "" && (command.TargetBuild == "promoted") != (r.resolution == "promoted"):
+		// No target and an inherited target both keep the current build.
+		detail = "workflow continuation target build differs from the recorded build resolution"
+	}
+	if detail != "" {
+		return shapeMismatch(historySequence, "continue_as_new", "workflow continuation",
+			"recorded_command_detail_mismatch", detail, command.source)
 	}
 	return nil
 }
