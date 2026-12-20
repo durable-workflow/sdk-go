@@ -169,6 +169,7 @@ type replayStep struct {
 	selectionHistory        *selectionHistory
 	parallelBarrier         parallelBarrierMember
 	requiresGroupInput      bool
+	groupCancelled          bool
 	parallelCondition       parallelConditionMember
 	parallelOpenTurn        int
 	delay                   int64
@@ -332,6 +333,9 @@ type workflowReplay struct {
 	historyBudget *historyBudgetRecord
 	// children records the child workflow options the Server advertises.
 	children childCapabilities
+	// groupPolicies lists the parallel group failure policies the worker
+	// registered.
+	groupPolicies []string
 }
 
 type replayOptions struct {
@@ -377,6 +381,7 @@ type replayOptions struct {
 	targetBuild        bool
 	historyBudget      *historyBudgetRecord
 	children           childCapabilities
+	groupPolicies      []string
 	// identity is the run's workflow and run ID that workflow code reads.
 	identity workflowcontext.Identity
 	// messageStreams records whether the worker negotiated message streams.
@@ -457,6 +462,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		identity: options.identity, metadata: options.metadata, targetBuild: options.targetBuild,
 		historyBudget: options.historyBudget,
 		children:      options.children,
+		groupPolicies: options.groupPolicies,
 	}
 	if origin, ok := scheduleOrigin(commands); ok {
 		r.scheduleOrigin = &origin

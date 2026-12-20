@@ -58,7 +58,13 @@ func (plan replayTurnPlan) bindParallelBarrier(steps []replayStep, applications 
 	}
 	outcome := barrierOutcome(steps)
 	resume, applied := applications[outcome.sequence]
-	if !applied && outcome.sequence != 0 && steps[0].parallelBarrier.kind == "activity" && !steps[0].requiresGroupInput {
+	// Native records a group wake input only for a group of one kind of
+	// member without the settle policy, and only once the run requires
+	// group inputs. Other groups, including mixed groups, wake at the next
+	// history cut.
+	group := steps[0].parallelBarrier
+	legacy := group.kind == "activity" || group.kind == "mixed" || group.policy == groupPolicySettle
+	if !applied && outcome.sequence != 0 && legacy && !steps[0].requiresGroupInput {
 		resume, applied = plan.legacyGroupedWakeTurn(steps[outcome.member].resolvedAt, turnIndex, nextCommand)
 	}
 	if !applied {

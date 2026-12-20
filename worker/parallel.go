@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
+	"slices"
 	"time"
 
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
@@ -164,6 +165,10 @@ func (r *workflowReplay) startParallelBranch(parent workflowcontext.Context, cal
 				invalid = errors.New("a parallel branch can wait only once")
 				return invalid
 			}
+			if workflowcontext.ParallelPolicy(ctx) != "" {
+				invalid = errors.New("a nested parallel group takes the outermost group's failure policy, not its own")
+				return invalid
+			}
 			group, err := r.collectNested(ctx, callbacks)
 			if err != nil || group == nil {
 				return err
@@ -252,6 +257,8 @@ func (r *workflowReplay) resumeBranches(parked []parallelBranch, waits []paralle
 			result.nested = outcomes[offset : offset+count]
 		} else {
 			result.activity, result.child = outcomes[offset].activity, outcomes[offset].child
+			// Only a settled group resumes a failed member.
+			result.err = stepFailure(outcomes[offset])
 		}
 		offset += count
 		if err := r.parallelBranchError(branch.join(result)); first == nil {
@@ -259,6 +266,17 @@ func (r *workflowReplay) resumeBranches(parked []parallelBranch, waits []paralle
 		}
 	}
 	return first
+}
+
+// stepFailure is a recorded activity or child failure, or nil.
+func stepFailure(step replayStep) error {
+	if step.activity != nil && step.activity.failure != nil {
+		return step.activity.failure
+	}
+	if step.child != nil && step.child.failure != nil {
+		return step.child.failure
+	}
+	return nil
 }
 
 func (event parallelBranchEvent) leafCount() int {
@@ -390,6 +408,7 @@ func (r *workflowReplay) parallel(parent workflowcontext.Context, callbacks []fu
 		return r.fault
 	}
 
+	policy := workflowcontext.ParallelPolicy(parent)
 	var parked []parallelBranch
 	var waits []parallelBranchEvent
 	var conditions []*parallelConditionWait
@@ -433,6 +452,10 @@ func (r *workflowReplay) parallel(parent workflowcontext.Context, callbacks []fu
 		r.fault = errors.New("parallel groups cannot mix condition waits with activities or timers")
 		return r.fault
 	}
+	if len(conditions) != 0 && policy != "" {
+		r.fault = errors.New("parallel condition groups take no failure policy")
+		return r.fault
+	}
 	if len(conditions) != 0 && (len(r.updateHandlers) != 0 || r.claimedUpdate != nil) {
 		// An update can change what a sibling predicate reads. Native has
 		// no group-level condition re-evaluation after an update yet.
@@ -449,7 +472,7 @@ func (r *workflowReplay) parallel(parent workflowcontext.Context, callbacks []fu
 			return err
 		}
 	} else {
-		outcomes, err := r.parallelBarrier(waits, source)
+		outcomes, err := r.parallelBarrier(waits, policy, source)
 		if err != nil {
 			return err
 		}
@@ -477,9 +500,17 @@ func (r *workflowReplay) parallelBranchError(err error) error {
 	return err
 }
 
-func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, source workflowcontext.Source) ([]replayStep, error) {
+func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, policy string, source workflowcontext.Source) ([]replayStep, error) {
 	base := r.nextSequence()
 	waits, paths := flattenGroup(waits, base)
+	// Every frame of a leaf's path names the policy: Native requires a
+	// path's frames to agree on it, and a nested group takes the
+	// outermost group's.
+	for _, path := range paths {
+		for i := range path {
+			path[i].Policy = policy
+		}
+	}
 	count := len(waits)
 	kind := paths[0][0].Kind
 	children, locals := false, false
@@ -497,6 +528,10 @@ func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, source wor
 		}
 		if err := r.requestGroupCancellation(base, count); err != nil {
 			return nil, err
+		}
+		if policy != "" && !r.offline && !slices.Contains(r.groupPolicies, policy) {
+			r.fault = fmt.Errorf("parallel_group_policy_unavailable: this worker didn't register the %s parallel group policy, which the Server must advertise in parallel_group_policies", policy)
+			return nil, r.fault
 		}
 		if len(r.prefix)+count > parallelBatchLimit {
 			r.fault = errors.New("workflow parallel barrier exceeds the command batch limit")
@@ -521,6 +556,7 @@ func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, source wor
 		command, step, leaf := entry.wait, steps[index], entry.leafKind()
 		member := parallelBarrierMember{
 			parallelPosition: parallelPosition{base: base, size: count, index: index}, kind: kind, nest: nestKey(paths[index][1:]),
+			policy: policy,
 		}
 		matches := stepLeafKind(step) == leaf && step.parallelBarrier == member
 		local := command.Type == preparedLocalGroupCommand
@@ -586,9 +622,11 @@ func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, source wor
 	}
 	barrier := steps[outcome.member].resolved
 	if !outcome.failed {
+		// A settled member's failure, like a timer's fire time, can follow
+		// the event that closed the group.
 		// A timer's fire time can follow the event that closed the group.
 		for _, step := range steps {
-			if step.activity == nil && step.child == nil && step.resolved.After(barrier) {
+			if (step.activity == nil && step.child == nil || policy == groupPolicySettle) && step.resolved.After(barrier) {
 				barrier = step.resolved
 			}
 		}

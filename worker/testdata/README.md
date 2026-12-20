@@ -904,3 +904,24 @@ mode, and returns the child's result or its failure.
 | `native-3.71.0-child-options-retry-export.json`, `native-3.71.0-child-options-retry-turns-export.json` | `01ce61c41048a79f98d2fa7aa02993df4f8a923c598346e996f6b342e9a611c4`, `74abcdc0b253a9201b1558bc7e15ce76b3a47d88f9ed8be9b80f03c327aab6db` | Mode `retry`, two attempts with a 1 s backoff: the first run fails, and a second `ChildRunStarted` names it in `retry_of_child_workflow_run_id` before the child completes. |
 | `native-3.71.0-child-options-timeout-export.json`, `native-3.71.0-child-options-timeout-turns-export.json` | `7515c1828108bd06d42a6b0ccbe6eea0d3c79b7c548e08b489a2fbbd1a86c1aa`, `719f331c28768c0bfadf23b05baa2a2b14d2df6209b770d3e65991bb07996a4a` | Mode `timeout`, a 10 s execution and 3 s run timeout: the child sleeps, and `ChildRunFailed` records `timed_out`. |
 | `native-3.71.0-child-options-cleanup-export.json`, `native-3.71.0-child-options-cleanup-turns-export.json` | `41e5102bde9014a4bf00d379da215ca6cdab98693cd9d12b01041601c7609f71`, `54ebec233f09e0d170315af0f04296955f380d419f305f25cfa63a79f5d2258b` | Mode `cleanup`, ID `child-options-cleaned` with a 5 s run timeout and 2 s of cleanup: the child returns the timeout cancellation, and `ChildRunFailed` records `timed_out`. |
+
+## Native parallel failure policies
+
+These ten files are unmodified Native 3.71.0 history exports (the
+published `ghcr.io/durable-workflow/server:3.71.0` image, SQLite, with the
+maintenance loop on and a one-second repair throttle). Each name has a
+schema 2 export and a schema 3 export recorded with
+`DW_WORKFLOW_TURN_ENROLLMENT=true`. workflowtest's
+`TestPublishedDevServerAppliesParallelFailurePolicies` recorded them, and
+`parallel_policy_test.go` defines the same workflow. Its
+`fixture.dev-server-parallel-policy.work` activity fails after one second
+for `fail`, heartbeats until it is cancelled for `slow`, and otherwise
+returns its input.
+
+| Files | SHA-256 | History |
+| --- | --- | --- |
+| `native-3.71.0-parallel-mixed-failure-export.json`, `native-3.71.0-parallel-mixed-failure-turns-export.json` | `3ff585d3c3e02b37e6d9d6ecc1cdeb7b0ebc47142014126b29bcd67637db9543`, `8062e37116e0a0632df93ca86cb8a92e5a20883450bc843d3e31a9cbc10838e0` | A group without a policy of a failing activity and a one-hour timer: the workflow returns after the failure, and the Server records `TimerCancelled` for the open timer as it closes the run. |
+| `native-3.71.0-parallel-policy-propagate-export.json`, `native-3.71.0-parallel-policy-propagate-turns-export.json` | `3670599033420c9f2d21982e8a092a16a8e124493493037be75dd632a288eecb`, `77e56736d1171d20db4e7a32f24886fc613b48e48a8a3a5376a501a3717ba982` | Two activities under `propagate`, which both complete. |
+| `native-3.71.0-parallel-policy-cancel-export.json`, `native-3.71.0-parallel-policy-cancel-turns-export.json` | `1765e93f5bc976fa5af988ce7160966c1dd3487c69b7cf2fbf4ccd111ec77cde`, `a0c37c8e321c56ac030a603c65a01397190260f7d2fae1f9761b4ab2b1acbc53` | `slow`, `fail` and a one-hour timer under `cancel_remaining`: after `ActivityFailed`, the Server records `ActivityCancelled` and `TimerCancelled` with a `parallel_group_cancellation` cause that names it. |
+| `native-3.71.0-parallel-policy-settle-export.json`, `native-3.71.0-parallel-policy-settle-turns-export.json` | `660983c73064e25639d181afc9177f76329711e925942899469ae726a90acc3c`, `de02e9518e752d11dac90264287677c3fce178f259bf1be0e40e430bb2fda696` | `ParallelSettled` over `fail`, a two-second timer, `ok` and a nested group of `ok` and `fail`: the group resumes after the timer, with two failed members. |
+| `native-3.71.0-parallel-policy-settle-futures-export.json`, `native-3.71.0-parallel-policy-settle-futures-turns-export.json` | `b309abf104fc0ba36c83b7e8299e530abee21d16ea798412d24bc337c15ad281`, `73efa3d2fcc1653ee567d59d7235001460041ed8c8a0f1b4aa7d3dfcf6f5a56b` | `AllSettled` over a failing and a passing activity future, with the failing one repeated. |

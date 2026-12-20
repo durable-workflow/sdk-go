@@ -18,6 +18,17 @@ func Parallel(ctx Context, branches []func(Context) error, source Source) error 
 	return ctx.parallel(ctx, branches, source)
 }
 
+// WithParallelPolicy names the failure policy of the group that Parallel
+// starts with the returned context.
+func WithParallelPolicy(ctx Context, policy string) Context {
+	ctx.parallelPolicy = policy
+	return ctx
+}
+
+// ParallelPolicy is the failure policy that the group's caller named, or
+// empty for the default. Branch contexts never carry it.
+func ParallelPolicy(ctx Context) string { return ctx.parallelPolicy }
+
 // ParallelBranch shares the parent observations. Its dispatcher owns the wait.
 // A nil localActivity refuses local activities in the branch.
 func ParallelBranch(parent Context, sleep func(time.Duration, Source) error, activity func(string, string, ActivityOptions, any, Source) error,

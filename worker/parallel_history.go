@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 )
 
 const parallelBatchLimit = 1000
@@ -34,7 +35,21 @@ type parallelBarrierMember struct {
 	parallelPosition
 	kind string
 	nest string
+	// policy is the outermost group's recorded failure policy, or empty
+	// for the default.
+	policy string
 }
+
+// Explicit parallel group failure policies (Server parallel-all-groups
+// contract version 1).
+const (
+	groupPolicyPropagate       = "propagate"
+	groupPolicyCancelRemaining = "cancel_remaining"
+	groupPolicySettle          = "settle"
+)
+
+// groupPolicies lists the policies in the Server's canonical order.
+var groupPolicies = []string{groupPolicyPropagate, groupPolicyCancelRemaining, groupPolicySettle}
 
 func (member parallelBarrierMember) wire() parallelGroup {
 	return member.wireWithKind(member.kind,
@@ -89,7 +104,9 @@ func (group parallelGroup) barrier(sequence int, kind string) (parallelBarrierMe
 	for i, frame := range path {
 		if frame.Index == nil || frame.Base < 1 || frame.Size < 1 || frame.Size > parallelBatchLimit ||
 			frame.Base > math.MaxInt-frame.Size || *frame.Index < 0 || *frame.Index >= frame.Size ||
-			(frame.Mode != "" && frame.Mode != "all") || frame.Policy != "" ||
+			(frame.Mode != "" && frame.Mode != "all") ||
+			// Every frame names the outermost group's policy.
+			frame.Policy != path[0].Policy || (frame.Policy != "" && !slices.Contains(groupPolicies, frame.Policy)) ||
 			(frame.Kind != kind && frame.Kind != "mixed") ||
 			frame.ID != fmt.Sprintf("%s:%d:%d", parallelBarrierPrefix(frame.Kind), frame.Base, frame.Size) {
 			return parallelBarrierMember{}, invalid
@@ -107,7 +124,7 @@ func (group parallelGroup) barrier(sequence int, kind string) (parallelBarrierMe
 	outer := path[0]
 	return parallelBarrierMember{
 		parallelPosition: parallelPosition{base: outer.Base, size: outer.Size, index: *outer.Index},
-		kind:             outer.Kind, nest: nestKey(path[1:]),
+		kind:             outer.Kind, nest: nestKey(path[1:]), policy: outer.Policy,
 	}, nil
 }
 
@@ -184,7 +201,9 @@ type parallelBarrierOutcome struct {
 }
 
 // A barrier wakes on its first recorded activity failure or the last success.
+// A settled barrier wakes only when every member has an outcome.
 func barrierOutcome(steps []replayStep) parallelBarrierOutcome {
+	settle := len(steps) != 0 && steps[0].parallelBarrier.policy == groupPolicySettle
 	var last, failure parallelBarrierOutcome
 	allResolved := true
 	for index, step := range steps {
@@ -200,13 +219,33 @@ func barrierOutcome(steps []replayStep) parallelBarrierOutcome {
 			last = parallelBarrierOutcome{sequence: step.resolvedAt, member: index}
 		}
 	}
-	if failure.failed {
+	if failure.failed && !settle {
 		return failure
 	}
 	if allResolved {
 		return last
 	}
 	return parallelBarrierOutcome{}
+}
+
+// recordBarrierTimerCloseCleanup consumes Native's cancellation of a group's
+// timer that was still open when the run closed: the group returned at a
+// failure, and the workflow closed the run without waiting for the timer.
+func recordBarrierTimerCloseCleanup(event historyEvent, payload stepEvent, steps []replayStep) error {
+	invalid := errors.New("timer close cleanup does not match an open sibling of a failed group")
+	if event.CommandID != "" || event.Recorded.IsZero() || payload.Index < 1 || payload.Index > len(steps) {
+		return invalid
+	}
+	step := &steps[payload.Index-1]
+	group := step.parallelBarrier
+	member, err := payload.parallelGroup.barrier(payload.Index, "timer")
+	if err != nil || group.base == 0 || member != group || len(steps)-group.base+1 < group.size ||
+		stepLeafKind(*step) != "timer" || step.resolvedAt != 0 || step.groupCancelled || payload.TimerID != step.id ||
+		!barrierOutcome(steps[group.base-1:group.base-1+group.size]).failed {
+		return invalid
+	}
+	step.groupCancelled = true
+	return nil
 }
 
 // Native cancels outstanding activities as part of failing the whole run.

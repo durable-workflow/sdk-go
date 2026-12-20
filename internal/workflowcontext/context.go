@@ -75,7 +75,10 @@ type Context struct {
 	// getVersion records or replays a ranged version marker.
 	getVersion func(string, int, int, Source) (int, error)
 	parallel   func(Context, []func(Context) error, Source) error
-	selection  selectionRuntime
+	// parallelPolicy is the failure policy of the group that Parallel
+	// starts with this context, or empty for the default.
+	parallelPolicy string
+	selection      selectionRuntime
 	// externalSignal sends a signal_external_workflow command.
 	externalSignal func(ExternalSignal, Source) (ExternalSignalOutcome, error)
 	// serviceOperation sends a start_service_operation command.
