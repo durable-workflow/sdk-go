@@ -6,6 +6,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.20.0] - 2026-12-20
+
+Go now has the features from the SDK parity round that the PHP, Python,
+Rust and TypeScript SDKs share
+([#449](https://github.com/durable-workflow/sdk-go/issues/449) to
+[#453](https://github.com/durable-workflow/sdk-go/issues/453)):
+
+- client repair and immediate cancel;
+- memo and search attribute upserts;
+- ranged version markers;
+- continue-as-new options and the history budget;
+- timeout cleanup;
+- child workflow options;
+- parallel failure policies;
+- heartbeat resume;
+- inbound message streams.
+
+The features that need Server support are gated on what Native advertises
+(Native 3.71.0). Replay also accepts the exports of runs that were closed by
+the Server, that timed out, or that ended with message stream records.
+Histories recorded by v1.19.0 replay unchanged. The release passed
+cross-release replay against v1.19.0 in both directions before tagging.
+
 ### Added
 
 - `Handle.Repair` asks the Server to repair the selected run
@@ -2703,7 +2726,8 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.19.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.20.0...HEAD
+[1.20.0]: https://github.com/durable-workflow/sdk-go/compare/v1.19.0...v1.20.0
 [1.19.0]: https://github.com/durable-workflow/sdk-go/compare/v1.18.0...v1.19.0
 [1.18.0]: https://github.com/durable-workflow/sdk-go/compare/v1.17.1...v1.18.0
 [1.17.1]: https://github.com/durable-workflow/sdk-go/compare/v1.17.0...v1.17.1
