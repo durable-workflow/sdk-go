@@ -130,6 +130,7 @@ type workflowCommand struct {
 	conditionFields
 	localActivityFields
 	*serviceOperationFields
+	metadataFields
 	WorkflowStream *workflowStreamDirective `json:"workflow_stream,omitempty"`
 	workflowcontext.ActivityTimeouts
 	TaskQueue          string                               `json:"queue,omitempty"`
@@ -181,6 +182,7 @@ type replayStep struct {
 	service                 *serviceCallStep
 	patch                   *workflowPatchMarker
 	numericVersion          bool
+	metadata                *metadataStep
 	signal                  *signalStep
 	condition               *conditionStep
 	cancellation            *cancellationReplay
@@ -311,6 +313,9 @@ type workflowReplay struct {
 	streamIdentity   string
 	streamOrdinal    int
 	streamDirectives bool
+	// metadata records which memo and search attribute upserts the worker
+	// negotiated with the Server.
+	metadata metadataCapabilities
 }
 
 type replayOptions struct {
@@ -352,6 +357,7 @@ type replayOptions struct {
 	prepared           *preparedLocalSupport
 	streamIdentity     string
 	streamDirectives   bool
+	metadata           metadataCapabilities
 	// identity is the run's workflow and run ID that workflow code reads.
 	identity workflowcontext.Identity
 }
@@ -420,7 +426,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		serviceOperations: options.serviceOperations,
 		scopes:            recorded.scopes, cancellationScopes: options.cancellationScopes, scopeDelivery: options.scopeDelivery,
 		local: options.local, prepared: options.prepared, streamIdentity: options.streamIdentity, streamDirectives: options.streamDirectives,
-		identity: options.identity,
+		identity: options.identity, metadata: options.metadata,
 	}
 	if origin, ok := scheduleOrigin(commands); ok {
 		r.scheduleOrigin = &origin
@@ -516,6 +522,7 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 	ctx = workflowcontext.WithStreamRuntime(ctx, r.emitStream)
 	ctx = workflowcontext.WithExternalSignalRuntime(ctx, r.signalExternal)
 	ctx = workflowcontext.WithServiceOperationRuntime(ctx, r.callServiceOperation)
+	ctx = workflowcontext.WithMetadataRuntime(ctx, r.upsertMetadata)
 	ctx = workflowcontext.WithParallelRuntime(ctx, r.parallel)
 	ctx = workflowcontext.WithSelectionRuntime(ctx, r.selectMembers)
 	ctx = workflowcontext.WithPatchRuntime(ctx, func(id string, source workflowcontext.Source) (bool, error) {
@@ -824,6 +831,9 @@ func (step replayStep) kind() string {
 	}
 	if step.patch != nil {
 		return "version marker"
+	}
+	if step.metadata != nil {
+		return step.metadata.kind()
 	}
 	if step.signal != nil {
 		return "signal"

@@ -248,6 +248,45 @@ a live read, paged with `NextPageToken`, and it needs a Server that advertises
 `workflow_version_usage` (Native 3.12.0 and later) and an operator or admin
 token.
 
+### Update the memo and search attributes
+
+Workflow code changes its run's memo and search attributes as it goes, and
+`client.Describe` reads them back:
+
+```go
+err := workflow.UpsertMemo(ctx, map[string]any{"stage": "shipped", "draft": nil})
+err = workflow.UpsertSearchAttributes(ctx,
+	workflow.SearchAttributeKeyword("Stage", "shipped"),
+	workflow.SearchAttributeDatetime("ShippedAt", shippedAt),
+	workflow.RemoveSearchAttribute("Attempts"),
+)
+
+description, err := client.Describe(ctx, handle)
+memo, attributes := description.Memo(), description.SearchAttributes()
+```
+
+Each upsert merges into what the run already has: a `nil` memo value and
+`workflow.RemoveSearchAttribute` remove a key. A search attribute names its
+type with its constructor, one of string, keyword, keyword list, int, float,
+bool and datetime. The Server trims strings and treats an empty string as a
+removal. Keys are 1 to 64 letters, digits, `_`, `.`, `:` or `-`, not an
+integer. A memo upsert takes up to 100 keys, with values of at most
+10,240 bytes and 65,536 bytes in all.
+
+An upsert doesn't wait: it joins the workflow task's completion and is
+recorded as `MemoUpserted` or `SearchAttributesUpserted`. Replay compares
+each upsert with the recorded one. A different memo fails with
+`memo_update_mismatch`, a different search attribute value or type with
+`search_attribute_value_mismatch` or `search_attribute_type_mismatch`, and a
+missing or extra upsert with `recorded_command_mismatch`. Each of these
+blocks replay until the run is repaired.
+
+The worker registers `memo_upserts` and `typed_search_attributes` where the
+Server advertises `workflow_memo_updates` and `typed_search_attributes`
+(Native 3.71.0), and the Server routes a run with these events only to such
+workers. Without them an upsert fails the workflow task. The PHP, Python,
+Rust and TypeScript SDKs record the same commands.
+
 ### Update input and replay failures
 
 Register an optional admission check with `worker.RegisterUpdateValidator`

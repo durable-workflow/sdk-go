@@ -76,11 +76,13 @@ type Context struct {
 	externalSignal func(ExternalSignal, Source) (ExternalSignalOutcome, error)
 	// serviceOperation sends a start_service_operation command.
 	serviceOperation func(ServiceOperation, any, Source) (ServiceOperationOutcome, error)
-	offline          bool
-	pause            func() func()
-	atOperation      func(ReadOnlyContext)
-	interrupted      func() bool
-	scopes           *ScopeRuntime
+	// metadata sends an upsert_memo or upsert_search_attributes command.
+	metadata    func(MetadataUpsert, Source) error
+	offline     bool
+	pause       func() func()
+	atOperation func(ReadOnlyContext)
+	interrupted func() bool
+	scopes      *ScopeRuntime
 }
 
 var silentLogger = slog.New(slog.DiscardHandler)

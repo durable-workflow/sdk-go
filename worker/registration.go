@@ -254,14 +254,17 @@ type Registration struct {
 	externalSignals bool
 	// serviceOperations is set when the Server lists start_service_operation.
 	serviceOperations bool
-	patchIDs          map[string]struct{}
-	metrics           metrics.Recorder
-	readyAge          bool
-	payloadLimits     workerPayloadLimits
-	payloadCodec      payload.Codec
-	namespace         string
-	externalPayload   transport.ExternalPayloadTransport
-	payloadStorage    transport.ExternalPayloadNamespace
+	// metadata records the memo and search attribute upserts this worker
+	// advertised.
+	metadata        metadataCapabilities
+	patchIDs        map[string]struct{}
+	metrics         metrics.Recorder
+	readyAge        bool
+	payloadLimits   workerPayloadLimits
+	payloadCodec    payload.Codec
+	namespace       string
+	externalPayload transport.ExternalPayloadTransport
+	payloadStorage  transport.ExternalPayloadNamespace
 	// offloadResults extends result offload to unprotected payloads.
 	// Protected results are always eligible; see offloadsResults.
 	offloadResults bool
@@ -546,9 +549,11 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 				WorkerSessions struct {
 					Supported bool `json:"supported"`
 				} `json:"worker_sessions"`
-				PreparedLocal         bool     `json:"prepared_local_activities"`
-				PreparedLocalGroups   bool     `json:"prepared_local_activity_groups"`
-				PreparedLocalPolicies []string `json:"prepared_local_activity_cancellation_policies"`
+				MemoUpdates           json.RawMessage `json:"workflow_memo_updates"`
+				TypedAttributes       json.RawMessage `json:"typed_search_attributes"`
+				PreparedLocal         bool            `json:"prepared_local_activities"`
+				PreparedLocalGroups   bool            `json:"prepared_local_activity_groups"`
+				PreparedLocalPolicies []string        `json:"prepared_local_activity_cancellation_policies"`
 			} `json:"server_capabilities"`
 		} `json:"worker_protocol"`
 	}
@@ -769,6 +774,19 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 	if argumentsFlag.name != "" {
 		request.Capabilities = append(request.Capabilities, argumentsFlag.name)
 	}
+	// Workflow code upserts the memo and search attributes only where the
+	// Server advertises the commands. Native routes a run whose history has
+	// such upserts only to workers that declare them.
+	metadata := metadataCapabilities{
+		memo:       workflowSlots > 0 && supportedDescriptor(ad.ServerCapabilities.MemoUpdates),
+		attributes: workflowSlots > 0 && supportedDescriptor(ad.ServerCapabilities.TypedAttributes),
+	}
+	if metadata.memo {
+		request.Capabilities = append(request.Capabilities, memoUpsertsCapability)
+	}
+	if metadata.attributes {
+		request.Capabilities = append(request.Capabilities, typedAttributesCapability)
+	}
 	offerTurns := workflowSlots > 0 && ad.ServerCapabilities.WorkflowTurns.supportsWorkflowTurns()
 	if offerTurns {
 		request.CapabilityManifest[workflowTurnsCapability] = capabilityDeclaration{Supported: true, MinimumProtocolVersion: workflowTurnsProtocol}
@@ -871,6 +889,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 			response.ServerCapabilities.supportsExternalSignals(),
 		serviceOperations: ad.ServerCapabilities.supportsServiceOperations() &&
 			response.ServerCapabilities.supportsServiceOperations(),
+		metadata:             metadata,
 		patchIDs:             patchIDs,
 		metrics:              config.Metrics,
 		readyAge:             string(ad.ServerCapabilities.ClaimedTaskReadyAge) == "true",
