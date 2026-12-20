@@ -92,6 +92,34 @@ info, _ := worker.ActivityInfoFromContext(ctx)
 key := info.WorkflowID + "/" + info.ExecutionID // stable across retries
 ```
 
+### Start options
+
+`client.StartOptions` also carries the Server's start policies and metadata.
+Each is sent only when set:
+
+```go
+handle, err := client.Start(ctx, c, orderFlow, client.StartOptions{
+	WorkflowID:       "order-42",
+	TaskQueue:        "orders",
+	DuplicatePolicy:  client.DuplicatePolicyUseExisting,
+	ExecutionTimeout: 24 * time.Hour,
+	RunTimeout:       time.Hour,
+	Memo:             map[string]any{"customer": "acme"},
+	SearchAttributes: map[string]any{"Region": "eu"},
+}, Order{ID: "42"})
+```
+
+By default a start whose workflow ID already has a run is refused with
+`instance_already_started`. `client.DuplicatePolicyUseExisting` returns the
+open run instead, so a retried start joins the run it already started;
+`handle.StartOutcome` is then `returned_existing_active`. A closed run is
+refused under either policy. The Server enforces the timeouts, which are
+whole seconds: `ExecutionTimeout` covers every run of the workflow,
+including continue-as-new successors, and `RunTimeout` covers this run.
+The memo is stored with the run, and the search attributes are indexed for
+visibility queries. `client.SignalWithStart` takes the same options for the
+run it starts.
+
 ### Signal-with-start
 
 `client.SignalWithStart` starts a workflow, or reuses its open run, and admits

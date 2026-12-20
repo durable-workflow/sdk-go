@@ -1,0 +1,22 @@
+{
+  "$schema": "https://raw.githubusercontent.com/durable-workflow/.github/main/regression-corpus/evidence-schema.json",
+  "fixture_schema": "durable-workflow.replay-regression/v1",
+  "id": "duplicate-start-refusals",
+  "protocol_version": "1.20",
+  "bindings": ["go"],
+  "workflow": {"type": "fixture.dev-server-start-options", "signal": "fixture.dev-server-start-options.release", "arguments": "wwHioz3/VYAiNwwCDgAA"},
+  "history": [
+    {"sequence": 1, "type": "StartAccepted", "recorded_at": "2026-12-20T13:35:33.408000Z", "payload": {"workflow_instance_id": "start-options-1", "workflow_run_id": "01MA9TMBGZTBRFP9FEYGST2ZDV", "workflow_type": "fixture.dev-server-start-options", "workflow_command_id": "01MA9TMBGZTBRFP9FEYGST2ZDW", "outcome": "started_new"}},
+    {"sequence": 2, "type": "WorkflowStarted", "recorded_at": "2026-12-20T13:35:33.408000Z", "payload": {"workflow_instance_id": "start-options-1", "workflow_run_id": "01MA9TMBGZTBRFP9FEYGST2ZDV", "workflow_type": "fixture.dev-server-start-options", "workflow_command_id": "01MA9TMBGZTBRFP9FEYGST2ZDW"}},
+    {"sequence": 3, "type": "StartRejected", "recorded_at": "2026-12-20T13:35:33.424000Z", "payload": {"workflow_command_id": "01MA9TMBHGNYJEC2RX3CB4G4RQ", "workflow_instance_id": "start-options-1", "workflow_run_id": "01MA9TMBGZTBRFP9FEYGST2ZDV", "workflow_type": "fixture.dev-server-start-options", "outcome": "rejected_duplicate", "rejection_reason": "instance_already_started"}},
+    {"sequence": 4, "type": "StartRejected", "recorded_at": "2026-12-20T13:35:33.441000Z", "payload": {"workflow_command_id": "01MA9TMBJ184BH2GMQJCZX0RGY", "workflow_instance_id": "start-options-1", "workflow_run_id": "01MA9TMBGZTBRFP9FEYGST2ZDV", "workflow_type": "fixture.dev-server-start-options", "outcome": "rejected_duplicate", "rejection_reason": "instance_already_started"}},
+    {"sequence": 5, "type": "SignalWaitOpened", "recorded_at": "2026-12-20T13:35:33.448000Z", "payload": {"signal_name": "fixture.dev-server-start-options.release", "signal_wait_id": "01MA9TMBJ8111KAPMC2ANAS7RT", "sequence": 1}},
+    {"sequence": 6, "type": "StartAccepted", "recorded_at": "2026-12-20T13:35:33.454000Z", "payload": {"workflow_command_id": "01MA9TMBJDJZDADG712HS48S98", "workflow_instance_id": "start-options-1", "workflow_run_id": "01MA9TMBGZTBRFP9FEYGST2ZDV", "workflow_type": "fixture.dev-server-start-options", "outcome": "returned_existing_active", "rejection_reason": null}},
+    {"sequence": 7, "type": "SignalReceived", "recorded_at": "2026-12-20T13:35:33.460000Z", "payload": {"workflow_command_id": "01MA9TMBJKTPGMGZB356MBCDFR", "signal_id": "01MA9TMBJKTPGMGZB356MBCDFS", "workflow_instance_id": "start-options-1", "workflow_run_id": "01MA9TMBGZTBRFP9FEYGST2ZDV", "signal_name": "fixture.dev-server-start-options.release", "signal_wait_id": "01MA9TMBJ8111KAPMC2ANAS7RT", "arguments": {"codec": "avro", "blob": "wwHioz3/VYAiNwwCDgAA"}, "payload_codec": "avro"}},
+    {"sequence": 8, "type": "MessageCursorAdvanced", "recorded_at": "2026-12-20T13:35:33.479000Z", "payload": {"stream_key": "instance:start-options-1", "previous_position": 0, "new_position": 1}},
+    {"sequence": 9, "type": "SignalApplied", "recorded_at": "2026-12-20T13:35:33.479000Z", "payload": {"workflow_command_id": "01MA9TMBJKTPGMGZB356MBCDFR", "signal_id": "01MA9TMBJKTPGMGZB356MBCDFS", "signal_name": "fixture.dev-server-start-options.release", "value": {"codec": "avro", "blob": "wwHioz3/VYAiNw4A"}, "signal_wait_id": "01MA9TMBJ8111KAPMC2ANAS7RT", "sequence": 1}},
+    {"sequence": 10, "type": "WorkflowCompleted", "recorded_at": "2026-12-20T13:35:33.480000Z", "payload": {"output": {"codec": "avro", "blob": "wwHioz3/VYAiNwoQcmVsZWFzZWQ="}, "payload_codec": "avro"}},
+    {"sequence": 11, "type": "StartRejected", "recorded_at": "2026-12-20T13:35:33.722000Z", "payload": {"workflow_command_id": "01MA9TMBTSQEDBYBCQYP1PDSC5", "workflow_instance_id": "start-options-1", "workflow_run_id": "01MA9TMBGZTBRFP9FEYGST2ZDV", "workflow_type": "fixture.dev-server-start-options", "outcome": "rejected_duplicate", "rejection_reason": "instance_already_started"}}
+  ],
+  "expected": {"result": "released"}
+}

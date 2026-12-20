@@ -260,6 +260,16 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 				return nil, nil, errors.New("workflow history repeats its start")
 			}
 			continue
+		case "StartRejected":
+			// A start refused as a duplicate, under either duplicate policy,
+			// records the refusal on the run it found. It authors nothing.
+			var start struct {
+				Outcome string `json:"outcome"`
+			}
+			if json.Unmarshal(event.Payload, &start) != nil || start.Outcome != "rejected_duplicate" {
+				return nil, nil, errors.New("workflow history records an unknown start refusal")
+			}
+			continue
 		case "RepairRequested":
 			// A control-plane repair can replace the delivering task while
 			// leaving the authored commands and their inputs intact.

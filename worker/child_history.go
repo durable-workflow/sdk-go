@@ -212,7 +212,8 @@ func childPolicy(policy string) string {
 // outcome. ParentClosePolicyApplied and ParentClosePolicyFailed record the
 // parent-close policies of its children. ActivityCancellationAcknowledged
 // records an activity worker that acknowledged a cancellation only after the
-// run had closed. The workflow authored none of them, so replay ends at the
+// run had closed. StartRejected records a duplicate start refused after the
+// run closed. The workflow authored none of them, so replay ends at the
 // outcome. An acknowledgement is dropped only when the run's outcome precedes
 // it; in an open run it is an ordinary activity stop. At least one event
 // always remains.
@@ -221,7 +222,7 @@ func withoutParentCloseRecords[E any](history []E, kind func(E) string) []E {
 	acknowledged := false
 	for end > 1 {
 		switch kind(history[end-1]) {
-		case "ParentClosePolicyApplied", "ParentClosePolicyFailed":
+		case "ParentClosePolicyApplied", "ParentClosePolicyFailed", "StartRejected":
 			end--
 			continue
 		case "ActivityCancellationAcknowledged":

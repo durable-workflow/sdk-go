@@ -19,19 +19,108 @@ import (
 
 var workflowIDPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 
-// StartOptions identifies the new execution and the task queue that serves it.
+// StartOptions identifies the new execution and the task queue that serves
+// it, and sets the policies and metadata the Server records when it starts
+// the run. Zero fields are not sent, so the Server's defaults apply.
 type StartOptions struct {
 	WorkflowID string
 	TaskQueue  string
+	// DuplicatePolicy decides what happens when WorkflowID already has a
+	// run. Empty leaves it to the Server, which uses DuplicatePolicyFail.
+	DuplicatePolicy DuplicatePolicy
+	// ExecutionTimeout bounds the whole workflow execution, across every
+	// run including continue-as-new successors. RunTimeout bounds the run
+	// this call starts. The Server enforces both: a run past its deadline
+	// closes as failed with closed reason timed_out. Each must be whole
+	// seconds from one second to 3153600000 seconds. Zero leaves the
+	// timeout unset. A namespace maximum, when one is configured, supplies
+	// an unset timeout and lowers a larger one.
+	ExecutionTimeout time.Duration
+	RunTimeout       time.Duration
+	// Memo is recorded with the run and returned by describe and list
+	// calls, but is not indexed. Values are JSON-encoded. The Server takes
+	// at most 100 entries whose keys are 1 to 64 ASCII letters, digits or
+	// ._:- and not integers, and refuses others with
+	// workflow_memo_validation_failed. A nil value is dropped.
+	Memo map[string]any
+	// SearchAttributes are indexed with the run so visibility queries can
+	// find it. Keys start with a letter and contain only letters, digits
+	// and underscores. A value must be a scalar, or a list of strings for a
+	// keyword_list attribute, and must match the attribute's registered
+	// type. The Server refuses others with validation_failed.
+	SearchAttributes map[string]any
 }
+
+// DuplicatePolicy decides what Start does when the workflow ID already has a
+// run. Neither policy replaces a run or reuses a closed one.
+type DuplicatePolicy string
+
+const (
+	// DuplicatePolicyFail refuses the start with instance_already_started
+	// when the workflow ID already has a run, open or closed. It is the
+	// Server's default.
+	DuplicatePolicyFail DuplicatePolicy = "fail"
+	// DuplicatePolicyUseExisting returns the open run when the workflow ID
+	// has one, with StartOutcomeReturnedExistingActive. That run keeps its
+	// input, timeouts, memo and search attributes. A closed run is still
+	// refused with instance_already_started.
+	DuplicatePolicyUseExisting DuplicatePolicy = "use-existing"
+)
 
 // Handle identifies a selected run whose successful result has type Out.
 type Handle[Out any] struct {
 	// WorkflowID is the external workflow instance ID.
 	WorkflowID string
 	// RunID identifies the selected run.
-	RunID  string
-	client *Client
+	RunID string
+	// StartOutcome reports how Start or SignalWithStart selected the run:
+	// StartOutcomeStartedNew for a new run, or
+	// StartOutcomeReturnedExistingActive for an open run that
+	// DuplicatePolicyUseExisting returned. It is empty on a handle from
+	// SelectRun or SelectWorkflow, or when the Server reported no outcome.
+	StartOutcome string
+	client       *Client
+}
+
+// maxWorkflowTimeout is the Server's largest start timeout, in seconds.
+const maxWorkflowTimeout = 3_153_600_000
+
+// startFields are the optional start request fields that StartOptions set.
+type startFields struct {
+	DuplicatePolicy  DuplicatePolicy `json:"duplicate_policy,omitempty"`
+	ExecutionTimeout int64           `json:"execution_timeout_seconds,omitempty"`
+	RunTimeout       int64           `json:"run_timeout_seconds,omitempty"`
+	Memo             map[string]any  `json:"memo,omitempty"`
+	SearchAttributes map[string]any  `json:"search_attributes,omitempty"`
+}
+
+// fields checks the optional start fields and returns their request form.
+func (options StartOptions) fields() (startFields, error) {
+	switch options.DuplicatePolicy {
+	case "", DuplicatePolicyFail, DuplicatePolicyUseExisting:
+	default:
+		return startFields{}, errors.New("duplicate policy must be fail or use-existing")
+	}
+	fields := startFields{DuplicatePolicy: options.DuplicatePolicy}
+	for _, timeout := range []struct {
+		duration time.Duration
+		seconds  *int64
+	}{{options.ExecutionTimeout, &fields.ExecutionTimeout}, {options.RunTimeout, &fields.RunTimeout}} {
+		if timeout.duration == 0 {
+			continue
+		}
+		if timeout.duration < time.Second || timeout.duration%time.Second != 0 || timeout.duration/time.Second > maxWorkflowTimeout {
+			return startFields{}, errors.New("workflow timeouts must be whole seconds from 1 to 3153600000")
+		}
+		*timeout.seconds = int64(timeout.duration / time.Second)
+	}
+	if len(options.Memo) != 0 {
+		fields.Memo = options.Memo
+	}
+	if len(options.SearchAttributes) != 0 {
+		fields.SearchAttributes = options.SearchAttributes
+	}
+	return fields, nil
 }
 
 type payloadEnvelope struct {
@@ -56,7 +145,12 @@ func (e *payloadEnvelope) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-// Start starts a typed workflow with one input struct.
+// Start starts a typed workflow with one input struct. Refusals are *Error
+// values whose Code is the Server's reason, for example
+// instance_already_started when the workflow ID already has a run that
+// options.DuplicatePolicy doesn't return, workflow_memo_validation_failed for
+// a memo the Server refuses, or validation_failed for invalid search
+// attributes.
 func Start[In, Out any](ctx context.Context, c *Client, ref durableworkflow.WorkflowRef[In, Out], options StartOptions, input In) (*Handle[Out], error) {
 	if reflect.TypeFor[In]().Kind() != reflect.Struct {
 		return nil, errors.New("workflow input type must be a struct")
@@ -66,6 +160,7 @@ func Start[In, Out any](ctx context.Context, c *Client, ref durableworkflow.Work
 
 // StartNamed starts a workflow by its wire name with positional arguments.
 // It is intended for workflows whose definition lives outside the Go SDK.
+// It reports refusals as Start does.
 func (c *Client) StartNamed(ctx context.Context, name string, options StartOptions, arguments ...any) (*Handle[any], error) {
 	if arguments == nil {
 		arguments = []any{}
@@ -101,6 +196,10 @@ func start[Out any](ctx context.Context, c *Client, name string, options StartOp
 	if !names.Valid(options.TaskQueue) {
 		return nil, errors.New("task queue must be a UTF-8 name of 1 to 255 bytes")
 	}
+	fields, err := options.fields()
+	if err != nil {
+		return nil, err
+	}
 	input, err := c.encodeArguments(payload.WorkflowInput, arguments)
 	if err != nil {
 		return nil, err
@@ -111,12 +210,14 @@ func start[Out any](ctx context.Context, c *Client, name string, options StartOp
 		TaskQueue    string              `json:"task_queue"`
 		Input        payloadEnvelope     `json:"input"`
 		Trace        *tracewire.Envelope `json:"observability_context,omitempty"`
+		startFields
 	}{
 		WorkflowID:   options.WorkflowID,
 		WorkflowType: name,
 		TaskQueue:    options.TaskQueue,
 		Input:        input,
 		Trace:        c.traceContext(ctx, "start"),
+		startFields:  fields,
 	}
 	if err := c.offloadInputs(ctx, "start workflow", &body, &body.Input); err != nil {
 		return nil, err
@@ -125,6 +226,7 @@ func start[Out any](ctx context.Context, c *Client, name string, options StartOp
 	var result struct {
 		WorkflowID string `json:"workflow_id"`
 		RunID      string `json:"run_id"`
+		Outcome    string `json:"outcome"`
 	}
 	if err := c.request(ctx, "start workflow", http.MethodPost, "/api/workflows", body, &result); err != nil {
 		return nil, err
@@ -132,7 +234,16 @@ func start[Out any](ctx context.Context, c *Client, name string, options StartOp
 	if result.WorkflowID != options.WorkflowID || result.RunID == "" {
 		return nil, &Error{Operation: "start workflow", Endpoint: c.http.Endpoint(), Code: "invalid_execution_identity"}
 	}
-	return &Handle[Out]{WorkflowID: result.WorkflowID, RunID: result.RunID, client: c}, nil
+	switch result.Outcome {
+	case "", StartOutcomeStartedNew:
+	case StartOutcomeReturnedExistingActive:
+		if options.DuplicatePolicy != DuplicatePolicyUseExisting {
+			return nil, &Error{Operation: "start workflow", Endpoint: c.http.Endpoint(), Code: "invalid_start_outcome"}
+		}
+	default:
+		return nil, &Error{Operation: "start workflow", Endpoint: c.http.Endpoint(), Code: "invalid_start_outcome"}
+	}
+	return &Handle[Out]{WorkflowID: result.WorkflowID, RunID: result.RunID, StartOutcome: result.Outcome, client: c}, nil
 }
 
 // Result waits for the selected run's result until ctx ends. A closed run

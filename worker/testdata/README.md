@@ -729,3 +729,20 @@ the workflow's own `WorkflowID` and `RunID`. Its first run continued as new;
 this successor waits for `fixture.dev-server-identity.finish` and returns
 both identities. `TestReplayPublishedNativeIdentityExport` replays the
 export, and refuses it with another workflow ID.
+## Native duplicate starts
+
+`native-3.70.1-duplicate-starts-export.json` is the unmodified history export
+of run `01MA9TMBGZTBRFP9FEYGST2ZDV` of workflow `start-options-1`, recorded
+on the CLI 2.35.1 development server (Native 3.70.1) by the `workflowtest`
+start-options test (sdk-go#448). SHA-256
+`7f19a64e13533ec6e9012dfee4827468481617c1f83c1ff8862eb605d12c49c5`.
+
+The `fixture.dev-server-start-options` workflow waits for one
+`fixture.dev-server-start-options.release` signal and returns `"released"`.
+While the run was open, two starts with the `fail` policy were refused
+(`StartRejected` 3 and 4) and a `use-existing` start returned the run
+(`StartAccepted` 6). After the run completed at 10, one more start was
+refused (`StartRejected` 11). Native records every refusal on the run it
+found. `TestReplayPublishedNativeDuplicateStarts` replays the export, and
+`testdata/replay-regressions/duplicate-start-refusals.json` keeps the same
+history with the payload fields replay reads.
