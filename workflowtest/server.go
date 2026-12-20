@@ -32,6 +32,17 @@ type DevServer struct {
 	endpoint string
 	token    string
 	client   *http.Client
+	// process is the running dw command, or nil for a server this package
+	// didn't start.
+	process *devProcess
+}
+
+// devProcess is one dw server:start-dev command and its data directory.
+type devProcess struct {
+	binary  string
+	dataDir string
+	cmd     *exec.Cmd
+	done    chan struct{}
 }
 
 // Endpoint returns the loopback URL to use in SDK configuration.
@@ -51,32 +62,73 @@ func StartDevServer(t testing.TB) *DevServer {
 	if err != nil {
 		t.Fatalf("prepare Durable Workflow dev server: %v", err)
 	}
-
-	token := rand.Text()
-	dataDir := filepath.Join(t.TempDir(), "native")
-	cmd := devServerCommand(binary, dataDir, token)
-	stderr := &startupStderr{credentials: []string{token, os.Getenv("DW_AUTH_TOKEN"), os.Getenv("DURABLE_WORKFLOW_AUTH_TOKEN")}}
-	cmd.Stderr = stderr
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatalf("capture dw startup address: %v", err)
-	}
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start dw %s: %v", cliVersion, err)
-	}
 	client := &http.Client{
 		Transport: &http.Transport{},
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}
-	announced := make(chan string, 1)
-	done := make(chan struct{})
-	var waitErr error
+	server := &DevServer{token: rand.Text(), client: client,
+		process: &devProcess{binary: binary, dataDir: filepath.Join(t.TempDir(), "native")}}
 	t.Cleanup(func() {
 		defer client.CloseIdleConnections()
-		stopServer(cmd, done)
+		server.process.stop()
 	})
+	if err := server.launch(ctx, "0"); err != nil {
+		t.Fatal(err)
+	}
+	return server
+}
+
+// Restart stops the dev server and starts it again on the same address,
+// with the same data directory and token, as an operator restarts a
+// Server. Durable state survives: clients and workers configured with
+// Endpoint reconnect to the same runs, task queues and histories.
+func (s *DevServer) Restart(t testing.TB) {
+	t.Helper()
+	if s == nil || s.process == nil {
+		t.Fatal("restart requires a dev server that StartDevServer started")
+	}
+	address, err := url.Parse(s.endpoint)
+	if err != nil {
+		t.Fatalf("restart dev server: %v", err)
+	}
+	s.process.stop()
+	s.client.CloseIdleConnections()
+	ctx, cancel := context.WithTimeout(t.Context(), startupTimeout)
+	defer cancel()
+	// The stopped process may hold the port briefly.
+	for {
+		err = s.launch(ctx, address.Port())
+		if err == nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("restart dev server on %s: %v", s.endpoint, err)
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
+// launch starts dw on port, or on a free port for "0", and waits until it
+// is ready at the announced endpoint.
+func (s *DevServer) launch(ctx context.Context, port string) error {
+	process := s.process
+	cmd := devServerCommand(process.binary, process.dataDir, s.token, port)
+	stderr := &startupStderr{credentials: []string{s.token, os.Getenv("DW_AUTH_TOKEN"), os.Getenv("DURABLE_WORKFLOW_AUTH_TOKEN")}}
+	cmd.Stderr = stderr
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return fmt.Errorf("capture dw startup address: %w", err)
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("start dw %s: %w", cliVersion, err)
+	}
+	announced := make(chan string, 1)
+	done := make(chan struct{})
+	process.cmd, process.done = cmd, done
+	var waitErr error
 	go func() {
 		scanner := bufio.NewScanner(stdout)
 		for scanner.Scan() {
@@ -92,22 +144,31 @@ func StartDevServer(t testing.TB) *DevServer {
 
 	select {
 	case endpoint := <-announced:
-		server := &DevServer{endpoint: endpoint, token: token, client: client}
-		if err := server.waitUntilReady(ctx, done); err != nil {
-			t.Fatalf("Durable Workflow dev server at %s: %v%s", endpoint, err, stderr.suffix())
+		if s.endpoint != "" && endpoint != s.endpoint {
+			process.stop()
+			return fmt.Errorf("dw announced %s, not %s", endpoint, s.endpoint)
 		}
-		return server
+		s.endpoint = endpoint
+		if err := s.waitUntilReady(ctx, done); err != nil {
+			return fmt.Errorf("Durable Workflow dev server at %s: %w%s", endpoint, err, stderr.suffix())
+		}
+		return nil
 	case <-done:
-		t.Fatalf("dw %s exited before announcing a loopback endpoint (%v)%s", cliVersion, waitErr, stderr.suffix())
+		return fmt.Errorf("dw %s exited before announcing a loopback endpoint (%v)%s", cliVersion, waitErr, stderr.suffix())
 	case <-ctx.Done():
-		t.Fatalf("wait for dw %s loopback endpoint: %v%s", cliVersion, ctx.Err(), stderr.suffix())
+		return fmt.Errorf("wait for dw %s loopback endpoint: %w%s", cliVersion, ctx.Err(), stderr.suffix())
 	}
-	return nil
 }
 
-func devServerCommand(binary, dataDir, token string) *exec.Cmd {
+func (process *devProcess) stop() {
+	if process != nil && process.cmd != nil {
+		stopServer(process.cmd, process.done)
+	}
+}
+
+func devServerCommand(binary, dataDir, token, port string) *exec.Cmd {
 	cmd := exec.Command(binary, "server:start-dev", "--host=127.0.0.1",
-		"--port=0", "--db=sqlite", "--data-dir="+dataDir, "--token-file=-")
+		"--port="+port, "--db=sqlite", "--data-dir="+dataDir, "--token-file=-")
 	cmd.Stdin = strings.NewReader(token + "\n")
 	cmd.WaitDelay = stopTimeout
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(entry string) bool {

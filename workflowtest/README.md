@@ -14,6 +14,11 @@ cfg := client.Config{Endpoint: server.Endpoint(), Token: server.Token()}
 Use `server.ExportHistory(ctx, handle.WorkflowID, handle.RunID)` to capture the
 selected run as a Native v2 history bundle. The bundle limit is 64 MiB.
 
+`server.Restart(t)` stops the dev server and starts it again on the same
+address, with the same data directory and credential, so a test can check
+what survives a Server restart. Workers and clients keep their
+configuration and reconnect.
+
 The first use downloads the platform executable for [CLI 2.36.0](https://github.com/durable-workflow/cli/releases/tag/2.36.0)
 from its GitHub release. The helper checks length and SHA-256 before caching
 the file and verifies it again on each use. The cache lives under
@@ -35,4 +40,9 @@ applied at a parallel group, and large payloads stored in the dev server's
 local external payload storage, and large update and side-effect results
 stored by reference. CLI 2.36.0's development server reports its embedded
 Native release ([cli#202](https://github.com/durable-workflow/cli/issues/202)),
-which the result offload needs.
+which the result offload needs. The live checks also cover the Go SDK v1.20.0
+features against Native 3.71.0: repair, immediate cancel, memo and search
+attribute upserts, ranged versions, continue-as-new options, the history
+budget, timeout cleanup, child workflow options, parallel failure policies,
+heartbeat resume, and the five message stream scenarios of the Server's
+conformance manifest, including a Server restart.

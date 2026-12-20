@@ -27,7 +27,7 @@ func TestDevServerCommandSuppliesCredentialOnStdin(t *testing.T) {
 	const fixture = "fixture-dev-credential"
 	t.Setenv("DW_AUTH_TOKEN", "parent-sdk-fixture")
 	t.Setenv("DURABLE_WORKFLOW_AUTH_TOKEN", "parent-cli-fixture")
-	cmd := devServerCommand("dw", t.TempDir(), fixture)
+	cmd := devServerCommand("dw", t.TempDir(), fixture, "0")
 	if !slices.Contains(cmd.Args, "--token-file=-") {
 		t.Fatal("dw command did not select standard input")
 	}
