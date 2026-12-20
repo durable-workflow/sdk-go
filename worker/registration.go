@@ -554,6 +554,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 				PreparedLocal         bool            `json:"prepared_local_activities"`
 				PreparedLocalGroups   bool            `json:"prepared_local_activity_groups"`
 				PreparedLocalPolicies []string        `json:"prepared_local_activity_cancellation_policies"`
+				TimeoutCleanup        json.RawMessage `json:"timeout_cleanup"`
 			} `json:"server_capabilities"`
 		} `json:"worker_protocol"`
 	}
@@ -715,6 +716,16 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 	}
 	if cooperativeActivity || cooperativeWorkflow {
 		request.Capabilities = append(request.Capabilities, "cooperative_cancellation")
+	}
+	// Timeout cleanup arrives as a cooperative cancellation, so only a
+	// cooperative workflow worker takes it, as in the PHP, Python and Rust
+	// SDKs. The Server admits a start with timeout_cleanup_seconds only
+	// when a live worker on its queue declares it.
+	if cooperativeWorkflow && timeoutCleanupAdvertised(ad.ServerCapabilities.TimeoutCleanup) {
+		request.Capabilities = append(request.Capabilities, timeoutCleanupCapability)
+		request.CapabilityManifest[timeoutCleanupCapability] = capabilityDeclaration{
+			Supported: true, MinimumProtocolVersion: protocolVersion, Version: timeoutCleanupVersion,
+		}
 	}
 	// A cooperative workflow worker replays a cancellation delivered at an
 	// open service call, which Native offers only to a worker that declares

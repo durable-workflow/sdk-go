@@ -50,6 +50,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `version_change_id_mismatch`, `version_change_id_invalid` or
   `version_range_invalid`. A marker's range is written out even when it is
   zero. The PHP, Python, Rust and TypeScript SDKs record the same marker.
+- `client.StartOptions.TimeoutCleanup` reserves cleanup time before a run's
+  hard timeout ([#449](https://github.com/durable-workflow/sdk-go/issues/449)).
+  `Start` and `SignalWithStart` send it as `timeout_cleanup_seconds` where
+  the Server advertises `timeout_cleanup`, and refuse it with
+  `timeout_cleanup_unavailable` otherwise. Workers that negotiate
+  cooperative workflow cancellation declare `timeout_cleanup` version 1, so
+  the Server admits such starts on their queue. At the work deadline the
+  workflow's wait returns a `*workflow.CancellationError` whose new `Cause`
+  field is `workflow.CancellationTimeout`; other cancellations report
+  `workflow.CancellationRequested`. The PHP, Python and Rust workers declare
+  the same capability.
 
 ### Fixed
 
@@ -59,6 +70,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   before the request, as a query does. Earlier releases refused a cancelled
   export as missing its cooperative cancellation delivery, and a terminated
   one as an unsupported run outcome.
+- `worker.ReplayExport` replays the export of a run that timed out. A run
+  that the workflow closed during timeout cleanup is compared with the
+  recorded cleanup outcome, completed or failed. For a hard timeout, or
+  cleanup that the hard deadline cut short, replay checks the history before
+  the Server's close. Earlier releases refused every timed-out export as an
+  unsupported run outcome.
 
 ## [1.19.0] - 2026-12-20
 

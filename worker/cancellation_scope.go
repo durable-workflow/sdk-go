@@ -257,7 +257,7 @@ func readScopeRequest(payload scopeEventPayload, event historyEvent) (*scopeRequ
 		id: payload.RequestID, event: event.Sequence,
 		cause: workflow.CancellationError{
 			ScopeID: payload.ScopeID, RequestID: context.Root.RequestID, Reason: context.Root.Reason,
-			RequestedAt: context.Root.RequestedAt, CleanupDeadline: deadline,
+			RequestedAt: context.Root.RequestedAt, CleanupDeadline: deadline, Cause: workflow.CancellationRequested,
 		},
 	}, nil
 }
