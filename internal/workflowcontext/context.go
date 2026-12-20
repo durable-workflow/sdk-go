@@ -83,12 +83,14 @@ type Context struct {
 	// metadata sends an upsert_memo or upsert_search_attributes command.
 	metadata func(MetadataUpsert, Source) error
 	// messages receives a batch of an inbound message stream.
-	messages    func(string, int, func(*avro.Value) error, Source) ([]Message, error)
-	offline     bool
-	pause       func() func()
-	atOperation func(ReadOnlyContext)
-	interrupted func() bool
-	scopes      *ScopeRuntime
+	messages func(string, int, func(*avro.Value) error, Source) ([]Message, error)
+	// historyBudget records or replays a history budget reading.
+	historyBudget func(Source) (HistoryBudget, error)
+	offline       bool
+	pause         func() func()
+	atOperation   func(ReadOnlyContext)
+	interrupted   func() bool
+	scopes        *ScopeRuntime
 }
 
 var silentLogger = slog.New(slog.DiscardHandler)

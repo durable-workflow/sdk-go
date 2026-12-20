@@ -88,10 +88,11 @@ type workflowClaim struct {
 	EffectiveFlags []string          `json:"effective_sdk_behavior_flags,omitempty"`
 	Clock          replayClock       `json:"replay_clock"`
 	OpenWaitID     string            `json:"open_wait_id"`
-	EventType      string            `json:"workflow_event_type"`
-	ResumeSourceID string            `json:"resume_source_id"`
-	TraceOrigin    json.RawMessage   `json:"observability_context"`
-	TraceLinks     json.RawMessage   `json:"observability_links"`
+	historyBudgetClaim
+	EventType      string          `json:"workflow_event_type"`
+	ResumeSourceID string          `json:"resume_source_id"`
+	TraceOrigin    json.RawMessage `json:"observability_context"`
+	TraceLinks     json.RawMessage `json:"observability_links"`
 	traceParent    string
 
 	PatchState   *stagedPatchClaim      `json:"staged_workflow_patch_state,omitempty"`
@@ -409,6 +410,7 @@ func (r *Registration) claimReplayOptions(claim *workflowClaim, history workflow
 			}
 		}
 	}
+	budget := claim.historyBudgetClaim.record(claim.LastSequence)
 	options := replayOptions{
 		payloadLimits: r.payloadLimits, behaviorFlags: flags,
 		updateHandlers: r.updates[claim.Type], updateID: claim.UpdateID, runID: claim.RunID,
@@ -422,6 +424,7 @@ func (r *Registration) claimReplayOptions(claim *workflowClaim, history workflow
 		serviceOperations:       r.serviceOperations,
 		metadata:                r.metadata,
 		targetBuild:             r.targetBuild,
+		historyBudget:           &budget,
 		cancellationScopes:      r.cancellationScopes,
 		scopeDelivery:           r.cancellationScopes != nil,
 	}

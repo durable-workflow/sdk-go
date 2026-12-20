@@ -82,6 +82,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   build with the recorded successor and build resolution. The PHP, Python
   and Rust SDKs take the same options, and TypeScript takes the type and
   queue.
+- `workflow.GetHistoryBudget` reads the Server's history budget for the
+  run: the event count, size and fan-out from the workflow task, whether the
+  Server recommends continuing as new, the pressure and its measures
+  ([#449](https://github.com/durable-workflow/sdk-go/issues/449)). Each
+  reading is recorded as a side effect and replayed, so a loop continues as
+  new at the same point on replay. A recorded side effect that is not a
+  reading fails replay with `history_budget_record_mismatch`. The PHP SDK
+  records the same reading.
 
 - Workflow code receives inbound message streams with
   `workflow.ReceiveMessages` and `workflow.ReceiveMessage`, and producers

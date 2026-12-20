@@ -381,6 +381,35 @@ Native offers it again. `worker.ReplayContinuation` compares the type, queue
 and build resolution with the recorded successor. The PHP, Python and Rust
 SDKs take the same options, and TypeScript takes the type and queue.
 
+### Continue when the history grows
+
+`workflow.GetHistoryBudget` reads the Server's history budget for the run,
+so a long-lived loop can continue as new when the Server recommends it:
+
+```go
+for {
+	budget, err := workflow.GetHistoryBudget(ctx)
+	if err != nil {
+		return "", err
+	}
+	if budget.ContinueAsNewRecommended {
+		return "", workflow.ContinueAsNew(ctx, state)
+	}
+	if err := workflow.Sleep(ctx, time.Minute); err != nil {
+		return "", err
+	}
+}
+```
+
+The reading holds the event count, size and fan-out of the history when the
+workflow task began, its `Pressure` (`ok`, `approaching` or
+`continue_as_new_recommended`) and the measures behind it. Each call records
+the reading as a side effect, and replay returns the recorded value, so the
+loop continues at the same point. A recorded side effect that is not a
+reading fails replay with `history_budget_record_mismatch`. The Server
+recommends continuing at 10,000 events, 5 MiB or a fan-out of 200 unless
+its operator changed the thresholds. The PHP SDK records the same reading.
+
 ### Update input and replay failures
 
 Register an optional admission check with `worker.RegisterUpdateValidator`
