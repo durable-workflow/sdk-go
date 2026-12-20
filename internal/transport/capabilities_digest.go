@@ -3,6 +3,8 @@ package transport
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"maps"
 	"net/http"
@@ -66,6 +68,9 @@ func (pair capabilitiesPair) header() string {
 type capabilitiesDigest struct {
 	mu   sync.Mutex
 	held capabilitiesPair
+	// discovered is the pair read from discovery, which a worker adopts
+	// when an answer names its digest as current without a tagged copy.
+	discovered capabilitiesPair
 }
 
 // capture returns the pair a request is sent with. Its answer resolves
@@ -81,6 +86,49 @@ func (d *capabilitiesDigest) learn(pair capabilitiesPair) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.held = pair
+}
+
+// discover keeps the capabilities read from discovery.
+func (d *capabilitiesDigest) discover(pair capabilitiesPair) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.discovered = pair
+}
+
+// adopt holds the discovered pair when current, the digest an answer named
+// as the Server's current one, is its digest and the held pair's isn't.
+//
+// A registration answer acknowledges the worker's manifest entries in its
+// own copy of the capabilities, such as continue_as_new_target_build. That
+// copy differs from the current capabilities, so the Server neither elides
+// nor tags it, and without this the worker's first poll from each poller
+// would be answered in full. Discovery's copy is the current object.
+func (d *capabilitiesDigest) adopt(current string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if current != "" && d.held.digest != current && d.discovered.digest == current && d.discovered.block != nil {
+		d.held = d.discovered
+	}
+}
+
+// discoveredCapabilities is the pair for discovery's
+// worker_protocol.server_capabilities: its compact JSON and the digest the
+// Server computes over it.
+func discoveredCapabilities(body []byte) (capabilitiesPair, bool) {
+	var discovery struct {
+		WorkerProtocol struct {
+			ServerCapabilities json.RawMessage `json:"server_capabilities"`
+		} `json:"worker_protocol"`
+	}
+	if json.Unmarshal(body, &discovery) != nil || !isJSONObject(discovery.WorkerProtocol.ServerCapabilities) {
+		return capabilitiesPair{}, false
+	}
+	var compact bytes.Buffer
+	if json.Compact(&compact, discovery.WorkerProtocol.ServerCapabilities) != nil {
+		return capabilitiesPair{}, false
+	}
+	sum := sha256.Sum256(compact.Bytes())
+	return capabilitiesPair{digest: capabilitiesPrefix + hex.EncodeToString(sum[:]), block: compact.Bytes()}, true
 }
 
 // forget drops the held pair, so the next request sends "none" and learns a
@@ -280,6 +328,18 @@ func (c *HTTP) captureCapabilities(request *http.Request, header string) *capabi
 	return &pair
 }
 
+// discoverCapabilities keeps the capabilities of a successful discovery
+// read, for adopt.
+func (c *HTTP) discoverCapabilities(method, path string, status int, reply answer) {
+	if c.capabilities == nil || method != http.MethodGet || path != discoveryPath || status < 200 || status >= 300 ||
+		reply.err != nil || reply.tooLarge {
+		return
+	}
+	if pair, ok := discoveredCapabilities(reply.body); ok {
+		c.capabilities.discover(pair)
+	}
+}
+
 // restoreAnswerCapabilities puts the capabilities back into an answer to an
 // opted-in request before anything decodes it, and learns any tagged copy.
 //
@@ -297,6 +357,9 @@ func (c *HTTP) restoreAnswerCapabilities(ctx context.Context, operation string, 
 		c.capabilities.learn(*result.learned)
 	}
 	if result.unknown == "" {
+		if result.learned == nil {
+			c.capabilities.adopt(reply.current)
+		}
 		if result.body != nil {
 			reply.body = result.body
 		}

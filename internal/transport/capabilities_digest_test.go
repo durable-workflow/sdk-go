@@ -547,3 +547,63 @@ func TestRestoreCapabilitiesDepthAndTaggedCopies(t *testing.T) {
 		t.Fatalf("empty pair header = %q", got)
 	}
 }
+
+// A registration answer acknowledges the worker's manifest in its own copy
+// of the capabilities, which the Server neither elides nor tags. The worker
+// adopts discovery's copy when the answer names its digest as current, so
+// its first polls are elided too.
+func TestRegistrationCopyAdoptsTheDiscoveredCapabilities(t *testing.T) {
+	capabilities := fixtureCapabilities(1)
+	acknowledged := fixtureCapabilities(1)
+	acknowledged["continue_as_new_target_build"] = true
+	for name, discovered := range map[string]map[string]any{"current": capabilities, "stale": fixtureCapabilities(2)} {
+		t.Run(name, func(t *testing.T) {
+			rec := &recorder{}
+			server := httptest.NewServer(rec.wrap(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case discoveryPath:
+					w.Header().Set("Content-Type", "application/json")
+					// Discovery is indented here; the digest covers the compact JSON.
+					encoded, _ := json.MarshalIndent(map[string]any{"worker_protocol": map[string]any{"server_capabilities": discovered}}, "", "  ")
+					_, _ = w.Write(encoded)
+				case "/api/worker/register":
+					w.Header().Set(CapabilitiesDigestHeader, fixtureDigest(capabilities))
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(map[string]any{"server_capabilities": acknowledged})
+				default:
+					writeDigestAnswer(w, r, http.StatusOK, carriedAnswer(1, capabilities), capabilities)
+				}
+			}))
+			defer server.Close()
+			sdk := newDigestTransport(t, server.URL)
+			ctx := context.Background()
+			var discovery map[string]any
+			if err := sdk.Request(ctx, "discover", http.MethodGet, discoveryPath, "", "", nil, &discovery); err != nil {
+				t.Fatal(err)
+			}
+			var registered struct {
+				ServerCapabilities map[string]any `json:"server_capabilities"`
+			}
+			if err := workerRequest(ctx, sdk, "/api/worker/register", &registered); err != nil {
+				t.Fatal(err)
+			}
+			if registered.ServerCapabilities["continue_as_new_target_build"] != true {
+				t.Fatalf("registration capabilities = %v", registered.ServerCapabilities)
+			}
+			var answer decodedAnswer
+			if err := workerRequest(ctx, sdk, completePath, &answer); err != nil {
+				t.Fatal(err)
+			}
+			if answer.versions() != [3]int{1, 1, 1} {
+				t.Fatalf("versions = %v", answer.versions())
+			}
+			want := "<absent>,none," + fixtureDigest(capabilities)
+			if name == "stale" {
+				want = "<absent>,none,none"
+			}
+			if got := strings.Join(rec.headers, ","); got != want {
+				t.Fatalf("digest headers = %s, want %s", got, want)
+			}
+		})
+	}
+}
