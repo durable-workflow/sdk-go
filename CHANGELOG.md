@@ -404,6 +404,23 @@ cancellation; durable-workflow/server#1882 tracks the Native fix.
     replays.
   - `worker.ActivityInfo.WorkerSessionID` names the activity's session.
 
+## [workflowtest 1.19.9] - 2026-12-20
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.9,
+tagged `workflowtest/v1.19.9`.
+
+### Changed
+
+- `workflowtest` downloads CLI 2.36.0 (was 2.35.1), whose development server
+  embeds Native Server 3.71.0 (was 3.70.1). Schedules created in a test accept
+  search attributes and seed them on the runs they start
+  (durable-workflow/server#1978). A message stream append over a structural
+  limit answers `structural_limit_exceeded` with the limit
+  (durable-workflow/server#1979), and run diagnostics name why no live worker
+  can take an accepted update (durable-workflow/server#1977).
+
+  `workflowtest` still requires Go SDK v1.19.0.
+
 ## [workflowtest 1.19.8] - 2026-12-20
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.8,
