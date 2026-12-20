@@ -6,6 +6,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `Handle.Repair` asks the Server to repair the selected run
+  ([#453](https://github.com/durable-workflow/sdk-go/issues/453)). It sends
+  `POST /api/workflows/{id}/runs/{runId}/repair` and returns a
+  `RepairReceipt` with the command ID and the outcome, `RepairDispatched` or
+  `RepairNotNeeded`. The Server's refusals keep their codes, such as
+  `run_not_active` for a closed run and `historical_run_command_rejected`
+  for a run that is no longer current. The PHP, Python and Rust SDKs have
+  the same call.
+
 ## [1.19.0] - 2026-12-20
 
 Workflow code reads its workflow ID and run ID, and activities read the
