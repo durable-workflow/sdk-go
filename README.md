@@ -774,6 +774,13 @@ runs, and `Result` returns a `*client.Error` with `Code` `terminated`. A run
 that already closed is refused with `run_not_active`, and a run that is no
 longer current with `historical_run_command_rejected`.
 
+`handle.Cancel(ctx, client.CancelOptions{Reason: "..."})` also closes the
+selected run at once, with status `cancelled`. The Server records
+`CancelRequested` and `WorkflowCancelled` together, so no workflow cleanup
+runs either, and `Result` returns a `*client.Error` with `Code` `cancelled`.
+It is refused in the same cases as `Terminate`. The PHP, Python, Rust and
+TypeScript SDKs send the same request.
+
 Go workflow workers opt in when the Server advertises and confirms
 `workflow_cancellation_turn_release`. Workers that also run activities require
 `activity_cancellation_acknowledgement`.
