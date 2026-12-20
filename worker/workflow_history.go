@@ -621,6 +621,13 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 				return nil, nil, err
 			}
 		case "SignalReceived", "MessageCursorAdvanced", "SignalApplied", "ConditionWaitSatisfied":
+			if cursor, err := streamCursorEvent(event, payload); cursor {
+				// A completion moved a message stream cursor.
+				if err != nil {
+					return nil, nil, err
+				}
+				continue
+			}
 			if event.Kind == "MessageCursorAdvanced" && history[i-1].Kind == "UpdateCompleted" {
 				continue
 			}

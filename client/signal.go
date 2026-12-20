@@ -128,6 +128,9 @@ func signalTarget[In, Out any](h *Handle[Out], ref durableworkflow.SignalRef[In]
 	if !names.Valid(name) || reflect.TypeFor[In]().Kind() != reflect.Struct {
 		return "", errors.New("signal requires a valid wire name and one input struct")
 	}
+	if names.Reserved(name) {
+		return "", errors.New("signal name " + name + " is reserved by the workflow runtime")
+	}
 	return name, nil
 }
 

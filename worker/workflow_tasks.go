@@ -425,6 +425,7 @@ func (r *Registration) claimReplayOptions(claim *workflowClaim, history workflow
 		cancellationScopes:      r.cancellationScopes,
 		scopeDelivery:           r.cancellationScopes != nil,
 	}
+	options.messageStreams = r.messageStreams
 	if r.logger != nil {
 		options.logger = r.logger.With((&claimedTask{workflow: claim}).attrs()...)
 		if claim.traceParent != "" {
@@ -588,7 +589,8 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 		workflowFence
 		Commands    []workflowCommand `json:"commands"`
 		StickyCache *stickyClaim      `json:"sticky_cache,omitempty"`
-	}{workflowFence: claim.workflowFence, Commands: append([]workflowCommand{}, replay.prefix...)}
+		messageStreamCompletion
+	}{workflowFence: claim.workflowFence, Commands: append([]workflowCommand{}, replay.prefix...), messageStreamCompletion: replay.messages}
 	if replay.command != nil {
 		request.Commands = append(request.Commands, *replay.command)
 	}

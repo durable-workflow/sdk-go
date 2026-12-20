@@ -24,6 +24,10 @@ type ActivityRef[In, Out any] struct{ Ref[In, Out] }
 // SignalRef is a typed reference to a workflow signal.
 type SignalRef[In any] struct{ Ref[In, Unit] }
 
+// MessageStreamRef is a typed reference to an inbound message stream of a
+// workflow instance. Each message carries one In.
+type MessageStreamRef[In any] struct{ Ref[In, Unit] }
+
 // QueryRef is a typed reference to a read-only workflow query.
 type QueryRef[In, Out any] struct{ Ref[In, Out] }
 
@@ -43,6 +47,13 @@ func Activity[In, Out any](name string) ActivityRef[In, Out] {
 // Signal names a signal with one input struct and no result.
 func Signal[In any](name string) SignalRef[In] {
 	return SignalRef[In]{Ref[In, Unit]{name: name}}
+}
+
+// MessageStream names an inbound message stream whose messages carry one
+// input struct. A stream name has 1 to 128 letters, digits, periods,
+// underscores, colons or hyphens.
+func MessageStream[In any](name string) MessageStreamRef[In] {
+	return MessageStreamRef[In]{Ref[In, Unit]{name: name}}
 }
 
 // Query names a query with one input struct and one result.

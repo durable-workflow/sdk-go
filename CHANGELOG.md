@@ -83,6 +83,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and Rust SDKs take the same options, and TypeScript takes the type and
   queue.
 
+- Workflow code receives inbound message streams with
+  `workflow.ReceiveMessages` and `workflow.ReceiveMessage`, and producers
+  append with `client.AppendMessage`, both named by a typed
+  `dw.MessageStream` reference
+  ([#451](https://github.com/durable-workflow/sdk-go/issues/451)). A
+  receive waits for the first message the workflow hasn't received and
+  returns up to 100 in position order. Workflow task completions report
+  `message_stream_cursors` and `message_stream_waits`, so positions and
+  unreceived messages carry over to the run a continue-as-new starts.
+  Workflow workers offer `message_streams` where the Server advertises it
+  (Native 3.71.0) and the worker has no payload Protector. Replay drops the
+  cursor advances and signal rejections Native records after a run's
+  outcome. The runtime signal `__durable_workflow_message_stream` can't be
+  declared, awaited or sent as a signal.
+
 ### Fixed
 
 - `worker.ReplayExport` replays the export of a run that `Cancel` or

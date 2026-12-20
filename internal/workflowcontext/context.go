@@ -81,7 +81,9 @@ type Context struct {
 	// serviceOperation sends a start_service_operation command.
 	serviceOperation func(ServiceOperation, any, Source) (ServiceOperationOutcome, error)
 	// metadata sends an upsert_memo or upsert_search_attributes command.
-	metadata    func(MetadataUpsert, Source) error
+	metadata func(MetadataUpsert, Source) error
+	// messages receives a batch of an inbound message stream.
+	messages    func(string, int, func(*avro.Value) error, Source) ([]Message, error)
 	offline     bool
 	pause       func() func()
 	atOperation func(ReadOnlyContext)

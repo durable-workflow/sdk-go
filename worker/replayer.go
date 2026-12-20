@@ -281,6 +281,14 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 	}
 	events := withoutParentCloseRecords(bundle.Events, func(event exportedHistoryEvent) string { return event.Type })
 	terminal := events[len(events)-1]
+	if turns != nil && len(events) < len(bundle.Events) {
+		// The closing turn ends at the records dropped after the outcome.
+		last := &turns.projection.Turns[len(turns.projection.Turns)-1]
+		if last.HistoryEnd != nil && *last.HistoryEnd > terminal.Sequence {
+			end := terminal.Sequence
+			last.HistoryEnd = &end
+		}
+	}
 	if turns == nil {
 		events = events[:len(events)-1]
 	}

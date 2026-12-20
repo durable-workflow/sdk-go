@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	dw "go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
@@ -216,8 +217,11 @@ func childPolicy(policy string) string {
 // run closed. The workflow authored none of them, so replay ends at the
 // outcome. An acknowledgement is dropped only when the run's outcome precedes
 // it; in an open run it is an ordinary activity stop. At least one event
-// always remains.
+// always remains. The message stream cursor advances of the completion that
+// closed the run, and the rejections of signals no wait took, follow its
+// outcome too, and are dropped with them.
 func withoutParentCloseRecords[E any](history []E, kind func(E) string) []E {
+	history = withoutClosingStreamCursors(history, kind)
 	end := len(history)
 	acknowledged := false
 	for end > 1 {
@@ -236,6 +240,36 @@ func withoutParentCloseRecords[E any](history []E, kind func(E) string) []E {
 		return withoutParentClosePolicies(history, kind)
 	}
 	return history[:end]
+}
+
+// withoutClosingStreamCursors drops the MessageCursorAdvanced events, and
+// the SignalRejected events of signals no wait took, among the records after
+// a run's outcome. A run that is still open keeps them.
+func withoutClosingStreamCursors[E any](history []E, kind func(E) string) []E {
+	outcome := -1
+scan:
+	for i := len(history) - 1; i > 0; i-- {
+		switch event := kind(history[i]); event {
+		case "MessageCursorAdvanced", "SignalRejected", "ParentClosePolicyApplied", "ParentClosePolicyFailed", "StartRejected",
+			"ActivityCancellationAcknowledged":
+			continue
+		default:
+			if workflowOutcomeEvent(event) {
+				outcome = i
+			}
+			break scan
+		}
+	}
+	if outcome < 0 || outcome == len(history)-1 {
+		return history
+	}
+	kept := slices.Clone(history[:outcome+1])
+	for _, record := range history[outcome+1:] {
+		if kind(record) != "MessageCursorAdvanced" && kind(record) != "SignalRejected" {
+			kept = append(kept, record)
+		}
+	}
+	return kept
 }
 
 func withoutParentClosePolicies[E any](history []E, kind func(E) string) []E {

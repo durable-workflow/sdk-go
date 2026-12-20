@@ -189,6 +189,9 @@ func registerCommand[C, In, Out any](
 	if err := checkHandler[In](kind, name, site, handler != nil); err != nil {
 		return registry.reject(err)
 	}
+	if kind == "signal" && names.Reserved(name) {
+		return registry.reject(&RegistrationError{Kind: kind, Name: name, Site: site, reason: "signal name is reserved by the workflow runtime"})
+	}
 	commands := handlers(entry)
 	if err := checkNames(kind, []string{name}, site, func(candidate string) (RegistrationSite, bool) {
 		previous, ok := commands[candidate]
