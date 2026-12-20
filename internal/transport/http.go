@@ -259,6 +259,7 @@ func (c *HTTP) Request(ctx context.Context, operation, method, path, header, ver
 	if err != nil {
 		return err
 	}
+	c.discoverCapabilities(method, path, status, reply)
 	c.restoreAnswerCapabilities(ctx, operation, status, &reply)
 	if member != "" && reply.err == nil && unsupportedPayloadCodec(status, reply.body) {
 		// The answering instance has this switch off: a rolling deploy or a
@@ -286,6 +287,9 @@ type answer struct {
 	// sent is the capabilities pair the request was sent with, or nil when
 	// it did not send the digest header.
 	sent *capabilitiesPair
+	// current is the Server's current digest from the answer's digest
+	// header, when the request sent one.
+	current string
 }
 
 // send sends one request and reads its bounded body.
@@ -313,6 +317,9 @@ func (c *HTTP) send(ctx context.Context, operation, method, path, header, versio
 	defer response.Body.Close()
 	reply := readAnswer(response)
 	reply.sent = sent
+	if sent != nil {
+		reply.current = response.Header.Get(CapabilitiesDigestHeader)
+	}
 	return response.StatusCode, reply, nil
 }
 
