@@ -61,6 +61,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   field is `workflow.CancellationTimeout`; other cancellations report
   `workflow.CancellationRequested`. The PHP, Python and Rust workers declare
   the same capability.
+- `worker.LastActivityHeartbeat` returns the last heartbeat details that
+  an earlier attempt of the activity recorded, with the time the Server
+  recorded them, so a retry can resume
+  ([#452](https://github.com/durable-workflow/sdk-go/issues/452)). Activity
+  workers declare `activity_heartbeat_resume` where the Server advertises
+  it. A claim with an inconsistent checkpoint is refused before the callback
+  runs, and outside such a claim the call returns
+  `worker.ErrActivityHeartbeatResumeUnavailable`. The PHP, Python and Rust
+  SDKs read the same checkpoint.
 
 ### Fixed
 

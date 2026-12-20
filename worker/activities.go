@@ -44,6 +44,12 @@ type activityClaim struct {
 	// WorkerSession is the session Native admitted the attempt to, with
 	// this worker as its holder.
 	WorkerSession *claimedWorkerSession `json:"worker_session"`
+	TaskQueue     string                `json:"task_queue"`
+	// LastHeartbeatDetails and LastHeartbeatAt carry the last heartbeat of
+	// an earlier attempt to a worker that declared
+	// activity_heartbeat_resume. They are nil when absent.
+	LastHeartbeatDetails json.RawMessage `json:"last_heartbeat_details"`
+	LastHeartbeatAt      json.RawMessage `json:"last_heartbeat_at"`
 }
 
 type activityDeadlines struct {
@@ -128,6 +134,15 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	if claim.TaskID == "" || claim.AttemptID == "" || claim.LeaseOwner != r.workerID || claim.LeaseExpires.IsZero() {
 		return true, &transport.Error{Operation: "poll activity", Endpoint: r.http.Endpoint(), Code: "invalid_activity_claim"}
 	}
+	var resume *activityHeartbeatResume
+	if r.heartbeatResume {
+		// An inconsistent checkpoint refuses the attempt before its callback
+		// runs, as in the PHP, Python and Rust SDKs. Its lease expires and
+		// the Server offers it again.
+		if resume, err = claim.heartbeatResume(r.http.Namespace(), r.taskQueue); err != nil {
+			return true, &transport.Error{Operation: "poll activity", Endpoint: r.http.Endpoint(), Code: "invalid_activity_heartbeat_resume"}
+		}
+	}
 	if claim.AdmissionRequired {
 		// A provisional delivery runs only after admission. A stopping
 		// worker releases it instead. Once admitted, it runs even if the
@@ -185,6 +200,9 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 			info.WorkerSessionID = claim.WorkerSession.ID
 		}
 		activityContext = context.WithValue(activityContext, activityInfoKey{}, info)
+		if resume != nil {
+			activityContext = context.WithValue(activityContext, activityHeartbeatResumeKey{}, resume)
+		}
 		var heartbeats chan activityHeartbeatRequest
 		if r.renewActivity {
 			heartbeats = make(chan activityHeartbeatRequest)

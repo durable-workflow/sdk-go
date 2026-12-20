@@ -287,6 +287,9 @@ type Registration struct {
 	resultReferences bool
 	observeActivity  bool
 	renewActivity    bool
+	// heartbeatResume is set when the worker declared
+	// activity_heartbeat_resume.
+	heartbeatResume bool
 	// activityDelivery is set when the registration reply confirmed
 	// activity_delivery_release_v1, so provisional deliveries are admitted.
 	activityDelivery bool
@@ -555,6 +558,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 				PreparedLocalGroups   bool            `json:"prepared_local_activity_groups"`
 				PreparedLocalPolicies []string        `json:"prepared_local_activity_cancellation_policies"`
 				TimeoutCleanup        json.RawMessage `json:"timeout_cleanup"`
+				HeartbeatResume       json.RawMessage `json:"activity_heartbeat_resume"`
 			} `json:"server_capabilities"`
 		} `json:"worker_protocol"`
 	}
@@ -775,6 +779,12 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 	// the worker admits it before the callback runs, or releases it while
 	// stopping. Polls of registrations without the flag keep the claimed
 	// attempt protocol, so it is offered wherever discovery advertises it.
+	// Retry attempts carry the last heartbeat details of earlier attempts
+	// only for a worker that declares activity_heartbeat_resume.
+	heartbeatResume := activitySlots > 0 && heartbeatResumeAdvertised(ad.ServerCapabilities.HeartbeatResume)
+	if heartbeatResume {
+		request.Capabilities = append(request.Capabilities, heartbeatResumeCapability)
+	}
 	offerDelivery := activitySlots > 0 && activityDeliveryDescriptor(ad.ServerCapabilities.ActivityDelivery)
 	if offerDelivery {
 		request.Capabilities = append(request.Capabilities, activityDeliveryCapability)
@@ -922,6 +932,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		workflowCancellation: cooperativeWorkflow,
 		cancellationScopes:   cancellationScopes(cooperativeWorkflow, ad.ServerCapabilities.CancellationScopes),
 		renewActivity:        activitySlots > 0 && ad.ServerCapabilities.ActivityLeaseRenewal,
+		heartbeatResume:      heartbeatResume,
 		activityDelivery:     deliveryConfirmed,
 		avroJSONArguments: deliveryConfirmed && argumentsFlag.confirmed(response.ServerCapabilities.ArgumentsV1,
 			response.ServerCapabilities.ArgumentsV2, response.Capabilities),
