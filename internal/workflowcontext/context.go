@@ -70,8 +70,10 @@ type Context struct {
 	condition     func(Condition, func() bool, ReadOnlyContext, Source) (bool, error)
 	patch         func(string, Source) (bool, error)
 	version       func(string, Source) (int, error)
-	parallel      func(Context, []func(Context) error, Source) error
-	selection     selectionRuntime
+	// getVersion records or replays a ranged version marker.
+	getVersion func(string, int, int, Source) (int, error)
+	parallel   func(Context, []func(Context) error, Source) error
+	selection  selectionRuntime
 	// externalSignal sends a signal_external_workflow command.
 	externalSignal func(ExternalSignal, Source) (ExternalSignalOutcome, error)
 	// serviceOperation sends a start_service_operation command.

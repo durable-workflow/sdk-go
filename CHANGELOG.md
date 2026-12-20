@@ -40,6 +40,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   does. Its refusals match `Terminate`'s. `RequestCancellation` still asks
   the workflow to cancel cooperatively. The PHP, Python, Rust and
   TypeScript SDKs have the same call.
+- `workflow.GetVersion` selects a version of a change point between a
+  minimum and a maximum
+  ([#449](https://github.com/durable-workflow/sdk-go/issues/449)). A first
+  decision records the maximum with `record_version_marker`, replay returns
+  the recorded version, and a run that passed the point before the marker
+  existed gets `workflow.DefaultVersion`. It shares `Patched`'s replay rules
+  and fails replay with the Server's `version_marker_incompatible_range`,
+  `version_change_id_mismatch`, `version_change_id_invalid` or
+  `version_range_invalid`. A marker's range is written out even when it is
+  zero. The PHP, Python, Rust and TypeScript SDKs record the same marker.
 
 ### Fixed
 
