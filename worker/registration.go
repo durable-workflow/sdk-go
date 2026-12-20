@@ -256,7 +256,10 @@ type Registration struct {
 	serviceOperations bool
 	// metadata records the memo and search attribute upserts this worker
 	// advertised.
-	metadata        metadataCapabilities
+	metadata metadataCapabilities
+	// targetBuild is set when the Server acknowledged the
+	// continue_as_new_target_build manifest entry.
+	targetBuild     bool
 	patchIDs        map[string]struct{}
 	metrics         metrics.Recorder
 	readyAge        bool
@@ -808,6 +811,11 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 	if metadata.attributes {
 		request.Capabilities = append(request.Capabilities, typedAttributesCapability)
 	}
+	if workflowSlots > 0 {
+		// Native acknowledges the entry with protocol 1.21, which the worker
+		// sends only on the requests that carry a target build.
+		request.CapabilityManifest[targetBuildCapability] = capabilityDeclaration{Supported: true, MinimumProtocolVersion: targetBuildProtocol}
+	}
 	offerTurns := workflowSlots > 0 && ad.ServerCapabilities.WorkflowTurns.supportsWorkflowTurns()
 	if offerTurns {
 		request.CapabilityManifest[workflowTurnsCapability] = capabilityDeclaration{Supported: true, MinimumProtocolVersion: workflowTurnsProtocol}
@@ -849,6 +857,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 			FlagReader       capabilityDeclaration `json:"sdk_behavior_flags_reader"`
 			ChildTurnInputs  capabilityDeclaration `json:"plain_child_turn_inputs"`
 			StagedPatches    capabilityDeclaration `json:"staged_workflow_patches"`
+			TargetBuild      bool                  `json:"continue_as_new_target_build"`
 			QueryTaskSlots   bool                  `json:"query_task_slot_reporting"`
 			QueryTasks       bool                  `json:"query_tasks"`
 			ValidationTasks  bool                  `json:"update_validation_tasks"`
@@ -910,7 +919,9 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 			response.ServerCapabilities.supportsExternalSignals(),
 		serviceOperations: ad.ServerCapabilities.supportsServiceOperations() &&
 			response.ServerCapabilities.supportsServiceOperations(),
-		metadata:             metadata,
+		metadata: metadata,
+		targetBuild: workflowSlots > 0 && response.ServerCapabilities.TargetBuild &&
+			(response.ProtocolVersion == targetBuildProtocol || turnHistory),
 		patchIDs:             patchIDs,
 		metrics:              config.Metrics,
 		readyAge:             string(ad.ServerCapabilities.ClaimedTaskReadyAge) == "true",

@@ -39,6 +39,7 @@ type exportedHistoryBundle struct {
 		Type          string    `json:"workflow_type"`
 		InstanceID    string    `json:"instance_id"`
 		RunNumber     int       `json:"run_number"`
+		Queue         string    `json:"queue"`
 		ClosedReason  string    `json:"closed_reason"`
 		Status        string    `json:"status"`
 		RunID         string    `json:"run_id"`

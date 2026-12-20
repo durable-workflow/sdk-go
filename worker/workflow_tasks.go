@@ -421,6 +421,7 @@ func (r *Registration) claimReplayOptions(claim *workflowClaim, history workflow
 		externalSignals:         r.externalSignals,
 		serviceOperations:       r.serviceOperations,
 		metadata:                r.metadata,
+		targetBuild:             r.targetBuild,
 		cancellationScopes:      r.cancellationScopes,
 		scopeDelivery:           r.cancellationScopes != nil,
 	}
@@ -622,7 +623,7 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 	var receipt workflowCompletionReceipt
 	send := func() error {
 		receipt = workflowCompletionReceipt{}
-		return r.http.Request(ctx, operation, http.MethodPost, path+"/complete", protocolHeader, r.workflowProtocol(), body, &receipt)
+		return r.http.Request(ctx, operation, http.MethodPost, path+"/complete", protocolHeader, r.completionProtocol(request.Commands), body, &receipt)
 	}
 	err := send()
 	retried := r.payloadCodec.Protector != nil && retryTerminalReport(ctx, err)
@@ -630,6 +631,9 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 		// Native matches the request to the recorded completion. Keep the
 		// sealed frames and references from the first report.
 		err = send()
+	}
+	if released, releaseErr := r.releasePromotedContinuation(ctx, path, claim, request.Commands, err); released {
+		return releaseErr
 	}
 	if err != nil {
 		return err

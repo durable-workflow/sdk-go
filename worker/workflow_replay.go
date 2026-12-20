@@ -156,6 +156,8 @@ type workflowCommand struct {
 	// fail_workflow command reports, so the Server can redrive the run.
 	FailedStep     int    `json:"failed_step_sequence,omitempty"`
 	FailedActivity string `json:"failed_activity_execution_id,omitempty"`
+	// TargetBuild selects a continue-as-new successor's build.
+	TargetBuild string `json:"target_build,omitempty"`
 	scopeCommand
 	source workflowcontext.Source
 }
@@ -316,6 +318,9 @@ type workflowReplay struct {
 	// metadata records which memo and search attribute upserts the worker
 	// negotiated with the Server.
 	metadata metadataCapabilities
+	// targetBuild is set when the registration may send a continue-as-new
+	// target build.
+	targetBuild bool
 }
 
 type replayOptions struct {
@@ -358,6 +363,7 @@ type replayOptions struct {
 	streamIdentity     string
 	streamDirectives   bool
 	metadata           metadataCapabilities
+	targetBuild        bool
 	// identity is the run's workflow and run ID that workflow code reads.
 	identity workflowcontext.Identity
 }
@@ -433,7 +439,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		serviceOperations: options.serviceOperations,
 		scopes:            recorded.scopes, cancellationScopes: options.cancellationScopes, scopeDelivery: options.scopeDelivery,
 		local: options.local, prepared: options.prepared, streamIdentity: options.streamIdentity, streamDirectives: options.streamDirectives,
-		identity: options.identity, metadata: options.metadata,
+		identity: options.identity, metadata: options.metadata, targetBuild: options.targetBuild,
 	}
 	if origin, ok := scheduleOrigin(commands); ok {
 		r.scheduleOrigin = &origin
@@ -540,6 +546,7 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 		return r.stagedPatch(id, turn, r.patchStates[id], source)
 	})
 	ctx = workflowcontext.WithGetVersionRuntime(ctx, r.getVersion)
+	ctx = workflowcontext.WithContinuationRuntime(ctx, r.continueAsNewWith)
 	if r.offline && len(r.turns) == 0 {
 		ctx = workflowcontext.WithVersionReader(ctx, r.readRecordedVersion)
 	}
@@ -786,15 +793,24 @@ func (r *workflowReplay) nextSequence() int {
 }
 
 func (r *workflowReplay) continueAsNew(arguments string, source workflowcontext.Source) error {
+	return r.continueAsNewWith(arguments, workflowcontext.ContinuationOptions{}, source)
+}
+
+func (r *workflowReplay) continueAsNewWith(arguments string, options workflowcontext.ContinuationOptions, source workflowcontext.Source) error {
 	if err := r.canRun(); err != nil {
 		return err
 	}
 	if r.cursor != len(r.steps) {
 		return r.wrongCommand("continue_as_new", r.steps[r.cursor].kind(), source)
 	}
+	if options.TargetBuild != "" && !r.offline && !r.observing && !r.targetBuild {
+		r.fault = errors.New("a continue-as-new target build requires a registration that the Server acknowledged with continue_as_new_target_build")
+		return r.fault
+	}
 	return r.yield(&workflowCommand{
 		Type: "continue_as_new", Sequence: r.nextSequence(),
 		Arguments: &avroEnvelope{Codec: "avro", Blob: arguments}, source: source,
+		WorkflowType: options.WorkflowType, TaskQueue: options.Queue, TargetBuild: options.TargetBuild,
 	})
 }
 
