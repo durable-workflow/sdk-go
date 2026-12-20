@@ -867,3 +867,20 @@ for the `orders` stream. The `-turns` files were recorded with
 | `native-3.71.0-message-stream-replaced-turns-export.json` | `0361f0a69f3b011d6ed7c2387066083112f85ab9ac85afac779fa907d2117692` | The same, with workflow task turns. |
 | `native-3.71.0-message-stream-restart-export.json` | `0361c2ea4a1a851f0cc8413326beaee8018aac27d565fbf55009ca785fd242c9` | Native restarted while the run waits after `r1`; the run receives `r2` at position 2 and `r3`. |
 | `native-3.71.0-message-stream-restart-turns-export.json` | `4b37c86b161fb46b5e6cb3514754e950ebe2e870357c4cbd64bd9d60a5a85427` | The same, with workflow task turns. |
+
+## Native history budget
+
+These three files are unmodified Native 3.71.0 history exports (the
+published `ghcr.io/durable-workflow/server:3.71.0` image, SQLite,
+`DW_V2_CONTINUE_AS_NEW_EVENT_THRESHOLD=12`; the turns exports with
+`DW_WORKFLOW_TURN_ENROLLMENT=true`). workflowtest's
+`TestPublishedDevServerRecommendsContinueAsNew` recorded them, and
+`history_budget_test.go` defines the same loop: it reads the budget, runs
+one activity per reading, and continues as new when the Server recommends
+it.
+
+| File | SHA-256 | History |
+| --- | --- | --- |
+| `native-3.71.0-budget-turns-export.json` | `6d7486392a7554b3ee99679b704391d6ed3bdc789e1b1f1f6b6ae896153724f7` | Four readings recorded as side effects, at 2, 6, 10 and 14 events. The last recommends continuing as new on `event_count`, and the run continues. |
+| `native-3.71.0-budget-successor-turns-export.json` | `7620aa0bb5ae2dd0cd9b059ae7de854e82b33bd3afe06f197d11ac7649553a82` | Its successor, which reads an `ok` budget and returns `done`. |
+| `native-3.71.0-budget-successor-export.json` | `262c1273af49c14947e383306eb454e2c2e70f9d9433547802bae8dc49e3895f` | The same successor from a run without turn enrollment (schema 2). |

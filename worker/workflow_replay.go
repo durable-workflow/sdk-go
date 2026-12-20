@@ -327,6 +327,8 @@ type workflowReplay struct {
 	// records whether the worker negotiated them.
 	inbox          *streamInbox
 	messageStreams bool
+	// historyBudget is the live workflow task's history budget reading.
+	historyBudget *historyBudgetRecord
 }
 
 type replayOptions struct {
@@ -370,6 +372,7 @@ type replayOptions struct {
 	streamDirectives   bool
 	metadata           metadataCapabilities
 	targetBuild        bool
+	historyBudget      *historyBudgetRecord
 	// identity is the run's workflow and run ID that workflow code reads.
 	identity workflowcontext.Identity
 	// messageStreams records whether the worker negotiated message streams.
@@ -448,6 +451,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		scopes:            recorded.scopes, cancellationScopes: options.cancellationScopes, scopeDelivery: options.scopeDelivery,
 		local: options.local, prepared: options.prepared, streamIdentity: options.streamIdentity, streamDirectives: options.streamDirectives,
 		identity: options.identity, metadata: options.metadata, targetBuild: options.targetBuild,
+		historyBudget: options.historyBudget,
 	}
 	if origin, ok := scheduleOrigin(commands); ok {
 		r.scheduleOrigin = &origin
@@ -548,6 +552,7 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 	ctx = workflowcontext.WithServiceOperationRuntime(ctx, r.callServiceOperation)
 	ctx = workflowcontext.WithMetadataRuntime(ctx, r.upsertMetadata)
 	ctx = workflowcontext.WithMessageRuntime(ctx, r.receiveMessages)
+	ctx = workflowcontext.WithHistoryBudgetRuntime(ctx, r.readHistoryBudget)
 	ctx = workflowcontext.WithParallelRuntime(ctx, r.parallel)
 	ctx = workflowcontext.WithSelectionRuntime(ctx, r.selectMembers)
 	ctx = workflowcontext.WithPatchRuntime(ctx, func(id string, source workflowcontext.Source) (bool, error) {
