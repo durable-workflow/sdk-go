@@ -36,6 +36,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   agree with `OpenRunPolicy`. The PHP, Python and TypeScript SDKs set all of
   these options, and the Rust SDK sets the duplicate policy and timeouts.
 
+### Fixed
+
+- Replay skips the `StartRejected` event that Native records on a run when
+  it refuses a duplicate start, whether the run is open or has closed. A
+  duplicate start against an open Go workflow, from any client and under
+  either duplicate policy, failed every later workflow task of the run with
+  `workflow history event "StartRejected" is unsupported by sequential
+  replay`, so the run stopped. Exports of a closed run that refused a later
+  start replay too. A Native 3.70.1 export and the
+  `duplicate-start-refusals` replay fixture come with the fix.
+
 ## [Laravel Go integration 0.14.0] - 2026-12-19
 
 These entries ship in `go.durable-workflow.com/sdk/integrations/laravel`
