@@ -122,6 +122,9 @@ func SignalWithStart[In, Out, SignalIn any](ctx context.Context, c *Client, ref 
 	if err != nil {
 		return nil, SignalWithStartReceipt{}, err
 	}
+	if err := c.checkTimeoutCleanup(ctx, operation, fields); err != nil {
+		return nil, SignalWithStartReceipt{}, err
+	}
 	switch options.OpenRunPolicy {
 	case "":
 		options.OpenRunPolicy = OpenRunUseExisting

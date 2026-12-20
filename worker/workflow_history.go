@@ -178,7 +178,7 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 		}
 		if cancellation := options.cancellation; cancellation != nil {
 			switch event.Sequence {
-			case cancellation.request:
+			case cancellation.request, cancellation.cleanupStarted():
 				continue
 			case cancellation.delivery:
 				steps, err = cancellation.bind(steps, timerCancelled, groupTimers)

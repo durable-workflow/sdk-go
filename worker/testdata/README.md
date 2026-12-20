@@ -804,3 +804,22 @@ exported with `schema_version=3`.
 | `native-3.71.0-version-new-turns-export.json` | `4df807869fcd506182afd4331806397d99b79240804289e3a85083c679ffc448` | The same, with workflow task turns. |
 | `native-3.71.0-version-legacy-export.json` | `b06468dc7920923201d37b88376f0d11b514b900f1a9d64c2a66e68883a0c3bf` | No `pricing` marker; `zero` at sequence 7. The result is `-1/0/-1/a`. |
 | `native-3.71.0-version-legacy-turns-export.json` | `866aed12d1c45f7adf64c230d7aaf6374a4a6eb438fc4fc97c193ce59342ac16` | The same, with workflow task turns. |
+
+## Native timeout cleanup
+
+These eight files are unmodified Native 3.71.0 history exports (the
+published `ghcr.io/durable-workflow/server:3.71.0` image, SQLite, with the
+maintenance loop on and a one-second repair throttle). Each name has a
+schema 2 export and a schema 3 export recorded with
+`DW_WORKFLOW_TURN_ENROLLMENT=true`. workflowtest's
+`TestPublishedDevServerCleansUpBeforeATimeout` recorded them, and
+`timeout_cleanup_test.go` defines the same workflow: it sleeps for an hour,
+checks that the wait returned timeout cleanup, then acts on its mode. Unless
+noted, the run has a 5 s run timeout with 3 s of cleanup.
+
+| Files | SHA-256 | History |
+| --- | --- | --- |
+| `native-3.71.0-timeout-cleanup-complete-export.json`, `native-3.71.0-timeout-cleanup-complete-turns-export.json` | `1cdb5c70251863fc1c453f1722388c6242d85520eac3e6628a9f8d4cd9a988d5`, `e90664c973e91617a51db8caab1268aab6a48185c613f28f359e264da84f68de` | Mode `complete`: the workflow runs the cleanup activity and returns the delivered cancellation. `WorkflowTimedOut` records cleanup `completed`. |
+| `native-3.71.0-timeout-cleanup-fail-export.json`, `native-3.71.0-timeout-cleanup-fail-turns-export.json` | `762f2293475e712671dd26e7742062e88f962700774e236464ec6fb7e761aae2`, `cf6f6d155e8c2352b44e171113ee31ad02a27009760090a798ad642bbc2f55e7` | Mode `fail`: the workflow runs the cleanup activity and returns another error. `WorkflowTimedOut` records cleanup `failed`. |
+| `native-3.71.0-timeout-expire-export.json`, `native-3.71.0-timeout-expire-turns-export.json` | `fe1147e4a7c7120ed4388cc2fbb0c7fcd366e0faef37ceb2dae7513332d3a315`, `4bde5ceb944fcde1def617b44432cccf4d9698b2192f4f6b7dc2b4c11561fd57` | Mode `expire`, 2 s of cleanup in a 4 s run timeout: the workflow sleeps again, and the Server cancels the timer and records cleanup `expired`. |
+| `native-3.71.0-timeout-hard-export.json`, `native-3.71.0-timeout-hard-turns-export.json` | `843a0859a6d8b088fc5a77eb550476f769f0cf3ab46259917e783024a79a56ac`, `39490c9166d33509e0e6a1222ef55e3313545714a944b96cc87292eca919eae1` | Mode `hard`, a 4 s run timeout without cleanup: the Server cancels the timer and records a plain run timeout. |

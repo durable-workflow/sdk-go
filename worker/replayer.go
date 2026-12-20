@@ -293,6 +293,7 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 	var recordedOutput avro.Value
 	var recordedFailure *failure.Application
 	var recordedCancellation *cancellationReplay
+	var timeoutCleanup string
 	execution, cancel := replayExecutionContext(ctx)
 	defer cancel()
 	serverClosed := false
@@ -315,9 +316,28 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 			}
 		}
 	}
+	if continuation == nil && bundle.Workflow.Status == "failed" && bundle.Workflow.ClosedReason == "timed_out" &&
+		terminal.Type == "WorkflowTimedOut" {
+		recordedCancellation, timeoutCleanup, err = readTimeoutCleanupReplay(bundle, history, terminal)
+		if errors.Is(err, errTimedOutByServer) {
+			// The Server timed the run out. Replay checks the history
+			// before the close, as a query reads it.
+			if turns != nil {
+				history = history[:len(history)-1]
+				turns.readOnly = true
+			}
+			history, serverClosed = withoutTimeoutClose(history), true
+			recordedCancellation, err = readCancellationHistory(history, bundle.Workflow.RunID)
+		}
+		if err != nil {
+			return err
+		}
+	}
 	switch {
 	case continuation != nil:
 		// ReplayContinuation already verified the outcome and the successor.
+	case timeoutCleanup != "":
+		// readTimeoutCleanupReplay read the worker's cleanup outcome.
 	case serverClosed:
 		// The workflow only has to replay the history before the close.
 	case bundle.Workflow.Status == "completed" && terminal.Type == "WorkflowCompleted":
@@ -406,6 +426,9 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 	source := workflowcontext.Source{File: handler.site.File, Line: handler.site.Line}
 	if serverClosed {
 		return replayed.err
+	}
+	if timeoutCleanup != "" {
+		return matchTimeoutCleanupReplay(replayed, recordedCancellation, timeoutCleanup, bundle.Workflow.Last, source)
 	}
 	if recordedCancellation != nil {
 		return matchCancelledReplay(replayed, recordedCancellation, bundle.Workflow.Last, source)

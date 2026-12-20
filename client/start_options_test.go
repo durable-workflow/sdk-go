@@ -143,6 +143,10 @@ func TestStartOptionsAreCheckedBeforeAnyRequest(t *testing.T) {
 		"sub-second":       {RunTimeout: 500 * time.Millisecond},
 		"fraction":         {ExecutionTimeout: 1500 * time.Millisecond},
 		"beyond the limit": {RunTimeout: (maxWorkflowTimeout + 1) * time.Second},
+		"cleanup fraction": {RunTimeout: time.Minute, TimeoutCleanup: 1500 * time.Millisecond},
+		"cleanup too long": {RunTimeout: 48 * time.Hour, TimeoutCleanup: (maxTimeoutCleanup + 1) * time.Second},
+		"cleanup = run":    {RunTimeout: time.Minute, TimeoutCleanup: time.Minute},
+		"cleanup > exec":   {ExecutionTimeout: time.Minute, RunTimeout: time.Hour, TimeoutCleanup: 2 * time.Minute},
 	} {
 		options.WorkflowID, options.TaskQueue = "order-42", "orders"
 		if _, err := c.StartNamed(t.Context(), "orders.process", options); err == nil {
@@ -225,5 +229,58 @@ func TestSignalWithStartSendsTheStartOptions(t *testing.T) {
 		SignalWithStartOptions{StartOptions: start, OpenRunPolicy: OpenRunUseExisting}, swsOrder{}, swsSignal, swsNote{})
 	if err == nil || !strings.Contains(err.Error(), "disagree") {
 		t.Fatalf("conflicting policies = %v", err)
+	}
+}
+
+// TimeoutCleanup is sent as timeout_cleanup_seconds only where the Server
+// advertises timeout_cleanup, and the Server's refusal keeps its reason
+// (sdk-go#449).
+func TestStartReservesTimeoutCleanup(t *testing.T) {
+	var advertised atomic.Bool
+	var started []map[string]json.RawMessage
+	refuse := atomic.Bool{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/cluster/info" {
+			capabilities := map[string]any{}
+			if advertised.Load() {
+				capabilities["timeout_cleanup"] = map[string]any{"supported": true, "version": 1}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"capabilities": capabilities})
+			return
+		}
+		var fields map[string]json.RawMessage
+		if err := json.NewDecoder(r.Body).Decode(&fields); err != nil {
+			t.Error(err)
+		}
+		started = append(started, fields)
+		if refuse.Load() {
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = io.WriteString(w, `{"reason":"timeout_cleanup_not_supported","task_queue":"orders","message":"No live worker on task queue [orders] advertises timeout cleanup."}`)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{"workflow_id":"order-42","run_id":"run-1","outcome":"started_new"}`)
+	}))
+	defer server.Close()
+	c, err := New(Config{Endpoint: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := StartOptions{WorkflowID: "order-42", TaskQueue: "orders", RunTimeout: time.Hour, TimeoutCleanup: 5 * time.Minute}
+	var refusal *Error
+	if _, err := c.StartNamed(t.Context(), "orders.process", options); !errors.As(err, &refusal) || refusal.Code != "timeout_cleanup_unavailable" || len(started) != 0 {
+		t.Fatalf("start without the capability = %v after %d starts", err, len(started))
+	}
+	advertised.Store(true)
+	if _, err := c.StartNamed(t.Context(), "orders.process", options); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(started[0]["timeout_cleanup_seconds"]); got != "300" {
+		t.Fatalf("timeout_cleanup_seconds = %s", got)
+	}
+	refuse.Store(true)
+	if _, err := c.StartNamed(t.Context(), "orders.process", options); !errors.As(err, &refusal) ||
+		refusal.StatusCode != http.StatusUnprocessableEntity || refusal.Code != "timeout_cleanup_not_supported" {
+		t.Fatalf("refused start = %v", err)
 	}
 }

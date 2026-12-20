@@ -128,8 +128,14 @@ func readCancellationHistory(history []historyEvent, runID string) (*cancellatio
 	var cancel *cancellationReplay
 	var requestContext any
 	var requestRecorded time.Time
+	var cleanupStarted *historyEvent
 	for _, event := range history {
 		switch event.Kind {
+		case timeoutCleanupStartedEvent:
+			if cleanupStarted != nil || cancel != nil {
+				return nil, errors.New("workflow history has an unordered or repeated timeout cleanup")
+			}
+			cleanupStarted = &event
 		case cancellationRequestedEvent:
 			if cancel != nil {
 				return nil, errors.New("workflow history repeats its cancellation request")
@@ -171,6 +177,9 @@ func readCancellationHistory(history []historyEvent, runID string) (*cancellatio
 			cancel.deliveryTask = payload.Task
 		}
 	}
+	if err := checkTimeoutCleanupStart(cleanupStarted, cancel); err != nil {
+		return nil, err
+	}
 	return cancel, nil
 }
 
@@ -198,6 +207,7 @@ func readCancellationRequest(payload cancellationHistoryEvent, event historyEven
 		Reason      string    `json:"reason"`
 		RequestedAt time.Time `json:"requested_at"`
 		Deadline    time.Time `json:"cleanup_deadline_at"`
+		Cause       *string   `json:"cause"`
 	}
 	if err := json.Unmarshal(payload.Context, &context); err != nil ||
 		context.Schema != cancellationContextSchema || context.ID == "" || context.ID != payload.CommandID ||
@@ -220,9 +230,20 @@ func readCancellationRequest(payload cancellationHistoryEvent, event historyEven
 			acceptedAt = command.AcceptedAt
 		}
 	}
+	// Only the run's own root request can be timeout cleanup; the cause is
+	// never inherited by a descendant.
 	cause := &workflow.CancellationError{
 		RequestID: context.ID, Reason: context.Reason,
 		RequestedAt: context.RequestedAt, CleanupDeadline: context.Deadline,
+		Cause: workflow.CancellationRequested,
+	}
+	switch {
+	case context.Cause == nil || *context.Cause == string(workflow.CancellationRequested):
+	case *context.Cause == string(workflow.CancellationTimeout) && context.ParentID == "" &&
+		(context.RootID == "" || context.RootID == context.ID):
+		cause.Cause = workflow.CancellationTimeout
+	default:
+		return nil, errors.New("workflow cancellation has an unsupported recorded cause")
 	}
 	return &cancellationReplay{cause: cause, rootID: context.RootID, request: event.Sequence, requestAcceptedAt: acceptedAt}, nil
 }

@@ -120,6 +120,46 @@ The memo is stored with the run, and the search attributes are indexed for
 visibility queries. `client.SignalWithStart` takes the same options for the
 run it starts.
 
+### Timeout cleanup
+
+`StartOptions.TimeoutCleanup` reserves time before the hard timeout for the
+workflow to clean up:
+
+```go
+handle, err := client.Start(ctx, c, process, client.StartOptions{
+	WorkflowID: "order-42", TaskQueue: "orders",
+	RunTimeout: time.Hour, TimeoutCleanup: 5 * time.Minute,
+}, Order{ID: "42"})
+```
+
+When the earlier of the two timeouts is that close, the Server asks the
+workflow to cancel cooperatively. Its wait returns a
+`*workflow.CancellationError` whose `Cause` is `workflow.CancellationTimeout`
+and whose `CleanupDeadline` is the hard timeout:
+
+```go
+err := workflow.Sleep(ctx, 24*time.Hour)
+var cancelled *workflow.CancellationError
+if errors.As(err, &cancelled) && cancelled.Cause == workflow.CancellationTimeout {
+	_, _ = workflow.CallActivity(ctx, releaseHold, order)
+	return "", err
+}
+```
+
+The run closes timed out once the workflow returns, or at the hard timeout
+if cleanup is still running, and `WorkflowTimedOut` records whether cleanup
+completed, failed or expired. Returning the cancellation or a result
+completes cleanup, and any other error fails it. The allowance is whole
+seconds from 1 to 86400. It must be shorter than each timeout that is set,
+and the Server needs an execution or run timeout to reserve it from. Start
+refuses it with `timeout_cleanup_unavailable` unless the Server advertises
+`timeout_cleanup`. The Server refuses it with `timeout_cleanup_not_supported`
+unless a live worker on the task queue declares `timeout_cleanup`, which Go
+workers that negotiate cooperative workflow cancellation do, as the PHP,
+Python and Rust workers do. `worker.ReplayExport` replays a run that timed
+out. When the workflow closed it during cleanup, replay also compares the
+outcome; otherwise it replays the history before the Server's close.
+
 ### Signal-with-start
 
 `client.SignalWithStart` starts a workflow, or reuses its open run, and admits

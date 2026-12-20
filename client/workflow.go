@@ -37,6 +37,19 @@ type StartOptions struct {
 	// an unset timeout and lowers a larger one.
 	ExecutionTimeout time.Duration
 	RunTimeout       time.Duration
+	// TimeoutCleanup reserves cleanup time before the run's hard timeout.
+	// When the earlier of ExecutionTimeout and RunTimeout is this close, the
+	// Server asks the workflow to cancel cooperatively: its waits return a
+	// *workflow.CancellationError with Cause workflow.CancellationTimeout and
+	// a CleanupDeadline at the hard timeout. The run closes timed out when
+	// the workflow returns, or at the hard timeout. It must be whole seconds
+	// from one second to 86400 seconds and shorter than each timeout that is
+	// set, and the Server needs an execution or run timeout to reserve it
+	// from. The Server must advertise timeout_cleanup, and it refuses the
+	// start with timeout_cleanup_not_supported unless a live worker on the
+	// task queue declares it. Go workers that negotiate cooperative workflow
+	// cancellation declare it.
+	TimeoutCleanup time.Duration
 	// Memo is recorded with the run and returned by describe and list
 	// calls, but is not indexed. Values are JSON-encoded. The Server takes
 	// at most 100 entries whose keys are 1 to 64 ASCII letters, digits or
@@ -85,11 +98,16 @@ type Handle[Out any] struct {
 // maxWorkflowTimeout is the Server's largest start timeout, in seconds.
 const maxWorkflowTimeout = 3_153_600_000
 
+// maxTimeoutCleanup is the Server's largest timeout cleanup allowance, in
+// seconds.
+const maxTimeoutCleanup = 86_400
+
 // startFields are the optional start request fields that StartOptions set.
 type startFields struct {
 	DuplicatePolicy  DuplicatePolicy `json:"duplicate_policy,omitempty"`
 	ExecutionTimeout int64           `json:"execution_timeout_seconds,omitempty"`
 	RunTimeout       int64           `json:"run_timeout_seconds,omitempty"`
+	TimeoutCleanup   int64           `json:"timeout_cleanup_seconds,omitempty"`
 	Memo             map[string]any  `json:"memo,omitempty"`
 	SearchAttributes map[string]any  `json:"search_attributes,omitempty"`
 }
@@ -113,6 +131,17 @@ func (options StartOptions) fields() (startFields, error) {
 			return startFields{}, errors.New("workflow timeouts must be whole seconds from 1 to 3153600000")
 		}
 		*timeout.seconds = int64(timeout.duration / time.Second)
+	}
+	if cleanup := options.TimeoutCleanup; cleanup != 0 {
+		if cleanup < time.Second || cleanup%time.Second != 0 || cleanup/time.Second > maxTimeoutCleanup {
+			return startFields{}, errors.New("timeout cleanup must be whole seconds from 1 to 86400")
+		}
+		fields.TimeoutCleanup = int64(cleanup / time.Second)
+		for _, timeout := range []int64{fields.ExecutionTimeout, fields.RunTimeout} {
+			if timeout != 0 && fields.TimeoutCleanup >= timeout {
+				return startFields{}, errors.New("timeout cleanup must be shorter than each workflow timeout")
+			}
+		}
 	}
 	if len(options.Memo) != 0 {
 		fields.Memo = options.Memo
@@ -198,6 +227,9 @@ func start[Out any](ctx context.Context, c *Client, name string, options StartOp
 	}
 	fields, err := options.fields()
 	if err != nil {
+		return nil, err
+	}
+	if err := c.checkTimeoutCleanup(ctx, "start workflow", fields); err != nil {
 		return nil, err
 	}
 	input, err := c.encodeArguments(payload.WorkflowInput, arguments)
@@ -329,4 +361,28 @@ func (c *Client) fetchExternalPayload(ctx context.Context, reference transport.E
 	}
 	data, err := c.http.FetchExternalPayload(ctx, discovery.WorkerProtocol.ServerCapabilities.ExternalPayload, reference)
 	return data, clientError(err)
+}
+
+// checkTimeoutCleanup refuses a timeout cleanup allowance with
+// timeout_cleanup_unavailable unless GET /api/cluster/info advertises
+// timeout_cleanup version 1.
+func (c *Client) checkTimeoutCleanup(ctx context.Context, operation string, fields startFields) error {
+	if fields.TimeoutCleanup == 0 {
+		return nil
+	}
+	var discovery struct {
+		Capabilities struct {
+			TimeoutCleanup struct {
+				Supported bool `json:"supported"`
+				Version   int  `json:"version"`
+			} `json:"timeout_cleanup"`
+		} `json:"capabilities"`
+	}
+	if err := c.request(ctx, "discover timeout cleanup", http.MethodGet, "/api/cluster/info", nil, &discovery); err != nil {
+		return err
+	}
+	if advertised := discovery.Capabilities.TimeoutCleanup; !advertised.Supported || advertised.Version != 1 {
+		return &Error{Operation: operation, Endpoint: c.http.Endpoint(), Code: "timeout_cleanup_unavailable"}
+	}
+	return nil
 }

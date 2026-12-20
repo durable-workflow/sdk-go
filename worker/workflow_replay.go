@@ -395,6 +395,13 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 				return replayResult{err: errors.New("tracked workflow replay requires a recorded cancellation")}, false
 			}
 			commands = history[:len(history)-1]
+		case "WorkflowTimedOut":
+			// Only a worker's timeout cleanup outcome has a workflow outcome
+			// to compare.
+			if options.cancellation == nil || options.cancellation.cause.Cause != workflow.CancellationTimeout {
+				return replayResult{err: errors.New("tracked workflow replay requires a recorded timeout cleanup")}, false
+			}
+			commands = history[:len(history)-1]
 		default:
 			return replayResult{err: errors.New("tracked workflow replay requires a recorded outcome")}, false
 		}

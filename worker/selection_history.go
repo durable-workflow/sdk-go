@@ -552,7 +552,7 @@ func recordSelectionStop(event historyEvent, payload stepEvent, steps []replaySt
 
 func workflowClosingTask(kind string, task json.RawMessage) string {
 	switch kind {
-	case "WorkflowCompleted", "WorkflowFailed", "WorkflowContinuedAsNew":
+	case "WorkflowCompleted", "WorkflowFailed", "WorkflowContinuedAsNew", "WorkflowTimedOut":
 		return selectionTaskID(task)
 	}
 	return ""
