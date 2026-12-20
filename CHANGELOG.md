@@ -309,6 +309,20 @@ cancellation; durable-workflow/server#1882 tracks the Native fix.
     replays.
   - `worker.ActivityInfo.WorkerSessionID` names the activity's session.
 
+## [workflowtest 1.19.6] - 2026-12-20
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.6,
+tagged `workflowtest/v1.19.6`.
+
+### Changed
+
+- `workflowtest` downloads CLI 2.35.0 (was 2.34.0). Its development server
+  still embeds Native Server 3.70.0. CLI 2.35.0's storage commands accept only
+  the `local` external payload storage driver, the one the Server stores with
+  (durable-workflow/cli#218).
+
+  `workflowtest` still requires Go SDK v1.18.0.
+
 ## [workflowtest 1.19.5] - 2026-12-20
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.5,

@@ -13,7 +13,7 @@ import (
 	"runtime"
 )
 
-const cliVersion = "2.34.0"
+const cliVersion = "2.35.0"
 const cliReleaseURL = "https://github.com/durable-workflow/cli/releases/download/" + cliVersion + "/"
 
 type cliAsset struct {
@@ -24,11 +24,11 @@ type cliAsset struct {
 
 // Digests are pinned from the versioned CLI release's SHA256SUMS.
 var cliAssets = map[string]cliAsset{
-	"linux/amd64":   {"dw-linux-x86_64", 58798240, "c6ef4b78d07c4829fb85819747db435dd8cd43635a40be03940de387ca20a530"},
-	"linux/arm64":   {"dw-linux-aarch64", 46428352, "bf8d661a6c549fb53b1a3b7e1f2e9aa9018e573f0f153efad60b70ea4ed6f165"},
-	"darwin/amd64":  {"dw-macos-x86_64", 55024776, "1797eea7f770e2b53f6a9c505f268ba9097eda247f56659ebf3e46fa96732bfb"},
-	"darwin/arm64":  {"dw-macos-aarch64", 46702704, "a441622411c3b52011abfca728d3e60df3a18933871e9f2144b38a5f0e78c324"},
-	"windows/amd64": {"dw-windows-x86_64.exe", 79618048, "e002ad4b9aab22960471cdf0c9dbf13977bc4f26c4757cbe2604065551cd798b"},
+	"linux/amd64":   {"dw-linux-x86_64", 58798240, "bf42dcbc403d49f48abb5476841fe814133b30a7e448976023ed3ae61a10be75"},
+	"linux/arm64":   {"dw-linux-aarch64", 46428352, "f4e417f9022dc7c559c7bf7424e22e609ddc4556c8bcd22e01ddf0ff9a950d89"},
+	"darwin/amd64":  {"dw-macos-x86_64", 55028872, "3dcfaed3b81ecd2030235d3e10e61e70f485588ff4b8afaffac2305fa92aaa2c"},
+	"darwin/arm64":  {"dw-macos-aarch64", 46702704, "e6222384193f32269c187187336baba38bf7c5f738bf0bcbb180a645125baf55"},
+	"windows/amd64": {"dw-windows-x86_64.exe", 79618048, "4b5bd7a91806c505bb50d01f95eca4b8a50357950d38b5942494fba1ecb1eaf2"},
 }
 
 func cachedCLI(ctx context.Context) (string, error) {
