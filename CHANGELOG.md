@@ -32,6 +32,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   releases can't replay a history with these events.
 - `client.Description.Memo` and `SearchAttributes` return the run's current
   memo and search attributes.
+- `Handle.Cancel` closes the selected run at once with status `cancelled`
+  ([#449](https://github.com/durable-workflow/sdk-go/issues/449)). It sends
+  `POST /api/workflows/{id}/runs/{runId}/cancel` with an optional reason in
+  `client.CancelOptions`, and the Server records `CancelRequested` and
+  `WorkflowCancelled` without running workflow cleanup, as `Terminate`
+  does. Its refusals match `Terminate`'s. `RequestCancellation` still asks
+  the workflow to cancel cooperatively. The PHP, Python, Rust and
+  TypeScript SDKs have the same call.
+
+### Fixed
+
+- `worker.ReplayExport` replays the export of a run that `Cancel` or
+  `Terminate` closed. The Server records the request and the terminal event
+  in one step that workflow code didn't author, so replay checks the history
+  before the request, as a query does. Earlier releases refused a cancelled
+  export as missing its cooperative cancellation delivery, and a terminated
+  one as an unsupported run outcome.
 
 ## [1.19.0] - 2026-12-20
 

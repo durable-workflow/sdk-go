@@ -113,3 +113,75 @@ func TestTerminateValidatesBeforeSending(t *testing.T) {
 		}
 	}
 }
+
+// Cancel closes the selected run at once, with the terminate command's
+// request and refusals (sdk-go#449).
+func TestCancelClosesTheSelectedRun(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodPost || request.URL.Path != "/api/workflows/invoice-42/runs/selected-run/cancel" ||
+			request.Header.Get("X-Durable-Workflow-Control-Plane-Version") != "2" {
+			t.Errorf("cancel request %s %s lost its selected run or control-plane version", request.Method, request.URL.Path)
+		}
+		var body map[string]any
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil || len(body) != 1 || body["reason"] != "customer withdrew" {
+			t.Errorf("cancel body = %v, %v", body, err)
+		}
+		_, _ = io.WriteString(w, `{"workflow_id":"invoice-42","run_id":"selected-run","command_id":"command-9",`+
+			`"command_status":"accepted","outcome":"cancelled","reason":"customer withdrew","target_scope":"instance"}`)
+	}))
+	defer server.Close()
+	sdk, err := New(Config{Endpoint: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle := &Handle[string]{WorkflowID: "invoice-42", RunID: "selected-run", client: sdk}
+	receipt, err := handle.Cancel(t.Context(), CancelOptions{Reason: "customer withdrew"})
+	if err != nil || receipt.CommandID != "command-9" {
+		t.Fatalf("cancel = %+v, %v", receipt, err)
+	}
+}
+
+func TestCancelReportsServerRefusals(t *testing.T) {
+	for _, test := range []struct {
+		name, body string
+		status     int
+		code       string
+	}{
+		{"closed run", `{"workflow_id":"invoice-42","run_id":"selected-run","command_status":"rejected","outcome":"rejected_not_active","reason":"run_not_active"}`, http.StatusConflict, "run_not_active"},
+		{"historical run", `{"workflow_id":"invoice-42","run_id":"selected-run","reason":"historical_run_command_rejected","target_scope":"run"}`, http.StatusConflict, "historical_run_command_rejected"},
+		{"long reason", `{"reason":"invalid_cancellation_reason"}`, http.StatusUnprocessableEntity, "invalid_cancellation_reason"},
+		{"terminated receipt", `{"workflow_id":"invoice-42","run_id":"selected-run","command_id":"c","command_status":"accepted","outcome":"terminated"}`, http.StatusOK, "invalid_cancellation_receipt"},
+		{"other run receipt", `{"workflow_id":"invoice-42","run_id":"successor","command_id":"c","command_status":"accepted","outcome":"cancelled"}`, http.StatusOK, "invalid_cancellation_receipt"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(test.status)
+				_, _ = io.WriteString(w, test.body)
+			}))
+			defer server.Close()
+			sdk, err := New(Config{Endpoint: server.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			handle := &Handle[string]{WorkflowID: "invoice-42", RunID: "selected-run", client: sdk}
+			_, err = handle.Cancel(t.Context(), CancelOptions{})
+			var failure *Error
+			if !errors.As(err, &failure) || failure.Code != test.code {
+				t.Fatalf("cancel = %v, want %s", err, test.code)
+			}
+		})
+	}
+	var unselected Handle[string]
+	if _, err := unselected.Cancel(t.Context(), CancelOptions{}); err == nil || !strings.Contains(err.Error(), "selected workflow run") {
+		t.Fatalf("unselected cancel = %v", err)
+	}
+	sdk, err := New(Config{Endpoint: "http://127.0.0.1:1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle := &Handle[string]{WorkflowID: "invoice-42", RunID: "selected-run", client: sdk}
+	if _, err := handle.Cancel(t.Context(), CancelOptions{Reason: strings.Repeat("x", 1001)}); err == nil ||
+		!strings.Contains(err.Error(), "cancellation reason") {
+		t.Fatalf("long reason = %v", err)
+	}
+}

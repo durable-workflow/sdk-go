@@ -32,17 +32,24 @@ type TerminationReceipt struct {
 // workflow's current run with "historical_run_command_rejected", both with
 // HTTP status 409. Terminate sends one request and doesn't retry it.
 func (h *Handle[Out]) Terminate(ctx context.Context, options TerminationOptions) (TerminationReceipt, error) {
-	const operation = "terminate workflow run"
+	commandID, err := h.closeRun(ctx, "terminate", "terminated", "termination", options.Reason)
+	return TerminationReceipt{CommandID: commandID}, err
+}
+
+// closeRun sends the terminate or cancel command to the selected run and
+// returns the accepted command's ID. noun names the command in errors.
+func (h *Handle[Out]) closeRun(ctx context.Context, command, outcome, noun, reason string) (string, error) {
+	operation := command + " workflow run"
 	if h == nil || h.client == nil || h.client.http == nil || !workflowIDPattern.MatchString(h.WorkflowID) || h.RunID == "" {
-		return TerminationReceipt{}, errors.New("termination requires a selected workflow run")
+		return "", errors.New(noun + " requires a selected workflow run")
 	}
-	if !utf8.ValidString(options.Reason) || utf8.RuneCountInString(options.Reason) > 1000 {
-		return TerminationReceipt{}, errors.New("termination reason must be UTF-8 and at most 1000 characters")
+	if !utf8.ValidString(reason) || utf8.RuneCountInString(reason) > 1000 {
+		return "", errors.New(noun + " reason must be UTF-8 and at most 1000 characters")
 	}
 	request := struct {
 		Reason string `json:"reason,omitempty"`
-	}{Reason: options.Reason}
-	path := "/api/workflows/" + url.PathEscape(h.WorkflowID) + "/runs/" + url.PathEscape(h.RunID) + "/terminate"
+	}{Reason: reason}
+	path := "/api/workflows/" + url.PathEscape(h.WorkflowID) + "/runs/" + url.PathEscape(h.RunID) + "/" + command
 	var response struct {
 		WorkflowID    string `json:"workflow_id"`
 		RunID         string `json:"run_id"`
@@ -51,13 +58,11 @@ func (h *Handle[Out]) Terminate(ctx context.Context, options TerminationOptions)
 		Outcome       string `json:"outcome"`
 	}
 	if err := h.client.request(ctx, operation, http.MethodPost, path, request, &response); err != nil {
-		return TerminationReceipt{}, err
+		return "", err
 	}
 	if response.WorkflowID != h.WorkflowID || response.RunID != h.RunID || response.CommandID == "" ||
-		response.CommandStatus != "accepted" || response.Outcome != "terminated" {
-		return TerminationReceipt{}, &Error{
-			Operation: operation, Endpoint: h.client.http.Endpoint(), Code: "invalid_termination_receipt",
-		}
+		response.CommandStatus != "accepted" || response.Outcome != outcome {
+		return "", &Error{Operation: operation, Endpoint: h.client.http.Endpoint(), Code: "invalid_" + noun + "_receipt"}
 	}
-	return TerminationReceipt{CommandID: response.CommandID}, nil
+	return response.CommandID, nil
 }
