@@ -113,7 +113,6 @@ cross-release replay against v1.19.0 in both directions before tagging.
   new at the same point on replay. A recorded side effect that is not a
   reading fails replay with `history_budget_record_mismatch`. The PHP SDK
   records the same reading.
-
 - Workflow code receives inbound message streams with
   `workflow.ReceiveMessages` and `workflow.ReceiveMessage`, and producers
   append with `client.AppendMessage`, both named by a typed
@@ -528,6 +527,30 @@ cancellation; durable-workflow/server#1882 tracks the Native fix.
     `activity_identity_mismatch`. History without a recorded session still
     replays.
   - `worker.ActivityInfo.WorkerSessionID` names the activity's session.
+
+## [workflowtest 1.19.10] - 2026-12-20
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.10,
+tagged `workflowtest/v1.19.10`.
+
+### Added
+
+- `DevServer.Restart` stops the dev server and starts it again on the same
+  address, with the same data directory and credential. A test can use it
+  to check what survives a Server restart, such as a message stream's cursor
+  and open receive.
+
+### Changed
+
+- `workflowtest` requires Go SDK v1.20.0 (was v1.19.0). Its dev-server tests
+  cover the v1.20.0 features against Native 3.71.0:
+  - repair and immediate cancel;
+  - memo and search attribute upserts;
+  - ranged versions;
+  - continue-as-new options and the history budget;
+  - timeout cleanup and child workflow options;
+  - parallel failure policies and heartbeat resume;
+  - the five message stream scenarios of the Server's conformance manifest.
 
 ## [workflowtest 1.19.9] - 2026-12-20
 
