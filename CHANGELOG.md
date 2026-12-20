@@ -360,6 +360,21 @@ cancellation; durable-workflow/server#1882 tracks the Native fix.
     replays.
   - `worker.ActivityInfo.WorkerSessionID` names the activity's session.
 
+## [workflowtest 1.19.8] - 2026-12-20
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.8,
+tagged `workflowtest/v1.19.8`.
+
+### Changed
+
+- `workflowtest` requires Go SDK v1.19.0 (was v1.18.0). Workflow code in
+  its tests reads `ctx.WorkflowID()` and `ctx.RunID()`, activities read
+  `worker.ActivityInfo.WorkflowID` (sdk-go#447), and `client.StartOptions`
+  sets the duplicate policy, workflow timeouts, memo and search attributes
+  (sdk-go#448). A duplicate start against an open run no longer stops the
+  run's workflow tasks. Two dev-server tests cover both features against
+  the pinned CLI 2.35.1 (Native 3.70.1).
+
 ## [workflowtest 1.19.7] - 2026-12-20
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.7,
