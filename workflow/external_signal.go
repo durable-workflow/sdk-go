@@ -78,6 +78,9 @@ func SignalExternalWorkflow[In any](ctx Context, workflowID, runID string, ref d
 	if !names.Valid(name) || utf8.RuneCountInString(name) > 191 || hasControl(name) || reflect.TypeFor[In]().Kind() != reflect.Struct {
 		return errors.New("external signal requires a wire name of at most 191 characters and an input struct")
 	}
+	if names.Reserved(name) {
+		return errors.New("signal name " + name + " is reserved by the workflow runtime")
+	}
 	if !validExternalID(workflowID) || (runID != "" && !validExternalID(runID)) {
 		return errors.New("external signal target requires a workflow ID and optional run ID of 1 to 191 characters")
 	}

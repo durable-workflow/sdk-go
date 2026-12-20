@@ -241,6 +241,8 @@ type replayResult struct {
 	preparedIntent     *preparedIntent
 	skipReport         bool
 	observation        workflow.ReadOnlyContext
+	// messages is what the completion reports about message streams.
+	messages messageStreamCompletion
 }
 
 type workflowReplay struct {
@@ -321,6 +323,10 @@ type workflowReplay struct {
 	// targetBuild is set when the registration may send a continue-as-new
 	// target build.
 	targetBuild bool
+	// inbox holds the run's inbound message streams, and messageStreams
+	// records whether the worker negotiated them.
+	inbox          *streamInbox
+	messageStreams bool
 }
 
 type replayOptions struct {
@@ -366,6 +372,8 @@ type replayOptions struct {
 	targetBuild        bool
 	// identity is the run's workflow and run ID that workflow code reads.
 	identity workflowcontext.Identity
+	// messageStreams records whether the worker negotiated message streams.
+	messageStreams bool
 }
 
 func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch) (replayResult, bool) {
@@ -444,6 +452,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 	if origin, ok := scheduleOrigin(commands); ok {
 		r.scheduleOrigin = &origin
 	}
+	r.inbox, r.messageStreams = seedStreamInbox(ctx, options.reader, commands), options.messageStreams
 	for _, step := range steps {
 		if step.selection.index == 0 && step.selectionHistory != nil && step.selectionHistory.cancelledAt != 0 {
 			r.cancelSelections = append(r.cancelSelections, step.selectionHistory)
@@ -488,6 +497,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		close(r.unwind)
 		result.prefix = r.prefix
 		result.observation = r.observationView()
+		result.messages = r.inbox.completion()
 		return result, false
 	case command := <-r.yielded:
 		close(r.unwind)
@@ -500,6 +510,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 				command: command, prefix: r.prefix, cancellationIntent: r.cancellationIntent, scopeIntent: r.scopeIntent,
 				preparedIntent: r.preparedIntent,
 				observation:    r.observationView(),
+				messages:       r.inbox.completion(),
 			}, false
 		case <-ctx.Done():
 			return replayResult{err: ctx.Err()}, true
@@ -536,6 +547,7 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 	ctx = workflowcontext.WithExternalSignalRuntime(ctx, r.signalExternal)
 	ctx = workflowcontext.WithServiceOperationRuntime(ctx, r.callServiceOperation)
 	ctx = workflowcontext.WithMetadataRuntime(ctx, r.upsertMetadata)
+	ctx = workflowcontext.WithMessageRuntime(ctx, r.receiveMessages)
 	ctx = workflowcontext.WithParallelRuntime(ctx, r.parallel)
 	ctx = workflowcontext.WithSelectionRuntime(ctx, r.selectMembers)
 	ctx = workflowcontext.WithPatchRuntime(ctx, func(id string, source workflowcontext.Source) (bool, error) {

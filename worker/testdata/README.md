@@ -838,3 +838,32 @@ published `ghcr.io/durable-workflow/server:3.71.0` image, SQLite,
 | `native-3.71.0-continue-options-successor-turns-export.json` | `9d3b0f4965ed0583d99b748845cdab0efacb818ecfe2e1558e2dc745df9fcc59` | Its successor, which returns `second:first:start`. |
 | `native-3.71.0-continue-promoted-turns-export.json` | `067f6630bed07fcef37a1a5ba3ad167e7a71f5ee1eaabadd122a40e862406982` | `fixture.dev-server-continue.promoted` on build `build-1` continues with target `promoted`. Native refused the completion with `promoted_build_unavailable` until the test promoted `build-1`; `WorkflowContinuedAsNew` records resolution `promoted`. |
 | `native-3.71.0-continue-promoted-successor-turns-export.json` | `e9dae286dd9ec72f583b8dd993541a39649c9fe997a81359056d48d71f2e1e6b` | Its successor, which returns `promoted`. |
+
+## Native message streams
+
+These fourteen files are unmodified Native 3.71.0 history exports (the
+published `durable-workflow-server` 3.71.0 binary, SQLite, default settings).
+workflowtest's `TestPublishedDevServerReceivesMessageStreams` recorded them in
+the message stream conformance scenarios, and `message_stream_test.go`
+defines the same workflow. Messages arrive as the runtime signal
+`__durable_workflow_message_stream`, each receipt taken by a signal wait, and
+each completion that moved a cursor is followed by a `MessageCursorAdvanced`
+for the `orders` stream. The `-turns` files were recorded with
+`DW_WORKFLOW_TURN_ENROLLMENT=true` and exported with `schema_version=3`.
+
+| File | SHA-256 | History |
+| --- | --- | --- |
+| `native-3.71.0-message-stream-ordered-export.json` | `5184712a6d0e5cdb9e473222147ab7252ec0e93a5010cbe4c7095733e5cf5aac` | Five messages appended while the run waits. Each wait takes one receipt, and the result is `m1@1:item-1,…,m5@5:item-5`. |
+| `native-3.71.0-message-stream-ordered-turns-export.json` | `b3496ae7120a8d842860f2b132d92d6249a26c4a684ca60ad7cb852d7545630a` | The same, with workflow task turns. |
+| `native-3.71.0-message-stream-batch-export.json` | `106791d2c7add009e3419a38a3758dd79544d2437a445298aba3b188a8bcf4fe` | Three messages appended while the run sleeps. One wait takes `b1` and the receive also takes `b2` and `b3`, received before the wait opened: the completion moves the cursor from 0 to 3, and Native rejects the two unapplied receipts after `WorkflowCompleted`. |
+| `native-3.71.0-message-stream-batch-turns-export.json` | `ac419896dab0c6343c7b200beef40c309db42fa411ece804185808aa18b24a0c` | The same, with workflow task turns. |
+| `native-3.71.0-message-stream-duplicate-export.json` | `8c341b744c9ec551eff474b07f42c906519df9554cebf0d698b0945d9e567e19` | `order-1` appended twice with the same input and once refused with other input; the run receives three messages. |
+| `native-3.71.0-message-stream-duplicate-turns-export.json` | `8afd51822e8588cd263931e47546da21fa5b9ab1263bd1da11b98f8a620d52fb` | The same, with workflow task turns. |
+| `native-3.71.0-message-stream-continue-export.json` | `0ae3a765319f9d4918a9b3974ce512391185648508e61f30ae3454c5efbdad73` | The first run receives `c1` and continues as new while `c2` and `c3` are pending. |
+| `native-3.71.0-message-stream-continue-turns-export.json` | `43601f335b3e6421cda4bff9b19a28cfdff501e46bc1d72a20ea225cabd8a04e` | The same, with workflow task turns. |
+| `native-3.71.0-message-stream-continue-successor-export.json` | `93ce9ef7bcf1c427e0709e909be4c2672a220ed51b59a5d92a5fc658f39a1a39` | The next run receives the cursor checkpoint, `c2` and `c3` together, then `c4` at position 4. |
+| `native-3.71.0-message-stream-continue-successor-turns-export.json` | `347969a165db11c2c77d67821d62b161cf4edeb270482a6fc8dd11fd5ece1a64` | The same, with workflow task turns. |
+| `native-3.71.0-message-stream-replaced-export.json` | `5c13def5560505c915d4f65a4f48fb9a324444e618802c5aed813d028066f8ba` | Worker A receives `w1`; worker B replays the history and receives `w2` and `w3`. |
+| `native-3.71.0-message-stream-replaced-turns-export.json` | `0361f0a69f3b011d6ed7c2387066083112f85ab9ac85afac779fa907d2117692` | The same, with workflow task turns. |
+| `native-3.71.0-message-stream-restart-export.json` | `0361c2ea4a1a851f0cc8413326beaee8018aac27d565fbf55009ca785fd242c9` | Native restarted while the run waits after `r1`; the run receives `r2` at position 2 and `r3`. |
+| `native-3.71.0-message-stream-restart-turns-export.json` | `4b37c86b161fb46b5e6cb3514754e950ebe2e870357c4cbd64bd9d60a5a85427` | The same, with workflow task turns. |

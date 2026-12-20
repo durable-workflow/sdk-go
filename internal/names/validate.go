@@ -30,3 +30,12 @@ func TrimWire(name string) string {
 		}
 	})
 }
+
+// MessageStreamSignal is the runtime signal that delivers inbound message
+// stream messages. Workflow code and clients can't declare or send it.
+const MessageStreamSignal = "__durable_workflow_message_stream"
+
+// Reserved reports whether a signal name belongs to the workflow runtime.
+func Reserved(name string) bool {
+	return name == MessageStreamSignal
+}

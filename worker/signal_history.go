@@ -113,18 +113,25 @@ func (step *replayStep) recordSignal(ctx context.Context, event historyEvent, pa
 }
 
 func (r *workflowReplay) awaitSignal(name string, destination any, source workflowcontext.Source) error {
+	_, err := r.awaitSignalReceipt(name, destination, source)
+	return err
+}
+
+// awaitSignalReceipt is awaitSignal that also returns the history sequence
+// of the SignalReceived event it bound.
+func (r *workflowReplay) awaitSignalReceipt(name string, destination any, source workflowcontext.Source) (int, error) {
 	if err := r.canRun(); err != nil {
-		return err
+		return 0, err
 	}
 	scope := r.takeScope()
 	if scope != rootScope && !r.hasDeliveredSignal(name) {
 		// A signal delivered earlier opens no wait, so it needs no member.
 		if err := r.scopeMember(scope, signalWaitMember); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	if err := r.beforeSchedule("signal", scope, source); err != nil {
-		return err
+		return 0, err
 	}
 	if delivery := r.takeDeliveredSignal(name); delivery != nil {
 		arguments, err := r.deliveryArguments(delivery)
@@ -138,45 +145,45 @@ func (r *workflowReplay) awaitSignal(name string, destination any, source workfl
 			r.fault = &workflowHistoryDecodeError{
 				event: "SignalReceived", sequence: delivery.receiptSequence, reason: "payload_type_mismatch", cause: err,
 			}
-			return r.fault
+			return 0, r.fault
 		}
-		return nil
+		return delivery.receiptSequence, nil
 	}
 	if r.cursor == len(r.steps) {
-		return r.yield(&workflowCommand{
+		return 0, r.yield(&workflowCommand{
 			Type: "open_signal_wait", Sequence: r.nextSequence(), SignalName: name, source: source,
 			scopeCommand: memberScope(scope),
 		})
 	}
 	step := r.steps[r.cursor]
 	if step.signal == nil {
-		return r.wrongCommand("signal", step.kind(), source)
+		return 0, r.wrongCommand("signal", step.kind(), source)
 	}
 	if step.signal.name != name {
 		r.fault = shapeMismatch(r.cursor+1, "signal "+name, "signal "+step.signal.name,
 			"signal_wait_identity_mismatch", "workflow changed the signal name", source)
-		return r.fault
+		return 0, r.fault
 	}
 	if err := r.sameScope(step, scope, "signal", source); err != nil {
-		return err
+		return 0, err
 	}
 	if err := r.atWait(step, "signal", source); err != nil {
-		return err
+		return 0, err
 	}
 	if step.waitStop != nil {
-		return r.raiseStoppedWait(step)
+		return 0, r.raiseStoppedWait(step)
 	}
 	if step.resolved.IsZero() {
-		return r.yield(nil)
+		return 0, r.yield(nil)
 	}
 	if err := step.signal.input.Decode(destination); err != nil {
 		// The applied event confirms the receipt's argument value.
 		r.fault = &workflowHistoryDecodeError{
 			event: "SignalReceived", sequence: step.signal.receiptSequence, reason: "payload_type_mismatch", cause: err,
 		}
-		return r.fault
+		return 0, r.fault
 	}
-	return r.advance(step.resolved)
+	return step.signal.receiptSequence, r.advance(step.resolved)
 }
 
 func (step *replayStep) acceptClaimedSignal(claim *claimedSignal) error {

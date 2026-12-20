@@ -136,6 +136,9 @@ func PrepareSignal[In any](ref durableworkflow.SignalRef[In]) (*Future[In], erro
 	if !names.Valid(name) || reflect.TypeFor[In]().Kind() != reflect.Struct {
 		return nil, errors.New("signal future requires a valid wire name and an input struct")
 	}
+	if names.Reserved(name) {
+		return nil, errors.New("signal name " + name + " is reserved by the workflow runtime")
+	}
 	return &Future[In]{operation: preparedOperation{kind: signalOperation, name: name}}, nil
 }
 

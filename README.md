@@ -1184,6 +1184,52 @@ if err := workflow.CloseStream(ctx, "tokens", 0); err != nil {
   (server#1870), so on them the call fails the workflow task with
   `workflow_stream_directives_unavailable` instead.
 
+## Inbound message streams
+
+A workflow instance takes ordered input on named message streams. Producers
+append with `client.AppendMessage`, and workflow code receives with
+`workflow.ReceiveMessages` or `workflow.ReceiveMessage`. A typed
+`dw.MessageStream` reference names the stream and its input struct for
+both sides:
+
+```go
+var orders = dw.MessageStream[Order]("orders")
+
+// Producer: the message ID is the producer's key for the message.
+appended, err := client.AppendMessage(ctx, handle, orders, "order-1042", Order{SKU: "lamp"})
+
+// Workflow code: wait for the first message, then take up to 10.
+messages, err := workflow.ReceiveMessages(ctx, orders, 10)
+for _, message := range messages {
+	// message.Position, message.MessageID, message.Input
+}
+```
+
+- The Server gives each message the stream's next position, starting at 1,
+  and delivers it to the instance's current run. A receive returns messages
+  in position order, and each message once per instance.
+- Appending a message ID again with the same input returns the original
+  position with `Duplicate` set, and the Server doesn't deliver it again.
+  Other input fails with code `message_identity_conflict`. An append to a
+  closed run fails with `run_not_active`.
+- A receive waits until the stream has a message the workflow hasn't
+  received. It returns the messages the Server had received when the
+  workflow task that resumed it was claimed, up to the batch size (1 to
+  100). The workflow task completion reports the position the workflow
+  received each stream through, and the position an open receive waits
+  after.
+- Continue-as-new keeps each stream's position and every message the run
+  didn't receive: the next run receives them first. A worker replaced
+  mid-stream, or a Server restart, keeps the position, the open receive and
+  the order.
+- Messages arrive as the runtime signal `__durable_workflow_message_stream`,
+  which workflow code and clients can't declare or send.
+- Receiving needs a Server that advertises `message_streams` (Native 3.71.0
+  and later). Without it, or on a worker with a payload `Protector`, a
+  receive fails the workflow task with `message_streams_unavailable`. A
+  client with a `Protector` refuses appends, because the Server delivers
+  message input to workflow code unprotected.
+
 ## Saga compensation
 
 `workflow.Saga` undoes completed steps when a later step fails. Register a

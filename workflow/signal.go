@@ -26,6 +26,9 @@ func AwaitSignal[In any](ctx Context, ref durableworkflow.SignalRef[In]) (In, er
 	if !names.Valid(name) || reflect.TypeFor[In]().Kind() != reflect.Struct {
 		return input, errors.New("await signal requires a valid wire name and an input struct")
 	}
+	if names.Reserved(name) {
+		return input, errors.New("signal name " + name + " is reserved by the workflow runtime")
+	}
 	err := workflowcontext.AwaitSignal(ctx.state(), name, &input, workflowcontext.Caller())
 	return input, err
 }

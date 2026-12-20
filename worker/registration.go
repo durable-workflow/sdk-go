@@ -259,7 +259,9 @@ type Registration struct {
 	metadata metadataCapabilities
 	// targetBuild is set when the Server acknowledged the
 	// continue_as_new_target_build manifest entry.
-	targetBuild     bool
+	targetBuild bool
+	// messageStreams is set when this worker offered message_streams.
+	messageStreams  bool
 	patchIDs        map[string]struct{}
 	metrics         metrics.Recorder
 	readyAge        bool
@@ -562,6 +564,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 				PreparedLocalPolicies []string        `json:"prepared_local_activity_cancellation_policies"`
 				TimeoutCleanup        json.RawMessage `json:"timeout_cleanup"`
 				HeartbeatResume       json.RawMessage `json:"activity_heartbeat_resume"`
+				MessageStreams        json.RawMessage `json:"message_streams"`
 			} `json:"server_capabilities"`
 		} `json:"worker_protocol"`
 	}
@@ -816,6 +819,13 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		// sends only on the requests that carry a target build.
 		request.CapabilityManifest[targetBuildCapability] = capabilityDeclaration{Supported: true, MinimumProtocolVersion: targetBuildProtocol}
 	}
+	// Workflow code receives message streams where the Server advertises
+	// them. Their payloads are unprotected, so a worker with a Protector
+	// doesn't offer them.
+	messageStreams := workflowSlots > 0 && !protected && supportedDescriptor(ad.ServerCapabilities.MessageStreams)
+	if messageStreams {
+		request.Capabilities = append(request.Capabilities, messageStreamsCapability)
+	}
 	offerTurns := workflowSlots > 0 && ad.ServerCapabilities.WorkflowTurns.supportsWorkflowTurns()
 	if offerTurns {
 		request.CapabilityManifest[workflowTurnsCapability] = capabilityDeclaration{Supported: true, MinimumProtocolVersion: workflowTurnsProtocol}
@@ -966,6 +976,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		registered.sessions = newWorkerSessions(sessionLimit)
 	}
 	registered.interceptors = slices.Clone(config.Interceptors)
+	registered.messageStreams = messageStreams
 	if offerSticky {
 		// Use the cache only when the reply confirms both capabilities.
 		// Without it the worker sends no sticky claim, so the Server never
