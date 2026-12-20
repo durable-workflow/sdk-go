@@ -378,6 +378,7 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 		signalHandlers: declaration.SignalHandlers[bundle.Workflow.Type],
 		reader:         reader, turnPlan: turns, conditionBindings: conditionBindings, readConditionClock: true,
 		runID: runID, cancellation: recordedCancellation, continuation: continuation,
+		identity:    workflowcontext.Identity{WorkflowID: bundle.Workflow.InstanceID, RunID: bundle.Workflow.RunID},
 		closingTask: workflowClosingTask(terminal.Type, terminal.WorkflowTaskID),
 	})
 	source := workflowcontext.Source{File: handler.site.File, Line: handler.site.Line}

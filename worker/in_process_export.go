@@ -11,6 +11,14 @@ import (
 	"go.durable-workflow.com/sdk/worker/internal/failure"
 )
 
+// inProcessRunID is the synthetic workflow and run ID of an in-process run.
+// The export records it as both IDs, so workflow code reads the same identity
+// in process and when the export replays.
+func inProcessRunID(workflowType string, startedAt time.Time, arguments string) string {
+	identity := sha256.Sum256([]byte(startedAt.Format(time.RFC3339Nano) + "\x00" + workflowType + "\x00" + arguments))
+	return fmt.Sprintf("in-process-%x", identity[:16])
+}
+
 func (history inProcessHistory) export(workflowType string, startedAt time.Time, arguments, result string, failed *failure.Application) ([]byte, error) {
 	fingerprint := hex.EncodeToString(avro.SchemaFingerprint[:])
 	memo, err := avro.EncodeBlob(avro.Map(nil))
@@ -18,8 +26,7 @@ func (history inProcessHistory) export(workflowType string, startedAt time.Time,
 		return nil, fmt.Errorf("encode in-process memo: %w", err)
 	}
 	capturedAt := history.events[len(history.events)-1].Recorded
-	identity := sha256.Sum256([]byte(startedAt.Format(time.RFC3339Nano) + "\x00" + workflowType + "\x00" + arguments))
-	runID := fmt.Sprintf("in-process-%x", identity[:16])
+	runID := inProcessRunID(workflowType, startedAt, arguments)
 	status := "running"
 	var closedAt any
 	output := map[string]any{"available": false, "codec": nil, "data": nil}

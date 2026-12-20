@@ -73,7 +73,7 @@ func TestActivityLoggerUsesNegotiatedOrigin(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			claim := activityClaimFixture(t, time.Now().Add(time.Minute))
-			claim["namespace"], claim["run_id"] = test.namespace, "fixture-run"
+			claim["namespace"], claim["workflow_id"], claim["run_id"] = test.namespace, "fixture-workflow", "fixture-run"
 			claim["activity_execution_id"], claim["attempt_number"] = "execution-1", 2
 			claim["observability_context"] = traceEnvelope(test.parent)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -116,7 +116,7 @@ func TestActivityLoggerUsesNegotiatedOrigin(t *testing.T) {
 				info, ok := ActivityInfoFromContext(ctx)
 				want := ActivityInfo{
 					TaskID: "task-1", ExecutionID: "execution-1", AttemptID: "attempt-1",
-					AttemptNumber: 2, RunID: "fixture-run", WorkerID: "owner",
+					AttemptNumber: 2, WorkflowID: "fixture-workflow", RunID: "fixture-run", WorkerID: "owner",
 				}
 				if !ok || info != want {
 					t.Errorf("activity info = %+v, present=%t, want %+v", info, ok, want)

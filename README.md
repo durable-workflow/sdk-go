@@ -78,6 +78,20 @@ prepared value before its first submission. Save the returned value and use it
 for every retry. It keeps the request key and records the verified reference to
 the original encoded input.
 
+### Workflow and run IDs
+
+Workflow code reads the IDs of the run it executes with `ctx.WorkflowID()`
+and `ctx.RunID()`, and query and update handlers read them from their
+`workflow.ReadOnlyContext` the same way. The IDs come from the Server's task
+for the run, so every replay sees the same values. A continue-as-new
+successor keeps the workflow ID and has a new run ID. Activity code reads
+the workflow and run that scheduled it from `worker.ActivityInfoFromContext`:
+
+```go
+info, _ := worker.ActivityInfoFromContext(ctx)
+key := info.WorkflowID + "/" + info.ExecutionID // stable across retries
+```
+
 ### Signal-with-start
 
 `client.SignalWithStart` starts a workflow, or reuses its open run, and admits

@@ -63,12 +63,14 @@ func RunWorkflowInProcess[In, Out any](
 	ctx, cancel := replayExecutionContext(ctx)
 	defer cancel()
 	now := startTime
+	runID := inProcessRunID(workflowType, startTime, argumentBlob)
+	identity := workflowcontext.Identity{WorkflowID: runID, RunID: runID}
 	var history inProcessHistory
-	identity := map[string]string{"workflow_type": workflowType}
-	if err := history.record("StartAccepted", now, identity); err != nil {
+	started := map[string]string{"workflow_type": workflowType}
+	if err := history.record("StartAccepted", now, started); err != nil {
 		return run, err
 	}
-	if err := history.record("WorkflowStarted", now, identity); err != nil {
+	if err := history.record("WorkflowStarted", now, started); err != nil {
 		return run, err
 	}
 	defer func() {
@@ -87,7 +89,7 @@ func RunWorkflowInProcess[In, Out any](
 			return run, err
 		}
 		local := &inProcessLocal{ctx: ctx, registered: registered}
-		replayed, _ := runWorkflowReplay(ctx, history.events, startTime, frame, handler, replayOptions{local: local})
+		replayed, _ := runWorkflowReplay(ctx, history.events, startTime, frame, handler, replayOptions{local: local, identity: identity})
 		if replayed.err != nil {
 			if !replayed.workflowReturnedError || len(replayed.prefix) != 0 {
 				return run, replayed.err

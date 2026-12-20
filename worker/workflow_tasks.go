@@ -12,6 +12,7 @@ import (
 	"go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/internal/tracewire"
 	"go.durable-workflow.com/sdk/internal/transport"
+	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	"go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/worker/internal/failure"
 )
@@ -411,6 +412,7 @@ func (r *Registration) claimReplayOptions(claim *workflowClaim, history workflow
 	options := replayOptions{
 		payloadLimits: r.payloadLimits, behaviorFlags: flags,
 		updateHandlers: r.updates[claim.Type], updateID: claim.UpdateID, runID: claim.RunID,
+		identity:       workflowcontext.Identity{WorkflowID: claim.WorkflowID, RunID: claim.RunID},
 		signalHandlers: r.signals[claim.Type], anchorConditions: r.anchorWaits,
 		reader: r.payloadReader(), turnPlan: turns, cancellation: cancel,
 		cooperativeCancellation: r.workflowCancellation,

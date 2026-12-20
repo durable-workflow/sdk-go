@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 
+	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	"go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/workflow"
 )
@@ -13,6 +14,7 @@ import (
 // workflowObservation is the frozen history and clock carried by a read-only task.
 type workflowObservation struct {
 	workflowTurnProjection
+	WorkflowID        string          `json:"workflow_id"`
 	Run               string          `json:"run_id"`
 	Workflow          string          `json:"workflow_type"`
 	Codec             string          `json:"payload_codec"`
@@ -61,6 +63,7 @@ func (r *Registration) replayObservation(ctx context.Context, task *workflowObse
 	}
 	replay, abandoned := runWorkflowReplay(ctx, prefix, task.Clock.Start, workflowArgs, workflowHandler, replayOptions{
 		offline: true, updateHandlers: r.updates[task.Workflow], runID: task.Run,
+		identity:       workflowcontext.Identity{WorkflowID: task.WorkflowID, RunID: task.Run},
 		signalHandlers: r.signals[task.Workflow],
 		reader:         reader, turnPlan: turns, behaviorFlags: flags,
 		observeContext: true,

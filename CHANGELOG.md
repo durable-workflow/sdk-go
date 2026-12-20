@@ -6,6 +6,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Workflow code reads the workflow ID and run ID of the run it executes
+  with `workflow.Context.WorkflowID` and `RunID`, and query and update
+  handlers read them with the same methods on `workflow.ReadOnlyContext`
+  ([#447](https://github.com/durable-workflow/sdk-go/issues/447)). The IDs
+  come from the Server's task for the run, so every replay sees the same
+  values. A continue-as-new successor has a new run ID and the same workflow
+  ID. Offline replay reads both IDs from the export, and
+  `worker.RunWorkflowInProcess` uses its export's synthetic ID for both, so
+  workflow code that reads them replays. The PHP, Python, Rust and TypeScript
+  SDKs expose the same identity.
+- `worker.ActivityInfo.WorkflowID` names the workflow instance that
+  scheduled a remote or local activity, next to the existing `RunID`. It is
+  empty when the Server omits it.
+
 ## [Laravel Go integration 0.14.0] - 2026-12-19
 
 These entries ship in `go.durable-workflow.com/sdk/integrations/laravel`

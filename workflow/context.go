@@ -33,8 +33,20 @@ func (ctx Context) Logger() *slog.Logger { return ctx.state().Logger() }
 // Value returns the workflow-scoped value for key, or nil.
 func (ctx Context) Value(key any) any { return ctx.state().Value(key) }
 
-// ReadOnly returns a view of the context's clock and values for code that
-// must not issue workflow operations.
+// WorkflowID returns the ID of the workflow instance that the executing run
+// belongs to. Every run of the instance, including each continue-as-new
+// successor, has the same workflow ID. The value comes from the Server's task
+// for the run, so every replay of the run sees the same value. It is empty
+// outside a workflow execution, such as in a context built by a unit test.
+func (ctx Context) WorkflowID() string { return ctx.state().Identity().WorkflowID }
+
+// RunID returns the ID of the executing run. A continue-as-new successor has
+// a new run ID and the same workflow ID. Every replay of the run sees the same
+// value. It is empty outside a workflow execution.
+func (ctx Context) RunID() string { return ctx.state().Identity().RunID }
+
+// ReadOnly returns a view of the context's clock, values and run identity for
+// code that must not issue workflow operations.
 func (ctx Context) ReadOnly() ReadOnlyContext { return ReadOnlyContext(ctx.state().ReadOnly()) }
 
 // Now returns the replayed time of the observed workflow state.
@@ -42,6 +54,18 @@ func (ctx ReadOnlyContext) Now() time.Time { return workflowcontext.ReadOnlyCont
 
 // Value returns the workflow-scoped value for key, or nil.
 func (ctx ReadOnlyContext) Value(key any) any { return workflowcontext.ReadOnlyContext(ctx).Value(key) }
+
+// WorkflowID returns the ID of the observed workflow instance, as
+// Context.WorkflowID does. It is empty outside a workflow execution.
+func (ctx ReadOnlyContext) WorkflowID() string {
+	return workflowcontext.ReadOnlyContext(ctx).Identity().WorkflowID
+}
+
+// RunID returns the ID of the observed run, as Context.RunID does. It is
+// empty outside a workflow execution.
+func (ctx ReadOnlyContext) RunID() string {
+	return workflowcontext.ReadOnlyContext(ctx).Identity().RunID
+}
 
 // WithValue returns a child context with an additional workflow-scoped value.
 // It panics if key is nil or cannot be compared.
