@@ -3,8 +3,10 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -196,5 +198,67 @@ func TestInProcessRunAndItsReplayReadTheSameIdentity(t *testing.T) {
 	if err := ReplayExport(t.Context(), &registry, changed); err == nil ||
 		!strings.Contains(err.Error(), "workflow result differs from its recorded completion") {
 		t.Fatalf("an export with another run ID replayed with %v", err)
+	}
+}
+
+type identityFixtureInput struct {
+	Hop int `json:"hop"`
+}
+
+type identityFixtureReport struct {
+	WorkflowID         string `json:"workflow_id"`
+	RunID              string `json:"run_id"`
+	ActivityWorkflowID string `json:"activity_workflow_id"`
+	ActivityRunID      string `json:"activity_run_id"`
+}
+
+// The Native 3.70.1 export of a continue-as-new successor replays offline
+// with the identity it records. Workflow code compares the identity the
+// activity recorded with its own, so another identity fails the replay.
+func TestReplayPublishedNativeIdentityExport(t *testing.T) {
+	export, err := os.ReadFile("testdata/native-3.70.1-identity-successor-export.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const queue = "fixture.dev-server-identity"
+	flow := durableworkflow.Workflow[identityFixtureInput, identityFixtureReport](queue)
+	report := durableworkflow.Activity[durableworkflow.Unit, identityFixtureReport](queue + ".report")
+	finish := durableworkflow.Signal[durableworkflow.Unit](queue + ".finish")
+	var registry Registry
+	if err := RegisterWorkflow(&registry, flow, func(ctx workflow.Context, in identityFixtureInput) (identityFixtureReport, error) {
+		seen, err := workflow.CallActivityWithOptions(ctx, report, durableworkflow.Unit{}, workflow.ActivityOptions{
+			StartToCloseTimeout: 30 * time.Second, RetryPolicy: &workflow.ActivityRetryPolicy{MaxAttempts: 1},
+		})
+		if err != nil {
+			return identityFixtureReport{}, err
+		}
+		if seen.ActivityWorkflowID != ctx.WorkflowID() || seen.ActivityRunID != ctx.RunID() {
+			return identityFixtureReport{}, errors.New("the activity saw another identity")
+		}
+		if in.Hop == 0 {
+			return identityFixtureReport{}, workflow.ContinueAsNew(ctx, identityFixtureInput{Hop: 1})
+		}
+		if _, err := workflow.AwaitSignal(ctx, finish); err != nil {
+			return identityFixtureReport{}, err
+		}
+		seen.WorkflowID, seen.RunID = ctx.WorkflowID(), ctx.RunID()
+		return seen, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ReplayExport(t.Context(), &registry, export); err != nil {
+		t.Fatalf("replay the recorded identity: %v", err)
+	}
+	var bundle map[string]any
+	if err := json.Unmarshal(export, &bundle); err != nil {
+		t.Fatal(err)
+	}
+	bundle["workflow"].(map[string]any)["instance_id"] = "identity-2"
+	changed, err := json.Marshal(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ReplayExport(t.Context(), &registry, changed); err == nil {
+		t.Fatal("an export with another workflow ID replayed")
 	}
 }

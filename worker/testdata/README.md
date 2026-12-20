@@ -713,3 +713,19 @@ input pending, and checks it authors the command the same claim authors
 without any outcome input. `TestCommandOutcomeTurnInputOnAnotherTurnIsRefused`
 refuses each input moved to the turn before or after, an admission that
 doesn't resolve its call, and an outcome outside the applying turn's window.
+
+## Native workflow identity
+
+`native-3.70.1-identity-successor-export.json` is the unmodified history
+export of run `01MA9TMB1BNA9T6TD11G20NVKZ` of workflow `identity-1`,
+recorded on the CLI 2.35.1 development server (Native 3.70.1) by the
+`workflowtest` identity test (sdk-go#447). SHA-256
+`239299f4f8c469bc5c3910a440a9a1513b0fc3945747354642d6aca8663174ff`.
+
+The `fixture.dev-server-identity` workflow calls
+`fixture.dev-server-identity.report`, which returns the `WorkflowID` and
+`RunID` of its `worker.ActivityInfo`, and refuses a report that differs from
+the workflow's own `WorkflowID` and `RunID`. Its first run continued as new;
+this successor waits for `fixture.dev-server-identity.finish` and returns
+both identities. `TestReplayPublishedNativeIdentityExport` replays the
+export, and refuses it with another workflow ID.
