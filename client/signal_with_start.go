@@ -42,10 +42,15 @@ const (
 
 // SignalWithStartOptions configures SignalWithStart. The embedded
 // StartOptions name the workflow and the task queue of a new run. A reused
-// open run must be on that task queue.
+// open run must be on that task queue. Their timeouts, memo and search
+// attributes apply only to a run this call starts; a reused run keeps its
+// own. StartOptions.DuplicatePolicy, when set, must agree with
+// OpenRunPolicy: DuplicatePolicyFail is OpenRunFail and
+// DuplicatePolicyUseExisting is OpenRunUseExisting.
 type SignalWithStartOptions struct {
 	StartOptions
-	// OpenRunPolicy defaults to OpenRunUseExisting.
+	// OpenRunPolicy defaults to StartOptions.DuplicatePolicy, or to
+	// OpenRunUseExisting when neither is set.
 	OpenRunPolicy OpenRunPolicy
 	// ClosedRunPolicy defaults to ClosedRunReject.
 	ClosedRunPolicy ClosedRunPolicy
@@ -113,13 +118,25 @@ func SignalWithStart[In, Out, SignalIn any](ctx context.Context, c *Client, ref 
 	if !names.Valid(options.TaskQueue) {
 		return nil, SignalWithStartReceipt{}, errors.New("task queue must be a UTF-8 name of 1 to 255 bytes")
 	}
+	fields, err := options.fields()
+	if err != nil {
+		return nil, SignalWithStartReceipt{}, err
+	}
 	switch options.OpenRunPolicy {
 	case "":
 		options.OpenRunPolicy = OpenRunUseExisting
+		if fields.DuplicatePolicy != "" {
+			options.OpenRunPolicy = OpenRunPolicy(fields.DuplicatePolicy)
+		}
 	case OpenRunUseExisting, OpenRunFail:
+		if fields.DuplicatePolicy != "" && OpenRunPolicy(fields.DuplicatePolicy) != options.OpenRunPolicy {
+			return nil, SignalWithStartReceipt{}, errors.New("duplicate policy and open-run policy disagree")
+		}
 	default:
 		return nil, SignalWithStartReceipt{}, errors.New("open-run policy must be use-existing or fail")
 	}
+	// The request names the policy once, as duplicate_policy.
+	fields.DuplicatePolicy = ""
 	switch options.ClosedRunPolicy {
 	case "":
 		options.ClosedRunPolicy = ClosedRunReject
@@ -165,10 +182,11 @@ func SignalWithStart[In, Out, SignalIn any](ctx context.Context, c *Client, ref 
 		DuplicatePolicy OpenRunPolicy       `json:"duplicate_policy"`
 		ClosedRunPolicy ClosedRunPolicy     `json:"closed_run_policy"`
 		Trace           *tracewire.Envelope `json:"observability_context,omitempty"`
+		startFields
 	}{
 		WorkflowType: name, TaskQueue: options.TaskQueue, Input: startInput, SignalInput: signalArguments,
 		RequestID: requestID, DuplicatePolicy: options.OpenRunPolicy, ClosedRunPolicy: options.ClosedRunPolicy,
-		Trace: c.traceContext(ctx, "signal_with_start"),
+		Trace: c.traceContext(ctx, "signal_with_start"), startFields: fields,
 	}
 	if err := c.offloadInputs(ctx, operation, &body, &body.Input, &body.SignalInput); err != nil {
 		return nil, SignalWithStartReceipt{}, err
@@ -194,7 +212,7 @@ func SignalWithStart[In, Out, SignalIn any](ctx context.Context, c *Client, ref 
 		(receipt.ClosedRunID != "" && receipt.StartOutcome != StartOutcomeStartedNew) {
 		return nil, SignalWithStartReceipt{}, &Error{Operation: operation, Endpoint: c.http.Endpoint(), Code: "invalid_signal_with_start_receipt"}
 	}
-	return &Handle[Out]{WorkflowID: receipt.WorkflowID, RunID: receipt.RunID, client: c}, SignalWithStartReceipt{
+	return &Handle[Out]{WorkflowID: receipt.WorkflowID, RunID: receipt.RunID, StartOutcome: receipt.StartOutcome, client: c}, SignalWithStartReceipt{
 		CommandID: receipt.CommandID, RequestID: receipt.RequestID, Retained: receipt.Retained,
 		StartOutcome: receipt.StartOutcome, ClosedRunID: receipt.ClosedRunID,
 	}, nil

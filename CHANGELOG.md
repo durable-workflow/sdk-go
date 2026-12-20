@@ -21,6 +21,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `worker.ActivityInfo.WorkflowID` names the workflow instance that
   scheduled a remote or local activity, next to the existing `RunID`. It is
   empty when the Server omits it.
+- `client.StartOptions` sets the duplicate policy, the workflow execution
+  and run timeouts, the memo and the search attributes of a start, with the
+  Server's start API fields `duplicate_policy`, `execution_timeout_seconds`,
+  `run_timeout_seconds`, `memo` and `search_attributes`
+  ([#448](https://github.com/durable-workflow/sdk-go/issues/448)). Each is
+  sent only when set. `DuplicatePolicyUseExisting` returns the workflow's
+  open run instead of refusing the start with `instance_already_started`, so
+  a caller can make an idempotent "start or join" request; the Server's
+  default, `DuplicatePolicyFail`, is unchanged. Timeouts are whole seconds
+  from 1 to 3153600000, checked before the request. `Handle.StartOutcome`
+  reports `started_new` or `returned_existing_active`. `SignalWithStart` takes
+  the same options for the run it starts; a set `DuplicatePolicy` there must
+  agree with `OpenRunPolicy`. The PHP, Python and TypeScript SDKs set all of
+  these options, and the Rust SDK sets the duplicate policy and timeouts.
 
 ## [Laravel Go integration 0.14.0] - 2026-12-19
 
