@@ -6,6 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.19.0] - 2026-12-20
+
+Workflow code reads its workflow ID and run ID, and activities read the
+workflow ID that scheduled them (sdk-go#447). `client.StartOptions` sets the
+Server's duplicate policy, workflow execution and run timeouts, memo and
+search attributes (sdk-go#448). Replay now skips the `StartRejected` event
+of a refused duplicate start. Histories recorded by v1.18.0 replay
+unchanged. The release passed cross-release replay against v1.18.0 in both
+directions before tagging.
+
 ### Added
 
 - Workflow code reads the workflow ID and run ID of the run it executes
@@ -2515,7 +2525,8 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.18.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.19.0...HEAD
+[1.19.0]: https://github.com/durable-workflow/sdk-go/compare/v1.18.0...v1.19.0
 [1.18.0]: https://github.com/durable-workflow/sdk-go/compare/v1.17.1...v1.18.0
 [1.17.1]: https://github.com/durable-workflow/sdk-go/compare/v1.17.0...v1.17.1
 [1.17.0]: https://github.com/durable-workflow/sdk-go/compare/v1.16.1...v1.17.0
