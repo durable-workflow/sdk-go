@@ -179,7 +179,7 @@ portable durations, use an explicitly named signed int64 nanosecond value with c
 both ends, or an application-defined adapter if the consumer needs a different range or precision.
 This makes the unit visible and avoids silently truncating a duration in a runtime with lower
 precision. [Go mapping contract](https://github.com/durable-workflow/workflow/issues/1380) · [Avro
-Value policy](https://durable-workflow.com/docs/2.0/polyglot/avro-value-protocol/)
+Value policy](https://durable-workflow.com/docs/polyglot/avro-value-protocol/)
 
 Go implements the pinned, closed Avro `Value` schema with the standard library. Apache Avro's
 supported language APIs do not include Go, and the core dependency budget excludes third-party
