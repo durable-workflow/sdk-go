@@ -16,6 +16,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `run_not_active` for a closed run and `historical_run_command_rejected`
   for a run that is no longer current. The PHP, Python and Rust SDKs have
   the same call.
+- Workflow code updates its run's memo with `workflow.UpsertMemo` and its
+  search attributes with `workflow.UpsertSearchAttributes`
+  ([#450](https://github.com/durable-workflow/sdk-go/issues/450)). Typed
+  constructors such as `workflow.SearchAttributeKeyword` and
+  `workflow.SearchAttributeDatetime` name each attribute's type, and
+  `workflow.RemoveSearchAttribute` and a `nil` memo value remove a key. The
+  upserts join the workflow task's completion as `upsert_memo` and
+  `upsert_search_attributes`, and replay compares them with the recorded
+  `MemoUpserted` and `SearchAttributesUpserted` events, failing with the
+  Server's `memo_update_mismatch`, `search_attribute_value_mismatch` or
+  `search_attribute_type_mismatch`. The worker registers `memo_upserts` and
+  `typed_search_attributes` where the Server advertises them. The PHP,
+  Python, Rust and TypeScript SDKs record the same commands. Earlier
+  releases can't replay a history with these events.
+- `client.Description.Memo` and `SearchAttributes` return the run's current
+  memo and search attributes.
 
 ## [1.19.0] - 2026-12-20
 

@@ -746,3 +746,24 @@ refused (`StartRejected` 11). Native records every refusal on the run it
 found. `TestReplayPublishedNativeDuplicateStarts` replays the export, and
 `testdata/replay-regressions/duplicate-start-refusals.json` keeps the same
 history with the payload fields replay reads.
+
+## Native metadata upserts
+
+These two files are unmodified Native 3.71.0 history exports (the published
+`ghcr.io/durable-workflow/server:3.71.0` image, SQLite, default settings).
+workflowtest's `TestPublishedDevServerUpsertsTheMemoAndSearchAttributes`
+recorded them, and `workflow_metadata_test.go` defines the same workflow.
+`fixture.dev-server-metadata` starts with the memo `{"origin":"start"}`,
+upserts a memo and one search attribute of each type, waits for an `advance`
+signal, upserts a memo that removes `owner` and search attributes that remove
+`Attempts`, waits for a second signal and returns the first signal's text.
+The recorded `Note` value is the trimmed `first pass`.
+
+| File | SHA-256 | History |
+| --- | --- | --- |
+| `native-3.71.0-metadata-upserts-export.json` | `da6ef34a75866d972ee2118086099bc5038db045703d2f601c89c72f15c736e8` | Schema 2. `MemoUpserted` and `SearchAttributesUpserted` at sequences 3, 4, 9 and 10. |
+| `native-3.71.0-metadata-upserts-turns-export.json` | `47f55180b4459b56bd1bc212dc53dfc361688d91b94b5788b211ad84e989d411` | `DW_WORKFLOW_TURN_ENROLLMENT=true`, exported with `schema_version=3`. The same history with the workflow task turns. |
+
+`../../testdata/replay-regressions/workflow-metadata-upserts.json` keeps the
+schema 2 history's events, without their task and command records. Go
+v1.19.0 refuses its first `MemoUpserted` as unsupported by sequential replay.

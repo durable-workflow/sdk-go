@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -27,17 +28,54 @@ type Description struct {
 	Closed bool
 	// CurrentRun reports whether this is the workflow's current run.
 	CurrentRun bool
+	// memo and searchAttributes hold the described JSON objects, as text so
+	// that a Description stays comparable.
+	memo, searchAttributes string
 }
 
 type describeResponse struct {
-	WorkflowID   string `json:"workflow_id"`
-	RunID        string `json:"run_id"`
-	WorkflowType string `json:"workflow_type"`
-	TaskQueue    string `json:"task_queue"`
-	Status       string `json:"status"`
-	ClosedReason string `json:"closed_reason"`
-	IsTerminal   bool   `json:"is_terminal"`
-	IsCurrentRun bool   `json:"is_current_run"`
+	WorkflowID       string          `json:"workflow_id"`
+	RunID            string          `json:"run_id"`
+	WorkflowType     string          `json:"workflow_type"`
+	TaskQueue        string          `json:"task_queue"`
+	Status           string          `json:"status"`
+	ClosedReason     string          `json:"closed_reason"`
+	IsTerminal       bool            `json:"is_terminal"`
+	IsCurrentRun     bool            `json:"is_current_run"`
+	Memo             json.RawMessage `json:"memo"`
+	SearchAttributes json.RawMessage `json:"search_attributes"`
+}
+
+// Memo returns the run's memo as the Server describes it: the memo set at
+// start, changed by workflow.UpsertMemo and inherited across continue-as-new.
+// Each call returns a new map. It is nil when the run has no memo.
+func (d Description) Memo() map[string]any { return describedObject(d.memo) }
+
+// SearchAttributes returns the run's indexed search attributes as the Server
+// describes them: those set at start or by a schedule and changed by
+// workflow.UpsertSearchAttributes. Each call returns a new map. It is nil
+// when the run has none.
+func (d Description) SearchAttributes() map[string]any { return describedObject(d.searchAttributes) }
+
+// describedText keeps a described JSON object, or "" for an absent or empty
+// one. PHP-compatible writers spell an empty object [].
+func describedText(raw json.RawMessage) string {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || len(fields) == 0 {
+		return ""
+	}
+	return string(raw)
+}
+
+func describedObject(text string) map[string]any {
+	if text == "" {
+		return nil
+	}
+	var fields map[string]any
+	if json.Unmarshal([]byte(text), &fields) != nil {
+		return nil
+	}
+	return fields
 }
 
 func (r describeResponse) description() Description {
@@ -50,6 +88,7 @@ func (r describeResponse) description() Description {
 		ClosedReason: durableworkflow.ClosedReason(r.ClosedReason),
 		Closed:       r.IsTerminal,
 		CurrentRun:   r.IsCurrentRun,
+		memo:         describedText(r.Memo), searchAttributes: describedText(r.SearchAttributes),
 	}
 }
 
