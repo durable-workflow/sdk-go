@@ -322,7 +322,7 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			// An admission that closed the call at once opens and resolves it.
 			fallthrough
 		case "TimerScheduled", "ActivityScheduled", "ChildWorkflowScheduled", "SideEffectRecorded", "SignalWaitOpened", "ConditionWaitOpened", "VersionMarkerRecorded", "ExternalSignalRequested",
-			"ServiceCallStarted":
+			"ServiceCallStarted", "MemoUpserted", "SearchAttributesUpserted":
 			var conditionMember parallelConditionMember
 			var selected selectionMember
 			if event.Kind == "ConditionWaitOpened" {
@@ -884,6 +884,9 @@ func recordedStep(ctx context.Context, event historyEvent, payload stepEvent, re
 	}
 	if kind == "SideEffectRecorded" {
 		return recordedSideEffect(ctx, event, payload.Result, reader)
+	}
+	if kind == "MemoUpserted" || kind == "SearchAttributesUpserted" {
+		return recordedMetadata(event, reader.codec.DecodeOptions)
 	}
 	if kind == "ChildWorkflowScheduled" {
 		return recordedChildStep(payload)

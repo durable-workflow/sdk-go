@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	"go.durable-workflow.com/sdk/client"
@@ -106,5 +107,57 @@ func TestSelectWorkflowRefusesAMismatchedOrInvalidIdentity(t *testing.T) {
 	var empty *client.Handle[any]
 	if _, err := empty.Describe(context.Background()); err == nil {
 		t.Error("describe accepted a nil handle")
+	}
+}
+
+func TestDescribeReturnsTheMemoAndSearchAttributes(t *testing.T) {
+	t.Parallel()
+
+	for name, test := range map[string]struct {
+		memo, attributes string
+		wantMemo         map[string]any
+		wantAttributes   map[string]any
+	}{
+		"set": {
+			`{"customer":"acme","lines":["a","b"]}`, `{"Region":"eu","OrderCount":3}`,
+			map[string]any{"customer": "acme", "lines": []any{"a", "b"}}, map[string]any{"Region": "eu", "OrderCount": float64(3)},
+		},
+		"empty lists":   {`[]`, `[]`, nil, nil},
+		"empty objects": {`{}`, `{}`, nil, nil},
+		"absent":        {`null`, `null`, nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(`{"workflow_id":"order-1","run_id":"run-1","status":"running","memo":` + test.memo +
+					`,"search_attributes":` + test.attributes + `}`))
+			}))
+			defer server.Close()
+			sdk, err := client.New(client.Config{Endpoint: server.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			handle, err := client.SelectRun[any](sdk, "order-1", "run-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			description, err := handle.Describe(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if memo, attributes := description.Memo(), description.SearchAttributes(); !reflect.DeepEqual(memo, test.wantMemo) ||
+				!reflect.DeepEqual(attributes, test.wantAttributes) {
+				t.Fatalf("memo = %#v, search attributes = %#v", memo, attributes)
+			}
+			again, err := handle.Describe(context.Background())
+			if err != nil || again != description {
+				t.Fatalf("a second description differs: %+v, %v", again, err)
+			}
+			if memo := description.Memo(); memo != nil {
+				memo["customer"] = "changed"
+				if description.Memo()["customer"] != "acme" {
+					t.Fatal("Memo returned shared state")
+				}
+			}
+		})
 	}
 }
