@@ -10,8 +10,12 @@ type ActivityInfo struct {
 	TaskID      string
 	ExecutionID string
 	AttemptID   string
-	RunID       string
-	WorkerID    string
+	// WorkflowID names the workflow instance that scheduled the activity. It
+	// is empty when the Server omits it.
+	WorkflowID string
+	// RunID names the workflow run that scheduled the activity.
+	RunID    string
+	WorkerID string
 	// AttemptNumber starts at one. Zero means the Server omitted it.
 	AttemptNumber int
 	// WorkerSessionID names the worker session the attempt runs in, or is

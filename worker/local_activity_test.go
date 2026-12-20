@@ -157,7 +157,8 @@ func TestLocalActivityRunsInlineRetriesAndRecordsItsAttempts(t *testing.T) {
 		return "workflow:" + out, nil
 	}, func(ctx context.Context, in localInput) (string, error) {
 		info, ok := ActivityInfoFromContext(ctx)
-		if !ok || info.TaskID != "task-1" || info.AttemptNumber != int(calls.Load())+1 || len(info.AttemptID) != 64 {
+		if !ok || info.TaskID != "task-1" || info.AttemptNumber != int(calls.Load())+1 || len(info.AttemptID) != 64 ||
+			info.WorkflowID != "workflow-1" || info.RunID != "run-1" {
 			return "", errors.New("local activity info is wrong")
 		}
 		if err := RecordActivityHeartbeat(ctx, ActivityProgress{Message: "halfway"}); err != nil {

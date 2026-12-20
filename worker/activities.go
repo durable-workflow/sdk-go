@@ -26,6 +26,7 @@ type activityClaim struct {
 	AttemptNumber int             `json:"attempt_number"`
 	AttemptID     string          `json:"activity_attempt_id"`
 	LeaseOwner    string          `json:"lease_owner"`
+	WorkflowID    string          `json:"workflow_id"`
 	RunID         string          `json:"run_id"`
 	Namespace     string          `json:"namespace"`
 	WorkflowType  string          `json:"workflow_type"`
@@ -178,7 +179,7 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 		activityContext = withActivityLogger(activityContext, r.logger, claim)
 		info := ActivityInfo{
 			TaskID: claim.TaskID, ExecutionID: claim.ExecutionID, AttemptID: claim.AttemptID,
-			AttemptNumber: claim.AttemptNumber, RunID: claim.RunID, WorkerID: claim.LeaseOwner,
+			AttemptNumber: claim.AttemptNumber, WorkflowID: claim.WorkflowID, RunID: claim.RunID, WorkerID: claim.LeaseOwner,
 		}
 		if claim.WorkerSession != nil {
 			info.WorkerSessionID = claim.WorkerSession.ID
@@ -378,7 +379,7 @@ func (r *Registration) activityAttemptInfo(claim *activityClaim) ActivityAttempt
 	return ActivityAttemptInfo{
 		ActivityInfo: ActivityInfo{
 			TaskID: claim.TaskID, ExecutionID: claim.ExecutionID, AttemptID: claim.AttemptID,
-			AttemptNumber: claim.AttemptNumber, RunID: claim.RunID, WorkerID: claim.LeaseOwner,
+			AttemptNumber: claim.AttemptNumber, WorkflowID: claim.WorkflowID, RunID: claim.RunID, WorkerID: claim.LeaseOwner,
 		},
 		Namespace: r.http.Namespace(), TaskQueue: r.taskQueue, ActivityType: claim.Type,
 		WorkflowType: claim.WorkflowType, TraceParent: claim.traceParent,

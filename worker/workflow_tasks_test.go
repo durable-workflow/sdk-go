@@ -661,7 +661,7 @@ func newWorkflowClaimFixture(t *testing.T) workflowClaim {
 	t.Helper()
 	claim := workflowClaim{
 		workflowFence: workflowFence{LeaseOwner: "owner", Attempt: 2},
-		TaskID:        "task-1", Kind: "workflow", RunID: "run-1", Type: "fixture.workflow",
+		TaskID:        "task-1", Kind: "workflow", WorkflowID: "workflow-1", RunID: "run-1", Type: "fixture.workflow",
 		LeaseExpires: time.Now().Add(time.Minute), PayloadCodec: "avro", LastSequence: 2,
 		Arguments: json.RawMessage(`"` + encodeHistoryValue(t, []any{durableworkflow.Unit{}}) + `"`),
 	}

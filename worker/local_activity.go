@@ -386,10 +386,10 @@ func (local *localActivities) attempt(handler registeredHandler[context.Context]
 	defer cancel(errLocalAttemptClosed)
 	claim := &activityClaim{
 		TaskID: local.claim.TaskID, AttemptID: attemptID, AttemptNumber: number, LeaseOwner: r.workerID,
-		RunID: local.claim.RunID, WorkflowType: local.claim.Type, Type: name, PayloadCodec: "avro", Arguments: arguments,
+		WorkflowID: local.claim.WorkflowID, RunID: local.claim.RunID, WorkflowType: local.claim.Type, Type: name, PayloadCodec: "avro", Arguments: arguments,
 		traceParent: local.claim.traceParent,
 	}
-	info := ActivityInfo{TaskID: claim.TaskID, AttemptID: attemptID, AttemptNumber: number, RunID: claim.RunID, WorkerID: r.workerID}
+	info := ActivityInfo{TaskID: claim.TaskID, AttemptID: attemptID, AttemptNumber: number, WorkflowID: claim.WorkflowID, RunID: claim.RunID, WorkerID: r.workerID}
 	ctx = withActivityLogger(ctx, r.logger, claim)
 	ctx = context.WithValue(ctx, activityInfoKey{}, info)
 	ctx = context.WithValue(ctx, activityHeartbeatKey{}, activityHeartbeats{activity: ctx, local: beats, maxBytes: r.payloadLimits.payload()})

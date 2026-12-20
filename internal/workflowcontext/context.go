@@ -16,11 +16,42 @@ type value struct {
 	parent    *value
 }
 
-// ReadOnlyContext contains the clock and values of its source context.
+// ReadOnlyContext contains the clock, values and run identity of its source
+// context.
 type ReadOnlyContext struct {
-	now    time.Time
-	clock  func() time.Time
-	values *value
+	now      time.Time
+	clock    func() time.Time
+	values   *value
+	identity Identity
+}
+
+// Identity names the workflow instance and the run that an execution belongs
+// to, as the Server's task for that run reports them.
+type Identity struct {
+	WorkflowID string
+	RunID      string
+}
+
+// WithIdentity records the executing run's identity on a context.
+func WithIdentity(ctx Context, identity Identity) Context {
+	ctx.view.identity = identity
+	return ctx
+}
+
+// ViewWithIdentity records the executing run's identity on a view.
+func ViewWithIdentity(view ReadOnlyContext, identity Identity) ReadOnlyContext {
+	view.identity = identity
+	return view
+}
+
+// Identity returns the executing run's identity, or zero values outside one.
+func (ctx Context) Identity() Identity {
+	return ctx.view.identity
+}
+
+// Identity returns the observed run's identity, or zero values outside one.
+func (ctx ReadOnlyContext) Identity() Identity {
+	return ctx.identity
 }
 
 // Context is the writable context assigned to an executing workflow or handler.
@@ -253,7 +284,7 @@ func (ctx Context) ReadOnly() ReadOnlyContext {
 
 // Snapshot keeps the workflow values and freezes the clock for a query.
 func Snapshot(view ReadOnlyContext, now time.Time) ReadOnlyContext {
-	return ReadOnlyContext{now: now, values: view.values}
+	return ReadOnlyContext{now: now, values: view.values, identity: view.identity}
 }
 
 // Now returns the replayed workflow time.

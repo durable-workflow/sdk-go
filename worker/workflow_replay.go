@@ -272,6 +272,7 @@ type workflowReplay struct {
 	deliveries          []*signalDelivery
 	claimedUpdate       *acceptedWorkflowUpdate
 	operationContext    workflow.ReadOnlyContext
+	identity            workflowcontext.Identity
 	turns               []workflowTaskTurn
 	turnIndex           int
 	behaviorFlags       *replayBehaviorFlags
@@ -351,6 +352,8 @@ type replayOptions struct {
 	prepared           *preparedLocalSupport
 	streamIdentity     string
 	streamDirectives   bool
+	// identity is the run's workflow and run ID that workflow code reads.
+	identity workflowcontext.Identity
 }
 
 func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch) (replayResult, bool) {
@@ -417,6 +420,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		serviceOperations: options.serviceOperations,
 		scopes:            recorded.scopes, cancellationScopes: options.cancellationScopes, scopeDelivery: options.scopeDelivery,
 		local: options.local, prepared: options.prepared, streamIdentity: options.streamIdentity, streamDirectives: options.streamDirectives,
+		identity: options.identity,
 	}
 	if origin, ok := scheduleOrigin(commands); ok {
 		r.scheduleOrigin = &origin
@@ -464,7 +468,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 	case result := <-done:
 		close(r.unwind)
 		result.prefix = r.prefix
-		result.observation = workflow.ReadOnlyContext(workflowcontext.Snapshot(workflowcontext.ReadOnlyContext(r.operationContext), r.now))
+		result.observation = r.observationView()
 		return result, false
 	case command := <-r.yielded:
 		close(r.unwind)
@@ -476,7 +480,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 			return replayResult{
 				command: command, prefix: r.prefix, cancellationIntent: r.cancellationIntent, scopeIntent: r.scopeIntent,
 				preparedIntent: r.preparedIntent,
-				observation:    workflow.ReadOnlyContext(workflowcontext.Snapshot(workflowcontext.ReadOnlyContext(r.operationContext), r.now)),
+				observation:    r.observationView(),
 			}, false
 		case <-ctx.Done():
 			return replayResult{err: ctx.Err()}, true
@@ -487,8 +491,16 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 	}
 }
 
+// observationView is the state a query or update validator observes: the
+// last operation's values, the replayed clock and the run's identity.
+func (r *workflowReplay) observationView() workflow.ReadOnlyContext {
+	view := workflowcontext.Snapshot(workflowcontext.ReadOnlyContext(r.operationContext), r.now)
+	return workflow.ReadOnlyContext(workflowcontext.ViewWithIdentity(view, r.identity))
+}
+
 func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow.Context]) replayResult {
 	ctx := workflowcontext.WithRuntime(func() time.Time { return r.now }, r.sleep, r.callActivity, r.continueAsNew, r.sideEffect, r.awaitSignal, r.watch.pause)
+	ctx = workflowcontext.WithIdentity(ctx, r.identity)
 	ctx = workflowcontext.WithOfflineReplay(ctx, r.offline)
 	if r.scheduleOrigin != nil {
 		ctx = workflowcontext.WithScheduleOrigin(ctx, *r.scheduleOrigin)
