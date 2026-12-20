@@ -767,3 +767,20 @@ The recorded `Note` value is the trimmed `first pass`.
 `../../testdata/replay-regressions/workflow-metadata-upserts.json` keeps the
 schema 2 history's events, without their task and command records. Go
 v1.19.0 refuses its first `MemoUpserted` as unsupported by sequential replay.
+
+## Native immediate cancel and terminate
+
+These four files are unmodified Native 3.71.0 history exports (the published
+`ghcr.io/durable-workflow/server:3.71.0` image, SQLite, default settings).
+workflowtest's `TestPublishedDevServerCancelsARun` recorded them, and
+`server_close_replay_test.go` defines the same workflow.
+`fixture.dev-server-cancel` waits for a `release` signal. The `-turns` files
+were recorded with `DW_WORKFLOW_TURN_ENROLLMENT=true` and exported with
+`schema_version=3`.
+
+| File | SHA-256 | History |
+| --- | --- | --- |
+| `native-3.71.0-cancel-export.json` | `033548b7611e58524a69e83655c1d471966d7efe9f18154e0cb654946ad65653` | `Handle.Cancel` with a reason: `CancelRequested` and `WorkflowCancelled` after the signal wait. |
+| `native-3.71.0-cancel-turns-export.json` | `67fc86cd5904568c04fb16067427ee3b99a5ab73c854dc6324729076c5fcb04b` | The same, with workflow task turns. |
+| `native-3.71.0-terminate-export.json` | `3535881d8a446636214a9dae5230d4bddcf4eb4085ee0b6db00caa88a359363f` | `Handle.Terminate`: `TerminateRequested` and `WorkflowTerminated` after the signal wait. |
+| `native-3.71.0-terminate-turns-export.json` | `bd860f6e9a34447baff4d8872e83879ac6a34803d6eb960beaa15b9cfb91261f` | The same, with workflow task turns. |

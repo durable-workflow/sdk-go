@@ -295,9 +295,31 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 	var recordedCancellation *cancellationReplay
 	execution, cancel := replayExecutionContext(ctx)
 	defer cancel()
+	serverClosed := false
+	if continuation == nil && ((bundle.Workflow.Status == "cancelled" && terminal.Type == "WorkflowCancelled") ||
+		(bundle.Workflow.Status == "terminated" && terminal.Type == "WorkflowTerminated")) {
+		// An immediate cancel or a terminate closes the run in one Server
+		// transaction that workflow code authored none of. Replay checks
+		// the history before the request, as a query does.
+		closed := terminal.historyEvent
+		closed.Kind = terminal.Type
+		full := history
+		if turns == nil {
+			full = append(history[:len(history):len(history)], closed)
+		}
+		if kept := withoutServerClose(full); len(kept) < len(full) {
+			history, serverClosed = kept, true
+			if turns != nil {
+				// The history ends in a turn's waits, as a query reads it.
+				turns.readOnly = true
+			}
+		}
+	}
 	switch {
 	case continuation != nil:
 		// ReplayContinuation already verified the outcome and the successor.
+	case serverClosed:
+		// The workflow only has to replay the history before the close.
 	case bundle.Workflow.Status == "completed" && terminal.Type == "WorkflowCompleted":
 		outputBlob, recordedOutput, err = readExportCompletion(execution, terminal, bundle.Payloads.Output, reader)
 	case bundle.Workflow.Status == "failed" && terminal.Type == "WorkflowFailed":
@@ -382,6 +404,9 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 		closingTask: workflowClosingTask(terminal.Type, terminal.WorkflowTaskID),
 	})
 	source := workflowcontext.Source{File: handler.site.File, Line: handler.site.Line}
+	if serverClosed {
+		return replayed.err
+	}
 	if recordedCancellation != nil {
 		return matchCancelledReplay(replayed, recordedCancellation, bundle.Workflow.Last, source)
 	}
