@@ -779,7 +779,9 @@ selected run at once, with status `cancelled`. The Server records
 `CancelRequested` and `WorkflowCancelled` together, so no workflow cleanup
 runs either, and `Result` returns a `*client.Error` with `Code` `cancelled`.
 It is refused in the same cases as `Terminate`. The PHP, Python, Rust and
-TypeScript SDKs send the same request.
+TypeScript SDKs send the same request. `worker.ReplayExport` replays a
+cancelled or terminated run's export up to the close request, which workflow
+code didn't author.
 
 Go workflow workers opt in when the Server advertises and confirms
 `workflow_cancellation_turn_release`. Workers that also run activities require
