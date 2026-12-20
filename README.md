@@ -703,6 +703,46 @@ func (timing) ExecuteActivity(ctx context.Context, info worker.ActivityAttemptIn
   run, type and attempt, plus the W3C trace parent when the Server supplied one.
   They never carry arguments, results or headers.
 
+### Resume an activity from its last heartbeat
+
+`worker.RecordActivityHeartbeat` records progress, and a retry attempt reads
+the last details an earlier attempt recorded with
+`worker.LastActivityHeartbeat`:
+
+```go
+func copyFiles(ctx context.Context, job Job) (string, error) {
+	start := 0
+	checkpoint, err := worker.LastActivityHeartbeat(ctx)
+	if err != nil {
+		return "", err
+	}
+	if checkpoint != nil {
+		var progress struct{ Copied int }
+		if err := json.Unmarshal(checkpoint.Details, &progress); err != nil {
+			return "", err
+		}
+		start = progress.Copied
+	}
+	for i := start; i < len(job.Files); i++ {
+		// copy job.Files[i], then record it
+		details, _ := json.Marshal(struct{ Copied int }{i + 1})
+		if err := worker.RecordActivityHeartbeat(ctx, worker.ActivityProgress{Details: details}); err != nil {
+			return "", err
+		}
+	}
+	return "copied", nil
+}
+```
+
+It returns nil on a first attempt and on a retry whose earlier attempts
+recorded no details; a heartbeat without details doesn't replace the
+checkpoint. The worker declares `activity_heartbeat_resume` where the Server
+advertises it, and then each retry's claim carries the checkpoint. A claim
+with an inconsistent checkpoint is refused before the callback runs.
+Elsewhere, such as in a local activity, `LastActivityHeartbeat` returns
+`worker.ErrActivityHeartbeatResumeUnavailable`. The PHP, Python and Rust
+SDKs read the same checkpoint.
+
 ### Activity failure causes
 
 An activity can attach portable causes below the `ApplicationError` it
