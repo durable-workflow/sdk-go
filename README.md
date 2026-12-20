@@ -915,6 +915,40 @@ values, err := workflow.Parallel(ctx, reserveStock, func(ctx workflow.Context) (
 
 A nested group can't hold condition waits.
 
+### Parallel failure policies
+
+`workflow.ParallelWithOptions` and `workflow.AllWithOptions` take a failure
+policy, and `workflow.ParallelSettled` and `workflow.AllSettled` settle the
+group:
+
+```go
+_, err := workflow.ParallelWithOptions(ctx,
+	workflow.ParallelOptions{FailurePolicy: workflow.ParallelCancelRemaining},
+	reserveStock, chargeCard, holdTimer)
+
+outcomes, err := workflow.ParallelSettled(ctx, quoteUPS, quoteDHL, quoteFedEx)
+for _, outcome := range outcomes {
+	if outcome.Err == nil {
+		best = min(best, outcome.Value)
+	}
+}
+```
+
+| Policy | When a member fails |
+| --- | --- |
+| None, or `workflow.ParallelPropagate` | The group returns the first recorded failure at once. The other members keep running. |
+| `workflow.ParallelCancelRemaining` | The Server cancels the group's open activities and timers, then the group returns the first failure. Grouped children take no cancellation policy, so they keep running. |
+| `workflow.ParallelSettle` | The group waits until every member has an outcome, and returns each member's result or error as a `workflow.ParallelOutcome`. |
+
+An explicit policy is recorded with the group, and replay checks it, so
+`ParallelPropagate` is recorded where a group without a policy isn't.
+Workflow workers register each policy the Server advertises in
+`parallel_group_policies`; a policy the worker didn't register fails the
+workflow task with `parallel_group_policy_unavailable` before anything is
+sent. A nested `workflow.Parallel` call takes the outermost group's policy
+and can't name its own, and groups of condition waits take none. The PHP,
+Python, Rust and TypeScript SDKs take the same policies.
+
 A workflow with update handlers can use `workflow.Parallel`, `workflow.All`
 and `workflow.Select` over activities and timers. An update that arrives
 while the group waits runs at the group, before it returns, and replay

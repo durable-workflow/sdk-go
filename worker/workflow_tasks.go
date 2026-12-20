@@ -426,6 +426,7 @@ func (r *Registration) claimReplayOptions(claim *workflowClaim, history workflow
 		targetBuild:             r.targetBuild,
 		historyBudget:           &budget,
 		children:                r.children,
+		groupPolicies:           r.groupPolicies,
 		cancellationScopes:      r.cancellationScopes,
 		scopeDelivery:           r.cancellationScopes != nil,
 	}

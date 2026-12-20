@@ -116,6 +116,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `timeout_cleanup_unavailable` before anything is sent. Replay compares the
   ID with the recorded `requested_child_id`, where earlier releases refused
   any recorded ID. The PHP, Python and Rust SDKs take the same options.
+- `workflow.ParallelWithOptions` and `workflow.AllWithOptions` take a
+  `workflow.ParallelOptions{FailurePolicy}` of `workflow.ParallelPropagate`
+  or `workflow.ParallelCancelRemaining`, and `workflow.ParallelSettled` and
+  `workflow.AllSettled` run a group under `workflow.ParallelSettle` and
+  return a `workflow.ParallelOutcome` per member
+  ([#452](https://github.com/durable-workflow/sdk-go/issues/452)). Under
+  `cancel_remaining` the Server cancels the open activities and timers at
+  the first failure, and under `settle` the group waits for every outcome.
+  Workflow workers register each policy the Server advertises in
+  `parallel_group_policies`, and a policy the worker didn't register fails
+  the workflow task with `parallel_group_policy_unavailable`. Every frame of
+  a group's path records the policy, and replay checks it and the sibling
+  cancellations that name the group's first failure. The PHP, Python, Rust
+  and TypeScript SDKs take the same policies.
 
 ### Fixed
 
@@ -131,6 +145,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cleanup that the hard deadline cut short, replay checks the history before
   the Server's close. Earlier releases refused every timed-out export as an
   unsupported run outcome.
+- A `workflow.Parallel` group that mixes kinds of member, such as
+  activities and timers, resumes with workflow task turns at the next
+  history cut, since Native records no group wake for it. Earlier releases
+  withheld the outcome, and the run waited forever. `worker.ReplayExport`
+  also replays a run that closed while such a group's timer was still open,
+  which earlier releases refused at the Server's `TimerCancelled`.
 
 ## [1.19.0] - 2026-12-20
 

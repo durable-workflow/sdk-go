@@ -246,11 +246,54 @@ func (future *Future[T]) Get(ctx Context) (T, error) {
 // activities, child workflows and timers, with the same group restrictions as
 // Parallel.
 func All[T any](ctx Context, futures ...*Future[T]) ([]T, error) {
+	outcomes, err := allFutures(ctx, workflowcontext.Caller(), "", futures)
+	if err != nil {
+		return nil, err
+	}
+	return outcomeValues(outcomes), nil
+}
+
+// AllWithOptions starts the still-pending futures as All does, under the
+// options' failure policy. See ParallelOptions.
+func AllWithOptions[T any](ctx Context, options ParallelOptions, futures ...*Future[T]) ([]T, error) {
+	switch options.FailurePolicy {
+	case "", ParallelPropagate, ParallelCancelRemaining:
+	case ParallelSettle:
+		return nil, errors.New("a settled group returns outcomes: use workflow.AllSettled")
+	default:
+		return nil, errors.New("invalid parallel failure policy")
+	}
+	outcomes, err := allFutures(ctx, workflowcontext.Caller(), string(options.FailurePolicy), futures)
+	if err != nil {
+		return nil, err
+	}
+	return outcomeValues(outcomes), nil
+}
+
+// AllSettled starts the still-pending futures as one group under
+// ParallelSettle and returns each future's result or error in input order,
+// once every member has an outcome. A future that already finished keeps
+// its outcome. The returned error reports a group that couldn't run.
+func AllSettled[T any](ctx Context, futures ...*Future[T]) ([]ParallelOutcome[T], error) {
+	return allFutures(ctx, workflowcontext.Caller(), string(ParallelSettle), futures)
+}
+
+func outcomeValues[T any](outcomes []ParallelOutcome[T]) []T {
+	values := make([]T, len(outcomes))
+	for i, outcome := range outcomes {
+		values[i] = outcome.Value
+	}
+	return values
+}
+
+// allFutures runs the still-pending futures as one group. Unless the
+// policy is settle, a member's error ends the group and is returned.
+func allFutures[T any](ctx Context, source workflowcontext.Source, policy string, futures []*Future[T]) ([]ParallelOutcome[T], error) {
+	settled := policy == string(ParallelSettle)
 	positions := make(map[*Future[T]]int, len(futures))
-	results := make([]T, len(futures))
+	outcomes := make([]ParallelOutcome[T], len(futures))
 	var pending []*Future[T]
 	var callbacks []func(Context) (T, error)
-	source := workflowcontext.Caller()
 	defer func() {
 		for _, future := range pending {
 			future.release()
@@ -271,34 +314,45 @@ func All[T any](ctx Context, futures ...*Future[T]) ([]T, error) {
 			return nil, errors.New("workflow.All does not take service operation futures")
 		}
 		value, claimed, err := future.claim()
-		if err != nil {
+		if err != nil && !(settled && future != nil && future.isResolved()) {
 			return nil, err
 		}
 		if claimed {
 			pending = append(pending, future)
 			callbacks = append(callbacks, func(ctx Context) (T, error) { return future.call(ctx, source) })
 		} else {
-			results[i] = value
+			outcomes[i] = ParallelOutcome[T]{Value: value, Err: err}
 		}
 	}
 	if len(pending) != 0 {
-		values, err := parallel(ctx, source, callbacks)
+		memberErrors := make([]error, len(pending))
+		if settled {
+			for i, callback := range callbacks {
+				callbacks[i] = func(ctx Context) (T, error) {
+					value, err := callback(ctx)
+					memberErrors[i] = err
+					return value, nil
+				}
+			}
+		}
+		values, err := parallelWithPolicy(ctx, source, policy, callbacks)
 		for i, future := range pending {
 			var value T
+			memberErr := err
 			if err == nil {
-				value = values[i]
-				results[positions[future]] = value
+				value, memberErr = values[i], memberErrors[i]
+				outcomes[positions[future]] = ParallelOutcome[T]{Value: value, Err: memberErr}
 			}
-			future.finish(value, err)
+			future.finish(value, memberErr)
 		}
 		if err != nil {
 			return nil, err
 		}
 	}
 	for i, future := range futures {
-		results[i] = results[positions[future]]
+		outcomes[i] = outcomes[positions[future]]
 	}
-	return results, nil
+	return outcomes, nil
 }
 
 func (future *Future[T]) call(ctx Context, source workflowcontext.Source) (T, error) {
@@ -345,6 +399,13 @@ func (future *Future[T]) finish(value T, err error) {
 	future.mu.Lock()
 	defer future.mu.Unlock()
 	future.result, future.err, future.resolved = value, err, true
+}
+
+// isResolved reports whether the future holds an outcome.
+func (future *Future[T]) isResolved() bool {
+	future.mu.Lock()
+	defer future.mu.Unlock()
+	return future.resolved
 }
 
 func (future *Future[T]) release() {

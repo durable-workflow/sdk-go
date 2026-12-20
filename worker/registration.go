@@ -263,6 +263,7 @@ type Registration struct {
 	// messageStreams is set when this worker offered message_streams.
 	messageStreams  bool
 	children        childCapabilities
+	groupPolicies   []string
 	patchIDs        map[string]struct{}
 	metrics         metrics.Recorder
 	readyAge        bool
@@ -397,9 +398,13 @@ func (capabilities workerCancellationCapabilities) supportsWorkflowCancellation(
 }
 
 type capabilityDeclaration struct {
-	Supported              bool   `json:"supported"`
-	MinimumProtocolVersion string `json:"minimum_protocol_version"`
-	Version                int    `json:"version,omitempty"`
+	Supported bool `json:"supported"`
+	// MinimumProtocolVersion is set on every entry but
+	// parallel_group_policies, which Native requires to hold exactly
+	// supported, version and policies.
+	MinimumProtocolVersion string    `json:"minimum_protocol_version,omitempty"`
+	Version                int       `json:"version,omitempty"`
+	Policies               *[]string `json:"policies,omitempty"`
 }
 
 // stickyCapabilities are the Server's sticky_execution and
@@ -567,6 +572,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 				HeartbeatResume       json.RawMessage `json:"activity_heartbeat_resume"`
 				MessageStreams        json.RawMessage `json:"message_streams"`
 				ChildExplicitID       json.RawMessage `json:"child_workflow_explicit_id"`
+				GroupPolicies         json.RawMessage `json:"parallel_group_policies"`
 			} `json:"server_capabilities"`
 		} `json:"worker_protocol"`
 	}
@@ -828,6 +834,19 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 	if messageStreams {
 		request.Capabilities = append(request.Capabilities, messageStreamsCapability)
 	}
+	// A workflow worker registers each parallel group failure policy that
+	// the Server advertises. Native routes a run whose history records a
+	// policy only to a worker that registered it.
+	var groupPolicies []string
+	if workflowSlots > 0 {
+		groupPolicies = advertisedGroupPolicies(ad.ServerCapabilities.GroupPolicies)
+	}
+	if len(groupPolicies) != 0 {
+		request.Capabilities = append(request.Capabilities, groupPoliciesCapability)
+		request.CapabilityManifest[groupPoliciesCapability] = capabilityDeclaration{
+			Supported: true, Version: groupPoliciesVersion, Policies: &groupPolicies,
+		}
+	}
 	offerTurns := workflowSlots > 0 && ad.ServerCapabilities.WorkflowTurns.supportsWorkflowTurns()
 	if offerTurns {
 		request.CapabilityManifest[workflowTurnsCapability] = capabilityDeclaration{Supported: true, MinimumProtocolVersion: workflowTurnsProtocol}
@@ -941,6 +960,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		targetBuild: workflowSlots > 0 && response.ServerCapabilities.TargetBuild &&
 			(response.ProtocolVersion == targetBuildProtocol || turnHistory),
 		children:             children,
+		groupPolicies:        groupPolicies,
 		patchIDs:             patchIDs,
 		metrics:              config.Metrics,
 		readyAge:             string(ad.ServerCapabilities.ClaimedTaskReadyAge) == "true",

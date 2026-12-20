@@ -38,6 +38,10 @@ func Parallel[T any](ctx Context, branches ...func(Context) (T, error)) ([]T, er
 }
 
 func parallel[T any](ctx Context, source workflowcontext.Source, branches []func(Context) (T, error)) ([]T, error) {
+	return parallelWithPolicy(ctx, source, "", branches)
+}
+
+func parallelWithPolicy[T any](ctx Context, source workflowcontext.Source, policy string, branches []func(Context) (T, error)) ([]T, error) {
 	results := make([]T, len(branches))
 	callbacks := make([]func(workflowcontext.Context) error, len(branches))
 	for index, branch := range branches {
@@ -50,7 +54,7 @@ func parallel[T any](ctx Context, source workflowcontext.Source, branches []func
 			return err
 		}
 	}
-	if err := workflowcontext.Parallel(ctx.state(), callbacks, source); err != nil {
+	if err := workflowcontext.Parallel(workflowcontext.WithParallelPolicy(ctx.state(), policy), callbacks, source); err != nil {
 		return nil, err
 	}
 	return results, nil

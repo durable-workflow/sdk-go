@@ -59,6 +59,9 @@ type stepEvent struct {
 	Execution        activitySchedule `json:"activity"`
 	ReusedFromRunID  string           `json:"reused_from_run_id"`
 	ReusedRecordedAt time.Time        `json:"reused_recorded_at"`
+	// GroupCancellation names the first failure of the cancel_remaining
+	// group that cancelled this member.
+	GroupCancellation groupCancellationCause `json:"parallel_group_cancellation"`
 }
 
 type workflowHistoryDecodeError struct {
@@ -475,6 +478,18 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 				options.cancellation.covers(payload.Index)
 			if !groupStop && payload.Index >= 1 && payload.Index <= len(steps) && steps[payload.Index-1].selectionHistory != nil {
 				if err := recordSelectionStop(event, payload, steps, i >= closeCleanup); err != nil {
+					return nil, nil, err
+				}
+				continue
+			}
+			if !groupStop && payload.GroupCancellation.Schema != "" {
+				if err := recordGroupSiblingCancellation(event, payload, steps); err != nil {
+					return nil, nil, err
+				}
+				continue
+			}
+			if event.Kind == "TimerCancelled" && i >= closeCleanup {
+				if err := recordBarrierTimerCloseCleanup(event, payload, steps); err != nil {
 					return nil, nil, err
 				}
 				continue
