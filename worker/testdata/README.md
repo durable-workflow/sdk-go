@@ -884,3 +884,23 @@ it.
 | `native-3.71.0-budget-turns-export.json` | `6d7486392a7554b3ee99679b704391d6ed3bdc789e1b1f1f6b6ae896153724f7` | Four readings recorded as side effects, at 2, 6, 10 and 14 events. The last recommends continuing as new on `event_count`, and the run continues. |
 | `native-3.71.0-budget-successor-turns-export.json` | `7620aa0bb5ae2dd0cd9b059ae7de854e82b33bd3afe06f197d11ac7649553a82` | Its successor, which reads an `ok` budget and returns `done`. |
 | `native-3.71.0-budget-successor-export.json` | `262c1273af49c14947e383306eb454e2c2e70f9d9433547802bae8dc49e3895f` | The same successor from a run without turn enrollment (schema 2). |
+
+## Native child workflow options
+
+These eight files are unmodified Native 3.71.0 history exports (the
+published `ghcr.io/durable-workflow/server:3.71.0` image, SQLite, with the
+maintenance loop on and a one-second repair throttle) of parents whose
+child took options. Each name has a schema 2 export and a schema 3 export
+recorded with `DW_WORKFLOW_TURN_ENROLLMENT=true`. workflowtest's
+`TestPublishedDevServerStartsChildrenWithOptions` recorded them, and
+`child_options_test.go` defines the same parent: it starts
+`fixture.dev-server-child-options.child` on the
+`fixture.dev-server-child-options.children` queue with the options for its
+mode, and returns the child's result or its failure.
+
+| Files | SHA-256 | History |
+| --- | --- | --- |
+| `native-3.71.0-child-options-id-export.json`, `native-3.71.0-child-options-id-turns-export.json` | `56074128297812d09d8c6cf3a393b94761c2ce97baf88fb8e76a47a9303ff38f`, `7c54e36a4b6ccb4132057bfd9046f7e04496223b929c294898bb7bbc4d43fd25` | Mode `id`: `ChildWorkflowScheduled` records `requested_child_id` `child-options-named`, and the child completes. |
+| `native-3.71.0-child-options-retry-export.json`, `native-3.71.0-child-options-retry-turns-export.json` | `01ce61c41048a79f98d2fa7aa02993df4f8a923c598346e996f6b342e9a611c4`, `74abcdc0b253a9201b1558bc7e15ce76b3a47d88f9ed8be9b80f03c327aab6db` | Mode `retry`, two attempts with a 1 s backoff: the first run fails, and a second `ChildRunStarted` names it in `retry_of_child_workflow_run_id` before the child completes. |
+| `native-3.71.0-child-options-timeout-export.json`, `native-3.71.0-child-options-timeout-turns-export.json` | `7515c1828108bd06d42a6b0ccbe6eea0d3c79b7c548e08b489a2fbbd1a86c1aa`, `719f331c28768c0bfadf23b05baa2a2b14d2df6209b770d3e65991bb07996a4a` | Mode `timeout`, a 10 s execution and 3 s run timeout: the child sleeps, and `ChildRunFailed` records `timed_out`. |
+| `native-3.71.0-child-options-cleanup-export.json`, `native-3.71.0-child-options-cleanup-turns-export.json` | `41e5102bde9014a4bf00d379da215ca6cdab98693cd9d12b01041601c7609f71`, `54ebec233f09e0d170315af0f04296955f380d419f305f25cfa63a79f5d2258b` | Mode `cleanup`, ID `child-options-cleaned` with a 5 s run timeout and 2 s of cleanup: the child returns the timeout cancellation, and `ChildRunFailed` records `timed_out`. |

@@ -124,10 +124,10 @@ func (r *workflowReplay) startParallelBranch(parent workflowcontext.Context, cal
 				r.fault = errors.New("child workflow cancellation policy requires a negotiated cooperative worker")
 				return r.fault
 			}
-			command := workflowCommand{
-				Type: "start_child_workflow", WorkflowType: name, Arguments: &avroEnvelope{Codec: "avro", Blob: arguments},
-				ParentClosePolicy: options.ParentClosePolicy, source: source,
+			if err := r.checkChildOptions(options); err != nil {
+				return err
 			}
+			command := childWorkflowCommand(name, arguments, options, source)
 			branch.events <- parallelBranchEvent{wait: &command, child: options}
 			result := <-branch.resume
 			if result.err != nil {
@@ -534,7 +534,7 @@ func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, source wor
 			matches = matches && step.activity.matches(command.ActivityType, command.Arguments.Blob, entry.options, r.reader.codec.DecodeOptions)
 		case leaf == "child":
 			identity := step.child.identity
-			matches = matches && identity.WorkflowType == command.WorkflowType && identity.RequestedID == "" &&
+			matches = matches && identity.WorkflowType == command.WorkflowType && identity.RequestedID == entry.child.WorkflowID &&
 				childPolicy(identity.ParentClose) == childPolicy(entry.child.ParentClosePolicy) &&
 				childPolicy(identity.Cancellation) == childPolicy(entry.child.CancellationPolicy)
 		default:

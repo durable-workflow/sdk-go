@@ -1070,6 +1070,50 @@ the first release that does. With an older Server, opening a scope returns a
 with `worker.ReplayExport`. `workflowtest` v1.6.0 and later run Native 3.58.0,
 so they run scopes.
 
+## Child workflow options
+
+`workflow.ChildWorkflowOptions` also sets the child's workflow ID, task
+queue, retries and timeouts:
+
+```go
+receipt, err := workflow.CallChildWorkflowWithOptions(ctx, chargeCard, order,
+	workflow.ChildWorkflowOptions{
+		WorkflowID:       "charge-" + order.ID,
+		TaskQueue:        "payments",
+		RetryPolicy:      &workflow.ChildWorkflowRetryPolicy{MaxAttempts: 3, Backoff: []time.Duration{10 * time.Second}},
+		ExecutionTimeout: time.Hour,
+		RunTimeout:       10 * time.Minute,
+		TimeoutCleanup:   time.Minute,
+	})
+```
+
+- `WorkflowID` replaces the Server-assigned ID and needs a Server that
+  advertises `child_workflow_explicit_id`; otherwise the workflow task fails
+  with `child_workflow_explicit_id_unavailable` before anything is sent. An
+  ID that another workflow in the namespace holds, open or closed, makes the
+  Server refuse the whole completion with
+  `409 child_workflow_id_unavailable`. The worker fails the workflow task,
+  and the retried task meets the same conflict, so use IDs that are unique
+  to the call. Replay compares the ID with the recorded `requested_child_id`.
+- `TaskQueue` runs the child on another queue; empty uses the parent's.
+- `RetryPolicy` starts a new run of the child after a failed run, up to
+  `MaxAttempts` runs, waiting the `Backoff` seconds between runs. The parent
+  sees only the last run's outcome.
+- `ExecutionTimeout` caps the child across retries and continue-as-new
+  runs, and `RunTimeout` caps each run. A child that times out fails the
+  parent's call with a `*durableworkflow.ChildWorkflowError`.
+- `TimeoutCleanup` reserves cleanup time before the child's hard timeout,
+  as `StartOptions.TimeoutCleanup` does for a start (see
+  [Timeout cleanup](#timeout-cleanup)). It needs a timeout and a Server that
+  advertises `timeout_cleanup`; otherwise the workflow task fails with
+  `timeout_cleanup_unavailable`. The Server refuses it unless a live worker
+  on the child's queue declares timeout cleanup.
+
+The options apply to `PrepareChildWorkflowWithOptions` too, and so to
+children in `workflow.Parallel`, `workflow.All` and `workflow.Select`. The
+PHP, Python and Rust SDKs take the same options, and TypeScript takes the ID,
+queue and timeouts.
+
 ## Signal another workflow
 
 `workflow.SignalExternalWorkflow` sends a signal to another workflow in the
