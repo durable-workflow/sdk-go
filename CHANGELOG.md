@@ -309,6 +309,25 @@ cancellation; durable-workflow/server#1882 tracks the Native fix.
     replays.
   - `worker.ActivityInfo.WorkerSessionID` names the activity's session.
 
+## [workflowtest 1.19.5] - 2026-12-20
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.5,
+tagged `workflowtest/v1.19.5`.
+
+### Changed
+
+- `workflowtest` downloads CLI 2.34.0 (was 2.33.0). Its development server
+  embeds [Native Server 3.70.0](https://github.com/durable-workflow/server/blob/3.70.0/docs/releases/3.70.0.md):
+  - a signal the worker declared wakes its run even when the worker named a
+    query or update without a handler contract;
+  - a workflow task resumed by an activity completion, failure or timeout
+    carries its resume context, and every leased workflow task carries all
+    documented resume fields, `null` when they don't apply;
+  - `GET /api/cluster/info` lists sdk-typescript (`>=0.1.1,<1.0.0`) in
+    `client_compatibility.clients`.
+
+  `workflowtest` still requires Go SDK v1.18.0.
+
 ## [workflowtest 1.19.4] - 2026-12-19
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.4,
