@@ -111,24 +111,78 @@ func (d *capabilitiesDigest) adopt(current string) {
 	}
 }
 
-// discoveredCapabilities is the pair for discovery's
-// worker_protocol.server_capabilities: its compact JSON and the digest the
-// Server computes over it.
-func discoveredCapabilities(body []byte) (capabilitiesPair, bool) {
-	var discovery struct {
-		WorkerProtocol struct {
-			ServerCapabilities json.RawMessage `json:"server_capabilities"`
-		} `json:"worker_protocol"`
+// discoveryCapabilities is the part of GET /api/cluster/info the digest
+// handling reads.
+//
+// worker_protocol.answer_capabilities (Native 3.72.0 and later) is the
+// object a digest string names, and answer_capabilities_digest is its
+// digest. worker_protocol.server_capabilities is the full set: the answer
+// capabilities plus every negotiable member that is switched on. A Server
+// before 3.72.0 publishes only the full set.
+type discoveryCapabilities struct {
+	WorkerProtocol struct {
+		AnswerCapabilities       json.RawMessage `json:"answer_capabilities"`
+		AnswerCapabilitiesDigest json.RawMessage `json:"answer_capabilities_digest"`
+		ServerCapabilities       json.RawMessage `json:"server_capabilities"`
+	} `json:"worker_protocol"`
+}
+
+// named is the object a digest string names, in compact JSON, with the
+// digest the Server publishes for it. It is answer_capabilities when
+// discovery has it, with its digest when that is well formed. Otherwise it
+// is server_capabilities, which an older Server's digest names, with no
+// digest. ok is false when discovery has neither object.
+func (discovery discoveryCapabilities) named() (pair capabilitiesPair, ok bool) {
+	protocol := discovery.WorkerProtocol
+	block := protocol.AnswerCapabilities
+	if isJSONObject(block) {
+		var digest string
+		if json.Unmarshal(protocol.AnswerCapabilitiesDigest, &digest) == nil && wellFormedDigest(digest) {
+			pair.digest = digest
+		}
+	} else {
+		block = protocol.ServerCapabilities
 	}
-	if json.Unmarshal(body, &discovery) != nil || !isJSONObject(discovery.WorkerProtocol.ServerCapabilities) {
+	if !isJSONObject(block) {
 		return capabilitiesPair{}, false
 	}
 	var compact bytes.Buffer
-	if json.Compact(&compact, discovery.WorkerProtocol.ServerCapabilities) != nil {
+	if json.Compact(&compact, block) != nil {
 		return capabilitiesPair{}, false
 	}
-	sum := sha256.Sum256(compact.Bytes())
-	return capabilitiesPair{digest: capabilitiesPrefix + hex.EncodeToString(sum[:]), block: compact.Bytes()}, true
+	pair.block = compact.Bytes()
+	return pair, true
+}
+
+// wellFormedDigest reports whether digest is "sha256:" and 64 lowercase hex
+// digits.
+func wellFormedDigest(digest string) bool {
+	hexDigits, ok := strings.CutPrefix(digest, capabilitiesPrefix)
+	if !ok || len(hexDigits) != sha256.Size*2 {
+		return false
+	}
+	for _, r := range hexDigits {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// discoveredCapabilities is the pair for the object a digest names in
+// discovery (see discoveryCapabilities.named): its compact JSON and the
+// digest the Server computes over it.
+func discoveredCapabilities(body []byte) (capabilitiesPair, bool) {
+	var discovery discoveryCapabilities
+	if json.Unmarshal(body, &discovery) != nil {
+		return capabilitiesPair{}, false
+	}
+	pair, ok := discovery.named()
+	if !ok {
+		return capabilitiesPair{}, false
+	}
+	sum := sha256.Sum256(pair.block)
+	return capabilitiesPair{digest: capabilitiesPrefix + hex.EncodeToString(sum[:]), block: pair.block}, true
 }
 
 // forget drops the held pair, so the next request sends "none" and learns a
@@ -161,6 +215,9 @@ type capabilitiesRestore struct {
 	// unknown is a digest string the answer could not resolve (with
 	// unknownReport only). body is nil then.
 	unknown string
+	// substituted lists each digest string replaced by the substitute
+	// (with unknownSubstitute only).
+	substituted []string
 }
 
 // restoreCapabilities strips and learns tagged copies, then replaces digest
@@ -177,7 +234,7 @@ func restoreCapabilities(body []byte, sent capabilitiesPair, mode unknownDigest,
 	}
 	learned := map[string]json.RawMessage{}
 	root.learn(learned, &result.learned)
-	unknown, ok := root.resolve(sent, learned, mode, substitute)
+	unknown, ok := root.resolve(sent, learned, mode, substitute, &result.substituted)
 	if !ok {
 		result.unknown = unknown
 		return result
@@ -258,8 +315,10 @@ func (level *capabilitiesLevel) learn(learned map[string]json.RawMessage, newest
 }
 
 // resolve replaces digest strings at this level and below. It returns the
-// first digest it cannot resolve with unknownReport.
-func (level *capabilitiesLevel) resolve(sent capabilitiesPair, learned map[string]json.RawMessage, mode unknownDigest, substitute json.RawMessage) (string, bool) {
+// first digest it cannot resolve with unknownReport, and appends each digest
+// it replaces with substitute to substituted.
+func (level *capabilitiesLevel) resolve(sent capabilitiesPair, learned map[string]json.RawMessage, mode unknownDigest, substitute json.RawMessage,
+	substituted *[]string) (string, bool) {
 	if value, ok := level.fields[capabilitiesField]; ok && len(value) > 0 && value[0] == '"' {
 		var digest string
 		if json.Unmarshal(value, &digest) == nil && strings.HasPrefix(digest, capabilitiesPrefix) {
@@ -270,6 +329,7 @@ func (level *capabilitiesLevel) resolve(sent capabilitiesPair, learned map[strin
 				level.fields[capabilitiesField] = sent.block
 			case mode == unknownSubstitute && substitute != nil:
 				level.fields[capabilitiesField] = substitute
+				*substituted = append(*substituted, digest)
 			case mode == unknownReport:
 				return digest, false
 			default:
@@ -279,7 +339,7 @@ func (level *capabilitiesLevel) resolve(sent capabilitiesPair, learned map[strin
 		}
 	}
 	for _, child := range level.children {
-		if unknown, ok := child.resolve(sent, learned, mode, substitute); !ok {
+		if unknown, ok := child.resolve(sent, learned, mode, substitute, substituted); !ok {
 			return unknown, false
 		}
 		level.changed = level.changed || child.changed
@@ -345,9 +405,11 @@ func (c *HTTP) discoverCapabilities(method, path string, status int, reply answe
 //
 // A digest the transport cannot resolve should not happen. The answer is
 // never repeated to recover it: a completion may already be committed, and
-// its answer can carry the next leased task. A success answer is kept, the
-// capabilities are read from GET /api/cluster/info in its place, and the
-// held digest is forgotten. In an error answer the copy is dropped.
+// its answer can carry the next leased task. A success answer is kept, and
+// the capabilities are read from GET /api/cluster/info in its place (see
+// readAnswerCapabilities). When that read names the unresolved digest for
+// its answer capabilities, the transport holds that pair; otherwise it
+// forgets the held digest. In an error answer the copy is dropped.
 func (c *HTTP) restoreAnswerCapabilities(ctx context.Context, operation string, status int, reply *answer) {
 	if reply.sent == nil || reply.err != nil || reply.tooLarge {
 		return
@@ -366,43 +428,50 @@ func (c *HTTP) restoreAnswerCapabilities(ctx context.Context, operation string, 
 		return
 	}
 	c.capabilities.forget()
-	mode, substitute := unknownDrop, json.RawMessage(nil)
+	mode, substitute := unknownDrop, capabilitiesPair{}
 	if status >= 200 && status < 300 {
-		substitute = c.readServerCapabilities(ctx)
-		if substitute != nil {
-			mode = unknownSubstitute
+		if read, ok := c.readAnswerCapabilities(ctx); ok {
+			mode, substitute = unknownSubstitute, read
 		}
 	}
-	if c.logger != nil {
-		c.logger.WarnContext(ctx, "Durable Workflow Server answered with a capabilities digest this worker cannot resolve; "+
-			"keeping the answer and asking for full capabilities next",
-			"operation", operation, "status", status, "digest", result.unknown,
-			"sent", reply.sent.header(), "read_cluster_info", mode == unknownSubstitute)
-	}
-	if restored := restoreCapabilities(reply.body, *reply.sent, mode, substitute); restored.body != nil {
+	restored := restoreCapabilities(reply.body, *reply.sent, mode, substitute.block)
+	if restored.body != nil {
 		reply.body = restored.body
 	}
-	// Later requests start again from "none", whatever this answer tagged.
-	c.capabilities.forget()
+	// Later requests start again from "none", whatever this answer tagged,
+	// unless the read names the digest this answer could not resolve.
+	held := substitute.digest != "" && len(restored.substituted) > 0 &&
+		!slices.ContainsFunc(restored.substituted, func(digest string) bool { return digest != substitute.digest })
+	if held {
+		c.capabilities.learn(substitute)
+	} else {
+		c.capabilities.forget()
+	}
+	if c.logger != nil {
+		next := "asking for full capabilities next"
+		if held {
+			next = "holding the capabilities cluster/info names for that digest"
+		}
+		c.logger.WarnContext(ctx, "Durable Workflow Server answered with a capabilities digest this worker cannot resolve; "+
+			"keeping the answer and "+next,
+			"operation", operation, "status", status, "digest", result.unknown,
+			"sent", reply.sent.header(), "read_cluster_info", mode == unknownSubstitute, "held", held)
+	}
 }
 
-// readServerCapabilities reads worker_protocol.server_capabilities from
-// discovery, a read-only call, or returns nil. It never fails the request
-// being restored: that answer is already received.
-func (c *HTTP) readServerCapabilities(ctx context.Context) json.RawMessage {
+// readAnswerCapabilities reads the object a digest string names from
+// discovery, a read-only call. That is worker_protocol.answer_capabilities
+// with its answer_capabilities_digest (Native 3.72.0 and later). A Server
+// before 3.72.0 publishes only worker_protocol.server_capabilities, the full
+// set, which is used in its place with no digest. ok is false when neither
+// can be read. It never fails the request being restored: that answer is
+// already received.
+func (c *HTTP) readAnswerCapabilities(ctx context.Context) (capabilitiesPair, bool) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), capabilitiesReadTimeout)
 	defer cancel()
-	var discovery struct {
-		WorkerProtocol struct {
-			ServerCapabilities json.RawMessage `json:"server_capabilities"`
-		} `json:"worker_protocol"`
-	}
+	var discovery discoveryCapabilities
 	if c.Request(ctx, "read server capabilities", http.MethodGet, discoveryPath, "", "", nil, &discovery) != nil {
-		return nil
+		return capabilitiesPair{}, false
 	}
-	block := discovery.WorkerProtocol.ServerCapabilities
-	if !isJSONObject(block) {
-		return nil
-	}
-	return block
+	return discovery.named()
 }

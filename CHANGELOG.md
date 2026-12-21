@@ -6,6 +6,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- When a worker answer names a capabilities digest the transport cannot
+  resolve, the worker now puts `worker_protocol.answer_capabilities` from
+  `GET /api/cluster/info` in its place, the object a digest names (Native
+  3.72.0 and later). It used `worker_protocol.server_capabilities`, the full
+  set, which can also hold members a worker only gets by negotiating them,
+  such as workflow task turns. On a Server that does not publish
+  `answer_capabilities`, the worker still uses `server_capabilities`. When
+  `answer_capabilities_digest` equals the digest that could not be resolved,
+  the worker holds that pair, so the next request sends that digest instead
+  of `none` ([#473](https://github.com/durable-workflow/sdk-go/issues/473)).
+- After registration, a worker adopts the capabilities it read from
+  discovery when an answer names their digest as current. It now reads
+  `answer_capabilities` there too, so the adoption also works on a Server
+  whose full set differs from the answer capabilities.
+
 ## [1.20.0] - 2026-12-20
 
 Go now has the features from the SDK parity round that the PHP, Python,
