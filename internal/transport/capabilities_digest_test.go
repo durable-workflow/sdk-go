@@ -347,6 +347,8 @@ func TestEachAnswerResolvesAgainstItsOwnRequest(t *testing.T) {
 
 // A digest the transport cannot resolve keeps the answer (the completion is
 // never repeated), reads cluster/info in its place and forgets the digest.
+// This Server is older than Native 3.72.0: cluster/info has only
+// server_capabilities, which stands in.
 func TestUnknownDigestKeepsTheAnswerAndReadsClusterInfo(t *testing.T) {
 	capabilities := fixtureCapabilities(1)
 	discovered := fixtureCapabilities(7)
@@ -437,6 +439,149 @@ func TestUnknownDigestKeepsTheAnswerAndReadsClusterInfo(t *testing.T) {
 	if discoveries.Load() != before || completions.Load() != 3 || sdk.capabilities.capture().header() != "none" {
 		t.Fatal("an error answer read cluster/info, repeated the request or kept the digest")
 	}
+}
+
+// answerCapabilitiesServer answers a completion with the digest string
+// unknown, which the transport did not send, and cluster/info with the full
+// set (version 9) and the answer capabilities answer under digest. Other
+// worker requests are answered with answer under the digest layer.
+func answerCapabilitiesServer(t *testing.T, rec *recorder, unknown string, answer map[string]any, digest string) *httptest.Server {
+	t.Helper()
+	full := fixtureCapabilities(9)
+	full["workflow_task_turns"] = map[string]any{"supported": true, "minimum_protocol_version": "1.24"}
+	server := httptest.NewServer(rec.wrap(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case discoveryPath:
+			_ = json.NewEncoder(w).Encode(map[string]any{"worker_protocol": map[string]any{
+				"server_capabilities":        full,
+				"answer_capabilities":        answer,
+				"answer_capabilities_digest": digest,
+			}})
+		case completePath:
+			payload := carriedAnswer(1, nil)
+			replaceFixtureCopies(payload, unknown, 1)
+			_ = json.NewEncoder(w).Encode(payload)
+		default:
+			writeDigestAnswer(w, r, http.StatusOK, carriedAnswer(1, answer), answer)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+// From Native 3.72.0, cluster/info publishes answer_capabilities, the object
+// a digest names. It stands in for a digest the transport cannot resolve,
+// not server_capabilities, the full set. Its digest is another one here, so
+// the transport forgets the held digest.
+func TestUnknownDigestTakesTheAnswerCapabilities(t *testing.T) {
+	answer := fixtureCapabilities(7)
+	rec := &recorder{}
+	unknown := capabilitiesPrefix + strings.Repeat("0", 64)
+	server := answerCapabilitiesServer(t, rec, unknown, answer, fixtureDigest(fixtureCapabilities(8)))
+	sdk := newDigestTransport(t, server.URL)
+	ctx := context.Background()
+	var decoded decodedAnswer
+	if err := workerRequest(ctx, sdk, "/api/worker/heartbeat", &decoded); err != nil {
+		t.Fatal(err)
+	}
+	var raw map[string]json.RawMessage
+	if err := workerRequest(ctx, sdk, completePath, &raw); err != nil {
+		t.Fatalf("an unknown digest failed a committed completion: %v", err)
+	}
+	var restored decodedAnswer
+	if err := json.Unmarshal(mustJSON(t, raw), &restored); err != nil {
+		t.Fatal(err)
+	}
+	if restored.versions() != [3]int{7, 7, 7} {
+		t.Fatalf("versions = %v, want the answer capabilities in every copy", restored.versions())
+	}
+	if bytes.Contains(raw[capabilitiesField], []byte("workflow_task_turns")) {
+		t.Fatalf("server_capabilities = %s, want the answer capabilities, not the full set", raw[capabilitiesField])
+	}
+	if err := workerRequest(ctx, sdk, "/api/worker/heartbeat", &decoded); err != nil {
+		t.Fatal(err)
+	}
+	want := "none," + fixtureDigest(answer) + ",<absent>,none"
+	if got := strings.Join(rec.headers, ","); got != want {
+		t.Fatalf("digest headers = %s, want %s", got, want)
+	}
+}
+
+// When answer_capabilities_digest is the digest the transport could not
+// resolve, the transport holds that pair, and the next request sends it.
+func TestUnknownDigestHoldsTheNamedAnswerCapabilities(t *testing.T) {
+	learned := fixtureCapabilities(1)
+	answer := fixtureCapabilities(7)
+	rec := &recorder{}
+	server := answerCapabilitiesServer(t, rec, fixtureDigest(answer), answer, fixtureDigest(answer))
+	sdk := newDigestTransport(t, server.URL)
+	sdk.capabilities.learn(capabilitiesPair{digest: fixtureDigest(learned), block: mustJSON(t, learned)})
+	ctx := context.Background()
+	var decoded decodedAnswer
+	if err := workerRequest(ctx, sdk, completePath, &decoded); err != nil {
+		t.Fatalf("an unknown digest failed a committed completion: %v", err)
+	}
+	if decoded.versions() != [3]int{7, 7, 7} {
+		t.Fatalf("versions = %v, want the answer capabilities in every copy", decoded.versions())
+	}
+	if held := sdk.capabilities.capture(); held.digest != fixtureDigest(answer) || !bytes.Equal(held.block, mustJSON(t, answer)) {
+		t.Fatalf("held %s, want the answer capabilities under their digest", held.header())
+	}
+	decoded = decodedAnswer{}
+	if err := workerRequest(ctx, sdk, "/api/worker/heartbeat", &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.versions() != [3]int{7, 7, 7} {
+		t.Fatalf("heartbeat versions = %v, want the held capabilities", decoded.versions())
+	}
+	want := fixtureDigest(learned) + ",<absent>," + fixtureDigest(answer)
+	if got := strings.Join(rec.headers, ","); got != want {
+		t.Fatalf("digest headers = %s, want %s", got, want)
+	}
+}
+
+// A malformed answer_capabilities_digest is not held; the object still
+// stands in.
+func TestUnknownDigestDoesNotHoldAMalformedDigest(t *testing.T) {
+	answer := fixtureCapabilities(7)
+	rec := &recorder{}
+	server := answerCapabilitiesServer(t, rec, fixtureDigest(answer), answer, strings.ToUpper(fixtureDigest(answer)))
+	sdk := newDigestTransport(t, server.URL)
+	ctx := context.Background()
+	var decoded decodedAnswer
+	if err := workerRequest(ctx, sdk, completePath, &decoded); err != nil {
+		t.Fatalf("an unknown digest failed a committed completion: %v", err)
+	}
+	if decoded.versions() != [3]int{7, 7, 7} {
+		t.Fatalf("versions = %v, want the answer capabilities in every copy", decoded.versions())
+	}
+	if sdk.capabilities.capture().header() != "none" {
+		t.Fatal("the transport held a malformed digest")
+	}
+}
+
+func TestWellFormedDigest(t *testing.T) {
+	for digest, want := range map[string]bool{
+		fixtureDigest(fixtureCapabilities(1)):                  true,
+		strings.ToUpper(fixtureDigest(fixtureCapabilities(1))): false,
+		capabilitiesPrefix + strings.Repeat("0", 63):           false,
+		capabilitiesPrefix + strings.Repeat("g", 64):           false,
+		"sha512:" + strings.Repeat("0", 64):                    false,
+		"":                                                     false,
+	} {
+		if got := wellFormedDigest(digest); got != want {
+			t.Errorf("wellFormedDigest(%q) = %v, want %v", digest, got, want)
+		}
+	}
+}
+
+func mustJSON(t *testing.T, value any) []byte {
+	t.Helper()
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoded
 }
 
 // The worker runs workflow and activity pollers concurrently while the
@@ -556,7 +701,17 @@ func TestRegistrationCopyAdoptsTheDiscoveredCapabilities(t *testing.T) {
 	capabilities := fixtureCapabilities(1)
 	acknowledged := fixtureCapabilities(1)
 	acknowledged["continue_as_new_target_build"] = true
-	for name, discovered := range map[string]map[string]any{"current": capabilities, "stale": fixtureCapabilities(2)} {
+	full := fixtureCapabilities(1)
+	full["workflow_task_turns"] = map[string]any{"supported": true}
+	for name, protocol := range map[string]map[string]any{
+		"current": {"server_capabilities": capabilities},
+		"stale":   {"server_capabilities": fixtureCapabilities(2)},
+		// From Native 3.72.0 the digest names answer_capabilities, which
+		// can be smaller than the full set.
+		"answer capabilities": {"server_capabilities": full, "answer_capabilities": capabilities,
+			"answer_capabilities_digest": fixtureDigest(capabilities)},
+		"stale answer capabilities": {"server_capabilities": capabilities, "answer_capabilities": fixtureCapabilities(2)},
+	} {
 		t.Run(name, func(t *testing.T) {
 			rec := &recorder{}
 			server := httptest.NewServer(rec.wrap(func(w http.ResponseWriter, r *http.Request) {
@@ -564,7 +719,7 @@ func TestRegistrationCopyAdoptsTheDiscoveredCapabilities(t *testing.T) {
 				case discoveryPath:
 					w.Header().Set("Content-Type", "application/json")
 					// Discovery is indented here; the digest covers the compact JSON.
-					encoded, _ := json.MarshalIndent(map[string]any{"worker_protocol": map[string]any{"server_capabilities": discovered}}, "", "  ")
+					encoded, _ := json.MarshalIndent(map[string]any{"worker_protocol": protocol}, "", "  ")
 					_, _ = w.Write(encoded)
 				case "/api/worker/register":
 					w.Header().Set(CapabilitiesDigestHeader, fixtureDigest(capabilities))
@@ -598,7 +753,7 @@ func TestRegistrationCopyAdoptsTheDiscoveredCapabilities(t *testing.T) {
 				t.Fatalf("versions = %v", answer.versions())
 			}
 			want := "<absent>,none," + fixtureDigest(capabilities)
-			if name == "stale" {
+			if strings.HasPrefix(name, "stale") {
 				want = "<absent>,none,none"
 			}
 			if got := strings.Join(rec.headers, ","); got != want {
