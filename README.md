@@ -212,6 +212,26 @@ with `worker.Config.BuildID`
 ([server#1791](https://github.com/durable-workflow/server/issues/1791)).
 `ListRuns` still lists such runs and reports their `BuildID`.
 
+### Read run history and discover Server capabilities
+
+`handle.History` reads one page of the selected run's durable history
+(`GET /api/workflows/{workflowID}/runs/{runID}/history`) and
+`handle.HistoryEvents` iterates across every page:
+
+```go
+for event, err := range handle.HistoryEvents(ctx, client.HistoryOptions{PageSize: 100}) {
+	if err != nil {
+		return err
+	}
+	fmt.Println(event.Sequence, event.EventType)
+}
+```
+
+`c.ClusterInfo` reads the Server's discovery document (`GET /api/cluster/info`),
+reporting its version, protocol versions, control-plane capabilities
+(`info.HasCapability("targeted_workflow_retry_repair")`), discovery paths, and
+worker capabilities.
+
 ### Redrive a failed run
 
 `handle.Redrive` continues a failed run in a new run of the same workflow. The
