@@ -8,15 +8,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `Handle.History` and `Handle.HistoryEvents` read paginated workflow run
-  history (`GET /api/workflows/{workflow_id}/runs/{run_id}/history`), with
-  `HistoryOptions` (`PageSize`, `NextPageToken`, `WaitNewEvent`), `HistoryPage`,
-  `HistoryEvent`, and `HistoryPrincipal` ([#454](https://github.com/durable-workflow/sdk-go/issues/454)).
-- `Client.ClusterInfo` reads Server discovery metadata from
-  `GET /api/cluster/info`, exposing `ClusterInfo` (version, implementation,
-  control-plane and worker-protocol versions, control-plane capabilities with
-  `HasCapability`, discovery links, worker capabilities, and raw JSON)
+- Namespace administration
+  ([.github#836](https://github.com/durable-workflow/.github/issues/836)):
+  - `Client.ListNamespaces` and `Client.DescribeNamespace` read a namespace's
+    retention, activity timeout default, workflow timeout maxima and external
+    payload storage policy.
+  - `Client.CreateNamespace` and `Client.UpdateNamespace` set them, and
+    `Client.SetNamespaceExternalStorage` replaces the storage policy.
+  - `Client.DeleteNamespace` deletes a namespace with everything in it. It
+    returns the deleted counts and the stored payloads still to delete.
+- `Handle.History` reads one page of a run's history, and
+  `Handle.HistoryEvents` iterates over every page
+  ([#454](https://github.com/durable-workflow/sdk-go/issues/454)). Each
+  `HistoryEvent` holds the event's sequence, type, time, principal, raw
+  payload, and activity failure type and timeout kind.
+- `Client.ClusterInfo` reads the Server's discovery document: its version,
+  protocol versions, capabilities, and whether the client's namespace exists
   ([#454](https://github.com/durable-workflow/sdk-go/issues/454)).
+  `ClusterInfo.HasCapability` tests a capability, and
+  `ClusterInfo.Capabilities` keeps each one as raw JSON, because some are
+  objects or lists.
+- The `route` label of the client request metrics names the history and
+  namespace routes.
 
 ## [1.20.1] - 2026-12-21
 

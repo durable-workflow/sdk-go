@@ -23,6 +23,7 @@ func TestClusterInfoReadsDiscoveryMetadata(t *testing.T) {
 			"development": false,
 			"server_id": "srv-1",
 			"default_namespace": "default",
+			"namespace": {"name": "ops", "exists": false, "status": null},
 			"payload_codec": "avro",
 			"capabilities": {
 				"workflow_tasks": true,
@@ -33,7 +34,8 @@ func TestClusterInfoReadsDiscoveryMetadata(t *testing.T) {
 				"unsupported_object": {"supported": false}
 			},
 			"discovery": {
-				"openapi": "/api/openapi.json",
+				"mode": "compatibility",
+				"task_repair_path": "/api/system/repair",
 				"nested": {"ignored": true}
 			},
 			"control_plane": {"version": "2"},
@@ -67,7 +69,10 @@ func TestClusterInfoReadsDiscoveryMetadata(t *testing.T) {
 		info.HasCapability("missing") {
 		t.Fatalf("unexpected capabilities: %+v", info.Capabilities)
 	}
-	if info.Discovery["openapi"] != "/api/openapi.json" {
+	if info.Namespace != (ClusterNamespace{Name: "ops"}) {
+		t.Fatalf("unexpected namespace: %+v", info.Namespace)
+	}
+	if len(info.Discovery) != 2 || info.Discovery["task_repair_path"] != "/api/system/repair" {
 		t.Fatalf("unexpected discovery map: %+v", info.Discovery)
 	}
 	if len(info.WorkerCapabilities["worker_sessions"]) == 0 || len(info.Raw) == 0 {

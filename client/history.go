@@ -22,8 +22,12 @@ type HistoryOptions struct {
 	// NextPageToken continues reading from HistoryPage.NextPageToken.
 	// Empty starts at sequence 1.
 	NextPageToken string
-	// WaitNewEvent asks the Server to wait briefly for a new event when no
-	// events follow NextPageToken yet.
+	// WaitNewEvent asks the Server to hold a page that would be empty until
+	// an event follows NextPageToken, for at most its long-poll timeout. A
+	// page with events is answered at once. It doesn't follow an open run:
+	// the page that reaches the end of the history has no NextPageToken to
+	// wait after, so to follow a run, read its history again. When it is
+	// set, a finite http.Client timeout must exceed the Server's long poll.
 	WaitNewEvent bool
 }
 
@@ -48,7 +52,14 @@ type HistoryEvent struct {
 	// Principal identifies the authenticated actor for the event, or nil
 	// when none was recorded.
 	Principal *HistoryPrincipal
-	// Payload holds the event's raw JSON payload object.
+	// FailureType names the failure of a failed, retried or timed out
+	// activity attempt. It is empty for other events.
+	FailureType string
+	// TimeoutKind names the timeout behind a FailureType of ActivityTimedOut,
+	// such as start_to_close, when the Server recorded it.
+	TimeoutKind string
+	// Payload holds the event's raw JSON payload object. Workflow and
+	// activity values in it stay encoded.
 	Payload json.RawMessage
 }
 
@@ -77,6 +88,8 @@ type historyEventResponse struct {
 	EventType string            `json:"event_type"`
 	Timestamp *string           `json:"timestamp"`
 	Principal *HistoryPrincipal `json:"principal"`
+	Failure   string            `json:"failure_type"`
+	Timeout   string            `json:"timeout_kind"`
 	Payload   json.RawMessage   `json:"payload"`
 }
 
@@ -86,7 +99,8 @@ type historyEventResponse struct {
 // or use HistoryEvents to iterate across every page.
 //
 // Options are checked before any request. An unknown run returns an *Error
-// with Code "run_not_found" and StatusCode 404. A response for another run, or
+// with Code "run_not_found" and StatusCode 404. A run whose history retention
+// pruned answers with no events and Complete false. A response for another run, or
 // whose sequences or page token don't hold together, returns an *Error with
 // Code "invalid_history_page".
 func (h *Handle[Out]) History(ctx context.Context, options HistoryOptions) (HistoryPage, error) {
@@ -157,8 +171,8 @@ func (h *Handle[Out]) History(ctx context.Context, options HistoryOptions) (Hist
 			Sequence:  *entry.Sequence,
 			EventType: entry.EventType,
 			Timestamp: at,
-			Principal: principal,
-			Payload:   payload,
+			Principal: principal, FailureType: entry.Failure, TimeoutKind: entry.Timeout,
+			Payload: payload,
 		})
 	}
 	return page, nil
@@ -170,6 +184,10 @@ func (h *Handle[Out]) History(ctx context.Context, options HistoryOptions) (Hist
 // error. A failed page yields a zero event and the error, then the sequence
 // ends. A page token the Server repeats yields an *Error with Code
 // "repeated_page_token". Breaking out of the loop stops further requests.
+//
+// It ends at the last event recorded so far, also while the run is open, and
+// doesn't follow continue-as-new. A run whose history retention pruned yields
+// nothing; History tells it apart with HistoryPage.Complete.
 func (h *Handle[Out]) HistoryEvents(ctx context.Context, options HistoryOptions) iter.Seq2[HistoryEvent, error] {
 	if h == nil || h.client == nil || h.client.http == nil || !workflowIDPattern.MatchString(h.WorkflowID) || h.RunID == "" {
 		return func(yield func(HistoryEvent, error) bool) {

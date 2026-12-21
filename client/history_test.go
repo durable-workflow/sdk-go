@@ -1,9 +1,11 @@
 package client
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 )
@@ -205,5 +207,89 @@ func TestHistoryRefusesMalformedResponsesAndBadInputs(t *testing.T) {
 	var failure *Error
 	if !errors.As(loopErr, &failure) || failure.Code != "repeated_page_token" {
 		t.Fatalf("expected repeated_page_token, got %v", loopErr)
+	}
+}
+
+func TestHistoryKeepsActivityFailureFields(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"workflow_id":"order-1","run_id":"run-1","events":[
+			{"sequence":1,"event_type":"ActivityFailed","failure_type":"CardDeclined","payload":{}},
+			{"sequence":2,"event_type":"ActivityTimedOut","failure_type":"ActivityTimedOut","timeout_kind":"start_to_close","payload":{}},
+			{"sequence":3,"event_type":"WorkflowFailed","payload":{}}],"next_page_token":null}`))
+	}))
+	defer server.Close()
+	c, err := New(Config{Endpoint: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle, err := SelectRun[string](c, "order-1", "run-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := handle.History(t.Context(), HistoryOptions{})
+	if err != nil || len(page.Events) != 3 {
+		t.Fatalf("history = %+v, %v", page, err)
+	}
+	for i, want := range [][2]string{{"CardDeclined", ""}, {"ActivityTimedOut", "start_to_close"}, {"", ""}} {
+		if got := page.Events[i]; got.FailureType != want[0] || got.TimeoutKind != want[1] {
+			t.Errorf("event %d failure = %q, %q", i+1, got.FailureType, got.TimeoutKind)
+		}
+	}
+}
+
+func TestHistoryExposesServerRefusalsAndCancellation(t *testing.T) {
+	requested := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("next_page_token") != "" {
+			// A held long poll, which only the caller's context ends.
+			close(requested)
+			<-r.Context().Done()
+			return
+		}
+		if r.URL.Path == "/api/workflows/order-1/runs/missing/history" {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"reason":"run_not_found","message":"No such run."}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"workflow_id":"order-1","run_id":"run-1","events":[{"sequence":1,"event_type":"A"}],"next_page_token":"MQ=="}`))
+	}))
+	defer server.Close()
+	c, err := New(Config{Endpoint: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing, err := SelectRun[string](c, "order-1", "missing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var failure *Error
+	if _, err := missing.History(t.Context(), HistoryOptions{}); !errors.As(err, &failure) ||
+		failure.StatusCode != http.StatusNotFound || failure.Code != "run_not_found" {
+		t.Fatalf("missing run = %v", err)
+	}
+
+	handle, err := SelectRun[string](c, "order-1", "run-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		<-requested
+		cancel()
+	}()
+	var sequences []int64
+	var last error
+	for event, err := range handle.HistoryEvents(ctx, HistoryOptions{WaitNewEvent: true}) {
+		if err != nil {
+			last = err
+			continue
+		}
+		sequences = append(sequences, event.Sequence)
+	}
+	if !errors.Is(last, context.Canceled) || !slices.Equal(sequences, []int64{1}) {
+		t.Fatalf("cancelled iteration = %v, %v", sequences, last)
 	}
 }
