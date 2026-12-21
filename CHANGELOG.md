@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `Handle.History` and `Handle.HistoryEvents` read paginated workflow run
+  history (`GET /api/workflows/{workflow_id}/runs/{run_id}/history`), with
+  `HistoryOptions` (`PageSize`, `NextPageToken`, `WaitNewEvent`), `HistoryPage`,
+  `HistoryEvent`, and `HistoryPrincipal` ([#454](https://github.com/durable-workflow/sdk-go/issues/454)).
+- `Client.ClusterInfo` reads Server discovery metadata from
+  `GET /api/cluster/info`, exposing `ClusterInfo` (version, implementation,
+  control-plane and worker-protocol versions, control-plane capabilities with
+  `HasCapability`, discovery links, worker capabilities, and raw JSON)
+  ([#454](https://github.com/durable-workflow/sdk-go/issues/454)).
+
 ## [1.20.1] - 2026-12-21
 
 A patch release. A worker that receives a capabilities digest it cannot
