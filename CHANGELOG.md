@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.20.1] - 2026-12-21
+
+A patch release. A worker that receives a capabilities digest it cannot
+resolve now reads the object that digest names from cluster info, instead of
+the Server's full capabilities set. Worker behaviour on a Server before Native
+3.72.0, and histories, are unchanged. The release passed cross-release replay
+against v1.20.0 in both directions before tagging.
+
 ### Fixed
 
 - When a worker answer names a capabilities digest the transport cannot
@@ -2782,7 +2790,8 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.20.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.20.1...HEAD
+[1.20.1]: https://github.com/durable-workflow/sdk-go/compare/v1.20.0...v1.20.1
 [1.20.0]: https://github.com/durable-workflow/sdk-go/compare/v1.19.0...v1.20.0
 [1.19.0]: https://github.com/durable-workflow/sdk-go/compare/v1.18.0...v1.19.0
 [1.18.0]: https://github.com/durable-workflow/sdk-go/compare/v1.17.1...v1.18.0
