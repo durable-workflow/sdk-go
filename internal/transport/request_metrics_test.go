@@ -19,9 +19,13 @@ func TestMetricRouteTemplatesContainNoRequestValues(t *testing.T) {
 	routes := []struct{ path, template string }{
 		{"/api/cluster/info", "/cluster/info"},
 		{"/api/external-payloads/v1/reference-alpha", "/external-payloads/v1/{reference_id}"},
+		{"/api/namespaces", "/namespaces"},
+		{"/api/namespaces/team-alpha", "/namespaces/{name}"},
+		{"/api/namespaces/team-alpha/external-storage", "/namespaces/{name}/external-storage"},
 		{"/api/workflows", "/workflows"},
 		{"/api/workflows/order-alpha/runs", "/workflows/{workflow_id}/runs"},
 		{"/api/workflows/order-alpha/runs/run-alpha", "/workflows/{workflow_id}/runs/{run_id}"},
+		{"/api/workflows/order-alpha/runs/run-alpha/history", "/workflows/{workflow_id}/runs/{run_id}/history"},
 		{"/api/workflows/order-alpha/runs/run-alpha/signal/approval-alpha", "/workflows/{workflow_id}/runs/{run_id}/signal/{name}"},
 		{"/api/workflows/order-alpha/runs/run-alpha/query/status-alpha", "/workflows/{workflow_id}/runs/{run_id}/query/{name}"},
 		{"/api/workflows/order-alpha/runs/run-alpha/update/confirm-alpha", "/workflows/{workflow_id}/runs/{run_id}/update/{name}"},

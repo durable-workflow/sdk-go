@@ -227,10 +227,49 @@ for event, err := range handle.HistoryEvents(ctx, client.HistoryOptions{PageSize
 }
 ```
 
-`c.ClusterInfo` reads the Server's discovery document (`GET /api/cluster/info`),
-reporting its version, protocol versions, control-plane capabilities
-(`info.HasCapability("targeted_workflow_retry_repair")`), discovery paths, and
-worker capabilities.
+The iteration ends at the last event recorded so far, also while the run is
+open. For a failed, retried or timed out activity attempt, `event.FailureType`
+names the failure. `event.Payload` is the raw recorded JSON, and the workflow
+and activity values in it stay encoded. A run whose history retention pruned
+has no events, and `handle.History` reports `Complete` false for it.
+
+`c.ClusterInfo` reads the Server's discovery document (`GET /api/cluster/info`):
+its version, its protocol versions, whether the client's namespace exists, and
+its capabilities. Some capabilities are booleans and others are objects or
+lists, so `info.Capabilities` keeps each one as raw JSON.
+`info.HasCapability("targeted_workflow_retry_repair")` tests one by name.
+Together with [`handle.Repair`](#repair-a-run) these let a tool discover the
+Server, diagnose a run and repair it.
+
+### Administer namespaces
+
+A client with an admin credential creates, changes and deletes namespaces,
+whichever namespace it runs in itself:
+
+```go
+billing, err := sdk.CreateNamespace(ctx, "billing", client.CreateNamespaceOptions{
+	Description:           "Invoices and refunds",
+	RetentionDays:         14,
+	MaxWorkflowRunTimeout: 24 * time.Hour,
+})
+if err != nil {
+	return err
+}
+fmt.Println(billing.Name, billing.RetentionDays)
+```
+
+- `ListNamespaces` and `DescribeNamespace` read the configuration.
+- `UpdateNamespace` changes only the settings you name. A pointer to a zero
+  duration restores the Server's default activity timeout or clears a maximum.
+- `SetNamespaceExternalStorage` replaces the namespace's
+  [external payload storage](#large-payloads) policy.
+- `DeleteNamespace` deletes the namespace with every workflow, history and
+  stored payload in it, and returns the counts. It can't be undone.
+
+The Server's refusals are `*client.Error` values, such as
+`namespace_already_exists` (409), `namespace_not_found` (404) and
+`invalid_namespace_definition` (422). Each method sends one request and doesn't
+retry it.
 
 ### Redrive a failed run
 

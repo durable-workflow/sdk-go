@@ -14,9 +14,13 @@ import (
 var metricRoutes = []string{
 	"/cluster/info",
 	"/external-payloads/v1/{reference_id}",
+	"/namespaces",
+	"/namespaces/{name}",
+	"/namespaces/{name}/external-storage",
 	"/workflows",
 	"/workflows/{workflow_id}/runs",
 	"/workflows/{workflow_id}/runs/{run_id}",
+	"/workflows/{workflow_id}/runs/{run_id}/history",
 	"/workflows/{workflow_id}/runs/{run_id}/signal/{name}",
 	"/workflows/{workflow_id}/runs/{run_id}/query/{name}",
 	"/workflows/{workflow_id}/runs/{run_id}/update/{name}",
