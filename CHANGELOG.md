@@ -585,6 +585,20 @@ cancellation; durable-workflow/server#1882 tracks the Native fix.
     replays.
   - `worker.ActivityInfo.WorkerSessionID` names the activity's session.
 
+## [workflowtest 1.19.14] - 2026-12-21
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.14,
+tagged `workflowtest/v1.19.14`.
+
+### Changed
+
+- `workflowtest` requires Go SDK v1.21.0 (was v1.20.1), whose client
+  administers namespaces
+  ([.github#836](https://github.com/durable-workflow/.github/issues/836)) and
+  reads run history and Server discovery
+  ([#454](https://github.com/durable-workflow/sdk-go/issues/454)). The live
+  tests cover both. It still downloads CLI 2.38.0 (Native 3.73.0).
+
 ## [workflowtest 1.19.13] - 2026-12-21
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.13,
