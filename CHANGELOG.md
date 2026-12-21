@@ -528,6 +528,22 @@ cancellation; durable-workflow/server#1882 tracks the Native fix.
     replays.
   - `worker.ActivityInfo.WorkerSessionID` names the activity's session.
 
+## [workflowtest 1.19.11] - 2026-12-21
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.11,
+tagged `workflowtest/v1.19.11`.
+
+### Changed
+
+- `workflowtest` downloads CLI 2.37.0 (was 2.36.0), whose development server
+  embeds Native Server 3.72.0 (was 3.71.0). Cluster info publishes
+  `worker_protocol.answer_capabilities`, the capabilities object a worker
+  answer's digest names, and its digest (durable-workflow/server#2017). The
+  history event payload schema is protocol catalog 20, which lists every
+  event type a Native history can hold.
+
+  `workflowtest` still requires Go SDK v1.20.0.
+
 ## [workflowtest 1.19.10] - 2026-12-20
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.10,
