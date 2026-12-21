@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.21.0] - 2026-12-21
+
+A minor release. The client administers namespaces, reads a run's history page
+by page, and reads the Server's discovery document. Workers and histories are
+unchanged. The release passed cross-release replay against v1.20.1 in both
+directions before tagging.
+
 ### Added
 
 - Namespace administration
@@ -2843,7 +2850,8 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.20.1...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.21.0...HEAD
+[1.21.0]: https://github.com/durable-workflow/sdk-go/compare/v1.20.1...v1.21.0
 [1.20.1]: https://github.com/durable-workflow/sdk-go/compare/v1.20.0...v1.20.1
 [1.20.0]: https://github.com/durable-workflow/sdk-go/compare/v1.19.0...v1.20.0
 [1.19.0]: https://github.com/durable-workflow/sdk-go/compare/v1.18.0...v1.19.0
