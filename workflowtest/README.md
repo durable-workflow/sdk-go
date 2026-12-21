@@ -19,16 +19,16 @@ address, with the same data directory and credential, so a test can check
 what survives a Server restart. Workers and clients keep their
 configuration and reconnect.
 
-The first use downloads the platform executable for [CLI 2.37.0](https://github.com/durable-workflow/cli/releases/tag/2.37.0)
+The first use downloads the platform executable for [CLI 2.38.0](https://github.com/durable-workflow/cli/releases/tag/2.38.0)
 from its GitHub release. The helper checks length and SHA-256 before caching
 the file and verifies it again on each use. The cache lives under
-`durable-workflow/sdk-go/cli/2.37.0` in the OS user cache directory. It can be
+`durable-workflow/sdk-go/cli/2.38.0` in the OS user cache directory. It can be
 populated ahead of time with the original release executable. Supported
 platforms match the published assets for Linux and macOS amd64 and arm64, and
 Windows amd64.
 
 Run `go test -race ./...` from this directory. The tests use local fixtures.
-CLI 2.37.0's development server embeds Native Server 3.72.0, so tests can use
+CLI 2.38.0's development server embeds Native Server 3.73.0, so tests can use
 `workflow.Select` (Native 3.49.0) and workflow cancellation (Native 3.42.0).
 Activity failure causes (Native 3.54.0) and Avro JSON (Native 3.55.0 and
 later) stay off, as on the published Server.
@@ -38,10 +38,10 @@ workflow cancellation, a saga, a redrive, a version usage report,
 cancellation delivered at a parallel group and a selection, an update
 applied at a parallel group, and large payloads stored in the dev server's
 local external payload storage, and large update and side-effect results
-stored by reference. CLI 2.37.0's development server reports its embedded
+stored by reference. CLI 2.38.0's development server reports its embedded
 Native release ([cli#202](https://github.com/durable-workflow/cli/issues/202)),
-which the result offload needs. The live checks also cover the Go SDK v1.20.0
-features against Native 3.72.0: repair, immediate cancel, memo and search
+which the result offload needs. The live checks also cover the Go SDK v1.20.1
+features against Native 3.73.0: repair, immediate cancel, memo and search
 attribute upserts, ranged versions, continue-as-new options, the history
 budget, timeout cleanup, child workflow options, parallel failure policies,
 heartbeat resume, and the five message stream scenarios of the Server's
