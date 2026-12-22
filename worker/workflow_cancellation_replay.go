@@ -65,6 +65,9 @@ type cancellationReplay struct {
 	at           time.Time
 	deliveryID   string
 	deliveryTask cancellationTask
+	// scopeRefused is the sequence at which the Server refused this claim a
+	// new scope because of the request.
+	scopeRefused int
 }
 
 type cancellationTask struct {

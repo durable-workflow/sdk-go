@@ -572,8 +572,7 @@ func (r *workflowReplay) openScope(parent string, shielded bool, source workflow
 		return "", err
 	}
 	opening := r.cursor < len(r.steps) && r.steps[r.cursor].scopeStep != nil && !r.steps[r.cursor].scopeStep.request
-	if !opening && r.cancellation != nil {
-		// Native opens no scope once the run's cancellation is requested.
+	if !opening && r.cancellation != nil && !r.canOpenPendingCancellation() {
 		return "", scopeRefusal(workflow.CancellationScopeRunNotActive,
 			"the run's cancellation was requested, so no new cancellation scope can open")
 	}
@@ -610,6 +609,15 @@ func (r *workflowReplay) openScope(parent string, shielded bool, source workflow
 	return "", r.yield(nil)
 }
 
+// canOpenPendingCancellation reports whether the claim should ask the Server
+// for a new scope although the run's cancellation was requested. Native 3.75.0
+// opens one until the cancellation is delivered; earlier releases refuse it. A
+// recorded step at this position shows that the scope was refused before.
+func (r *workflowReplay) canOpenPendingCancellation() bool {
+	return r.cancellation.delivery == 0 && r.cursor == len(r.steps) && !r.offline && r.scopesEnabled() &&
+		r.claimedUpdate == nil && r.cancellation.scopeRefused != r.nextSequence() && r.checkpointBlocker() == nil
+}
+
 func (r *workflowReplay) scopesEnabled() bool {
 	return r.cancellationScopes.usable() && r.cooperativeCancellation
 }
@@ -617,17 +625,23 @@ func (r *workflowReplay) scopesEnabled() bool {
 // checkpointable refuses a turn whose earlier commands cannot commit
 // before a scope protocol call.
 func (r *workflowReplay) checkpointable() error {
+	if err := r.checkpointBlocker(); err != nil {
+		r.fault = err
+		return r.fault
+	}
+	return nil
+}
+
+func (r *workflowReplay) checkpointBlocker() error {
 	for _, command := range r.prefix {
 		switch command.Type {
 		case cancelSelectionCommand, scopeRequestCommand, "open_condition_wait", "open_signal_wait":
-			r.fault = fmt.Errorf("cancellation scope opening or delivery cannot follow %s in the same workflow task", command.Type)
-			return r.fault
+			return fmt.Errorf("cancellation scope opening or delivery cannot follow %s in the same workflow task", command.Type)
 		case localActivityCommand:
 			// Native records a plain local activity only with the task's
 			// completion, so no checkpoint can commit it.
-			r.fault = errors.New("a cancellation scope, a scoped local activity or a local activity in Parallel " +
+			return errors.New("a cancellation scope, a scoped local activity or a local activity in Parallel " +
 				"cannot follow a local activity outside every scope in the same workflow task")
-			return r.fault
 		}
 	}
 	return nil

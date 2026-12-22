@@ -6,6 +6,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A cancelled run keeps its cleanup when the cancellation is requested while a
+  workflow task is running and that task ends in a child workflow, `Parallel`,
+  `Select`, `AwaitCondition` or `AwaitSignal`. The Server refuses such a task's
+  result. The worker now reports the task as failed, with the reason
+  `workflow_task_completion_refused`, and the Server hands it out again within
+  seconds. Before, the worker only logged the refusal, and the Server waited up
+  to 60 seconds: the cleanup started late, or never when the cleanup time was
+  shorter. The same applies to `timeout_cleanup_seconds` and to every other
+  refused result
+  ([#509](https://github.com/durable-workflow/sdk-go/issues/509)).
+- `WithCancellationScope` opens a scope after the run's cancellation was
+  requested and before it is delivered. The scope takes the run's cancellation
+  at the first wait inside it, unless it is shielded. **This needs Server
+  3.75.0.** With an earlier Server it still returns a `*CancellationScopeError`
+  with the reason `cancellation_scope_run_not_active`, and a workflow that
+  returns this error closes without its cleanup
+  ([#510](https://github.com/durable-workflow/sdk-go/issues/510)).
+- A run can be queried and replayed after it closed while a child with
+  `ParentCloseRequestCancellation` was still open. Before, the query was
+  refused with `query_rejected`
+  ([#505](https://github.com/durable-workflow/sdk-go/issues/505)).
+
 ## [1.21.2] - 2026-12-22
 
 A patch release. A worker lost the result of an activity that ended while the

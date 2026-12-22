@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.durable-workflow.com/sdk/internal/transport"
+	"go.durable-workflow.com/sdk/workflow"
 )
 
 // scopeClaimLimit bounds the scope protocol calls of one workflow task.
@@ -81,6 +82,11 @@ func (r *Registration) replayScopes(ctx context.Context, path string, claim *wor
 			}
 			scopeCalls++
 			refreshed, err = r.callScopeRoute(ctx, path, claim, history, result.scopeIntent)
+			if cancel != nil && cancel.delivery == 0 && result.scopeIntent.route == "open" && scopeRunNotActive(err) {
+				// The workflow gets the refusal at this scope and goes on.
+				cancel.scopeRefused = result.scopeIntent.sequence
+				err = nil
+			}
 		}
 		if errors.Is(err, errScopeWaiting) || errors.Is(err, errPreparedWaiting) {
 			// The claim ends without commands, as at any open wait.
@@ -119,13 +125,26 @@ func (r *Registration) replayScopes(ctx context.Context, path string, claim *wor
 	return result, abandoned
 }
 
+// scopeRunNotActive reports the Server's refusal of a new scope in a run that
+// is being cancelled or is past its deadline. Native up to 3.74.0 also refuses
+// to commit the turn's earlier commands before the scope, with
+// cancellation_requested.
+func scopeRunNotActive(err error) bool {
+	var refusal *transport.Error
+	return errors.As(err, &refusal) && refusal.StatusCode == http.StatusConflict &&
+		(refusal.Code == workflow.CancellationScopeRunNotActive || refusal.Code == "cancellation_requested")
+}
+
+// callScopeRoute returns the history after the call. When the Server refuses
+// it, that is the history up to the refusal, with the turn's earlier commands
+// if they were committed first.
 func (r *Registration) callScopeRoute(ctx context.Context, path string, claim *workflowClaim, history workflowHistoryPage,
 	intent *scopeIntent,
 ) (workflowHistoryPage, error) {
 	if len(intent.checkpoint) != 0 {
 		refreshed, err := r.checkpointScopePrefix(ctx, path, claim, history, intent)
 		if err != nil {
-			return workflowHistoryPage{}, err
+			return history, err
 		}
 		history = refreshed
 	}
@@ -161,7 +180,7 @@ func (r *Registration) callScopeRoute(ctx context.Context, path string, claim *w
 			return workflowHistoryPage{}, errScopeWaiting
 		}
 		if err != nil {
-			return workflowHistoryPage{}, err
+			return history, err
 		}
 		if receipt.TaskID != claim.TaskID || receipt.Released {
 			return workflowHistoryPage{}, fmt.Errorf("%s receipt does not keep this claim", operation)

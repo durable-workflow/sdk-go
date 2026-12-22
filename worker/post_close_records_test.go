@@ -15,6 +15,8 @@ func TestWithoutParentCloseRecordsKeepsOpenRunAcknowledgements(t *testing.T) {
 			[]string{"WorkflowStarted", "ActivityCancelled", "WorkflowCancelled"}},
 		{"closed run with policies", []string{"WorkflowStarted", "WorkflowFailed", "ParentClosePolicyApplied", "ActivityCancellationAcknowledged", "ParentClosePolicyFailed"},
 			[]string{"WorkflowStarted", "WorkflowFailed"}},
+		{"closed run that asked a child to cancel", []string{"WorkflowStarted", "WorkflowCompleted", "ParentCloseCancellationRequested", "ParentClosePolicyApplied", "SignalRejected", "ActivityCancellationAcknowledged"},
+			[]string{"WorkflowStarted", "WorkflowCompleted"}},
 		{"open run", []string{"WorkflowStarted", "ActivityCancelled", "ActivityCancellationAcknowledged"},
 			[]string{"WorkflowStarted", "ActivityCancelled", "ActivityCancellationAcknowledged"}},
 		{"open run with policies", []string{"WorkflowStarted", "ActivityCancellationAcknowledged", "ParentClosePolicyApplied"},

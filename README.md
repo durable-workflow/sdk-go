@@ -1077,9 +1077,12 @@ isn't cancelled with its parent or with the run, so its members run to
 completion. Run cancellation reaches unshielded scopes as a scope
 cancellation. The run's own `*workflow.CancellationError` (with an empty
 `ScopeID`) then reaches the next wait outside every scope; later waits run
-normally, and returning that error closes the run as cancelled. Once the
-run's cancellation is requested no new scope opens, and
-`WithCancellationScope` returns reason `cancellation_scope_run_not_active`.
+normally, and returning that error closes the run as cancelled. With Native
+3.75.0 and later, a scope can open until that error is delivered; an
+unshielded one takes the run's cancellation at its first wait. After the
+delivery, or as soon as the cancellation is requested with an older Server, no
+new scope opens, and `WithCancellationScope` returns reason
+`cancellation_scope_run_not_active`.
 
 A scope's members run one at a time. `workflow.Parallel`, `workflow.All` and
 `workflow.Select` are refused inside a scope with a

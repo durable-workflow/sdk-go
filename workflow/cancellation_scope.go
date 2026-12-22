@@ -30,8 +30,9 @@ const (
 	// out of range.
 	CancellationScopeInvalidRequest = "invalid_scope_cancellation_request"
 	// CancellationScopeRunNotActive: the run's own cancellation was
-	// requested, so no new scope can open. Scopes opened earlier keep
-	// running.
+	// delivered, so no new scope can open. Native releases before 3.75.0
+	// refuse a new scope as soon as the cancellation is requested. Scopes
+	// opened earlier keep running.
 	CancellationScopeRunNotActive = "cancellation_scope_run_not_active"
 )
 
@@ -180,10 +181,12 @@ func (scope *CancellationScope) Cancel(ctx Context, options ScopeCancelOptions) 
 // A run cancellation reaches the operations of unshielded scopes the same
 // way, through the scope's delivery. The body sees a *CancellationError at
 // its wait, and the run's own cancellation reaches the next wait outside
-// the scope. Once the run's cancellation is requested, no new scope opens:
-// WithCancellationScope returns a *CancellationScopeError with reason
-// CancellationScopeRunNotActive. A scope belongs to one run: ContinueAsNew starts the next run
-// with none.
+// the scope. A scope opened between the request and that delivery takes the
+// run's cancellation at its first wait, unless it is shielded (Native 3.75.0
+// and later). Once the run's cancellation is delivered, or requested with an
+// older Server, no new scope opens: WithCancellationScope returns a
+// *CancellationScopeError with reason CancellationScopeRunNotActive. A scope
+// belongs to one run: ContinueAsNew starts the next run with none.
 func WithCancellationScope(ctx Context, options CancellationScopeOptions, body func(Context, *CancellationScope) error) error {
 	if body == nil {
 		return errors.New("cancellation scope body must be a function")

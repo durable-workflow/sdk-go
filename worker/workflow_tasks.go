@@ -639,7 +639,7 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 		return releaseErr
 	}
 	if err != nil {
-		return err
+		return errors.Join(err, r.failRefusedCompletion(ctx, path, claim, err))
 	}
 	confirmed := receipt.Recorded || (retried && receipt.Reason == "already_completed")
 	if receipt.TaskID != claim.TaskID || receipt.RunID != claim.RunID || receipt.Attempt != claim.Attempt || receipt.Outcome != "completed" || !confirmed {
