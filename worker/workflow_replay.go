@@ -288,6 +288,7 @@ type workflowReplay struct {
 	turnIndex           int
 	behaviorFlags       *replayBehaviorFlags
 	patchStates         map[string]stagedPatchState
+	stagedPatchIDs      map[string]struct{}
 	logHandler          slog.Handler
 	logGate             *workflowLogGate
 	cancellation        *cancellationReplay
@@ -360,6 +361,7 @@ type replayOptions struct {
 	runID               string
 	reader              replayPayloadReader
 	turnPlan            *replayTurnPlan
+	stagedPatchIDs      map[string]struct{} // the worker's SupportedPatchIDs
 	cancellation        *cancellationReplay
 	continuation        *recordedContinuation
 	observeContext      bool
@@ -481,6 +483,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 			r.cancelSelections = append(r.cancelSelections, step.selectionHistory)
 		}
 	}
+	r.stagedPatchIDs = options.stagedPatchIDs
 	if options.turnPlan != nil {
 		if err := options.turnPlan.bind(history, steps, recorded.deliveries...); err != nil {
 			return replayResult{err: err}, false
@@ -579,7 +582,7 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 		if len(r.turns) != 0 {
 			turn = r.turns[r.turnIndex]
 		}
-		return r.stagedPatch(id, turn, r.patchStates[id], source)
+		return r.stagedPatch(id, turn, r.patchState(id), source)
 	})
 	ctx = workflowcontext.WithGetVersionRuntime(ctx, r.getVersion)
 	ctx = workflowcontext.WithContinuationRuntime(ctx, r.continueAsNewWith)

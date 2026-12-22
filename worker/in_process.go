@@ -27,7 +27,8 @@ type InProcessRun[Out any] struct {
 // and the caller's activity fakes. Give each parallel test its own Registry.
 // Successful activities with default options and sequential timers are
 // supported, and so are successful local activities: the fake runs inline
-// once, and History records the local activity as Native does. An error returned by the workflow fails the run, and the run's
+// once, and History records the local activity as Native does. Patched and
+// GetVersion decide as they do for a new run. An error returned by the workflow fails the run, and the run's
 // History records that failure. Errors after the workflow starts also return the history recorded so far.
 func RunWorkflowInProcess[In, Out any](
 	ctx context.Context, registry *Registry, ref dw.WorkflowRef[In, Out], input In, startTime time.Time,
@@ -91,8 +92,11 @@ func RunWorkflowInProcess[In, Out any](
 		local := &inProcessLocal{ctx: ctx, registered: registered}
 		replayed, _ := runWorkflowReplay(ctx, history.events, startTime, frame, handler, replayOptions{local: local, identity: identity})
 		if replayed.err != nil {
-			if !replayed.workflowReturnedError || len(replayed.prefix) != 0 {
+			if !replayed.workflowReturnedError {
 				return run, replayed.err
+			}
+			if err := history.recordPrefix(now, replayed.prefix); err != nil {
+				return run, errors.Join(replayed.err, err)
 			}
 			report := workflowRunFailure(replayed.err)
 			run.History, err = history.export(workflowType, startTime, argumentBlob, "", &report)
@@ -101,17 +105,12 @@ func RunWorkflowInProcess[In, Out any](
 			}
 			return run, replayed.err
 		}
-		for index := range replayed.prefix {
-			if replayed.prefix[index].Type != localActivityCommand {
-				return run, errors.New("in-process workflow reached an unsupported command prefix")
-			}
-			if err := history.recordLocalActivity(now, &replayed.prefix[index]); err != nil {
-				return run, err
-			}
+		if err := history.recordPrefix(now, replayed.prefix); err != nil {
+			return run, err
 		}
 		if len(replayed.prefix) != 0 && replayed.command == nil {
-			// The task ended at a wait after its local activities. Record
-			// them and replay again.
+			// The task ended at a wait after these commands. They are
+			// recorded now, so replay again.
 			continue
 		}
 		command := replayed.command
@@ -274,14 +273,41 @@ func (local *inProcessLocal) run(name, arguments string, options workflowcontext
 
 // recordLocalActivity records a completed local activity as Native does:
 // schedule, start and completion, each marked local, at one instant.
-func (history *inProcessHistory) recordLocalActivity(at time.Time, command *workflowCommand) error {
-	sequence := 0
+func (history *inProcessHistory) recordPrefix(at time.Time, prefix []workflowCommand) error {
+	for index := range prefix {
+		command := &prefix[index]
+		var err error
+		switch command.Type {
+		case localActivityCommand:
+			err = history.recordLocalActivity(at, command)
+		case versionMarkerCommand:
+			err = history.record("VersionMarkerRecorded", at, map[string]any{
+				"sequence": history.nextSequence(), "change_id": command.ChangeID, "version": command.Version,
+				"min_supported": command.MinSupported, "max_supported": command.MaxSupported,
+			})
+		default:
+			err = errors.New("in-process workflow reached an unsupported command prefix")
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (history *inProcessHistory) nextSequence() int {
+	sequence := 1
 	for _, event := range history.events {
-		if event.Kind == "ActivityScheduled" || event.Kind == "TimerScheduled" {
+		switch event.Kind {
+		case "ActivityScheduled", "TimerScheduled", "VersionMarkerRecorded":
 			sequence++
 		}
 	}
-	sequence++
+	return sequence
+}
+
+func (history *inProcessHistory) recordLocalActivity(at time.Time, command *workflowCommand) error {
+	sequence := history.nextSequence()
 	activityID, attemptID := fmt.Sprintf("activity-%d", sequence), command.Attempts[0].AttemptID
 	fields := map[string]any{
 		"sequence": sequence, "activity_type": command.ActivityType, "activity_execution_id": activityID,

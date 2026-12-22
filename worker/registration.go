@@ -94,7 +94,10 @@ type Config struct {
 	// WorkflowDebugger suppresses slow-code warnings. Lease deadlines still apply.
 	WorkflowDebugger bool
 	// SupportedPatchIDs declares the staged changes this worker can replay.
-	// A nil slice leaves staged patch negotiation disabled.
+	// For these IDs, workflow.Patched returns false until the Server activates
+	// the change. An ordinary change needs no entry here: new runs then take
+	// the patched branch at once. A nil slice leaves staged patch negotiation
+	// disabled.
 	SupportedPatchIDs []string
 	// ShutdownTimeout is the managed worker's grace period for in-flight
 	// callbacks before cancellation, and for reports the Server hasn't

@@ -155,6 +155,96 @@ func (r *Registration) ridesOutRefusal(err error) bool {
 
 // waitAfterRefusedToken waits longer after each refusal, up to ten seconds,
 // and not in step with the other pollers.
+// acceptedPoll is how long a poll must stay open to show that the token is
+// accepted: a refusal comes at once, and a poll waits for a task.
+const acceptedPoll = time.Second
+
+// tokenGate lets one poller of a kind ask while the Server refuses the token.
+// The other pollers wait until the token is accepted.
+type tokenGate struct {
+	mu       sync.Mutex
+	refused  chan struct{} // nil unless the token is refused; closed once it is accepted
+	asking   bool
+	refusals int
+}
+
+func (gate *tokenGate) poll(ctx context.Context, refusal func(error) bool, ask func() (bool, error)) (bool, error) {
+	asks := gate.enter(ctx)
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if asks {
+		accepted := time.AfterFunc(acceptedPoll, gate.accept)
+		defer accepted.Stop()
+	}
+	worked, err := ask()
+	switch {
+	case worked || err == nil:
+		gate.accept()
+	case refusal(err):
+		gate.refuse(asks)
+	case asks:
+		// A 5xx answer or a lost connection says nothing about the token.
+		gate.stopAsking()
+	}
+	return worked, err
+}
+
+// enter waits while the token is refused. It returns true for the one poller
+// that asks again, after a delay that grows with every refusal.
+func (gate *tokenGate) enter(ctx context.Context) bool {
+	for {
+		gate.mu.Lock()
+		refused, refusals := gate.refused, gate.refusals
+		asks := refused != nil && !gate.asking
+		if asks {
+			gate.asking = true
+		}
+		gate.mu.Unlock()
+		if refused == nil {
+			return false
+		}
+		if asks {
+			waitAfterRefusedToken(ctx, refusals)
+			return true
+		}
+		select {
+		case <-refused:
+		case <-ctx.Done():
+			return false
+		}
+	}
+}
+
+// refuse counts the refusals of the asking poller. The other pollers had
+// asked before the first refusal came.
+func (gate *tokenGate) refuse(asked bool) {
+	gate.mu.Lock()
+	defer gate.mu.Unlock()
+	switch {
+	case gate.refused == nil:
+		gate.refused, gate.refusals, gate.asking = make(chan struct{}), 1, false
+	case asked:
+		gate.refusals++
+		gate.asking = false
+	}
+}
+
+func (gate *tokenGate) accept() {
+	gate.mu.Lock()
+	defer gate.mu.Unlock()
+	if gate.refused != nil {
+		close(gate.refused)
+		gate.refused, gate.asking = nil, false
+	}
+}
+
+func (gate *tokenGate) stopAsking() {
+	gate.mu.Lock()
+	defer gate.mu.Unlock()
+	gate.asking = false
+}
+
 func waitAfterRefusedToken(ctx context.Context, refusals int) {
 	delay := min(refusedTokenRetryLimit, 250*time.Millisecond<<min(refusals-1, 6))
 	timer := time.NewTimer(delay/2 + rand.N(delay/2))

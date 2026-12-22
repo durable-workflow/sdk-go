@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/internal/transport"
 )
 
 type refusingRuntime struct {
@@ -178,6 +179,52 @@ func TestAWorkerGoesOnAfterAShortRefusal(t *testing.T) {
 	if err := awaitRunEnd(t, finished); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// Ten pollers send one request at a time while the token is refused. They all
+// go on once a poll stays open, before that poll has its answer.
+func TestOnePollerAsksWhileTheTokenIsRefused(t *testing.T) {
+	t.Parallel()
+	const slots = 10
+	var gate tokenGate
+	var status, refused, open atomic.Int32
+	status.Store(http.StatusUnauthorized)
+	ctx, cancel := context.WithCancel(t.Context())
+	var pollers sync.WaitGroup
+	for range slots {
+		pollers.Go(func() {
+			for ctx.Err() == nil {
+				_, _ = gate.poll(ctx, func(err error) bool {
+					var answer *transport.Error
+					return errors.As(err, &answer) && answer.StatusCode == http.StatusUnauthorized
+				}, func() (bool, error) {
+					switch answer := int(status.Load()); answer {
+					case http.StatusOK:
+						open.Add(1)
+						<-ctx.Done()
+						return false, ctx.Err()
+					case http.StatusUnauthorized:
+						refused.Add(1)
+						fallthrough
+					default:
+						time.Sleep(5 * time.Millisecond)
+						return false, &transport.Error{StatusCode: answer}
+					}
+				})
+			}
+		})
+	}
+	awaitRefusedToken(t, "three rounds of refusals", func() bool { return refused.Load() >= slots+2 })
+	if polls := refused.Load(); polls > slots+3 {
+		t.Errorf("%d refused polls, want one of each poller and then one at a time", polls)
+	}
+	// An answer that says nothing about the token leaves the turn to the next poller.
+	status.Store(http.StatusServiceUnavailable)
+	time.Sleep(200 * time.Millisecond)
+	status.Store(http.StatusOK)
+	awaitRefusedToken(t, "every poller", func() bool { return open.Load() == slots })
+	cancel()
+	pollers.Wait()
 }
 
 func TestANegativeRefusedTokenTimeoutStopsAtTheFirstRefusal(t *testing.T) {
