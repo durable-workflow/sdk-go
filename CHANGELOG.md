@@ -6,16 +6,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.21.2] - 2026-12-22
+
+A patch release. A worker lost the result of an activity that ended while the
+Server couldn't be reached
+([#496](https://github.com/durable-workflow/sdk-go/issues/496)).
+
+**Who is affected:** every Go worker up to v1.21.1. There is no minimum outage
+length. The connection only has to be down at the moment when an activity ends,
+for example during a Server restart or a short network fault. Answers of 503 did
+the same when they lasted longer than one quick repeat.
+
+**What happened to such an activity:** it did its work, but the Server never got
+the result. The Server waited for the activity's lease to end, up to 5 minutes.
+Then the activity ran a second time if its retry policy allowed another attempt.
+If not, it failed.
+
+**How to recognize an affected run:** an activity attempt expired although the
+worker was running and the activity had finished, and the Server was unreachable
+at that time.
+
+**What to do:** upgrade every worker. If you have activities that must not run
+twice, check those that ended during an outage.
+
 ### Fixed
 
-- An activity that ends while the Server can't be reached keeps its result
-  ([#496](https://github.com/durable-workflow/sdk-go/issues/496)). The worker
-  sent the result once, and again only after a 503. After a short outage the
-  activity failed or ran a second time when its lease ended, up to 5 minutes
-  later. The worker now repeats a result, a failure and a workflow task's
-  completion after a lost connection or a transient Server error, until the
-  Server answers or the claim ends. It waits up to 4 seconds between requests,
-  or as long as the Server asks.
+- The worker repeats a result, a failure and a workflow task's completion after
+  a lost connection or a transient Server error, until the Server answers or the
+  claim ends. It waits up to 4 seconds between requests, or as long as the
+  Server asks.
 - A result whose answer was lost is recorded once, and the repeated request
   counts as delivered.
 - A task whose poll answer was lost starts at once. It used to wait until its
@@ -28,6 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A stopping worker keeps trying until `ShutdownTimeout`. `RunOneActivity` and
   `RunOneWorkflow` can now take until the claim ends to return while the Server
   is unreachable. Cancel their context to stop them within 5 seconds.
+
+Histories that replayed on v1.21.1 replay the same way.
 
 ## [1.21.1] - 2026-12-22
 
@@ -2928,7 +2949,8 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.21.1...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.21.2...HEAD
+[1.21.2]: https://github.com/durable-workflow/sdk-go/compare/v1.21.1...v1.21.2
 [1.21.1]: https://github.com/durable-workflow/sdk-go/compare/v1.21.0...v1.21.1
 [1.21.0]: https://github.com/durable-workflow/sdk-go/compare/v1.20.1...v1.21.0
 [1.20.1]: https://github.com/durable-workflow/sdk-go/compare/v1.20.0...v1.20.1
