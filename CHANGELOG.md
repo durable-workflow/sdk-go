@@ -6,6 +6,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.21.1] - 2026-12-22
+
+A patch release. It fixes three ways in which a `Parallel` group left a run
+stuck. No run got a wrong result.
+
+**Who is affected:** workflows that use `workflow.AwaitCondition` with
+`workflow.Parallel`, when
+
+1. the workflow awaits a condition right before a group of condition waits, and
+   that condition was already true or a signal satisfied it;
+2. a signal is applied after every wait in the group has timed out, for example
+   because the worker was away or busy; or
+3. the run is cancelled while it waits for a group that recorded only one
+   operation, such as a timer beside a condition that was already true. A group
+   with a single branch is affected too.
+
+**How to recognize an affected run:** it makes no progress, and the worker logs
+`Go worker task failed` for it. In the first case the failure is
+`recorded_command_mismatch` with the message `workflow authored condition wait
+but history has parallel condition`, and the Server blocks the run.
+
+**What to do:** upgrade every worker. Runs that the Server still retries then
+continue on their own. Repair the runs that it blocked. If it refuses a repair
+because a task is active, that task continues the run.
+
+### Fixed
+
+- A condition wait that holds no longer refuses a recorded `Parallel` group of
+  condition waits as the next step
+  ([#495](https://github.com/durable-workflow/sdk-go/issues/495)). A wait that
+  would have to open there is still a mismatch.
+- A signal that arrives when every wait of a condition group has timed out is
+  delivered like any signal that no open wait can take
+  ([#497](https://github.com/durable-workflow/sdk-go/issues/497)).
+- A cancellation delivered at a group with one recorded operation is read
+  correctly. History leaves out the group's size when it is 1
+  ([#499](https://github.com/durable-workflow/sdk-go/issues/499)).
+
+Histories that replayed on v1.21.0 replay the same way.
+
 ## [1.21.0] - 2026-12-21
 
 A minor release. The client administers namespaces, reads a run's history page
@@ -2864,7 +2904,8 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.21.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.21.1...HEAD
+[1.21.1]: https://github.com/durable-workflow/sdk-go/compare/v1.21.0...v1.21.1
 [1.21.0]: https://github.com/durable-workflow/sdk-go/compare/v1.20.1...v1.21.0
 [1.20.1]: https://github.com/durable-workflow/sdk-go/compare/v1.20.0...v1.20.1
 [1.20.0]: https://github.com/durable-workflow/sdk-go/compare/v1.19.0...v1.20.0

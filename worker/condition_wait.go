@@ -82,10 +82,10 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 	first := true
 	for {
 		var recorded *conditionStep
-		if r.cursor < len(r.steps) {
-			if r.steps[r.cursor].parallelCondition.base != 0 {
-				return false, r.wrongCommand("condition wait", "parallel condition", source)
-			}
+		// A group's wait is never this one. It follows a wait that already
+		// holds and so recorded nothing, or one that a signal satisfied.
+		groupNext := r.cursor < len(r.steps) && r.steps[r.cursor].parallelCondition.base != 0
+		if r.cursor < len(r.steps) && !groupNext {
 			recorded = r.steps[r.cursor].condition
 		}
 		if first && recorded != nil {
@@ -126,6 +126,9 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 				r.now = wakeClock
 			}
 			return true, nil
+		}
+		if groupNext {
+			return false, r.wrongCommand("condition wait", "parallel condition", source)
 		}
 		if scope != rootScope {
 			// A predicate that already holds opens no wait, so it needs no

@@ -925,3 +925,17 @@ returns its input.
 | `native-3.71.0-parallel-policy-cancel-export.json`, `native-3.71.0-parallel-policy-cancel-turns-export.json` | `1765e93f5bc976fa5af988ce7160966c1dd3487c69b7cf2fbf4ccd111ec77cde`, `a0c37c8e321c56ac030a603c65a01397190260f7d2fae1f9761b4ab2b1acbc53` | `slow`, `fail` and a one-hour timer under `cancel_remaining`: after `ActivityFailed`, the Server records `ActivityCancelled` and `TimerCancelled` with a `parallel_group_cancellation` cause that names it. |
 | `native-3.71.0-parallel-policy-settle-export.json`, `native-3.71.0-parallel-policy-settle-turns-export.json` | `660983c73064e25639d181afc9177f76329711e925942899469ae726a90acc3c`, `de02e9518e752d11dac90264287677c3fce178f259bf1be0e40e430bb2fda696` | `ParallelSettled` over `fail`, a two-second timer, `ok` and a nested group of `ok` and `fail`: the group resumes after the timer, with two failed members. |
 | `native-3.71.0-parallel-policy-settle-futures-export.json`, `native-3.71.0-parallel-policy-settle-futures-turns-export.json` | `b309abf104fc0ba36c83b7e8299e530abee21d16ea798412d24bc337c15ad281`, `73efa3d2fcc1653ee567d59d7235001460041ed8c8a0f1b4aa7d3dfcf6f5a56b` | `AllSettled` over a failing and a passing activity future, with the failing one repeated. |
+
+## Conditions beside a condition group
+
+These are HTTP exports from Native 3.73.0. `condition_group_neighbors_test.go`
+defines the workflow and the signal that recorded them.
+
+| File | SHA-256 | History |
+| --- | --- | --- |
+| `native-3.73.0-condition-group-after-held-wait-export.json` | `835ae5295cdefc1c94dc54c88a16bf1ec5b26010aa8677507c6e8395491e6d15` | A wait that already holds records nothing, and a group of two waits follows and times out. |
+| `native-3.73.0-condition-group-after-woken-wait-export.json` | `1d2ca21de8b7d43988f7ef9bea1d6d6f86f7588ac945decec8ff8f430ad644b1` | A signal satisfies a wait, and a group of two waits follows and times out. |
+| `native-3.73.0-condition-group-signal-before-timeout-export.json` | `a51059a77ef8c6983745dc1bc363724706816246e8693995a4948b96d7742c89` | A signal arrives while the worker is away, before both waits of the group time out. Two more waits follow. |
+| `native-3.73.0-condition-group-signal-after-timeout-export.json` | `a84ff4efc517719b785ba63931e94e764eaf8a70c164eeeb18fc3ae500f61bf7` | The same, with the signal after both timeouts. |
+| `native-3.73.0-condition-group-signals-around-timeout-export.json` | `50b0a77975ee7cc2106a985a8b57340b3c32f82d903284a26f3ab59f21fc47a6` | The same, with one signal before the timeouts and one after them. |
+| `native-3.73.0-condition-group-cancelled-export.json` | `3f29cafb93b4799ae218d141964865a93806da7119f8aec98e09003d89341e7d` | The run is cancelled while a group waits for its timer. The other member is a condition that already holds, so the group recorded one operation. |
