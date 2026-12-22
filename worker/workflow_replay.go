@@ -40,7 +40,8 @@ type ShapeMismatch struct {
 	detail string
 }
 
-// Error identifies the command and Go call site without exposing payloads.
+// Error identifies the command and Go call site. Only an offline replay shows
+// values: the arguments that differ from the recorded ones.
 func (err *ShapeMismatch) Error() string {
 	return fmt.Sprintf("shape_mismatch at command %d (%s:%d), expected %s, recorded %s. %s",
 		err.Sequence, filepath.Base(err.File), err.Line, err.Expected, err.Recorded, err.detail)
@@ -210,6 +211,7 @@ type activityStep struct {
 	name              string
 	inlineArguments   string
 	recordedArguments *avro.Value
+	argumentsUnread   bool
 	schedule          activitySchedule
 	attempt           string
 	previousAttempt   string
@@ -731,10 +733,13 @@ func (r *workflowReplay) callActivity(name, arguments string, options workflowco
 		return err
 	}
 	activity := step.activity
-	if !activity.matches(name, arguments, options, r.reader.codec.DecodeOptions) {
+	if !activity.matches(name, options) {
 		r.fault = shapeMismatch(r.cursor+1, "activity", "activity", "activity_identity_mismatch",
-			"workflow changed the activity type, arguments, or options", source)
+			"workflow changed the activity type or options", source)
 		return r.fault
+	}
+	if err := r.checkArguments(activity, "activity", r.cursor+1, arguments, source); err != nil {
+		return err
 	}
 	// A scoped abandon activity that finished before its scope's delivery
 	// returns its outcome (Server #1808).
@@ -767,20 +772,11 @@ func activityCommand(name, arguments string, options workflowcontext.ActivityOpt
 	}
 }
 
-func (activity *activityStep) matches(name, arguments string, options workflowcontext.ActivityOptions, decode avro.DecodeOptions) bool {
+func (activity *activityStep) matches(name string, options workflowcontext.ActivityOptions) bool {
 	if activity.reused {
 		return activity.name == name
 	}
-	if activity.name != name || !activity.schedule.matches(options) {
-		return false
-	}
-	if activity.recordedArguments == nil {
-		// Writers, and Avro JSON workflow-task responses, can spell equal
-		// Avro maps in different key orders, so equal Values match.
-		return activity.inlineArguments == arguments || sameDecodedAvroBlob(activity.inlineArguments, arguments, decode)
-	}
-	actual, err := decode.DecodeBlob(arguments)
-	return err == nil && activity.recordedArguments.Equal(actual)
+	return activity.name == name && activity.schedule.matches(options)
 }
 
 func (r *workflowReplay) decodeActivityResult(activity *activityStep, destination any) error {

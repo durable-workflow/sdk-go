@@ -135,7 +135,7 @@ func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, v
 		matches = step.selection == leaf.planned
 		switch leaf.Kind {
 		case "activity":
-			matches = matches && step.activity != nil && step.activity.matches(leaf.Name, leaf.Arguments, leaf.Activity, r.reader.codec.DecodeOptions)
+			matches = matches && step.activity != nil && step.activity.matches(leaf.Name, leaf.Activity)
 		case "timer":
 			matches = matches && step.delay == delays[index]
 		case "child":
@@ -157,6 +157,14 @@ func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, v
 	}
 	if !matches {
 		return result, r.wrongCommand("recorded selection", r.steps[r.cursor].kind(), source)
+	}
+	for index, leaf := range leaves {
+		if leaf.Kind != "activity" {
+			continue
+		}
+		if err := r.checkArguments(block[index].activity, "activity", base+index, leaf.Arguments, source); err != nil {
+			return result, err
+		}
 	}
 	history := block[0].selectionHistory
 	if cancel := r.cancellation; cancel != nil && cancel.delivery == 0 &&

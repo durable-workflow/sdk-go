@@ -109,7 +109,13 @@ type Config struct {
 	// so refused heartbeats stop a worker whose polls succeed. Zero defaults
 	// to five minutes. A negative value stops at the first refusal.
 	RefusedTokenTimeout time.Duration
-	Logger              *slog.Logger
+	// ChangedArguments is what a replay does when the workflow gives a
+	// recorded activity or local activity other arguments than history has, as
+	// after a field of the workflow's input was renamed. Empty is
+	// ChangedArgumentsBlock. A changed signal to another workflow always fails
+	// the workflow task.
+	ChangedArguments ChangedArgumentsMode
+	Logger           *slog.Logger
 	// Metrics is configured independently for the worker. Leave the interface
 	// nil to disable observations. A typed nil still implements the interface.
 	Metrics metrics.Recorder
@@ -341,6 +347,8 @@ type Registration struct {
 	workflowRetired                                                                   atomic.Int32
 	queryRetired                                                                      bool
 	warningAfter                                                                      time.Duration
+	changedArguments                                                                  ChangedArgumentsMode
+	warnedArguments                                                                   warnedArguments
 	logger                                                                            *slog.Logger
 	workflowTrace                                                                     func(context.Context, WorkflowTrace) func()
 	interceptors                                                                      []Interceptor
@@ -476,6 +484,9 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 			return nil, errors.New("supported patch IDs must be unique nonempty IDs without surrounding whitespace or NUL characters")
 		}
 		patchIDs[id] = struct{}{}
+	}
+	if !config.ChangedArguments.valid() {
+		return nil, errors.New(`worker ChangedArguments must be "block", "warn" or "off"`)
 	}
 	if config.MaxConcurrentWorkflowTasks < 0 || config.MaxConcurrentActivityTasks < 0 {
 		return nil, errors.New("worker task concurrency cannot be negative")
@@ -1015,7 +1026,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		querySlot:      querySlot,
 		validationSlot: make(chan struct{}, 1),
 		sendQuerySlots: request.QuerySlots > 0 && response.ServerCapabilities.QueryTaskSlots,
-		warningAfter:   warningAfter, logger: logger,
+		warningAfter:   warningAfter, logger: logger, changedArguments: config.ChangedArguments,
 	}
 	// The Server answers a poll within the wait it asks for, so a poll that
 	// takes much longer has lost its connection.

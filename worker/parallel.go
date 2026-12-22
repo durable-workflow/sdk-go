@@ -562,12 +562,12 @@ func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, policy str
 		local := command.Type == preparedLocalGroupCommand
 		if local {
 			matches = step.activity != nil && step.activity.local && step.parallelBarrier == member &&
-				step.activity.matchesLocal(command.ActivityType, command.Arguments.Blob, entry.options, r.reader.codec.DecodeOptions)
+				step.activity.matchesLocal(command.ActivityType, entry.options)
 		}
 		switch {
 		case local:
 		case leaf == "activity":
-			matches = matches && step.activity.matches(command.ActivityType, command.Arguments.Blob, entry.options, r.reader.codec.DecodeOptions)
+			matches = matches && step.activity.matches(command.ActivityType, entry.options)
 		case leaf == "child":
 			identity := step.child.identity
 			matches = matches && identity.WorkflowType == command.WorkflowType && identity.RequestedID == entry.child.WorkflowID &&
@@ -582,6 +582,15 @@ func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, policy str
 			mismatch.HistorySequence = step.openedAt
 			r.fault = mismatch
 			return nil, mismatch
+		}
+		if step.activity != nil {
+			kind := "activity"
+			if local {
+				kind = "local activity"
+			}
+			if err := r.checkArguments(step.activity, kind, base+index, command.Arguments.Blob, command.source); err != nil {
+				return nil, err
+			}
 		}
 	}
 	outcome := barrierOutcome(steps)

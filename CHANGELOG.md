@@ -4,6 +4,34 @@ All notable changes to the Durable Workflow Go SDK are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+**A run no longer blocks when an argument has the same meaning, and the error now
+says which argument changed.**
+
+- **You were affected** if a workflow task failed with `activity_identity_mismatch`
+  after a number changed its type, for example from `int` to `float64`, or after
+  an input got a new field that is null. Upgrade the workers and repair the run.
+
+### Added
+
+- `ReplayOptions.AcceptChangedArguments` names activities and signals whose
+  arguments may differ from the recorded ones, for a change that you made on
+  purpose. `ReplayOptions.ArgumentsNotCompared` is called for each step whose
+  recorded arguments can't be read. Such a step failed the replay
+  ([.github#879](https://github.com/durable-workflow/.github/issues/879)).
+- `Config.ChangedArguments` can be `ChangedArgumentsWarn` or `ChangedArgumentsOff`.
+  The default blocks the run, as before.
+
+### Changed
+
+- Arguments are compared by the rules that all SDKs share: `2` equals `2.0`, and a
+  null field equals a missing one. The order of map keys never mattered.
+- The error for changed arguments names the step and each place that differs, such
+  as `[0].amount`. An offline replay also shows the recorded and the new value. A
+  change of the activity's type or options has its own text.
+- A further attempt of a local activity gets the recorded arguments.
+
 ## [workflowtest 1.19.20] - 2026-12-22
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.20,

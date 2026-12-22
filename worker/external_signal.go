@@ -3,6 +3,7 @@ package worker
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
@@ -113,9 +114,16 @@ func (r *workflowReplay) signalExternal(signal workflowcontext.ExternalSignal, s
 	recorded := step.external
 	arguments, err := r.reader.codec.DecodeOptions.DecodeBlob(signal.Arguments)
 	if err != nil || recorded.workflowID != signal.WorkflowID || recorded.runID != signal.RunID ||
-		recorded.name != signal.SignalName || !recorded.arguments.Equal(arguments) {
+		recorded.name != signal.SignalName {
 		r.fault = shapeMismatch(r.cursor+1, "external signal", "external signal", "recorded_command_detail_mismatch",
-			"workflow changed the external signal target, name, or arguments", source)
+			"workflow changed the external signal target or name", source)
+		return workflowcontext.ExternalSignalOutcome{}, r.fault
+	}
+	check := r.reader.arguments
+	if found := argumentDifferences(recorded.arguments, arguments, ""); len(found) != 0 &&
+		(check == nil || !slices.Contains(check.accepted, signal.SignalName)) {
+		r.fault = shapeMismatch(r.cursor+1, "external signal", "external signal", "recorded_command_detail_mismatch",
+			check.changed(argumentStepName("signal", signal.SignalName, r.cursor+1), signal.SignalName, found), source)
 		return workflowcontext.ExternalSignalOutcome{}, r.fault
 	}
 	if step.resolved.IsZero() {
