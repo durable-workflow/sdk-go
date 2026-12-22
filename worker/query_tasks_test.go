@@ -23,6 +23,70 @@ import (
 	"go.durable-workflow.com/sdk/workflow"
 )
 
+// A workflow that returns an error, such as its *workflow.CancellationError
+// after the cleanup, still has a state to query.
+func TestQueryReadsARunWhoseWorkflowReturnedAnError(t *testing.T) {
+	t.Parallel()
+	type stageKey struct{}
+	start := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	query := durableworkflow.Query[durableworkflow.Unit, string]("stage")
+	ref := durableworkflow.Workflow[durableworkflow.Unit, durableworkflow.Unit]("fixture.failed-query")
+	var registry Registry
+	if err := RegisterWorkflow(&registry, ref, func(ctx workflow.Context, _ durableworkflow.Unit) (durableworkflow.Unit, error) {
+		stage := "waiting"
+		ctx = workflow.WithValue(ctx, stageKey{}, &stage)
+		if err := workflow.Sleep(ctx, time.Second); err != nil {
+			return durableworkflow.Unit{}, err
+		}
+		stage = "failed"
+		return durableworkflow.Unit{}, errors.New("the order failed")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := RegisterQuery(&registry, ref, query, func(ctx workflow.ReadOnlyContext, _ durableworkflow.Unit) (string, error) {
+		return *ctx.Value(stageKey{}).(*string), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	decl, err := registry.declaration()
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := Registration{queries: decl.QueryHandlers, workflows: decl.WorkflowHandlers}
+	arguments, err := json.Marshal(avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, []any{durableworkflow.Unit{}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	history := []historyEvent{
+		{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"},
+		timerEvent(3, "TimerScheduled", 1, "timer-1", 1, start),
+		timerEvent(4, "TimerFired", 1, "timer-1", 1, start.Add(time.Second)),
+		{Sequence: 5, Kind: "WorkflowFailed", Recorded: start.Add(2 * time.Second)},
+	}
+	for events, want := range map[int]string{3: "waiting", 4: "failed", 5: "failed"} {
+		frame, fault, abandoned := worker.executeQuery(t.Context(), &queryClaim{
+			Name: query.Name(), QueryArguments: arguments,
+			workflowObservation: workflowObservation{
+				Run: "run-1", Workflow: ref.Name(), Codec: "avro",
+				Clock: replayClock{
+					Schema: "durable-workflow.worker-replay-clock/v1", Source: "run_started_at", RunID: "run-1", Start: start,
+				},
+				WorkflowArguments: arguments, LastSequence: events, History: history[:events],
+			},
+		})
+		if fault != nil || abandoned {
+			t.Fatalf("query after event %d: %v, abandoned=%t", events, fault, abandoned)
+		}
+		var stage string
+		if err := avro.Unmarshal(frame, &stage); err != nil {
+			t.Fatal(err)
+		}
+		if stage != want {
+			t.Fatalf("stage after event %d = %q, want %q", events, stage, want)
+		}
+	}
+}
+
 func TestQueryReadsWorkflowContextAtItsHistoryCut(t *testing.T) {
 	type phaseKey struct{}
 	type scopeKey struct{}

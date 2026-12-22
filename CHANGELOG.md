@@ -23,7 +23,8 @@ local activity, and the worker logs `Go worker task failed` with
 activity itself hasn't run.
 
 **What to do:** upgrade the workers. Affected runs then go on by themselves,
-without a repair. If you can't upgrade yet, a worker from v1.13.0 can run the
+without a repair. A run that was cancelled does its cleanup, unless the time for
+it is over. If you can't upgrade yet, a worker from v1.13.0 can run the
 local activity in a cancellation scope or in `workflow.Parallel`. Add that only
 to new runs, or behind `workflow.GetVersion`.
 
@@ -42,9 +43,10 @@ to new runs, or behind `workflow.GetVersion`.
 - The same for local activities that run in `workflow.Parallel` when the run is
   cancelled. There the error was `activity stop does not match the pending
   attempt`. The cleanup starts as soon as they have stopped.
-
-Runs that are stuck this way go on once an upgraded worker takes them, unless the
-time for their cleanup is over.
+- A closed run can be queried when its workflow returned an error: a failed run,
+  or a cancelled run that returned its `CancellationError` after the cleanup.
+  Before, the query was refused with `query_rejected`
+  ([#522](https://github.com/durable-workflow/sdk-go/issues/522)).
 
 ### Tests
 
