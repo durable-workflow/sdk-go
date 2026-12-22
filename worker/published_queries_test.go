@@ -17,15 +17,15 @@ import (
 )
 
 // TestPublishedServerAnswersQueriesOfClosedRuns queries a run after it closed
-// with an open child, and again after it was archived. For each of these the
-// Server appends events after the run's outcome.
+// with an open child, after a late update, and after it was archived. For each of
+// these the Server appends events after the run's outcome.
 func TestPublishedServerAnswersQueriesOfClosedRuns(t *testing.T) {
 	endpoint, token := os.Getenv("DW_TEST_SERVER_URL"), os.Getenv("DW_TEST_SERVER_TOKEN")
 	if endpoint == "" {
 		t.Skip("set DW_TEST_SERVER_URL and DW_TEST_SERVER_TOKEN to run against a published Server image")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
-	defer cancel()
+	t.Cleanup(cancel) // after the parallel subtests
 	type call struct {
 		Policy string `json:"policy"`
 	}
@@ -87,22 +87,28 @@ func TestPublishedServerAnswersQueriesOfClosedRuns(t *testing.T) {
 				}
 			}
 			query("closed")
-			request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+"/api/workflows/"+id+"/archive", strings.NewReader("{}"))
-			if err != nil {
-				t.Fatal(err)
+			post := func(route, body string, want int) {
+				t.Helper()
+				request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+"/api/workflows/"+id+route, strings.NewReader(body))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for name, value := range map[string]string{"Authorization": "Bearer " + token, "Content-Type": "application/json",
+					"X-Namespace": "default", "X-Durable-Workflow-Control-Plane-Version": "2"} {
+					request.Header.Set(name, value)
+				}
+				response, err := http.DefaultClient.Do(request)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = response.Body.Close()
+				if response.StatusCode != want {
+					t.Fatalf("%s: %s", route, response.Status)
+				}
 			}
-			for name, value := range map[string]string{"Authorization": "Bearer " + token, "Content-Type": "application/json",
-				"X-Namespace": "default", "X-Durable-Workflow-Control-Plane-Version": "2"} {
-				request.Header.Set(name, value)
-			}
-			response, err := http.DefaultClient.Do(request)
-			if err != nil {
-				t.Fatal(err)
-			}
-			_ = response.Body.Close()
-			if response.StatusCode != http.StatusOK {
-				t.Fatalf("archive: %s", response.Status)
-			}
+			post("/update/late", `{"input":[],"wait_for":"accepted"}`, http.StatusConflict)
+			query("late-updated")
+			post("/archive", "{}", http.StatusOK)
 			query("archived")
 		})
 	}

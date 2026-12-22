@@ -8,8 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.21.6] - 2026-12-22
 
-A patch release for queries and update validators next to cancellation scopes,
-and for workers whose token is refused for a moment.
+A patch release for queries and update validators that fail or see the wrong
+state, and for workers whose token is refused for a moment.
 
 **Who is affected:** workers from v1.7.0 to v1.21.5 whose workflows use
 cancellation scopes and answer queries or validate updates. Their runs go on
@@ -32,6 +32,9 @@ never reached, for example "compensating" in a run that completes normally. The
 run's history shows no trace of it. A refused update returns your validator's
 message to its caller.
 
+Queries also fail with `query_rejected`, with or without scopes and in every
+earlier version, once an update was sent to a run that had already closed.
+
 **What to do:** upgrade the workers. Runs need no repair. Send an update again
 that was refused by mistake.
 
@@ -49,6 +52,10 @@ that was refused by mistake.
 
 ### Fixed
 
+- A closed run can be queried after an update was sent to it too late, and after
+  it was archived. Before, one late update was enough to make every later query
+  fail with `query_rejected`, and `worker.ReplayExport` refused such a history
+  ([#532](https://github.com/durable-workflow/sdk-go/issues/532)).
 - A query or an update check that arrives when the workflow is about to open a
   cancellation scope, or to take its first step in one, sees the workflow's state
   at that point. Before, the workflow got an error there that its own task

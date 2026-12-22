@@ -216,13 +216,14 @@ func childPolicy(policy string) string {
 // the cancellation it asked of an open child. ActivityCancellationAcknowledged
 // records an activity worker that acknowledged a cancellation only after the
 // run had closed. StartRejected records a duplicate start refused after the
-// run closed, and WorkflowArchived that the run was archived. An activity under the abandon policy can also run on after the
-// close, and Native records its events there. The workflow authored none of
+// run closed, and WorkflowArchived that the run was archived. An activity under
+// the abandon policy can also run on after the close, and Native records its
+// events there. The workflow authored none of
 // them, so replay ends at the outcome. An activity's event is dropped only
 // when the run's outcome precedes it. At least one event
 // always remains. The message stream cursor advances of the completion that
-// closed the run, and the rejections of signals no wait took, follow its
-// outcome too, and are dropped with them.
+// closed the run, the rejections of signals no wait took and the refusals of
+// late updates follow its outcome too, and are dropped with them.
 func withoutParentCloseRecords[E any](history []E, kind func(E) string) []E {
 	history = withoutClosingStreamCursors(history, kind)
 	end := len(history)
@@ -247,15 +248,15 @@ func withoutParentCloseRecords[E any](history []E, kind func(E) string) []E {
 	return history[:end]
 }
 
-// withoutClosingStreamCursors drops the MessageCursorAdvanced events, and
-// the SignalRejected events of signals no wait took, among the records after
-// a run's outcome. A run that is still open keeps them.
+// withoutClosingStreamCursors drops the MessageCursorAdvanced events, the
+// SignalRejected events of signals no wait took and the UpdateRejected events
+// of late updates, among the records after a run's outcome. A run that is still open keeps them.
 func withoutClosingStreamCursors[E any](history []E, kind func(E) string) []E {
 	outcome := -1
 scan:
 	for i := len(history) - 1; i > 0; i-- {
 		switch event := kind(history[i]); event {
-		case "MessageCursorAdvanced", "SignalRejected", "ParentClosePolicyApplied", "ParentClosePolicyFailed", "StartRejected",
+		case "MessageCursorAdvanced", "SignalRejected", "UpdateRejected", "ParentClosePolicyApplied", "ParentClosePolicyFailed", "StartRejected",
 			"ParentCloseCancellationRequested", "ArchiveRequested", "WorkflowArchived",
 			"ActivityCancellationAcknowledged", "ActivityStarted", "ActivityHeartbeatRecorded",
 			"ActivityRetryScheduled", "ActivityCompleted", "ActivityFailed", "ActivityTimedOut":
@@ -272,7 +273,9 @@ scan:
 	}
 	kept := slices.Clone(history[:outcome+1])
 	for _, record := range history[outcome+1:] {
-		if kind(record) != "MessageCursorAdvanced" && kind(record) != "SignalRejected" {
+		switch kind(record) {
+		case "MessageCursorAdvanced", "SignalRejected", "UpdateRejected":
+		default:
 			kept = append(kept, record)
 		}
 	}
