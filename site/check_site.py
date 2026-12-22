@@ -168,7 +168,7 @@ def check_page(root: Path, path: Path) -> list[str]:
     if page.meta.get('go-source') != [GO_SOURCE]:
         errors.append(f'{name}: go-source is {page.meta.get("go-source")}')
     for script in ('/analytics/analytics.js', '/navigation.js'):
-        tags = [s for s in page.scripts if s.get('src') == script]
+        tags = [s for s in page.scripts if re.fullmatch(re.escape(script) + r'\?v=[0-9a-f]{10}', s.get('src', ''))]
         if len(tags) != 1 or tags[0].get('type') != 'module':
             errors.append(f'{name}: must load {script} once as a module')
     if page.h1 != 1:
