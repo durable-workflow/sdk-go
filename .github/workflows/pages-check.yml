@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'site/**'
+      - 'examples/order/**'
       - '.github/workflows/pages.yml'
       - '.github/workflows/pages-check.yml'
 

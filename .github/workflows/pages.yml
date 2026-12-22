@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'site/**'
+      - 'examples/order/**'
       - '.github/workflows/pages.yml'
   # Publishes a new module release without a manual dispatch. The deploy is
   # skipped when the live site already documents the same module versions.
