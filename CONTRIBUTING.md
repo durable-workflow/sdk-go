@@ -11,7 +11,9 @@ Run `gofmt -l .` (it must print nothing), `go vet ./...`, focused tests, and
 scripts/ci/check-dependency-budget.sh
 ```
 
-CI runs the same commands on every supported Go release listed in the README.
+CI runs the same commands on both supported Go releases, which are the two most
+recent major ones. `go.mod` names the older one, and the SDK uses no newer language
+feature or standard library API.
 The core module has no third-party dependencies. Testing helpers, the analyzer
 and OpenTelemetry support belong in their own modules.
 
@@ -28,6 +30,21 @@ Existing evidence is append-only; protocol evolution adds a new fixture with a
 `supersedes` identity. Each new fixture must fail with the base implementation
 and pass with the candidate implementation.
 
+## API conventions
+
+- Options are a struct, never a variadic list. An operation that usually needs
+  none has a short form and a `WithOptions` form, such as `CallActivity` and
+  `CallActivityWithOptions`. New settings are new struct fields.
+- Durations are `time.Duration`. Closed sets of Server values are typed strings
+  with constants. A newer Server can report a value without a constant.
+- `metrics.Recorder` and `payload.Protector` won't gain methods. Later
+  capabilities are optional interfaces, detected with a type assertion.
+- Names on the wire are explicit. They never come from Go symbols.
+- Errors cross process boundaries as data: type, message, retry decision and
+  details.
+
+## Releases
+
 Before tagging a core release, move its changelog entries from `[Unreleased]`
 to a heading with the version and date. Update the release links and the
 `[Unreleased]` comparison in [CHANGELOG.md](CHANGELOG.md).
@@ -40,8 +57,8 @@ for any core tag pushed without that evidence. Release candidates use
 release.
 
 Companion modules (`workflowtest`, `payloadcrypto`, `otel`, `analyzer` and
-`integrations/laravel`) follow the version plan in the README's
-[Modules and versions](README.md#modules-and-versions). Each requires a
+`integrations/laravel`) have their own versions. `workflowtest` is v1, and a new
+pinned CLI is a minor release. The others stay v0. Each requires a
 published core release, never a `replace`, so move its `require` after the
 core release is on the module proxy. Record the release under its own
 changelog heading, such as `[workflowtest 0.3.0]`, and create an annotated

@@ -125,7 +125,8 @@ func (l *lostOutcomes) add(claim *activityClaim, err error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.errs = append(l.errs, fmt.Errorf("the worker stopped before the Server took the outcome of activity %s "+
-		"(workflow %s, attempt %d, task %s): %v. The activity has finished, and it runs again if its retry policy allows it",
+		"(workflow %s, attempt %d, task %s). The activity has finished, and it runs again if its retry policy allows it. "+
+		"The last failure: %v",
 		claim.Type, claim.WorkflowID, claim.AttemptNumber, claim.TaskID, undelivered.last))
 }
 

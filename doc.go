@@ -6,6 +6,9 @@
 // packages. Workflow code uses package workflow, workers use package worker,
 // and applications start and address runs with package client.
 //
+// The SDK supports the two most recent major Go releases. A new Go release
+// raises the go directive in a minor release of the SDK.
+//
 // The module follows semantic versioning. Within v1, exported identifiers
 // keep their meaning. An identifier documented as Experimental can still
 // change in a minor release.

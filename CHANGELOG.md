@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.23.0] - 2026-12-22
+
 **A worker that stops now returns an error if the result of a finished activity is
 lost.**
 
@@ -52,6 +54,11 @@ says which argument changed.**
   as `[0].amount`. An offline replay also shows the recorded and the new value. A
   change of the activity's type or options has its own text.
 - A further attempt of a local activity gets the recorded arguments.
+- The README is short: what the SDK is, the first workflow and a worker that runs for
+  good. Its other subjects are in the
+  [Go guide](https://durable-workflow.com/docs/polyglot/go/) and in the
+  [API reference](https://go.durable-workflow.com/). Package `worker` now describes
+  outages, shutdown and replay tests.
 
 ## [workflowtest 1.19.20] - 2026-12-22
 
@@ -986,7 +993,7 @@ tagging.
   everything a client, worker or offline replay decodes. The zero value keeps
   the defaults, so histories recorded by v1.15.0 replay unchanged unless a
   payload holds more than 1,048,576 values. See
-  [Decode limits](README.md#decode-limits).
+  [Decode limits](https://go.durable-workflow.com/sdk/avro/).
 
 ## [1.15.0] - 2026-12-18
 

@@ -7,6 +7,49 @@
 // for callback cleanup and fenced reporting within a 30-second process
 // grace period. A callback that still runs after cancellation loses its
 // local slot and the Server recovers the attempt when its lease expires.
+//
+// # Slots
+//
+// A worker runs up to 10 workflow tasks and 10 activities at once. Change that
+// with Config.MaxConcurrentWorkflowTasks and Config.MaxConcurrentActivityTasks.
+// Handlers, the metrics recorder, the logger and the payload protector must be
+// safe for concurrent use.
+//
+// # When the Server is away
+//
+// A worker keeps running while the Server restarts or the network fails. It
+// keeps the result of a finished activity or workflow task and sends it again
+// until the Server answers or the task's lease ends, which is up to 5 minutes for
+// an activity. If only the Server's answer was lost, the result is still recorded
+// once.
+//
+// A stopping worker sends the result of a finished activity until
+// Config.ShutdownTimeout ends, and for at least 5 seconds. If the Server never
+// takes it, Run and Stop return an error that names the activity.
+//
+// A token that the Server refuses stops a starting worker at once. A running
+// worker logs an error and tries again. When one kind of request has been refused
+// for 5 minutes, Run returns a *TokenRefusedError. Config.RefusedTokenTimeout
+// changes that time.
+//
+// # Replay tests
+//
+// Before you deploy changed workflow code, replay recorded histories with it. Use
+// ReplayExport for one export and ReplayDirectory for a directory of them. A
+// step that changed fails the replay, and so does a step whose arguments
+// changed:
+//
+//	The arguments of activity "charge" (step 1) differ from the recorded ones (recorded -> now):
+//	  [0].amount: 4200 -> 0
+//
+// This finds, for example, a renamed input field, which an open run reads as
+// empty. If you changed the arguments on purpose, name the activity in
+// ReplayOptions.AcceptChangedArguments. A running worker holds such a run until
+// you deploy code that fits and repair the run. Config.ChangedArguments changes
+// that.
+//
+// RunWorkflowInProcess runs a workflow with activity fakes and a virtual clock,
+// without a Server, and returns a history that you can keep for replay.
 package worker
 
 import (
