@@ -58,6 +58,10 @@ func (r *Registration) replayObservation(ctx context.Context, task *workflowObse
 			prefix = prefix[:len(prefix)-1]
 		}
 	}
+	cancellation, err := readCancellationHistory(prefix, task.Run)
+	if err != nil {
+		return workflow.ReadOnlyContext{}, err, false
+	}
 	if err := ctx.Err(); err != nil {
 		return workflow.ReadOnlyContext{}, err, false
 	}
@@ -66,7 +70,7 @@ func (r *Registration) replayObservation(ctx context.Context, task *workflowObse
 		identity:       workflowcontext.Identity{WorkflowID: task.WorkflowID, RunID: task.Run},
 		signalHandlers: r.signals[task.Workflow],
 		reader:         reader, turnPlan: turns, behaviorFlags: flags,
-		observeContext: true,
+		observeContext: true, cancellation: cancellation,
 		selectionPairs: r.selectionPairs,
 		closingTask:    workflowClosingTask(tail.Kind, tail.TaskID),
 	})

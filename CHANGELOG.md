@@ -6,6 +6,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.21.4] - 2026-12-22
+
+A patch release for cancelled runs that leave a child workflow or an activity
+behind.
+
+**Who is affected:** every worker up to v1.21.3 whose workflows handle
+`CancellationError` to clean up. A run gets stuck when it is cancelled, or times
+out with `TimeoutCleanup`, while it waits for
+
+- a child workflow with the cancellation policy `abandon`, **which is the
+  default**, or `try_cancel`, and the child finishes, is retried or continues as
+  new before the cleanup is over;
+- an activity with the policy `abandon`, and the activity finishes or is retried
+  before the cleanup is over.
+
+When only a cancellation scope is cancelled, a run gets stuck if the child in it
+is retried or continues as new afterwards.
+
+**How to recognize an affected run:** the worker logs `Go worker task failed` for
+the same run again and again, the run stays `waiting`, and its history has a
+child or activity event after `CooperativeCancellationDelivered` or
+`CancellationScopeDelivered`. At the end of its cleanup time the run is closed
+without the rest of its cleanup.
+
+**What to do:** upgrade every worker. A run that is stuck continues its cleanup
+on the new worker if its cleanup time isn't over. The default is 600 seconds. No
+repair is needed. A run that is closed stays closed: do the rest of its cleanup
+by hand.
+
+Histories that replay on v1.21.3 replay the same way.
+
+### Fixed
+
+- A cancelled run no longer gets stuck when the child workflow or the `abandon`
+  activity it waited for records another event during the cleanup. The wait
+  still returns the cancellation
+  ([#515](https://github.com/durable-workflow/sdk-go/issues/515),
+  [#514](https://github.com/durable-workflow/sdk-go/issues/514)).
+- A run no longer gets stuck when the child in a cancelled scope is retried or
+  continues as new.
+- A run can be queried after its cancellation was requested, during its cleanup
+  and after it closed. Before, the query was refused with `query_rejected`
+  ([#516](https://github.com/durable-workflow/sdk-go/issues/516)).
+- `ReplayExport` replays a run whose `abandon` activity finished after the run
+  had closed.
+
 ## [workflowtest 1.19.17] - 2026-12-22
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.17,

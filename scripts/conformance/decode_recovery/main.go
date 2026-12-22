@@ -956,15 +956,19 @@ func updateInput(ctx context.Context) (*report, error) {
 	if accepted == 0 {
 		return rep, errors.New("compatible worker did not accept and complete the update")
 	}
-	// Let the timer fire so the next task is a cold replay on the incompatible worker.
-	events, err := history(ctx, wid, h.RunID)
-	if err != nil {
-		return rep, err
-	}
-	time.Sleep(5 * time.Second)
-	events, err = history(ctx, wid, h.RunID)
-	if err != nil {
-		return rep, err
+	// Let the timer fire so the next task is a cold replay on the incompatible
+	// worker. A busy Server can fire it late, so wait for the event.
+	var events []event
+	for deadline = time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		if events, err = history(ctx, wid, h.RunID); err != nil {
+			return rep, err
+		}
+		if count(events, "TimerFired") == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			return rep, errors.New("the Server did not fire the workflow timer within 30 seconds")
+		}
 	}
 	committed := events[len(events)-1].Sequence
 	prefix := prefixThrough(events, committed)
