@@ -17,9 +17,9 @@ import (
 // for a worker and starting its attempt (activity delivery admission).
 const activityDeliveryCapability = "activity_delivery_release_v1"
 
-// activityDeliveryRequestBudget bounds each admit or release request; the
-// reservation's own expiry bounds both tries together.
-const activityDeliveryRequestBudget = 3 * time.Second
+// activityDeliveryRequestBudget bounds each admit or release request. The
+// reservation's own expiry bounds all tries together.
+const activityDeliveryRequestBudget = 10 * time.Second
 
 // ErrActivityDeliveryAbandoned reports a provisional activity delivery that
 // the worker gave back without running its callback: it released the
@@ -79,17 +79,24 @@ func (r *Registration) settleActivityDelivery(pollContext, taskContext context.C
 	defer cancel()
 	var receipt activityDeliveryReceipt
 	var err error
-	// Retry an ambiguous answer once with the same reservation and
-	// registration: a repeated admit reports the existing grant, and a
-	// repeated release returns the earlier receipt.
-	for try := 0; try < 2; try++ {
+	// Repeat an ambiguous answer with the same reservation and registration: a
+	// repeated admit reports the existing grant, and a repeated release returns
+	// the earlier receipt. The Server may have started the attempt already, so
+	// giving up early would cost the attempt. A stopping worker tries twice.
+	delay := firstReportRetryDelay
+	for try := 0; ; try++ {
 		receipt = activityDeliveryReceipt{}
 		requestContext, cancelRequest := context.WithTimeout(ctx, activityDeliveryRequestBudget)
 		err = r.http.Request(requestContext, operation, http.MethodPost, path, protocolHeader, protocolVersion, request, &receipt)
 		cancelRequest()
-		if err == nil || ctx.Err() != nil || !ambiguousDeliveryAnswer(err) {
+		if err == nil || ctx.Err() != nil || !ambiguousDeliveryAnswer(err) || try > 0 && pollContext.Err() != nil {
 			break
 		}
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+		}
+		delay = min(2*delay, maxReportRetryDelay)
 	}
 	if err != nil {
 		var refused *transport.Error

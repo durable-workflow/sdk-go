@@ -299,12 +299,11 @@ func TestManagedActivityDrainCancelsOnlyAtTheDeadline(t *testing.T) {
 					failures.Load() != 0 || deregistrations.Load() != 0 {
 					t.Fatalf("retirement Run = %v, reports = %d, deregistrations = %d", runError, failures.Load(), deregistrations.Load())
 				}
-				select {
-				case diagnostic := <-logs:
-					if !strings.Contains(diagnostic, "retired_activity_slots=1") {
-						t.Fatalf("missing stranded activity count: %s", diagnostic)
-					}
-				default:
+				found := false
+				for range len(logs) {
+					found = found || strings.Contains(<-logs, "retired_activity_slots=1")
+				}
+				if !found {
 					t.Fatal("missing stranded activity diagnostic")
 				}
 				select {

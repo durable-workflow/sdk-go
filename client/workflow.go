@@ -298,6 +298,7 @@ func (h *Handle[Out]) Result(ctx context.Context) (Out, error) {
 			Status       string           `json:"status"`
 			ClosedReason string           `json:"closed_reason"`
 			Output       *payloadEnvelope `json:"output_envelope"`
+			Failure      json.RawMessage  `json:"failure"`
 		}
 		if err := h.client.request(ctx, operation, http.MethodGet, path, nil, &response); err != nil {
 			return result, err
@@ -307,7 +308,7 @@ func (h *Handle[Out]) Result(ctx context.Context) (Out, error) {
 			err := h.client.decodeOutput(ctx, operation, payload.WorkflowResult, response.ClosedReason, response.Output, &result)
 			return result, err
 		case "failed", "cancelled", "terminated":
-			return result, &Error{Operation: operation, Endpoint: h.client.http.Endpoint(), Code: response.Status}
+			return result, &Error{Operation: operation, Endpoint: h.client.http.Endpoint(), Code: response.Status, Detail: failureMessage(response.Failure)}
 		case "pending", "running", "waiting":
 			// The run can still produce a result.
 		default:
@@ -319,6 +320,17 @@ func (h *Handle[Out]) Result(ctx context.Context) (Out, error) {
 		case <-poll.C:
 		}
 	}
+}
+
+// failureMessage reads the message of a closed run's failure, if it has one.
+func failureMessage(raw json.RawMessage) string {
+	var failure struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(raw, &failure) != nil {
+		return ""
+	}
+	return failure.Message
 }
 
 func (c *Client) decodeOutput(ctx context.Context, operation string, boundary payload.Boundary, closedReason string, output *payloadEnvelope, result any) error {
