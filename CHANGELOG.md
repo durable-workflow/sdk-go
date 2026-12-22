@@ -13,7 +13,8 @@ tagged `workflowtest/v1.19.20`.
 
 - `workflowtest` requires Go SDK v1.22.1 (was v1.21.5). With v1.22.0,
   `workflow.Patched` runs the new code for new runs, so a test that covers such a
-  place may need a fake for an activity that the new code calls. It still
+  place may need a fake for an activity that the new code calls. A step that the
+  worker refuses fails the workflow task and doesn't reach the workflow. It still
   downloads CLI 2.39.0 (Native 3.74.0).
 
 ## [1.22.1] - 2026-12-22
