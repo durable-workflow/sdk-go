@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [workflowtest 1.19.17] - 2026-12-22
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.17,
+tagged `workflowtest/v1.19.17`.
+
+### Changed
+
+- `workflowtest` requires Go SDK v1.21.3 (was v1.21.2). A run that is cancelled
+  while one of its workflow tasks runs now starts its cleanup within seconds
+  ([#509](https://github.com/durable-workflow/sdk-go/issues/509)). It still
+  downloads CLI 2.39.0 (Native 3.74.0).
+
 ## [1.21.3] - 2026-12-22
 
 A patch release for runs that are cancelled or time out while a workflow task
