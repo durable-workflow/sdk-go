@@ -123,6 +123,18 @@ func activityStopCause(reason string) error {
 	}
 }
 
+// stopBehindRefusal returns the cancellation request to acknowledge when the
+// Server refuses the outcome of an activity that ended without having noticed
+// its cancellation. The Server drops that outcome, and holds the run's
+// cancellation until it knows that the activity has stopped.
+func (r *Registration) stopBehindRefusal(ctx context.Context, claim *activityClaim, reported error) string {
+	var refused *transport.Error
+	if !r.observeActivity || !errors.As(reported, &refused) || refused.StatusCode != http.StatusConflict || refused.Code != "stale_attempt" {
+		return ""
+	}
+	return r.observeActivityOnce(context.WithoutCancel(ctx), claim).requestID
+}
+
 func (r *Registration) acknowledgeActivityStop(ctx context.Context, claim *activityClaim, requestID string) error {
 	const operation = "acknowledge activity cancellation"
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
