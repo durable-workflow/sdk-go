@@ -1,0 +1,222 @@
+package worker_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	dw "go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/client"
+	"go.durable-workflow.com/sdk/worker"
+	"go.durable-workflow.com/sdk/workflow"
+)
+
+// outageProxy stands between a worker and the Server. fault may take over a
+// request before it is forwarded, and lose drops an answer after the Server
+// has served the request.
+type outageProxy struct {
+	*httptest.Server
+	fault func(http.ResponseWriter, *http.Request) bool
+	lose  func(*http.Request, *http.Response) bool
+
+	mu      sync.Mutex
+	answers []string
+}
+
+func newOutageProxy(t *testing.T, endpoint string) *outageProxy {
+	t.Helper()
+	target, err := url.Parse(endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := &outageProxy{}
+	forward := &httputil.ReverseProxy{
+		Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(target) },
+		ModifyResponse: func(answer *http.Response) error {
+			if strings.HasSuffix(answer.Request.URL.Path, "/complete") {
+				body, err := io.ReadAll(answer.Body)
+				if err != nil {
+					return err
+				}
+				answer.Body = io.NopCloser(strings.NewReader(string(body)))
+				proxy.mu.Lock()
+				proxy.answers = append(proxy.answers, fmt.Sprintf("%d %s", answer.StatusCode, body))
+				proxy.mu.Unlock()
+			}
+			if proxy.lose != nil && proxy.lose(answer.Request, answer) {
+				return errors.New("answer lost")
+			}
+			return nil
+		},
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) { closeConnection(w) },
+	}
+	proxy.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if proxy.fault == nil || !proxy.fault(w, r) {
+			forward.ServeHTTP(w, r)
+		}
+	}))
+	t.Cleanup(proxy.Close)
+	return proxy
+}
+
+// completions returns the answers to completions that contain text. It waits
+// for want of them, because a run can end before the worker has repeated a
+// report.
+func (proxy *outageProxy) completions(text string, want int) []string {
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		var found []string
+		proxy.mu.Lock()
+		for _, answer := range proxy.answers {
+			if strings.Contains(answer, text) {
+				found = append(found, answer)
+			}
+		}
+		proxy.mu.Unlock()
+		if len(found) >= want || time.Now().After(deadline) {
+			return found
+		}
+	}
+}
+
+func closeConnection(w http.ResponseWriter) {
+	if conn, _, err := http.NewResponseController(w).Hijack(); err == nil {
+		_ = conn.Close()
+	}
+}
+
+// Runs one activity through each kind of short outage on a real Native
+// Server when DW_SERVER_URL is set (sdk-go#496). The activity must run once,
+// and its result must be recorded once.
+func TestLiveOutagesKeepAnActivityResult(t *testing.T) {
+	endpoint := os.Getenv("DW_SERVER_URL")
+	if endpoint == "" {
+		t.Skip("DW_SERVER_URL is not set")
+	}
+	token := os.Getenv("DW_SERVER_TOKEN")
+	if token == "" {
+		token = "local-it-token"
+	}
+	const outage = 8 * time.Second
+	type order struct{ ID string }
+
+	for name, prepare := range map[string]func(proxy *outageProxy, ended *atomic.Int64) (verify func(*testing.T)){
+		"the connection is refused": func(proxy *outageProxy, ended *atomic.Int64) func(*testing.T) {
+			proxy.fault = func(w http.ResponseWriter, _ *http.Request) bool {
+				down := ended.Load() != 0 && time.Since(time.UnixMilli(ended.Load())) < outage
+				if down {
+					closeConnection(w)
+				}
+				return down
+			}
+			return nil
+		},
+		"every answer is 503": func(proxy *outageProxy, ended *atomic.Int64) func(*testing.T) {
+			proxy.fault = func(w http.ResponseWriter, _ *http.Request) bool {
+				down := ended.Load() != 0 && time.Since(time.UnixMilli(ended.Load())) < outage
+				if down {
+					w.WriteHeader(http.StatusServiceUnavailable)
+				}
+				return down
+			}
+			return nil
+		},
+		"the answer to the result is lost": func(proxy *outageProxy, _ *atomic.Int64) func(*testing.T) {
+			var lost atomic.Bool
+			proxy.lose = func(r *http.Request, _ *http.Response) bool {
+				return strings.Contains(r.URL.Path, "/activity-tasks/") && strings.HasSuffix(r.URL.Path, "/complete") && !lost.Swap(true)
+			}
+			return func(t *testing.T) {
+				reports := proxy.completions("activity_attempt_id", 2)
+				if len(reports) != 2 || !strings.HasPrefix(reports[0], "200 ") || !strings.HasPrefix(reports[1], "409 ") ||
+					!strings.Contains(reports[1], `"stale_attempt"`) || !strings.Contains(reports[1], `"activity_status":"completed"`) {
+					t.Errorf("answers to the result: %v", reports)
+				}
+			}
+		},
+		"the answer to a workflow task is lost": func(proxy *outageProxy, _ *atomic.Int64) func(*testing.T) {
+			var lost atomic.Bool
+			proxy.lose = func(r *http.Request, _ *http.Response) bool {
+				return strings.Contains(r.URL.Path, "/workflow-tasks/") && strings.HasSuffix(r.URL.Path, "/complete") && !lost.Swap(true)
+			}
+			return func(t *testing.T) {
+				if len(proxy.completions(`"already_completed"`, 1)) != 1 {
+					t.Error("the Server did not say that it had recorded the repeated completion")
+				}
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			var ended atomic.Int64
+			var starts atomic.Int32
+			proxy := newOutageProxy(t, endpoint)
+			verify := prepare(proxy, &ended)
+
+			queue := fmt.Sprintf("go.live.outage.%d", time.Now().UnixNano())
+			flow, step := dw.Workflow[order, string](queue), dw.Activity[order, string](queue+".step")
+			var registry worker.Registry
+			if err := errors.Join(
+				worker.RegisterWorkflow(&registry, flow, func(ctx workflow.Context, in order) (string, error) {
+					return workflow.CallActivity(ctx, step, in)
+				}),
+				worker.RegisterActivity(&registry, step, func(_ context.Context, in order) (string, error) {
+					starts.Add(1)
+					ended.Store(time.Now().UnixMilli())
+					return "charged " + in.ID, nil
+				}),
+			); err != nil {
+				t.Fatal(err)
+			}
+			w := worker.New(&registry, worker.Config{Endpoint: proxy.URL, Token: token, TaskQueue: queue, WorkerID: queue})
+			workerCtx, stop := context.WithCancel(context.Background())
+			stopped := make(chan struct{})
+			go func() {
+				defer close(stopped)
+				_ = w.Run(workerCtx)
+			}()
+			defer func() {
+				stop()
+				<-stopped
+			}()
+
+			sdk, err := client.New(client.Config{Endpoint: endpoint, Token: token})
+			if err != nil {
+				t.Fatal(err)
+			}
+			handle, err := client.Start(ctx, sdk, flow, client.StartOptions{WorkflowID: queue, TaskQueue: queue}, order{ID: "order-1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := handle.Result(ctx); err != nil || got != "charged order-1" || starts.Load() != 1 {
+				t.Fatalf("result = %q after %d starts, %v", got, starts.Load(), err)
+			}
+			completed := 0
+			for event, err := range handle.HistoryEvents(ctx, client.HistoryOptions{}) {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if event.EventType == "ActivityCompleted" {
+					completed++
+				}
+			}
+			if completed != 1 {
+				t.Errorf("history has %d ActivityCompleted events", completed)
+			}
+			if verify != nil {
+				verify(t)
+			}
+		})
+	}
+}

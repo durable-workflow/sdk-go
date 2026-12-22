@@ -151,7 +151,17 @@ type Error struct {
 	StatusCode int
 	// RetryAfterSeconds carries the Server's minimum retry delay when supplied.
 	RetryAfterSeconds int
+	retryable         *bool
 	cause             error
+}
+
+// Retryable returns the refusal's retryable member, and whether the Server
+// sent one.
+func (err *Error) Retryable() (retryable, stated bool) {
+	if err.retryable == nil {
+		return false, false
+	}
+	return *err.retryable, true
 }
 
 func (err *Error) Error() string {
@@ -375,6 +385,7 @@ func (c *HTTP) decodeResponse(operation, method, path string, status int, reply 
 			Reason            string          `json:"reason"`
 			Code              string          `json:"code"`
 			RetryAfterSeconds json.RawMessage `json:"retry_after_seconds"`
+			Retryable         json.RawMessage `json:"retryable"`
 		}
 		failure.Code = "request_refused"
 		if err := json.Unmarshal(body, &refusal); err == nil {
@@ -382,6 +393,7 @@ func (c *HTTP) decodeResponse(operation, method, path string, status int, reply 
 			if json.Unmarshal(refusal.RetryAfterSeconds, &delay) == nil && delay > 0 {
 				failure.RetryAfterSeconds = delay
 			}
+			_ = json.Unmarshal(refusal.Retryable, &failure.retryable)
 			switch {
 			case refusal.Reason != "":
 				failure.Code = refusal.Reason

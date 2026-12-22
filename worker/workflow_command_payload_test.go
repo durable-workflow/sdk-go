@@ -47,7 +47,7 @@ func TestWorkflowResultUploadKeepsTheCompletionFence(t *testing.T) {
 		{name: "ordinary result remains inline", wantReports: 1},
 		{name: "lost response retries the same protected report", protected: true, dropReport: true, wantUploads: 1, wantReports: 2},
 		{name: "an acknowledgement for another attempt is refused", protected: true, dropReport: true, foreignReceipt: true, wantUploads: 1, wantReports: 2},
-		{name: "ordinary workflow keeps its existing transport error", dropReport: true, wantReports: 1},
+		{name: "lost response retries the same ordinary report", dropReport: true, wantReports: 2},
 		{name: "a server refusal is not a transport failure", protected: true, refuseReport: true, wantUploads: 1, wantReports: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -153,7 +153,7 @@ func TestWorkflowResultUploadKeepsTheCompletionFence(t *testing.T) {
 				if !errors.As(err, &refusal) || refusal.Code != "invalid_workflow_receipt" {
 					t.Fatalf("foreign receipt was not refused: %v", err)
 				}
-			} else if tc.refuseReport || (!tc.protected && tc.dropReport) {
+			} else if tc.refuseReport {
 				if !errors.As(err, &refusal) || refusal.Code != "request_failed" {
 					t.Fatalf("original report error was not returned: %v", err)
 				}

@@ -246,49 +246,45 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 	if replay.skipReport {
 		return true, replay.err
 	}
-	reportDeadline := claim.LeaseExpires
-	if budget := time.Now().Add(5 * time.Second); budget.Before(reportDeadline) {
-		reportDeadline = budget
-	}
-	reportContext, stop := context.WithDeadline(context.WithoutCancel(taskParent), reportDeadline)
+	report, stop := reportContext(taskParent, claim.LeaseExpires)
 	defer stop()
-	if err := reportContext.Err(); err != nil {
+	if err := report.Err(); err != nil {
 		return true, errors.Join(replay.err, err)
 	}
 	if replay.err != nil {
 		var unsupported *unsupportedStagedPatch
 		if errors.As(replay.err, &unsupported) {
-			return true, r.releaseUnsupportedStagedPatch(reportContext, path, claim, unsupported)
+			return true, r.releaseUnsupportedStagedPatch(report, path, claim, unsupported)
 		}
 		var unsupportedFlag *unsupportedBehaviorFlag
 		if r.flagReader && errors.As(replay.err, &unsupportedFlag) {
-			return true, r.releaseUnsupportedBehaviorFlag(reportContext, path, claim, unsupportedFlag)
+			return true, r.releaseUnsupportedBehaviorFlag(report, path, claim, unsupportedFlag)
 		}
 		if replay.workflowReturnedError {
 			// An error returned by workflow code is the run's outcome.
 			// Panics, decode failures and replay drift never reach here:
 			// they stay task failures that a fixed worker can resume.
-			report := workflowRunFailure(replay.err)
+			failure := workflowRunFailure(replay.err)
 			replay.command = &workflowCommand{
 				Type:          "fail_workflow",
-				Exception:     &report,
-				updateCommand: updateCommand{NonRetryable: &report.NonRetryable},
+				Exception:     &failure,
+				updateCommand: updateCommand{NonRetryable: &failure.NonRetryable},
 			}
 			if boundary := replay.failedActivity; boundary != nil {
 				replay.command.FailedStep, replay.command.FailedActivity = boundary.sequence, boundary.executionID
 			}
-			return true, errors.Join(replay.err, r.completeWorkflowTask(reportContext, path, claim, replay))
+			return true, errors.Join(replay.err, r.completeWorkflowTask(report, path, claim, replay))
 		}
-		return true, errors.Join(replay.err, r.failWorkflowTask(reportContext, path, claim, replay.err))
+		return true, errors.Join(replay.err, r.failWorkflowTask(report, path, claim, replay.err))
 	}
 	if replay.command == nil && len(replay.prefix) == 0 {
 		// The workflow reached an unresolved durable wait. Acknowledge that
 		// it needs more history so the Server can release the claim.
-		return true, r.reportWorkflowTaskFailure(reportContext, path, claim, workflowTaskFailure{
+		return true, r.reportWorkflowTaskFailure(report, path, claim, workflowTaskFailure{
 			Type: "WorkflowTaskWaitingForHistory", Message: "Workflow task waiting for scheduled history.",
 		})
 	}
-	return true, r.completeWorkflowTask(reportContext, path, claim, replay)
+	return true, r.completeWorkflowTask(report, path, claim, replay)
 }
 
 func (r *Registration) workflowTaskInfo(claim *workflowClaim) WorkflowTaskInfo {
@@ -603,7 +599,7 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 		return errors.Join(err, r.failWorkflowTask(ctx, path, claim, err))
 	}
 	request.StickyCache = r.stickyCompletionClaim(claim, request.Commands)
-	if err := r.uploadWorkflowResults(ctx, request.Commands); err != nil {
+	if err := r.uploadWorkflowResults(ctx, claim, request.Commands); err != nil {
 		return err
 	}
 	var body any = request
@@ -628,17 +624,14 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 	}
 	const operation = "complete workflow task"
 	var receipt workflowCompletionReceipt
-	send := func() error {
+	retried := false
+	// Native matches a repeated request to the recorded completion, so keep
+	// the sealed frames and references from the first report.
+	err := r.deliverReport(ctx, operation, (&claimedTask{workflow: claim}).attrs(), func(ctx context.Context, repeated bool) error {
+		retried = repeated
 		receipt = workflowCompletionReceipt{}
 		return r.http.Request(ctx, operation, http.MethodPost, path+"/complete", protocolHeader, r.completionProtocol(request.Commands), body, &receipt)
-	}
-	err := send()
-	retried := r.payloadCodec.Protector != nil && retryTerminalReport(ctx, err)
-	if retried {
-		// Native matches the request to the recorded completion. Keep the
-		// sealed frames and references from the first report.
-		err = send()
-	}
+	})
 	if released, releaseErr := r.releasePromotedContinuation(ctx, path, claim, request.Commands, err); released {
 		return releaseErr
 	}
@@ -672,7 +665,7 @@ func retryTerminalReport(ctx context.Context, err error) bool {
 		return false
 	}
 	if refusal.StatusCode == http.StatusServiceUnavailable {
-		return waitForReportRetry(ctx, refusal.RetryAfterSeconds)
+		return waitForReportRetry(ctx, 0, err)
 	}
 	return (refusal.StatusCode == 0 && refusal.Code == "request_failed") ||
 		(refusal.StatusCode >= 200 && refusal.StatusCode < 300 && refusal.Code == "response_read_failed")
@@ -759,8 +752,11 @@ func (r *Registration) reportWorkflowTaskFailure(ctx context.Context, path strin
 		workflowFence: claim.workflowFence,
 		Failure:       failure,
 	}
-	var receipt json.RawMessage
-	return r.http.Request(ctx, "fail workflow task", http.MethodPost, path+"/fail", protocolHeader, r.workflowProtocol(), request, &receipt)
+	const operation = "fail workflow task"
+	return r.deliverReport(ctx, operation, (&claimedTask{workflow: claim}).attrs(), func(ctx context.Context, _ bool) error {
+		var receipt json.RawMessage
+		return r.http.Request(ctx, operation, http.MethodPost, path+"/fail", protocolHeader, r.workflowProtocol(), request, &receipt)
+	})
 }
 
 func (r *Registration) releaseUnsupportedStagedPatch(ctx context.Context, path string, claim *workflowClaim, patch *unsupportedStagedPatch) error {

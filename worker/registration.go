@@ -90,7 +90,8 @@ type Config struct {
 	// A nil slice leaves staged patch negotiation disabled.
 	SupportedPatchIDs []string
 	// ShutdownTimeout is the managed worker's grace period for in-flight
-	// callbacks before cancellation. Zero defaults to 20 seconds.
+	// callbacks before cancellation, and for reports the Server hasn't
+	// answered. Zero defaults to 20 seconds.
 	ShutdownTimeout time.Duration
 	Logger          *slog.Logger
 	// Metrics is configured independently for the worker. Leave the interface
