@@ -26,7 +26,7 @@ type cancellationBoundary struct {
 
 func (boundary cancellationBoundary) supported() bool {
 	switch boundary.Kind {
-	case "timer", "signal", "activity", "condition", "child", serviceOperationKind:
+	case "timer", "signal", "activity", localActivityKind, "condition", "child", serviceOperationKind:
 		return boundary.Operation > 0 && boundary.Span == 0
 	case "parallel":
 		return boundary.Operation > 0 && boundary.Span >= 1 && boundary.Span <= parallelBatchLimit

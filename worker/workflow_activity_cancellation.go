@@ -33,7 +33,10 @@ func recordActivityStop(event historyEvent, payload stepEvent, steps []replaySte
 		}
 		single := payload.Index == len(steps) &&
 			(cancel.delivery == 0 || (payload.Index == cancel.Operation && cancel.Kind == "activity"))
-		member := cancel.delivery != 0 && cancel.covers(payload.Index) && len(steps) == cancel.Operation+cancel.Span-1
+		member := step.inLastGroup(len(steps))
+		if cancel.delivery != 0 {
+			member = cancel.covers(payload.Index) && len(steps) == cancel.Operation+cancel.Span-1
+		}
 		if activity.stop != nil || !step.resolved.IsZero() || (!single && !member) ||
 			(cancel.delivery != 0 && (event.Sequence >= cancel.delivery || event.Recorded.After(cancel.at))) ||
 			payload.Activity != activity.name || payload.AttemptID != attempt || activity.schedule.CancellationPolicy == "abandon" {
@@ -59,6 +62,16 @@ func recordActivityStop(event historyEvent, payload stepEvent, steps []replaySte
 	}
 	stop.acknowledged = true
 	return nil
+}
+
+// inLastGroup reports whether step belongs to the group or selection that
+// ends a history of count steps. Before a delivery, Native stops the running
+// members of such a group one by one.
+func (step *replayStep) inLastGroup(count int) bool {
+	if group := step.parallelBarrier; group.base != 0 {
+		return group.base+group.size-1 == count
+	}
+	return step.selectionHistory != nil && step.selection.base+selectionSize-1 == count
 }
 
 func (step *replayStep) validateActivityStop() error {

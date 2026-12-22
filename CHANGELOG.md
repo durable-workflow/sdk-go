@@ -8,8 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.21.5] - 2026-12-22
 
-A patch release for local activities, which never finish on the published Server
-image.
+A patch release for local activities. They never finish on the published Server
+image, and a run cancelled at one never cleans up.
 
 **Who is affected:** every worker from v1.10.0 to v1.21.4 that sets
 `worker.Config.LocalActivities` and calls `workflow.CallLocalActivity` outside a
@@ -34,6 +34,17 @@ to new runs, or behind `workflow.GetVersion`.
   version for a task's heartbeat. A worker sends this heartbeat before, during
   and after each local activity, so none could finish
   ([#519](https://github.com/durable-workflow/sdk-go/issues/519)).
+- A run cleans up when it is cancelled while a local activity runs, or before the
+  workflow reaches one. The worker asked for the delivery at the local activity
+  and then didn't accept it, so every further task of the run failed with
+  `workflow cancellation has an unsupported operation boundary`
+  ([#520](https://github.com/durable-workflow/sdk-go/issues/520)).
+- The same for local activities that run in `workflow.Parallel` when the run is
+  cancelled. There the error was `activity stop does not match the pending
+  attempt`. The cleanup starts as soon as they have stopped.
+
+Runs that are stuck this way go on once an upgraded worker takes them, unless the
+time for their cleanup is over.
 
 ### Tests
 
