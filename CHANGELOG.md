@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [workflowtest 1.19.21] - 2026-12-22
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.21,
+tagged `workflowtest/v1.19.21`.
+
+### Changed
+
+- `StartDevServer` runs CLI 2.40.0 with Native Server 3.75.0 (was CLI 2.39.0 with
+  Native 3.74.0). This development Server offers workers the same capabilities as
+  the published one. Before, a worker could pass every test and fail in production.
+- `workflowtest` requires Go SDK v1.23.0 (was v1.22.1).
+
 ## [1.23.0] - 2026-12-22
 
 **A worker that stops now returns an error if the result of a finished activity is
