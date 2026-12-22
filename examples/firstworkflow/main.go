@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -15,15 +16,8 @@ import (
 	"go.durable-workflow.com/sdk/workflow"
 )
 
-const taskQueue = "hello"
+type person struct{ Name string }
 
-// person is the input of the workflow and of its activity. Inputs are structs, so
-// that you can add fields later.
-type person struct {
-	Name string
-}
-
-// The workflow and the activity have names, and Go types for input and result.
 var (
 	hello = dw.Workflow[person, string]("hello.workflow")
 	greet = dw.Activity[person, string]("hello.greet")
@@ -41,51 +35,35 @@ func helloWorkflow(ctx workflow.Context, in person) (string, error) {
 }
 
 func main() {
-	if err := run(); err != nil {
-		log.Fatal(err)
-	}
-}
-
-func run() error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	server := cmp.Or(os.Getenv("DURABLE_WORKFLOW_SERVER_URL"), "http://localhost:8080")
 	token := cmp.Or(os.Getenv("DURABLE_WORKFLOW_AUTH_TOKEN"), "dev-token")
 
 	var registry worker.Registry
-	if err := worker.RegisterWorkflow(&registry, hello, helloWorkflow); err != nil {
-		return err
+	c, err := client.New(client.Config{Endpoint: server, Token: token})
+	if err := errors.Join(err,
+		worker.RegisterWorkflow(&registry, hello, helloWorkflow),
+		worker.RegisterActivity(&registry, greet, greetActivity)); err != nil {
+		log.Fatal(err)
 	}
-	if err := worker.RegisterActivity(&registry, greet, greetActivity); err != nil {
-		return err
-	}
-	// Give every worker process an ID of its own.
-	w := worker.New(&registry, worker.Config{
-		Endpoint: server, Token: token, TaskQueue: taskQueue, WorkerID: "hello-" + rand.Text(),
-	})
+	w := worker.New(&registry, worker.Config{Endpoint: server, Token: token, TaskQueue: "hello", WorkerID: "hello-" + rand.Text()})
 	go func() {
 		if err := w.Run(ctx); err != nil && ctx.Err() == nil {
-			log.Print(err)
-			cancel()
+			log.Fatal(err)
 		}
 	}()
-	defer func() { _ = w.Stop(context.Background()) }()
 
-	c, err := client.New(client.Config{Endpoint: server, Token: token})
+	run, err := client.Start(ctx, c, hello, client.StartOptions{WorkflowID: "hello-" + rand.Text(), TaskQueue: "hello"}, person{Name: "Durable Workflow"})
 	if err != nil {
-		return err
+		log.Fatal(err)
 	}
-	run, err := client.Start(ctx, c, hello, client.StartOptions{
-		WorkflowID: "hello-" + rand.Text(), TaskQueue: taskQueue,
-	}, person{Name: "Durable Workflow"})
-	if err != nil {
-		return err
-	}
-	log.Printf("started workflow %s", run.WorkflowID)
 	result, err := run.Result(ctx)
 	if err != nil {
-		return err
+		log.Fatal(err)
+	}
+	if err := w.Stop(ctx); err != nil {
+		log.Fatal(err)
 	}
 	fmt.Println(result)
-	return nil
 }
