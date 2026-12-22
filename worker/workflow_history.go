@@ -646,6 +646,11 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			if event.Kind == "MessageCursorAdvanced" && history[i-1].Kind == "UpdateCompleted" {
 				continue
 			}
+			if conditionGroup != nil && conditionGroup.complete(steps) {
+				// Every member has its outcome, so no wait of the group can
+				// take this signal.
+				conditionGroup = nil
+			}
 			if conditionGroup == nil && event.Kind == "MessageCursorAdvanced" && i+1 < len(history) &&
 				deliveredWithoutWait(steps, history[i+1], conditionSignals) {
 				if err := checkDeliveryCursor(payload, history[i+1], conditionSignals); err != nil {
@@ -783,7 +788,7 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 		}
 	}
 	if receipt := options.signal; receipt != nil {
-		if conditionGroup != nil {
+		if conditionGroup != nil && !conditionGroup.complete(steps) {
 			return steps, deliveries, conditionGroup.bindSignal(steps, receipt, conditionSignals)
 		}
 		if len(steps) == 0 && options.cancellation != nil {
