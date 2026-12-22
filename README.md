@@ -154,6 +154,23 @@ workflows](https://durable-workflow.com/docs/polyglot/go/). For production, use 
 [`examples/fullworkflow`](examples/fullworkflow/README.md) shows a timer, a query,
 an update and a signal in one workflow.
 
+## A worker that runs for good
+
+A worker in a process of its own runs until it is asked to stop. This one ends on
+SIGTERM, which `docker stop`, systemd and Kubernetes send, and on Ctrl+C. It takes
+no new tasks and finishes the running ones, for up to `Config.ShutdownTimeout` (20
+seconds by default). Without `signal.NotifyContext`, the process ends at once and
+a running activity is lost.
+
+```go
+ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+defer stop()
+if err := w.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+	return err
+}
+return nil
+```
+
 ## Documentation
 
 - [Go SDK site and API reference](https://go.durable-workflow.com/)

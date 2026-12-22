@@ -166,6 +166,21 @@ type Error struct {
 	Detail    string
 	retryable *bool
 	cause     error
+	// unanswered keeps the answer of Unanswered when the cause is dropped.
+	unanswered bool
+}
+
+// Unanswered reports whether the Server didn't answer the request, or
+// answered that it can't right now.
+func (err *Error) Unanswered() bool {
+	switch err.StatusCode {
+	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	}
+	var certificate *tls.CertificateVerificationError
+	return err.unanswered || err.Code == "response_read_failed" ||
+		err.Code == "request_failed" && err.StatusCode == 0 && err.cause != nil &&
+			!errors.Is(err.cause, context.Canceled) && !errors.As(err.cause, &certificate)
 }
 
 // Retryable returns the refusal's retryable member, and whether the Server
@@ -250,6 +265,7 @@ func ClientError(err error) error {
 		return err
 	}
 	failure := *request
+	failure.unanswered = request.Unanswered()
 	failure.cause = nil
 	switch {
 	case errors.Is(request.cause, context.Canceled):

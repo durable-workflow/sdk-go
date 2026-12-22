@@ -4,15 +4,34 @@ All notable changes to the Durable Workflow Go SDK are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.22.1] - 2026-12-22
+
+**A short outage of the Server no longer ends a waiting client or costs a cancelled
+run its cleanup.** Upgrade clients and workers. Nothing changes for running
+workflows.
+
+- **Your clients were affected** if `Handle.Result` or `UpdateHandle.Result`
+  returned an error such as `request_failed` or HTTP 503 although the workflow went
+  on.
+- **Your workers were affected** if a cancelled run closed only at the end of its cleanup
+  time, without having cleaned up, and the worker logged a failed
+  `acknowledge activity cancellation` at the time of the cancellation.
 
 ### Fixed
 
 - A cancelled activity repeats the confirmation that it has stopped until the
-  run's cleanup time is over. It was tried once, for up to 5 seconds. When the
-  Server didn't answer in that time, a run that waits for the activity's stop
-  waited until its cleanup time was over
+  run's cleanup time is over. It was tried once, for up to 5 seconds. This is for
+  workflows that wait for the activity to stop (`wait_cancellation_completed`)
   ([.github#924](https://github.com/durable-workflow/.github/issues/924)).
+- `Handle.Result` and `UpdateHandle.Result` repeat a read that the Server doesn't
+  answer, or answers with 429, 502, 503 or 504, until the context ends. Without a
+  deadline they give up once the Server has been away for 5 minutes. The error then
+  says how long it was away. One warning says when the repeating starts
+  ([.github#928](https://github.com/durable-workflow/.github/issues/928)).
+
+### Changed
+
+- The README shows a worker that finishes its running tasks on SIGTERM and Ctrl+C.
 
 ## [1.22.0] - 2026-12-22
 
