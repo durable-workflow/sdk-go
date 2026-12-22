@@ -245,6 +245,12 @@ jobs:
           done
           go test -count=1 -v -run '^TestPublishedServer' ./worker | tee published-server.log
           grep -q '^--- PASS: TestPublishedServerRunsLocalActivities ' published-server.log
+      - name: Compare replay with the Server's current list of event types
+        shell: bash
+        run: |
+          curl -fsS --proto '=https' --retry 5 --max-time 30 -o server-history-events.json \
+            https://raw.githubusercontent.com/durable-workflow/server/main/resources/platform-protocol-specs/history-event-payloads.schema.json
+          SERVER_HISTORY_EVENTS="$PWD/server-history-events.json" go test -count=1 -run '^TestEveryServerHistoryEventIsDecided$' ./worker
 
   target-branch-qualification:
     name: Target branch qualification
