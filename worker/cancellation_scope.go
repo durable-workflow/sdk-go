@@ -880,11 +880,20 @@ func (r *workflowReplay) raiseScope(step replayStep, scope string, source workfl
 // request of a scope enclosing the operation at sequence.
 func (r *workflowReplay) requestScopeDelivery(kind, scope string, sequence int, step *replayStep) error {
 	target := r.scopes.pending(scope)
-	if target == nil || r.offline || r.claimedUpdate != nil || !r.scopeDelivery {
+	if target == nil {
 		return nil
 	}
 	if step != nil && step.resolvedAt != 0 && step.resolvedAt < target.request.event {
 		// The operation finished before the request.
+		return nil
+	}
+	if step != nil && r.cursor == len(r.steps)-1 && (r.observing && r.cancellationScopes.usable() || r.claimedUpdate != nil && r.scopeDelivery) {
+		// The operation has stopped, but its scope's cancellation isn't
+		// delivered yet. A query, a validation or an update still sees the
+		// workflow waiting for it, as with a run's cancellation.
+		return r.yield(nil)
+	}
+	if r.offline || r.claimedUpdate != nil || !r.scopeDelivery {
 		return nil
 	}
 	if target.prepared != nil && target.prepared.Operation != sequence {

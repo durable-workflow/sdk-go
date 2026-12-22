@@ -3,6 +3,8 @@ package worker
 import (
 	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -135,6 +137,83 @@ func TestObservationStopsAtScopeStepsThatAreNotRecordedYet(t *testing.T) {
 			})
 			if invalid != nil || abandoned || refusal != nil {
 				t.Fatalf("validation = %+v, %v, abandoned=%t", refusal, invalid, abandoned)
+			}
+		})
+	}
+}
+
+// A cancelled activity or child that the workflow waits for can take a while to
+// stop. A query has to work after each event of that, and the workflow it sees
+// still waits until the cancellation is delivered. The histories are from Server
+// 3.75.0.
+func TestObservationWhileCancelledWorkStops(t *testing.T) {
+	type phaseKey struct{}
+	type input struct {
+		Mode string `json:"mode"`
+	}
+	type work struct {
+		X int `json:"x"`
+	}
+	flow := durableworkflow.Workflow[input, string]("sg")
+	step, kid := durableworkflow.Activity[work, string]("step"), durableworkflow.Workflow[work, string]("kid")
+	var registry Registry
+	if err := RegisterWorkflow(&registry, flow, func(ctx workflow.Context, in input) (string, error) {
+		ctx = workflow.WithValue(ctx, phaseKey{}, "working")
+		body := func(ctx workflow.Context) error {
+			if strings.HasPrefix(in.Mode, "child") {
+				_, err := workflow.CallChildWorkflowWithOptions(ctx, kid, work{100}, workflow.ChildWorkflowOptions{
+					CancellationPolicy: workflow.ChildCancellationWaitForCompletion,
+				})
+				return err
+			}
+			_, err := workflow.CallActivityWithOptions(ctx, step, work{100}, workflow.ActivityOptions{
+				StartToCloseTimeout: 3 * time.Minute, CancellationPolicy: workflow.ActivityCancellationWaitForStop,
+			})
+			return err
+		}
+		var err error
+		if strings.HasSuffix(in.Mode, "scope") {
+			err = workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
+				return body(ctx)
+			})
+			var cancelled *workflow.CancellationError
+			if errors.As(err, &cancelled) {
+				err = workflow.Sleep(ctx, time.Second) // takes the run's own cancellation
+			}
+		} else {
+			err = body(ctx)
+		}
+		ctx = workflow.WithValue(ctx, phaseKey{}, "cleaning")
+		if failed := workflow.Sleep(ctx, 3*time.Second); failed != nil {
+			return "", failed
+		}
+		return "", err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"activity", "activity-scope", "child", "child-scope"} {
+		t.Run(mode, func(t *testing.T) {
+			fixture := loadClaimFixture(t, "testdata/native-3.75.0-go-stopping-"+mode+"-export.json", &registry)
+			for size := 2; size < len(fixture.history); size++ {
+				prefix := fixture.history[:size]
+				cancellation, err := readCancellationHistory(prefix, fixture.options.runID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				options := fixture.options
+				options.offline, options.observeContext = true, true
+				options.cancellation, options.cancellationScopes = cancellation, scopeCapability()
+				replay, abandoned := runWorkflowReplay(t.Context(), prefix, fixture.start, fixture.input, fixture.handler, options)
+				if replay.err != nil && !replay.workflowReturnedError || abandoned {
+					t.Fatalf("a query after event %d (%s) failed: %v, abandoned=%t", size, prefix[size-1].Kind, replay.err, abandoned)
+				}
+				want := "working"
+				if slices.ContainsFunc(prefix, func(event historyEvent) bool { return event.Kind == "CooperativeCancellationDelivered" }) {
+					want = "cleaning"
+				}
+				if phase, _ := replay.observation.Value(phaseKey{}).(string); phase != want {
+					t.Fatalf("a query after event %d (%s) saw %q, want %q", size, prefix[size-1].Kind, phase, want)
+				}
 			}
 		})
 	}

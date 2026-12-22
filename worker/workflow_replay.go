@@ -260,6 +260,7 @@ type workflowReplay struct {
 	watch               *workflowWatch
 	offline             bool
 	observing           bool
+	observedRequest     int // the pending request for the run's cancellation
 	embeddedHistory     bool
 	payloadLimits       workerPayloadLimits
 	reader              replayPayloadReader
@@ -467,7 +468,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 	if r.observing && r.cancellation != nil && r.cancellation.delivery == 0 {
 		// The workflow doesn't know of the request before its delivery, and
 		// an observation can't ask for that. It reads the state at the wait.
-		r.cancellation = nil
+		r.observedRequest, r.cancellation = r.cancellation.request, nil
 	}
 	if origin, ok := scheduleOrigin(commands); ok {
 		r.scheduleOrigin = &origin

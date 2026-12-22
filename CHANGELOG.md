@@ -33,6 +33,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   then answered with the state of the failure path, and a validator could refuse
   an update. The run itself wasn't affected
   ([#528](https://github.com/durable-workflow/sdk-go/issues/528)).
+- Queries and update checks work while a cancelled activity in a cancellation
+  scope is still stopping. Before, each one failed with `query_rejected` until
+  the activity had stopped. After a cancelled child, a query no longer sees the
+  state after a failed child for a moment
+  ([#530](https://github.com/durable-workflow/sdk-go/issues/530)).
 
 ## [workflowtest 1.19.19] - 2026-12-22
 
