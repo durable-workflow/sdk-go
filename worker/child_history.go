@@ -212,7 +212,8 @@ func childPolicy(policy string) string {
 
 // withoutParentCloseRecords drops the records Native appends after a run's
 // outcome. ParentClosePolicyApplied and ParentClosePolicyFailed record the
-// parent-close policies of its children. ActivityCancellationAcknowledged
+// parent-close policies of its children, and ParentCloseCancellationRequested
+// the cancellation it asked of an open child. ActivityCancellationAcknowledged
 // records an activity worker that acknowledged a cancellation only after the
 // run had closed. StartRejected records a duplicate start refused after the
 // run closed. The workflow authored none of them, so replay ends at the
@@ -227,7 +228,7 @@ func withoutParentCloseRecords[E any](history []E, kind func(E) string) []E {
 	acknowledged := false
 	for end > 1 {
 		switch kind(history[end-1]) {
-		case "ParentClosePolicyApplied", "ParentClosePolicyFailed", "StartRejected":
+		case "ParentClosePolicyApplied", "ParentClosePolicyFailed", "ParentCloseCancellationRequested", "StartRejected":
 			end--
 			continue
 		case "ActivityCancellationAcknowledged":
@@ -252,7 +253,7 @@ scan:
 	for i := len(history) - 1; i > 0; i-- {
 		switch event := kind(history[i]); event {
 		case "MessageCursorAdvanced", "SignalRejected", "ParentClosePolicyApplied", "ParentClosePolicyFailed", "StartRejected",
-			"ActivityCancellationAcknowledged":
+			"ParentCloseCancellationRequested", "ActivityCancellationAcknowledged":
 			continue
 		default:
 			if workflowOutcomeEvent(event) {
@@ -277,7 +278,7 @@ func withoutParentClosePolicies[E any](history []E, kind func(E) string) []E {
 	end := len(history)
 	for end > 1 {
 		switch kind(history[end-1]) {
-		case "ParentClosePolicyApplied", "ParentClosePolicyFailed":
+		case "ParentClosePolicyApplied", "ParentClosePolicyFailed", "ParentCloseCancellationRequested":
 			end--
 			continue
 		}
