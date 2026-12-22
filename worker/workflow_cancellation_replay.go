@@ -438,6 +438,11 @@ func (r *workflowReplay) cancellationAtWait(step replayStep) error {
 	if step.cancellation != nil {
 		return r.replayCancellation(step.cancellation)
 	}
+	if r.observedRequest != 0 && r.cursor == len(r.steps)-1 && step.resolvedAt >= r.observedRequest {
+		// The operation ended after the request, so the workflow gets the
+		// cancellation there and not the outcome.
+		return r.yield(nil)
+	}
 	if r.cancellation != nil && (step.resolvedAt == 0 || step.resolvedAt >= r.cancellation.request) {
 		return r.requestCancellation(step.cancellationKind())
 	}

@@ -572,6 +572,12 @@ func (r *workflowReplay) openScope(parent string, shielded bool, source workflow
 		return "", err
 	}
 	opening := r.cursor < len(r.steps) && r.steps[r.cursor].scopeStep != nil && !r.steps[r.cursor].scopeStep.request
+	if r.observing && r.cursor == len(r.steps) && r.cancellationScopes.usable() &&
+		(r.cancellation == nil || r.cancellation.delivery == 0) {
+		// A query or update validation stops at the frontier. A refusal here
+		// would send the workflow down a path that its own task doesn't take.
+		return "", r.yield(nil)
+	}
 	if !opening && r.cancellation != nil && !r.canOpenPendingCancellation() {
 		return "", scopeRefusal(workflow.CancellationScopeRunNotActive,
 			"the run's cancellation was requested, so no new cancellation scope can open")
@@ -663,6 +669,9 @@ func (r *workflowReplay) requestScope(scopeID string, request workflowcontext.Sc
 		}
 		r.advanceReplayCursor()
 		return nil
+	}
+	if r.observing {
+		return r.yield(nil)
 	}
 	if r.offline {
 		r.fault = shapeMismatch(r.cursor+1, "scope cancellation request", "recorded completion", "recorded_commands_unconsumed",
@@ -871,11 +880,20 @@ func (r *workflowReplay) raiseScope(step replayStep, scope string, source workfl
 // request of a scope enclosing the operation at sequence.
 func (r *workflowReplay) requestScopeDelivery(kind, scope string, sequence int, step *replayStep) error {
 	target := r.scopes.pending(scope)
-	if target == nil || r.offline || r.claimedUpdate != nil || !r.scopeDelivery {
+	if target == nil {
 		return nil
 	}
 	if step != nil && step.resolvedAt != 0 && step.resolvedAt < target.request.event {
 		// The operation finished before the request.
+		return nil
+	}
+	if step != nil && r.cursor == len(r.steps)-1 && (r.observing && r.cancellationScopes.usable() || r.claimedUpdate != nil && r.scopeDelivery) {
+		// The operation has stopped, but its scope's cancellation isn't
+		// delivered yet. A query, a validation or an update still sees the
+		// workflow waiting for it, as with a run's cancellation.
+		return r.yield(nil)
+	}
+	if r.offline || r.claimedUpdate != nil || !r.scopeDelivery {
 		return nil
 	}
 	if target.prepared != nil && target.prepared.Operation != sequence {
