@@ -58,12 +58,14 @@ func TestAScopeAfterTheRunsCancellationRequest(t *testing.T) {
 func TestARefusedScopeIsAskedForOnce(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct {
-		status  int
-		reason  string
-		replays int
+		status     int
+		reason     string
+		replays    int
+		checkpoint int
 	}{
-		"the run is not active": {http.StatusConflict, "cancellation_scope_run_not_active", 2},
-		"another refusal":       {http.StatusConflict, "cancellation_scope_workflow_claim_mismatch", 1},
+		"the run is not active": {http.StatusConflict, "cancellation_scope_run_not_active", 2, 0},
+		"the checkpoint":        {http.StatusConflict, "cancellation_requested", 2, 1},
+		"another refusal":       {http.StatusConflict, "cancellation_scope_workflow_claim_mismatch", 1, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -86,7 +88,10 @@ func TestARefusedScopeIsAskedForOnce(t *testing.T) {
 					if replays++; cancel.scopeRefused == 4 {
 						return replayResult{command: &workflowCommand{Type: "complete_workflow"}}, false
 					}
-					return replayResult{scopeIntent: &scopeIntent{route: "open", sequence: 4, parent: rootScope}}, false
+					return replayResult{scopeIntent: &scopeIntent{
+						route: "open", sequence: 4, parent: rootScope, start: 3,
+						checkpoint: []workflowCommand{{Type: "record_side_effect"}}[:test.checkpoint],
+					}}, false
 				})
 			if requests != 1 || replays != test.replays || (result.err == nil) != (test.replays == 2) {
 				t.Fatalf("requests=%d replays=%d result=%+v", requests, replays, result)

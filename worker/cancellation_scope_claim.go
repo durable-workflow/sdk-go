@@ -126,11 +126,13 @@ func (r *Registration) replayScopes(ctx context.Context, path string, claim *wor
 }
 
 // scopeRunNotActive reports the Server's refusal of a new scope in a run that
-// is being cancelled or is past its deadline.
+// is being cancelled or is past its deadline. Native up to 3.74.0 also refuses
+// to commit the turn's earlier commands before the scope, with
+// cancellation_requested.
 func scopeRunNotActive(err error) bool {
 	var refusal *transport.Error
 	return errors.As(err, &refusal) && refusal.StatusCode == http.StatusConflict &&
-		refusal.Code == workflow.CancellationScopeRunNotActive
+		(refusal.Code == workflow.CancellationScopeRunNotActive || refusal.Code == "cancellation_requested")
 }
 
 // callScopeRoute returns the history after the call. When the Server refuses
