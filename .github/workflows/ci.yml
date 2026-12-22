@@ -252,15 +252,31 @@ jobs:
             https://raw.githubusercontent.com/durable-workflow/server/main/resources/platform-protocol-specs/history-event-payloads.schema.json
           SERVER_HISTORY_EVENTS="$PWD/server-history-events.json" go test -count=1 -run '^TestEveryServerHistoryEventIsDecided$' ./worker
 
+  quickstart:
+    name: README first workflow
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ github.workflow }}-quickstart-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+        with:
+          persist-credentials: false
+      # quickstart.yml follows the same text with the published module.
+      - name: Follow the README's first workflow literally, with this commit's SDK
+        run: python3 scripts/ci/quickstart.py --checkout
+
   target-branch-qualification:
     name: Target branch qualification
     if: ${{ always() }}
-    needs: [go, published-server]
+    needs: [go, published-server, quickstart]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Require every supported Go release and the published Server
+      - name: Require every supported Go release, the published Server and the README's first workflow
         env:
           GO_RESULT: ${{ needs.go.result }}
           SERVER_RESULT: ${{ needs.published-server.result }}
-        run: test "$GO_RESULT" = success && test "$SERVER_RESULT" = success
+          QUICKSTART_RESULT: ${{ needs.quickstart.result }}
+        run: test "$GO_RESULT" = success && test "$SERVER_RESULT" = success && test "$QUICKSTART_RESULT" = success

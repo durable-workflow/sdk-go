@@ -2,7 +2,6 @@ package client
 
 import (
 	"errors"
-	"fmt"
 
 	"go.durable-workflow.com/sdk/internal/transport"
 )
@@ -26,14 +25,14 @@ type Error struct {
 	StatusCode int
 	// RetryAfterSeconds carries the Server's minimum retry delay when supplied.
 	RetryAfterSeconds int
-	cause             error
+	// Detail says why the request got no answer, such as a refused connection,
+	// or carries the message of the failure that ended the run Result waits for.
+	Detail string
+	cause  error
 }
 
 func (err *Error) Error() string {
-	if err.StatusCode != 0 {
-		return fmt.Sprintf("%s at %s: HTTP %d (%s)", err.Operation, err.Endpoint, err.StatusCode, err.Code)
-	}
-	return fmt.Sprintf("%s at %s: %s", err.Operation, err.Endpoint, err.Code)
+	return transport.Describe(err.Operation, err.Endpoint, err.Code, err.Detail, err.StatusCode)
 }
 
 // Unwrap returns the retained cause.
@@ -54,7 +53,7 @@ func init() {
 func publicError(source *transport.Error, cause error) *Error {
 	return &Error{
 		Operation: source.Operation, Endpoint: source.Endpoint, Code: source.Code,
-		StatusCode: source.StatusCode, RetryAfterSeconds: source.RetryAfterSeconds, cause: cause,
+		StatusCode: source.StatusCode, RetryAfterSeconds: source.RetryAfterSeconds, Detail: source.Detail, cause: cause,
 	}
 }
 

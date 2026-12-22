@@ -3,7 +3,10 @@ package worker
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -62,13 +65,11 @@ func (w *Worker) Run(ctx context.Context) error {
 	if err := pollContext.Err(); err != nil {
 		return ctx.Err()
 	}
-	// Receive the incarnation fence even if Stop races with registration.
-	startContext, cancelStart := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	registration, err := Register(startContext, w.registry, w.config)
-	cancelStart()
+	registration, err := w.register(pollContext)
 	if err != nil {
 		return err
 	}
+	registration.logStarted(pollContext)
 	shutdownTimeout := w.config.ShutdownTimeout
 	if shutdownTimeout == 0 {
 		shutdownTimeout = defaultShutdownTimeout
@@ -84,6 +85,49 @@ func (w *Worker) Run(ctx context.Context) error {
 	defer cancel()
 	drainError = registration.Deregister(closeContext)
 	return errors.Join(pollFailure, ctx.Err(), drainError)
+}
+
+// register repeats a registration that got no answer or a transient refusal
+// until ctx ends, so a worker can start before its Server.
+func (w *Worker) register(ctx context.Context) (*Registration, error) {
+	logger := w.config.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	delay := firstReportRetryDelay
+	for {
+		registration, err := w.registerOnce(ctx)
+		if err == nil || !transientReportFailure(err) {
+			return registration, err
+		}
+		if ctx.Err() != nil {
+			return nil, errors.Join(err, context.Cause(ctx))
+		}
+		logger.WarnContext(ctx, "Go worker can't register yet; it tries again",
+			append([]any{"worker_id", w.config.WorkerID, "task_queue", w.config.TaskQueue}, failureAttrs(err)...)...)
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			return nil, errors.Join(err, context.Cause(ctx))
+		}
+		delay = min(2*delay, maxReportRetryDelay)
+	}
+}
+
+func (w *Worker) registerOnce(ctx context.Context) (*Registration, error) {
+	// Receive the incarnation fence even if Stop races with registration.
+	request, stop := reportContext(ctx, time.Now().Add(reportRequestBudget))
+	defer stop()
+	return Register(request, w.registry, w.config)
+}
+
+func (r *Registration) logStarted(ctx context.Context) {
+	if r.logger == nil {
+		return
+	}
+	r.logger.InfoContext(ctx, "Go worker started and waits for tasks", "worker_id", r.workerID, "task_queue", r.taskQueue,
+		"server", r.http.Endpoint(), "namespace", r.http.Namespace(),
+		"workflows", slices.Sorted(maps.Keys(r.workflows)), "activities", slices.Sorted(maps.Keys(r.activities)))
 }
 
 func (w *Worker) begin(ctx context.Context) (context.Context, context.CancelCauseFunc, error) {
@@ -268,10 +312,14 @@ func (r *Registration) poll(pollContext, taskContext context.Context, runOne fun
 			return nil
 		}
 		if worked {
-			// The error can quote callback or decoder text, including payload
-			// values, so the record carries only identifiers and a typed code.
 			attrs := append([]any{"worker_id", r.workerID}, task.attrs()...)
-			r.logger.WarnContext(pollContext, "Go worker task failed", append(attrs, failureAttrs(err)...)...)
+			level := slog.LevelWarn
+			if task.workflow != nil {
+				// The run makes no progress until a task succeeds.
+				level = slog.LevelError
+				attrs = append(attrs, "what_happens_now", "the run waits and the Server sends the task again")
+			}
+			r.logger.Log(pollContext, level, "Go worker task failed", append(attrs, failureAttrs(err)...)...)
 			continue
 		}
 		if r.ridesOutRefusal(err) {

@@ -47,8 +47,8 @@ func activityTraceAttrs(claim *activityClaim) []any {
 	return []any{"trace_id", claim.traceParent[3:35], "trace_parent_span_id", claim.traceParent[36:52]}
 }
 
-// claimedTask is the operational identity of the task a poll claimed. Log
-// records built from it carry identifiers only, never arguments or results.
+// claimedTask is the operational identity of the task a poll claimed. Its
+// attributes are identifiers only, never arguments or results.
 type claimedTask struct {
 	activity   *activityClaim
 	workflow   *workflowClaim
@@ -94,8 +94,7 @@ func (task *claimedTask) attrs() []any {
 }
 
 // failureAttrs describes err with a stable code, plus a reason or HTTP status
-// when the error type has one. It never reads err.Error(): callback errors and
-// decoder errors can quote payload values.
+// when the error type has one, and its text. See failureText.
 func failureAttrs(err error) []any {
 	code, reason, status := classifyFailure(err)
 	attrs := []any{"failure_code", code}
@@ -105,7 +104,40 @@ func failureAttrs(err error) []any {
 	if status != 0 {
 		attrs = append(attrs, "http_status", status)
 	}
+	if text := failureText(err); text != "" {
+		attrs = append(attrs, "error", text)
+	}
 	return attrs
+}
+
+// failureText is what a person reads to find the cause. A decoder's text can
+// quote a payload value, so a decode failure is described by its place and the
+// Go type instead.
+func failureText(err error) string {
+	const limit = 2048
+	var (
+		history *workflowHistoryDecodeError
+		input   *handlerInputError
+		output  *handlerOutputError
+		codec   *avro.Error
+		shape   *ShapeMismatch
+	)
+	switch {
+	case err == nil:
+		return ""
+	case errors.As(err, &shape):
+		return boundedHandlerText(shape.Error(), limit) +
+			" Run the code that this run started with, or keep the old path for it with workflow.GetVersion."
+	case errors.As(err, &history):
+		return history.place()
+	case errors.As(err, &input):
+		return "the input doesn't fit the handler's Go type"
+	case errors.As(err, &output):
+		return "the handler's output can't be encoded"
+	case errors.As(err, &codec):
+		return ""
+	}
+	return boundedHandlerText(err.Error(), limit)
 }
 
 func classifyFailure(err error) (code, reason string, status int) {

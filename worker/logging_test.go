@@ -153,16 +153,16 @@ func TestActivityLoggerUsesNegotiatedOrigin(t *testing.T) {
 	}
 }
 
-func TestActivityLogsAnAcknowledgedRetryableFailure(t *testing.T) {
+func TestActivityLogsAnAcknowledgedFailure(t *testing.T) {
 	const marker = "fixture application failure text"
 	for _, test := range []struct {
 		name         string
 		nonRetryable bool
 		recorded     bool
-		wantLog      bool
+		wantLog      string
 	}{
-		{name: "acknowledged retryable", recorded: true, wantLog: true},
-		{name: "acknowledged terminal", nonRetryable: true, recorded: true},
+		{name: "acknowledged retryable", recorded: true, wantLog: "Go activity failed; its retry policy decides whether it runs again"},
+		{name: "acknowledged terminal", nonRetryable: true, recorded: true, wantLog: "Go activity failed and isn't retried"},
 		{name: "unacknowledged failure"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -170,7 +170,7 @@ func TestActivityLogsAnAcknowledgedRetryableFailure(t *testing.T) {
 				switch req.URL.Path {
 				case "/api/worker/activity-tasks/poll":
 					claim := activityClaimFixture(t, time.Now().Add(time.Minute))
-					claim["run_id"] = "fixture-run"
+					claim["run_id"], claim["attempt_number"] = "fixture-run", 1
 					_ = json.NewEncoder(w).Encode(map[string]any{"task": claim})
 				case "/api/worker/activity-tasks/task-1/fail":
 					_, _ = fmt.Fprintf(w, `{"task_id":"task-1","activity_attempt_id":"attempt-1","outcome":"failed","recorded":%t}`, test.recorded)
@@ -186,29 +186,28 @@ func TestActivityLogsAnAcknowledgedRetryableFailure(t *testing.T) {
 				}
 			})
 			registration := activityTestRegistration(t, server, handler)
-			var logs bytes.Buffer
-			registration.logger = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			var logs capturedRecords
+			registration.logger = slog.New(captureHandler{store: &logs})
 			if worked, err := registration.RunOneActivity(t.Context()); !worked || (err == nil) != test.recorded {
 				t.Fatalf("activity worked=%t, err=%v", worked, err)
 			}
-			if !test.wantLog {
-				if logs.Len() != 0 {
-					t.Fatalf("unexpected retry diagnostic: %s", &logs)
+			if test.wantLog == "" {
+				if len(logs.records) != 0 {
+					t.Fatalf("unexpected failure record: %v", logs.records)
 				}
 				return
 			}
-			if strings.Contains(logs.String(), marker) {
-				t.Fatal("the retry diagnostic contained application failure text")
+			if len(logs.records) != 1 {
+				t.Fatalf("want one failure record, got %v", logs.records)
 			}
-			var event map[string]string
-			if err := json.Unmarshal(logs.Bytes(), &event); err != nil {
-				t.Fatal(err)
-			}
-			expectLogFields(t, event, map[string]string{
-				"level": "DEBUG", "msg": "Go activity reported a retryable failure", "worker_id": "owner",
+			expectLogFields(t, logs.records[0], map[string]string{
+				"level": "WARN", "msg": test.wantLog, "worker_id": "owner", "attempt": "1",
 				"task_kind": "activity", "activity_type": "example.echo", "activity_task_id": "task-1",
-				"activity_attempt_id": "attempt-1", "workflow_run_id": "fixture-run",
+				"activity_attempt_id": "attempt-1", "workflow_run_id": "fixture-run", "failure_reason": "fixture.retry",
 			})
+			if !strings.Contains(logs.records[0]["error"], marker) {
+				t.Errorf("the failure record leaves out the activity's error: %v", logs.records[0])
+			}
 		})
 	}
 }
@@ -278,18 +277,16 @@ func expectLogFields(t *testing.T, record map[string]string, want map[string]str
 			t.Errorf("%s = %q, want %q in %v", key, record[key], value, record)
 		}
 	}
-	for _, key := range []string{"cause", "error", "err"} {
-		if _, found := record[key]; found {
-			t.Errorf("task-failure record carries %s: %v", key, record)
-		}
-	}
 }
 
-func TestPollLogsAFailedActivityWithoutCallbackText(t *testing.T) {
+func TestPollLogsAFailedActivityWithoutItsInput(t *testing.T) {
 	const marker = "card-4111-marker"
 	handler := bindHandler(RegistrationSite{}, func(ctx context.Context, in input) (string, error) {
 		<-ctx.Done()
-		return "", fmt.Errorf("charge refused for %s", in.Value)
+		if in.Value != marker {
+			return "", errors.New("the activity got another input")
+		}
+		return "", errors.New("charge refused")
 	})
 	pollContext, stop := context.WithTimeout(t.Context(), 5*time.Second)
 	defer stop()
@@ -327,6 +324,7 @@ func TestPollLogsAFailedActivityWithoutCallbackText(t *testing.T) {
 		"activity_type": "example.echo", "activity_task_id": "task-1", "activity_attempt_id": "attempt-1",
 		"workflow_run_id": "fixture-run", "workflow_type": "fixture.workflow",
 		"failure_code": "activity_lease_expired_before_report",
+		"error":        "activity lease expired before reporting: context deadline exceeded\ncharge refused",
 	})
 }
 
@@ -376,34 +374,39 @@ func TestPollLogsAFailedDecodeWithoutPayloadValues(t *testing.T) {
 		t.Fatalf("workflow task failures reported = %d", failures.Load())
 	}
 	expectLogFields(t, logs.taskFailure(t, marker), map[string]string{
-		"level": "WARN", "worker_id": "owner", "task_kind": "workflow",
+		"level": "ERROR", "worker_id": "owner", "task_kind": "workflow",
 		"workflow_type": "fixture.workflow", "workflow_task_id": "task-1", "workflow_task_attempt": "2",
 		"workflow_run_id": "run-1", "failure_code": "decode_failure", "failure_reason": "integer_overflow",
+		"error": "the input doesn't fit the handler's Go type",
 	})
 }
 
-func TestFailureCodesNeverReadTheErrorText(t *testing.T) {
+func TestFailureTextLeavesOutWhatADecoderQuotes(t *testing.T) {
 	const marker = "secret-marker"
 	for _, tc := range []struct {
 		err    error
 		code   string
 		reason string
+		text   string
 	}{
-		{errors.New(marker), "*errors.errorString", ""},
-		{errors.Join(fmt.Errorf("wrapped %s: %w", marker, errors.New(marker))), "*errors.errorString", ""},
-		{&durableworkflow.ApplicationError{Type: "PaymentDeclined", Message: marker}, "application_error", "PaymentDeclined"},
-		{&ShapeMismatch{Reason: "timer_delay_mismatch", Expected: marker, detail: marker}, "shape_mismatch", "timer_delay_mismatch"},
-		{&workflowHistoryDecodeError{reason: "payload_type_mismatch", cause: errors.New(marker)}, "decode_failure", "payload_type_mismatch"},
-		{&workflowPanicError{value: marker}, "workflow_panic", ""},
-		{&avro.Error{Code: avro.CodeInvalidPayloadFraming, Message: marker}, "codec_error", "invalid_payload_framing"},
-		{&ActivityTimeoutError{Kind: "start_to_close"}, "activity_timeout", "start_to_close"},
-		{&transport.Error{Operation: "fail activity", Code: "lease_expired", StatusCode: http.StatusConflict}, "transport_error", "lease_expired"},
-		{errors.Join(context.Canceled, errors.New(marker)), "canceled", ""},
+		{errors.New("own text"), "*errors.errorString", "", "own text"},
+		{&durableworkflow.ApplicationError{Type: "PaymentDeclined", Message: "card declined"}, "application_error", "PaymentDeclined", "card declined"},
+		{&ShapeMismatch{Reason: "timer_delay_mismatch", Expected: "timer 5s"}, "shape_mismatch", "timer_delay_mismatch", "workflow.GetVersion"},
+		{&workflowHistoryDecodeError{event: "SignalReceived", sequence: 7, value: signalValue("approve", new(input)), reason: "payload_type_mismatch", cause: errors.New(marker)},
+			"decode_failure", "payload_type_mismatch", `SignalReceived at history sequence 7: signal "approve" as struct { Value string } can't be read`},
+		{&handlerInputError{cause: errors.New(marker)}, "decode_failure", "", "handler's Go type"},
+		{&workflowPanicError{value: "index out of range"}, "workflow_panic", "", "index out of range"},
+		{&avro.Error{Code: avro.CodeInvalidPayloadFraming, Message: marker}, "codec_error", "invalid_payload_framing", ""},
+		{&ActivityTimeoutError{Kind: "start_to_close"}, "activity_timeout", "start_to_close", ""},
+		{&transport.Error{Operation: "fail activity", Code: "lease_expired", StatusCode: http.StatusConflict}, "transport_error", "lease_expired", "HTTP 409 (lease_expired)"},
 	} {
 		attrs := failureAttrs(tc.err)
 		rendered := fmt.Sprint(attrs...)
 		if strings.Contains(rendered, marker) {
-			t.Errorf("failure attributes for %T quote the error text: %v", tc.err, attrs)
+			t.Errorf("failure attributes for %T quote the decoder: %v", tc.err, attrs)
+		}
+		if !strings.Contains(rendered, tc.text) {
+			t.Errorf("failure attributes for %T leave out %q: %v", tc.err, tc.text, attrs)
 		}
 		code, reason, _ := classifyFailure(tc.err)
 		if code != tc.code || reason != tc.reason {

@@ -482,9 +482,13 @@ func (r *Registration) failActivity(ctx context.Context, claim *activityClaim, f
 		request.Failure.Causes = nil
 		err = r.recordActivity(ctx, claim, "fail", "failed", request)
 	}
-	if err == nil && !interrupted && !report.NonRetryable && r.logger != nil {
-		attrs := append((&claimedTask{activity: claim}).attrs(), "worker_id", r.workerID)
-		r.logger.DebugContext(ctx, "Go activity reported a retryable failure", attrs...)
+	if err == nil && !interrupted && r.logger != nil {
+		attrs := append((&claimedTask{activity: claim}).attrs(), "worker_id", r.workerID, "attempt", claim.AttemptNumber)
+		message := "Go activity failed; its retry policy decides whether it runs again"
+		if report.NonRetryable {
+			message = "Go activity failed and isn't retried"
+		}
+		r.logger.WarnContext(ctx, message, append(attrs, failureAttrs(failed)...)...)
 	}
 	return err
 }

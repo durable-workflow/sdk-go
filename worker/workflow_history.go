@@ -68,11 +68,30 @@ type workflowHistoryDecodeError struct {
 	event    string
 	sequence int
 	reason   string
-	cause    error
+	// value names what was read, such as a signal and the Go type it should fit.
+	value string
+	cause error
 }
 
 func (err *workflowHistoryDecodeError) Error() string {
+	if err.value != "" {
+		return fmt.Sprintf("decode %s of %s at history sequence %d: %v", err.value, err.event, err.sequence, err.cause)
+	}
 	return fmt.Sprintf("decode %s payload at history sequence %d: %v", err.event, err.sequence, err.cause)
+}
+
+// place describes the failure without the decoder's text.
+func (err *workflowHistoryDecodeError) place() string {
+	value := err.value
+	if value == "" {
+		value = "its payload"
+	}
+	return fmt.Sprintf("%s at history sequence %d: %s can't be read. Send values of the type that the workflow expects; "+
+		"for this run, change the workflow to accept the recorded value", err.event, err.sequence, value)
+}
+
+func signalValue(name string, destination any) string {
+	return fmt.Sprintf("signal %q as %s", name, strings.TrimPrefix(fmt.Sprintf("%T", destination), "*"))
 }
 
 func (err *workflowHistoryDecodeError) Unwrap() error {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -197,18 +198,11 @@ func checkHistory(ctx context.Context, s serverAPI, id, runID string, expected .
 }
 
 func run(ctx context.Context) (resultErr error) {
-	endpoint, token := os.Getenv("DW_ENDPOINT"), os.Getenv("DW_AUTH_TOKEN")
-	if endpoint == "" || token == "" {
-		return errors.New("set DW_ENDPOINT and DW_AUTH_TOKEN for a disposable Native server")
-	}
-	workerToken := os.Getenv("DW_WORKER_TOKEN")
-	if workerToken == "" {
-		workerToken = token
-	}
-	operatorToken := os.Getenv("DW_OPERATOR_TOKEN")
-	if operatorToken == "" {
-		operatorToken = token
-	}
+	endpoint := cmp.Or(os.Getenv("DURABLE_WORKFLOW_SERVER_URL"), os.Getenv("DW_ENDPOINT"), "http://localhost:8080")
+	token := cmp.Or(os.Getenv("DURABLE_WORKFLOW_AUTH_TOKEN"), os.Getenv("DW_AUTH_TOKEN"), "dev-token")
+	// A Server can have separate tokens for workers and operators.
+	workerToken := cmp.Or(os.Getenv("DURABLE_WORKFLOW_WORKER_TOKEN"), os.Getenv("DW_WORKER_TOKEN"), token)
+	operatorToken := cmp.Or(os.Getenv("DW_OPERATOR_TOKEN"), token)
 	api := serverAPI{endpoint: endpoint, token: token}
 	operator := serverAPI{endpoint: endpoint, token: operatorToken}
 	sdk, err := client.New(client.Config{Endpoint: endpoint, Token: token})
@@ -236,7 +230,7 @@ func run(ctx context.Context) (resultErr error) {
 	patch := "/api/task-queues/" + id + "/staged-workflow-patches"
 	for _, path := range []string{patch, patch + "/activate"} {
 		if _, err := operator.request(ctx, http.MethodPost, path, map[string]string{"change_id": patchID}); err != nil {
-			return err
+			return fmt.Errorf("stage the pricing patch (the Server needs DW_WORKFLOW_TURN_ENROLLMENT=true): %w", err)
 		}
 	}
 	startedAfter := time.Now().Unix()

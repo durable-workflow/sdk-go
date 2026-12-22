@@ -32,8 +32,29 @@ this release or an earlier one. You recognize them by the reason
 `recorded_command_mismatch` in the worker's log. They don't go on by themselves
 or after a repair, so terminate them and start them again if you still need them.
 
+**The first start is easier.** The README's first workflow now has an activity,
+runs a Server from one Docker command and works on every further run. Workers and
+clients say what they are doing and what went wrong.
+
+### Added
+
+- A worker logs that it started, with its Server, namespace, task queue,
+  workflows and activities.
+- The worker's log has the text of a failure in the attribute `error`, and every
+  failed activity attempt is logged with its number. **Check this if your failure
+  texts hold sensitive data:** earlier releases logged only a code. Texts from a
+  payload decoder stay out, because they can quote the payload.
+
 ### Changed
 
+- Failed workflow tasks are logged as errors, with what happens next.
+- `Result` returns the message that the workflow failed with.
+- An error from the client says what to do when the Server can't be reached, when
+  the token is missing or wrong, and when the workflow ID is already used.
+- A worker that can't reach the Server when it starts logs a warning and tries
+  again, instead of stopping.
+- A signal that doesn't fit its Go type is named in the error, with its position
+  in the history.
 - A step that the worker refuses in a cancellation scope, or a scope that it
   can't open, fails the workflow task instead of returning a
   `*workflow.CancellationScopeError`
@@ -41,6 +62,9 @@ or after a repair, so terminate them and start them again if you still need them
 
 ### Fixed
 
+- Starting an activity survives a slow Server. The worker gave up after two tries
+  of 3 seconds, and the attempt was lost although the activity never ran. It now
+  waits 10 seconds per try and repeats the request until the reservation ends.
 - A new step in a cancelled scope returns the scope's cancellation at once.
   Before, the Server refused the step when the code went on in the scope, for
   example because an activity had completed just before the cancellation, and the

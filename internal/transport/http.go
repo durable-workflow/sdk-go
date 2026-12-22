@@ -4,11 +4,13 @@ package transport
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -160,8 +162,10 @@ type Error struct {
 	StatusCode int
 	// RetryAfterSeconds carries the Server's minimum retry delay when supplied.
 	RetryAfterSeconds int
-	retryable         *bool
-	cause             error
+	// Detail says why a request got no answer, such as a refused connection.
+	Detail    string
+	retryable *bool
+	cause     error
 }
 
 // Retryable returns the refusal's retryable member, and whether the Server
@@ -174,10 +178,53 @@ func (err *Error) Retryable() (retryable, stated bool) {
 }
 
 func (err *Error) Error() string {
-	if err.StatusCode != 0 {
-		return fmt.Sprintf("%s at %s: HTTP %d (%s)", err.Operation, err.Endpoint, err.StatusCode, err.Code)
+	return Describe(err.Operation, err.Endpoint, err.Code, err.Detail, err.StatusCode)
+}
+
+// Describe renders a failed request with what to do about the codes that a
+// first setup runs into.
+func Describe(operation, endpoint, code, detail string, status int) string {
+	text := fmt.Sprintf("%s at %s: ", operation, endpoint)
+	if status != 0 {
+		text += fmt.Sprintf("HTTP %d (%s)", status, code)
+	} else {
+		text += code
 	}
-	return fmt.Sprintf("%s at %s: %s", err.Operation, err.Endpoint, err.Code)
+	if detail != "" {
+		text += ": " + detail
+	}
+	switch {
+	case status == http.StatusUnauthorized:
+		text += ": the token is missing or wrong"
+	case code == "instance_already_started":
+		text += ": a run with this workflow ID exists; use another ID, or client.DuplicatePolicyUseExisting to join an open run"
+	case code == "request_failed" && status == 0:
+		text += "; is the Server running there?"
+	}
+	return text
+}
+
+// failureDetail names a network failure. It leaves out other causes, because
+// an application's own HTTP transport can put anything into its errors.
+func failureDetail(err error) string {
+	var (
+		network     *net.OpError
+		lookup      *net.DNSError
+		certificate *tls.CertificateVerificationError
+	)
+	switch {
+	case errors.Is(err, context.Canceled):
+		return ""
+	case errors.Is(err, context.DeadlineExceeded):
+		return "no answer in time"
+	case errors.As(err, &lookup):
+		return lookup.Error()
+	case errors.As(err, &network):
+		return network.Error()
+	case errors.As(err, &certificate):
+		return certificate.Error()
+	}
+	return ""
 }
 
 // Unwrap returns the retained cause.
@@ -344,7 +391,7 @@ func (c *HTTP) send(ctx context.Context, operation, method, path, header, versio
 
 	response, err := c.http.Do(request)
 	if err != nil {
-		return 0, answer{}, &Error{Operation: operation, Endpoint: c.endpoint, Code: "request_failed", cause: err}
+		return 0, answer{}, &Error{Operation: operation, Endpoint: c.endpoint, Code: "request_failed", Detail: failureDetail(err), cause: err}
 	}
 	defer response.Body.Close()
 	if c.observeWorkerAnswer != nil && strings.HasPrefix(path, "/api/worker/") {

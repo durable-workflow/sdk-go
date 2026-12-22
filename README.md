@@ -16,46 +16,143 @@ lifecycle matrix. [v1.0.0 plan and qualification](https://github.com/durable-wor
 
 ## Run your first workflow
 
-Use Go 1.26 or 1.27 and [Durable Workflow CLI 2.39.0](https://github.com/durable-workflow/cli/releases/tag/2.39.0).
-On Linux x86-64, download and verify the CLI in one command.
+You need Docker, and Go 1.26 or later.
+
+Start a Server on your machine. Clients and workers identify themselves with its
+token, here `dev-token`.
 
 ```sh
-curl -fsSLo dw https://github.com/durable-workflow/cli/releases/download/2.39.0/dw-linux-x86_64 && printf '%s  dw\n' c35b45242f1f706ea61dde86306eff1697219b26e5980345257da5d1a266e798 | sha256sum -c - && chmod +x dw
+docker run -d --name durable-workflow-server -p 127.0.0.1:8080:8080 \
+  -e DW_AUTH_TOKEN=dev-token -e DW_WATERLINE_ENABLED=true durableworkflow/server:3
+until curl -sf http://localhost:8080/api/ready > /dev/null; do sleep 1; done
 ```
 
-In a Bash terminal, start the development server with a private token file
-and let it choose a free loopback port.
+Create a project.
 
 ```sh
-workdir=$(mktemp -d)
-printf '%s\n' "$workdir"
-(umask 077; openssl rand -hex 24 > "$workdir/token")
-./dw server:start-dev --host=127.0.0.1 --port=0 --db=sqlite \
-  --data-dir="$workdir/data" --token-file="$workdir/token"
-```
-
-From this checkout in a second terminal, run the sample. Substitute the path
-printed in the first terminal for `/path/to/workdir`. Set
-`DURABLE_WORKFLOW_SERVER_URL` to the listening address shown by the server.
-
-```sh
-DURABLE_WORKFLOW_SERVER_URL="http://127.0.0.1:PORT" DURABLE_WORKFLOW_AUTH_TOKEN="$(cat /path/to/workdir/token)" go run ./examples/firstworkflow
-```
-
-The program registers a Go worker, starts a selected run, completes its
-workflow task and prints `Hello, Durable Workflow!`. An unavailable server
-returns an error that includes its address. Stop the development server with
-Ctrl+C when finished.
-
-To use the published module, copy
-[`examples/firstworkflow/main.go`](examples/firstworkflow/main.go)
-into an empty directory to run the sample with the installed Go SDK.
-
-```sh
+mkdir hello-workflow && cd hello-workflow
 go mod init hello-workflow
-go get go.durable-workflow.com/sdk@v1.22.0
-DURABLE_WORKFLOW_SERVER_URL="http://127.0.0.1:PORT" DURABLE_WORKFLOW_AUTH_TOKEN="$(cat /path/to/workdir/token)" go run .
+go get go.durable-workflow.com/sdk@latest
 ```
+
+Save this program as `main.go`. It is a worker, which runs your workflow and its
+activity, and a client, which starts a run and waits for the result.
+
+```go
+package main
+
+import (
+	"cmp"
+	"context"
+	"crypto/rand"
+	"fmt"
+	"log"
+	"os"
+	"time"
+
+	dw "go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/client"
+	"go.durable-workflow.com/sdk/worker"
+	"go.durable-workflow.com/sdk/workflow"
+)
+
+const taskQueue = "hello"
+
+// person is the input of the workflow and of its activity. Inputs are structs, so
+// that you can add fields later.
+type person struct {
+	Name string
+}
+
+// The workflow and the activity have names, and Go types for input and result.
+var (
+	hello = dw.Workflow[person, string]("hello.workflow")
+	greet = dw.Activity[person, string]("hello.greet")
+)
+
+// An activity does the work that can fail: it calls APIs, databases and so on.
+func greetActivity(_ context.Context, in person) (string, error) {
+	return "Hello, " + in.Name + "!", nil
+}
+
+// A workflow calls activities. The Server records every result, so a restarted
+// worker goes on where the workflow was.
+func helloWorkflow(ctx workflow.Context, in person) (string, error) {
+	return workflow.CallActivity(ctx, greet, in)
+}
+
+func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	server := cmp.Or(os.Getenv("DURABLE_WORKFLOW_SERVER_URL"), "http://localhost:8080")
+	token := cmp.Or(os.Getenv("DURABLE_WORKFLOW_AUTH_TOKEN"), "dev-token")
+
+	var registry worker.Registry
+	if err := worker.RegisterWorkflow(&registry, hello, helloWorkflow); err != nil {
+		return err
+	}
+	if err := worker.RegisterActivity(&registry, greet, greetActivity); err != nil {
+		return err
+	}
+	// Give every worker process an ID of its own.
+	w := worker.New(&registry, worker.Config{
+		Endpoint: server, Token: token, TaskQueue: taskQueue, WorkerID: "hello-" + rand.Text(),
+	})
+	go func() {
+		if err := w.Run(ctx); err != nil && ctx.Err() == nil {
+			log.Print(err)
+			cancel()
+		}
+	}()
+	defer func() { _ = w.Stop(context.Background()) }()
+
+	c, err := client.New(client.Config{Endpoint: server, Token: token})
+	if err != nil {
+		return err
+	}
+	run, err := client.Start(ctx, c, hello, client.StartOptions{
+		WorkflowID: "hello-" + rand.Text(), TaskQueue: taskQueue,
+	}, person{Name: "Durable Workflow"})
+	if err != nil {
+		return err
+	}
+	log.Printf("started workflow %s", run.WorkflowID)
+	result, err := run.Result(ctx)
+	if err != nil {
+		return err
+	}
+	fmt.Println(result)
+	return nil
+}
+```
+
+Run it.
+
+```sh
+go run .
+```
+
+The worker logs that it started, and the last line is the result:
+
+```text
+Hello, Durable Workflow!
+```
+
+Each start is a new run, so you can run the program as often as you like. Open
+<http://localhost:8080/waterline> to see your runs and their history.
+`docker rm -f durable-workflow-server` removes the Server and its data.
+
+**Next:** [retry a failing activity, wait for a signal and call other
+workflows](https://durable-workflow.com/docs/polyglot/go/). For production, use a
+[Server with its own database and tokens](https://durable-workflow.com/docs/polyglot/server/).
+[`examples/fullworkflow`](examples/fullworkflow/README.md) shows a timer, a query,
+an update and a signal in one workflow.
 
 ## Documentation
 

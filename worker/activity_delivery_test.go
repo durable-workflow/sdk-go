@@ -182,7 +182,7 @@ func TestProvisionalActivityRunsOnlyAfterAdmission(t *testing.T) {
 	}
 }
 
-func TestAmbiguousAdmissionIsRetriedOnceWithTheSameFence(t *testing.T) {
+func TestAmbiguousAdmissionIsRepeatedWithTheSameFence(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
 		name      string
@@ -197,7 +197,7 @@ func TestAmbiguousAdmissionIsRetriedOnceWithTheSameFence(t *testing.T) {
 			admits: 2, callbacks: 1},
 		{name: "two server errors", answers: []func(http.ResponseWriter){
 			refuseDelivery(http.StatusBadGateway, "bad_gateway"), refuseDelivery(http.StatusBadGateway, "bad_gateway")},
-			admits: 2},
+			admits: 3, callbacks: 1},
 		{name: "conflict", answers: []func(http.ResponseWriter){refuseDelivery(http.StatusConflict, "stale_activity_delivery")},
 			admits: 1, abandoned: true},
 		{name: "server error then conflict", answers: []func(http.ResponseWriter){

@@ -143,7 +143,8 @@ func (r *workflowReplay) awaitSignalReceipt(name string, destination any, source
 		}
 		if err != nil {
 			r.fault = &workflowHistoryDecodeError{
-				event: "SignalReceived", sequence: delivery.receiptSequence, reason: "payload_type_mismatch", cause: err,
+				event: "SignalReceived", sequence: delivery.receiptSequence, reason: "payload_type_mismatch",
+				value: signalValue(name, destination), cause: err,
 			}
 			return 0, r.fault
 		}
@@ -179,7 +180,8 @@ func (r *workflowReplay) awaitSignalReceipt(name string, destination any, source
 	if err := step.signal.input.Decode(destination); err != nil {
 		// The applied event confirms the receipt's argument value.
 		r.fault = &workflowHistoryDecodeError{
-			event: "SignalReceived", sequence: step.signal.receiptSequence, reason: "payload_type_mismatch", cause: err,
+			event: "SignalReceived", sequence: step.signal.receiptSequence, reason: "payload_type_mismatch",
+			value: signalValue(name, destination), cause: err,
 		}
 		return 0, r.fault
 	}

@@ -252,27 +252,18 @@ func TestPublishedDevServerRunsFirstWorkflow(t *testing.T) {
 		endpoint string
 		token    string
 		fails    bool
-		legacy   bool
 		want     []string
 	}{
 		{name: "result", endpoint: server.Endpoint(), token: server.Token(), want: []string{"Hello, Durable Workflow!"}},
-		{name: "legacy names", endpoint: server.Endpoint(), token: server.Token(), legacy: true,
-			want: []string{"Hello, Durable Workflow!"}},
+		{name: "second run", endpoint: server.Endpoint(), token: server.Token(), want: []string{"Hello, Durable Workflow!"}},
 		{name: "missing server", endpoint: missing, token: server.Token(), fails: true,
-			want: []string{missing, "dw server:start-dev", "DURABLE_WORKFLOW_SERVER_URL", "Connection error"}},
-		{name: "missing token", endpoint: server.Endpoint(), fails: true,
-			want: []string{"DURABLE_WORKFLOW_AUTH_TOKEN is empty", "HTTP 401", "Set DURABLE_WORKFLOW_AUTH_TOKEN to the contents"}},
+			want: []string{missing, "is the Server running there?"}},
 		{name: "wrong token", endpoint: server.Endpoint(), token: "fixture-invalid-credential", fails: true,
-			want: []string{"HTTP 401", "Set DURABLE_WORKFLOW_AUTH_TOKEN to the contents"}},
+			want: []string{"HTTP 401", "the token is missing or wrong"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			run := exec.CommandContext(ctx, program)
-			run.Env = append(os.Environ(), "DURABLE_WORKFLOW_SERVER_URL="+tc.endpoint, "DURABLE_WORKFLOW_AUTH_TOKEN="+tc.token,
-				"DW_ENDPOINT=", "DW_AUTH_TOKEN=")
-			if tc.legacy {
-				run.Env = append(os.Environ(), "DURABLE_WORKFLOW_SERVER_URL=", "DURABLE_WORKFLOW_AUTH_TOKEN=",
-					"DW_ENDPOINT="+tc.endpoint, "DW_AUTH_TOKEN="+tc.token)
-			}
+			run.Env = append(os.Environ(), "DURABLE_WORKFLOW_SERVER_URL="+tc.endpoint, "DURABLE_WORKFLOW_AUTH_TOKEN="+tc.token)
 			if coverageDir != "" {
 				run.Env = append(run.Env, "GOCOVERDIR="+coverageDir)
 			}
