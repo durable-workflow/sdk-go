@@ -464,6 +464,11 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		children:      options.children,
 		groupPolicies: options.groupPolicies,
 	}
+	if r.observing && r.cancellation != nil && r.cancellation.delivery == 0 {
+		// The workflow doesn't know of the request before its delivery, and
+		// an observation can't ask for that. It reads the state at the wait.
+		r.cancellation = nil
+	}
 	if origin, ok := scheduleOrigin(commands); ok {
 		r.scheduleOrigin = &origin
 	}

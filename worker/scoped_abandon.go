@@ -40,20 +40,30 @@ func scopedAbandonRecorded(steps []replayStep) bool {
 	return false
 }
 
-// abandonedAfterDelivery reports a lifecycle event of a scoped abandon
-// activity that the scope's delivery already settled for the workflow.
+// abandonedAfterDelivery reports an abandon activity whose wait a delivery of
+// its scope's or the run's cancellation already settled for the workflow.
 func (step replayStep) abandonedAfterDelivery() bool {
-	return step.scopedAbandon() && step.scopeDelivery != nil && step.scopeDelivery.delivered != nil
+	return step.scopedAbandon() && step.scopeDelivery != nil && step.scopeDelivery.delivered != nil ||
+		step.leftBehind() && step.activity != nil
 }
 
-// recordAbandonedActivity reads a lifecycle event of a scoped abandon
-// activity after its scope's delivery. The activity still runs, so it may
+// deliveredAt is the history sequence of the delivery that ended the wait of
+// an activity for which abandonedAfterDelivery holds.
+func (step replayStep) deliveredAt() int {
+	if step.leftBehind() {
+		return step.cancellation.delivery
+	}
+	return step.scopeDelivery.delivered.event
+}
+
+// recordAbandonedActivity reads a lifecycle event of an abandon activity
+// after the delivery that ended its wait. The activity still runs, so it may
 // start, heartbeat, retry and finish while the workflow goes on. Its outcome
 // is checked like any activity outcome but does not change what the await
-// returned: the scope's cancellation.
+// returned: the cancellation.
 func (step *replayStep) recordAbandonedActivity(ctx context.Context, event historyEvent, payload stepEvent, reader replayPayloadReader) error {
 	activity := step.activity
-	if activity.lateOutcome || step.resolvedAt != step.scopeDelivery.delivered.event {
+	if activity.lateOutcome || step.resolvedAt != step.deliveredAt() {
 		return errors.New("abandoned scoped activity records an event after its outcome")
 	}
 	late := *step

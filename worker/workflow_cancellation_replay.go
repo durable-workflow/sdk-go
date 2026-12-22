@@ -341,6 +341,10 @@ func (cancel *cancellationReplay) bindGroup(steps []replayStep, groupTimers map[
 			if err := step.validateActivityStop(); err != nil {
 				return nil, err
 			}
+		case step.child != nil:
+			if err := step.validateChildCancellation(); err != nil {
+				return nil, err
+			}
 		case !groupTimers[cancel.Operation+index]:
 			return nil, errors.New("workflow cancellation did not settle its recorded group timer")
 		}

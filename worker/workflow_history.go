@@ -171,7 +171,7 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			}
 			continue
 		}
-		if settledByScope(event, steps) {
+		if settledByScope(event, steps) || settledByRunCancellation(event, steps) {
 			continue
 		}
 		if event.Kind == "ConditionWaitSatisfied" && !options.readConditionClock {
@@ -563,7 +563,7 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 				continue
 			}
 			if step.abandonedAfterDelivery() {
-				// The workflow went on after the scope's delivery while the
+				// The workflow went on after the delivery while the
 				// abandoned activity kept running.
 				if err := step.recordAbandonedActivity(ctx, event, payload, options.reader); err != nil {
 					return nil, nil, err

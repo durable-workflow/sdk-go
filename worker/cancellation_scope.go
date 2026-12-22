@@ -498,11 +498,11 @@ func lastOperation(steps []replayStep) int {
 }
 
 // settledByScope reports an event that reports a scoped operation's own
-// outcome after the scope stopped it. The workflow sees the scope's
-// cancellation at that operation instead.
+// outcome after the scope stopped it, or that its child moved to another run.
+// The workflow sees the scope's cancellation at that operation instead.
 func settledByScope(event historyEvent, steps []replayStep) bool {
 	switch event.Kind {
-	case "ActivityCancellationAcknowledged", "ChildRunCompleted", "ChildRunFailed", "ChildRunCancelled", "ChildRunTerminated":
+	case "ActivityCancellationAcknowledged", "ChildRunStarted", "ChildRunCompleted", "ChildRunFailed", "ChildRunCancelled", "ChildRunTerminated":
 	default:
 		return false
 	}

@@ -216,29 +216,31 @@ func childPolicy(policy string) string {
 // the cancellation it asked of an open child. ActivityCancellationAcknowledged
 // records an activity worker that acknowledged a cancellation only after the
 // run had closed. StartRejected records a duplicate start refused after the
-// run closed. The workflow authored none of them, so replay ends at the
-// outcome. An acknowledgement is dropped only when the run's outcome precedes
-// it; in an open run it is an ordinary activity stop. At least one event
+// run closed. An activity under the abandon policy can also run on after the
+// close, and Native records its events there. The workflow authored none of
+// them, so replay ends at the outcome. An activity's event is dropped only
+// when the run's outcome precedes it. At least one event
 // always remains. The message stream cursor advances of the completion that
 // closed the run, and the rejections of signals no wait took, follow its
 // outcome too, and are dropped with them.
 func withoutParentCloseRecords[E any](history []E, kind func(E) string) []E {
 	history = withoutClosingStreamCursors(history, kind)
 	end := len(history)
-	acknowledged := false
+	activity := false
 	for end > 1 {
 		switch kind(history[end-1]) {
 		case "ParentClosePolicyApplied", "ParentClosePolicyFailed", "ParentCloseCancellationRequested", "StartRejected":
 			end--
 			continue
-		case "ActivityCancellationAcknowledged":
+		case "ActivityCancellationAcknowledged", "ActivityStarted", "ActivityHeartbeatRecorded", "ActivityRetryScheduled",
+			"ActivityCompleted", "ActivityFailed", "ActivityTimedOut":
 			end--
-			acknowledged = true
+			activity = true
 			continue
 		}
 		break
 	}
-	if acknowledged && !workflowOutcomeEvent(kind(history[end-1])) {
+	if activity && !workflowOutcomeEvent(kind(history[end-1])) {
 		return withoutParentClosePolicies(history, kind)
 	}
 	return history[:end]
@@ -253,7 +255,8 @@ scan:
 	for i := len(history) - 1; i > 0; i-- {
 		switch event := kind(history[i]); event {
 		case "MessageCursorAdvanced", "SignalRejected", "ParentClosePolicyApplied", "ParentClosePolicyFailed", "StartRejected",
-			"ParentCloseCancellationRequested", "ActivityCancellationAcknowledged":
+			"ParentCloseCancellationRequested", "ActivityCancellationAcknowledged", "ActivityStarted", "ActivityHeartbeatRecorded",
+			"ActivityRetryScheduled", "ActivityCompleted", "ActivityFailed", "ActivityTimedOut":
 			continue
 		default:
 			if workflowOutcomeEvent(event) {
