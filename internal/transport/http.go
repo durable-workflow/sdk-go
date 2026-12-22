@@ -54,6 +54,15 @@ type HTTP struct {
 	// capabilities holds the server capabilities digest that worker-plane
 	// requests send (server#1262). Copies of the transport share it.
 	capabilities *capabilitiesDigest
+	// observeWorkerAnswer sees the status of every answered worker request.
+	observeWorkerAnswer func(ctx context.Context, path string, status int)
+}
+
+// ObserveWorkerAnswers calls observe with the path and the status of every
+// answered worker request of this transport. Set it before the transport is
+// shared between goroutines.
+func (c *HTTP) ObserveWorkerAnswers(observe func(ctx context.Context, path string, status int)) {
+	c.observeWorkerAnswer = observe
 }
 
 // leaseRequestPath matches the worker lease requests that prove the lease
@@ -338,6 +347,9 @@ func (c *HTTP) send(ctx context.Context, operation, method, path, header, versio
 		return 0, answer{}, &Error{Operation: operation, Endpoint: c.endpoint, Code: "request_failed", cause: err}
 	}
 	defer response.Body.Close()
+	if c.observeWorkerAnswer != nil && strings.HasPrefix(path, "/api/worker/") {
+		c.observeWorkerAnswer(ctx, path, response.StatusCode)
+	}
 	reply := readAnswer(response)
 	reply.sent = sent
 	if sent != nil {

@@ -68,7 +68,7 @@ func (r *Registration) observeActivityOnce(ctx context.Context, claim *activityC
 		protocolHeader, protocolVersion, claim.fence(), &status); err != nil {
 		var refusal *transport.Error
 		if ctx.Err() == nil && errors.As(err, &refusal) && refusal.StatusCode >= 400 &&
-			refusal.StatusCode < 500 && refusal.StatusCode != http.StatusTooManyRequests {
+			refusal.StatusCode < 500 && refusal.StatusCode != http.StatusTooManyRequests && !r.ridesOut(refusal) {
 			return activityStop{cause: errors.Join(ErrActivityWorkerLost, err)}
 		}
 		return activityStop{}

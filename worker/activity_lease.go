@@ -126,7 +126,7 @@ func (r *Registration) extendActivityLease(ctx context.Context, claim *activityC
 	if err := r.http.Request(request, operation, http.MethodPost, path, protocolHeader, protocolVersion, claim.fence(), &receipt); err != nil {
 		var refused *transport.Error
 		if ctx.Err() == nil && errors.As(err, &refused) && refused.StatusCode >= 400 &&
-			refused.StatusCode < 500 && refused.StatusCode != http.StatusTooManyRequests {
+			refused.StatusCode < 500 && refused.StatusCode != http.StatusTooManyRequests && !r.ridesOut(refused) {
 			if r.observeActivity {
 				if stop := r.observeActivityOnce(ctx, claim); stop.cause != nil {
 					return time.Time{}, stop

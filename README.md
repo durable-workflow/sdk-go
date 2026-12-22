@@ -1701,6 +1701,25 @@ Server asks for longer. The slot stays occupied meanwhile.
   worker gave up on the report.
 - A stopping worker gives up when `ShutdownTimeout` runs out.
 
+A Server that refuses the worker's token with 401 or 403 doesn't stop a running
+worker at once, so the worker survives a short fault in a proxy or a token that
+is being changed. It logs an error and tries again, with waits that grow to at
+most 10 seconds.
+
+- When one kind of request has been refused for 5 minutes, `Run` returns a
+  `*worker.TokenRefusedError` with the request's route and the status. The
+  error never contains the token.
+- Each kind of request counts by itself: workflow polls, activity polls, query
+  polls, completions, heartbeats and so on. A worker whose heartbeats are
+  refused stops, even if its polls succeed.
+- An answer that shows an accepted token starts the 5 minutes again for that
+  kind. A 5xx answer or a lost connection changes nothing.
+- `RefusedTokenTimeout` changes the time. A negative value stops at the first
+  refusal.
+- Claimed work goes on while its lease lasts. The worker sends a refused result
+  or completion again.
+- A refusal when the worker starts makes `Run` return at once.
+
 If only the Server's answer was lost, the outcome is still recorded once.
 
 ### Activity delivery

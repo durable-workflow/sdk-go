@@ -100,7 +100,13 @@ type Config struct {
 	// callbacks before cancellation, and for reports the Server hasn't
 	// answered. Zero defaults to 20 seconds.
 	ShutdownTimeout time.Duration
-	Logger          *slog.Logger
+	// RefusedTokenTimeout is how long a running worker keeps trying while the
+	// Server refuses one kind of its requests with 401 or 403. After that,
+	// Run returns a TokenRefusedError. Each kind of request counts by itself,
+	// so refused heartbeats stop a worker whose polls succeed. Zero defaults
+	// to five minutes. A negative value stops at the first refusal.
+	RefusedTokenTimeout time.Duration
+	Logger              *slog.Logger
 	// Metrics is configured independently for the worker. Leave the interface
 	// nil to disable observations. A typed nil still implements the interface.
 	Metrics metrics.Recorder
@@ -235,8 +241,12 @@ type Config struct {
 
 // Registration holds the Server's fence for one worker incarnation.
 type Registration struct {
-	http            *transport.HTTP
-	pollHTTP        *transport.HTTP
+	http     *transport.HTTP
+	pollHTTP *transport.HTTP
+	// refusedTokenTimeout is Config.RefusedTokenTimeout.
+	refusedTokenTimeout time.Duration
+	// followsToken is set once Run rides out a refused token.
+	followsToken    bool
 	workerID        string
 	taskQueue       string
 	pollTimeout     *int
@@ -944,7 +954,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		timeoutCleanup: timeoutCleanupAdvertised(ad.ServerCapabilities.TimeoutCleanup),
 	}
 	registered := &Registration{
-		http: httpClient, workerID: response.WorkerID, taskQueue: response.TaskQueue, pollTimeout: pollTimeout, token: response.Token,
+		http: httpClient, refusedTokenTimeout: config.RefusedTokenTimeout, workerID: response.WorkerID, taskQueue: response.TaskQueue, pollTimeout: pollTimeout, token: response.Token,
 		heartbeatEvery: heartbeatEvery,
 		activities:     declaration.ActivityHandlers, workflows: declaration.WorkflowHandlers,
 		queries:         declaration.QueryHandlers,

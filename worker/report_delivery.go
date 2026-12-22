@@ -46,7 +46,8 @@ func reportContext(taskContext context.Context, leaseExpires time.Time) (context
 }
 
 // deliverReport sends a report until the Server answers it or ctx ends. It
-// repeats a request that got no answer or a transient refusal, so send must
+// repeats a request that got no answer or a transient refusal, and in a
+// running worker one whose token was refused, so send must
 // send the same report each time and accept the answer to a repeated one.
 // repeated tells send that an earlier request may have been recorded.
 func (r *Registration) deliverReport(ctx context.Context, operation string, attrs []any, send func(ctx context.Context, repeated bool) error) error {
@@ -55,7 +56,7 @@ func (r *Registration) deliverReport(ctx context.Context, operation string, attr
 		request, cancel := context.WithTimeout(ctx, reportRequestBudget)
 		err := send(request, repeated)
 		cancel()
-		if err == nil || !transientReportFailure(err) {
+		if err == nil || !transientReportFailure(err) && !r.ridesOutRefusal(err) {
 			return err
 		}
 		attrs := append([]any{"worker_id", r.workerID, "operation", operation}, attrs...)

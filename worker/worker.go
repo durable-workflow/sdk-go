@@ -135,6 +135,7 @@ func (w *Worker) Stop(ctx context.Context) error {
 }
 
 func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, shutdownTimeout time.Duration) error {
+	r.followToken(stop)
 	taskContext, cancelTasks := context.WithCancelCause(context.WithoutCancel(ctx))
 	defer cancelTasks(ErrWorkerShutdown)
 	finished := make(chan struct{})
@@ -190,6 +191,9 @@ func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, s
 			stop(err)
 		}
 	}
+	if refused := refusedTokenCause(ctx); refused != nil {
+		return refused
+	}
 	if failure == nil && ctx.Err() == nil {
 		return errors.New("worker has no remaining task slots")
 	}
@@ -243,12 +247,16 @@ func advanceWorkerDrain(finished <-chan struct{}, grace time.Duration, cancelTas
 }
 
 func (r *Registration) poll(pollContext, taskContext context.Context, runOne func(context.Context, context.Context, *claimedTask) (bool, error)) error {
+	refusals := 0
 	for pollContext.Err() == nil {
 		var task claimedTask
 		worked, err := runOne(pollContext, taskContext, &task)
 		if task.retired {
 			// This slot's callback may still be running. The other slots continue.
 			return nil
+		}
+		if worked || err == nil {
+			refusals = 0
 		}
 		if err == nil {
 			if !worked && r.pollTimeoutSeconds() == 0 {
@@ -264,6 +272,11 @@ func (r *Registration) poll(pollContext, taskContext context.Context, runOne fun
 			// values, so the record carries only identifiers and a typed code.
 			attrs := append([]any{"worker_id", r.workerID}, task.attrs()...)
 			r.logger.WarnContext(pollContext, "Go worker task failed", append(attrs, failureAttrs(err)...)...)
+			continue
+		}
+		if r.ridesOutRefusal(err) {
+			refusals++
+			waitAfterRefusedToken(pollContext, refusals)
 			continue
 		}
 		var request *transport.Error
