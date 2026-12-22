@@ -208,14 +208,53 @@ jobs:
           go run -buildvcs=false -modfile="$RUNNER_TEMP/embedded-replay.mod" ./cmd/standalone_replay \
             "$GITHUB_WORKSPACE/.retained-replay-corpus/conformance/cross-release-replay/sets"
 
+  published-server:
+    name: Published Server
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ github.workflow }}-published-server-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    timeout-minutes: 10
+    container:
+      image: golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5
+      env:
+        GOTOOLCHAIN: local
+        GOFLAGS: -mod=readonly
+    services:
+      native:
+        # Native 3.74.0 with its default settings. The CLI's development
+        # server, which the other live tests use, advertises less.
+        image: ghcr.io/durable-workflow/server@sha256:ab0ee33d50f426e328b998ba6d1dd33452319bb39a587b95fe8c7087d571742b
+        env:
+          DB_CONNECTION: sqlite
+          DW_AUTH_TOKEN: ci-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+        with:
+          persist-credentials: false
+      - name: Run this commit's worker against the published Server
+        shell: bash
+        env:
+          DW_TEST_SERVER_URL: http://native:8080
+          DW_TEST_SERVER_TOKEN: ci-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          for (( attempt=1; attempt<=60; attempt++ )); do
+            if curl -fsS --max-time 1 "$DW_TEST_SERVER_URL/api/ready" >/dev/null 2>&1; then break; fi
+            if (( attempt == 60 )); then echo "the Server did not become ready" >&2; exit 1; fi
+            sleep 1
+          done
+          go test -count=1 -v -run '^TestPublishedServer' ./worker | tee published-server.log
+          grep -q '^--- PASS: TestPublishedServerRunsLocalActivities ' published-server.log
+
   target-branch-qualification:
     name: Target branch qualification
     if: ${{ always() }}
-    needs: [go]
+    needs: [go, published-server]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Require every supported Go release
+      - name: Require every supported Go release and the published Server
         env:
           GO_RESULT: ${{ needs.go.result }}
-        run: test "$GO_RESULT" = success
+          SERVER_RESULT: ${{ needs.published-server.result }}
+        run: test "$GO_RESULT" = success && test "$SERVER_RESULT" = success

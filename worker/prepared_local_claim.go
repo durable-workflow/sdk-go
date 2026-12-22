@@ -336,13 +336,11 @@ func (r *Registration) runLocalAttempts(ctx context.Context, path string, claim 
 			return workflowHistoryPage{}, supervisor.err
 		}
 	}
-	if supervisor.runCancelled {
-		// The run's cancellation reaches it through a new claim.
-		return workflowHistoryPage{}, errLocalClaimLost
-	}
-	if waiting {
+	if waiting && !supervisor.runCancelled {
 		return workflowHistoryPage{}, errPreparedWaiting
 	}
+	// When the run's cancellation stopped the attempts, the refreshed history
+	// has its request, and the claim goes on as a cancellation claim.
 	return r.refreshPrepared(ctx, path, claim, history, "")
 }
 
