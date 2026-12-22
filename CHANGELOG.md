@@ -6,6 +6,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.21.3] - 2026-12-22
+
+A patch release for runs that are cancelled or time out while a workflow task
+is running.
+
+**Who is affected:** every worker up to v1.21.2 that handles `CancellationError`
+to clean up, when
+
+1. the cancellation is requested while a workflow task is running, and that task
+   ends in a wait for a child workflow, `Parallel`, `Select`, `AwaitCondition`
+   or `AwaitSignal`. The cleanup starts up to 60 seconds late. If its cleanup
+   time is shorter than that, it never runs. The default is 600 seconds. A
+   workflow with `TimeoutCleanup` is affected in the same way.
+2. the workflow opens a cancellation scope after the cancellation was requested
+   and before it is delivered. The run closes without its cleanup. **You also
+   need Server 3.75.0.** With an earlier Server this doesn't change.
+
+**How to recognize an affected run:** it has a `CooperativeCancellationRequested`
+event. In the first case, `CooperativeCancellationDelivered` comes about a
+minute later or is missing, and the worker logged `Go worker task failed`. In
+the second case, the run closed as cancelled and the log names
+`cancellation_scope_run_not_active`.
+
+**What to do:** upgrade every worker. A run whose cleanup hasn't started yet gets
+its cleanup from the new worker, if the cleanup time isn't over. No repair is
+needed. A run that is closed stays closed: look for closed runs with
+`CooperativeCancellationRequested` and without `CooperativeCancellationDelivered`,
+and do their cleanup by hand.
+
+Histories that replay on v1.21.2 replay the same way.
+
 ### Fixed
 
 - A cancelled run keeps its cleanup when the cancellation is requested while a
@@ -3001,7 +3032,8 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.21.2...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.21.3...HEAD
+[1.21.3]: https://github.com/durable-workflow/sdk-go/compare/v1.21.2...v1.21.3
 [1.21.2]: https://github.com/durable-workflow/sdk-go/compare/v1.21.1...v1.21.2
 [1.21.1]: https://github.com/durable-workflow/sdk-go/compare/v1.21.0...v1.21.1
 [1.21.0]: https://github.com/durable-workflow/sdk-go/compare/v1.20.1...v1.21.0
