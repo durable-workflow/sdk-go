@@ -6,6 +6,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.21.6] - 2026-12-22
+
+A patch release for queries and update validators next to cancellation scopes,
+and for workers whose token is refused for a moment.
+
+**Who is affected:** workers from v1.7.0 to v1.21.5 whose workflows use
+cancellation scopes and answer queries or validate updates. Their runs go on
+correctly, but the answers can be wrong:
+
+- A query can return the state of the workflow's error path, although nothing
+  failed.
+- **An update validator that reads that state can refuse an update that is
+  fine.**
+- A query can fail with `query_rejected`.
+
+This happens when the query or the update arrives just before the workflow opens
+a scope or takes its first step in one, and while a cancelled activity in a scope
+is still stopping. Two more fixes concern workers without
+scopes: runs that lose their cleanup, and workers that stop when their token is
+refused.
+
+**How to recognize an affected answer:** a query returns a state that the run
+never reached, for example "compensating" in a run that completes normally. The
+run's history shows no trace of it. A refused update returns your validator's
+message to its caller.
+
+**What to do:** upgrade the workers. Runs need no repair. Send an update again
+that was refused by mistake.
+
 ### Changed
 
 - A running worker no longer stops at the first poll that the Server refuses
@@ -20,24 +49,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A query or an update check that arrives when the workflow is about to open a
+  cancellation scope, or to take its first step in one, sees the workflow's state
+  at that point. Before, the workflow got an error there that its own task
+  doesn't return, such as `cancellation_scope_execution_not_supported`. The query
+  then answered with the state of the failure path, and a validator could refuse
+  an update ([#528](https://github.com/durable-workflow/sdk-go/issues/528)).
+- Queries and update checks work while a cancelled activity in a cancellation
+  scope is still stopping. Before, each one failed with `query_rejected` until
+  the activity had stopped. After a cancelled child, a query no longer sees the
+  state after a failed child for a moment
+  ([#530](https://github.com/durable-workflow/sdk-go/issues/530)).
 - A cancelled run lost its cleanup when an activity with the policy
   `wait_cancellation_completed` ended in the moment before its worker noticed
   the cancellation. The Server refused the activity's outcome, and the worker
   never said that the activity had stopped, so the run waited until its cleanup
   time was over. The worker now acknowledges the stop
   ([#526](https://github.com/durable-workflow/sdk-go/issues/526)).
-- A query or an update check that arrives when the workflow is about to open a
-  cancellation scope, or to take its first step in one, sees the workflow's state
-  at that point. Before, the workflow got an error there that its own task
-  doesn't return, such as `cancellation_scope_execution_not_supported`. The query
-  then answered with the state of the failure path, and a validator could refuse
-  an update. The run itself wasn't affected
-  ([#528](https://github.com/durable-workflow/sdk-go/issues/528)).
-- Queries and update checks work while a cancelled activity in a cancellation
-  scope is still stopping. Before, each one failed with `query_rejected` until
-  the activity had stopped. After a cancelled child, a query no longer sees the
-  state after a failed child for a moment
-  ([#530](https://github.com/durable-workflow/sdk-go/issues/530)).
 
 ## [workflowtest 1.19.19] - 2026-12-22
 
