@@ -102,6 +102,7 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 		WorkerID          string `json:"worker_id"`
 		TaskQueue         string `json:"task_queue"`
 		TimeoutSeconds    int    `json:"timeout_seconds"`
+		PollRequestID     string `json:"poll_request_id"`
 		RegistrationToken string `json:"registration_token,omitempty"`
 	}{WorkerID: r.workerID, TaskQueue: r.taskQueue, TimeoutSeconds: r.pollTimeoutSeconds()}
 	var headers []transport.Header
@@ -120,8 +121,10 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	if err := enterSlot(pollContext, r.activityPoll); err != nil {
 		return false, err
 	}
+	poll.PollRequestID = r.activityPollRequest.current()
 	pollStart := time.Now()
 	err = r.pollTransport().Request(pollContext, "poll activity", http.MethodPost, "/api/worker/activity-tasks/poll", protocolHeader, protocolVersion, poll, &response, headers...)
+	r.activityPollRequest.answered(err)
 	<-r.activityPoll
 	r.recordPoll(pollContext, "activity", pollStart, response.Task != nil, err)
 	if err != nil {

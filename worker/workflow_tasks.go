@@ -144,6 +144,7 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 		WorkerID          string `json:"worker_id"`
 		TaskQueue         string `json:"task_queue"`
 		TimeoutSeconds    int    `json:"timeout_seconds"`
+		PollRequestID     string `json:"poll_request_id"`
 		RegistrationToken string `json:"registration_token,omitempty"`
 	}{WorkerID: r.workerID, TaskQueue: r.taskQueue, TimeoutSeconds: r.pollTimeoutSeconds()}
 	var headers []transport.Header
@@ -159,8 +160,10 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 	if err := enterSlot(pollContext, r.workflowPoll); err != nil {
 		return false, err
 	}
+	poll.PollRequestID = r.workflowPollRequest.current()
 	pollStart := time.Now()
 	err = r.pollTransport().Request(pollContext, "poll workflow", http.MethodPost, workflowTaskPath+"/poll", protocolHeader, r.workflowProtocol(), poll, &response, headers...)
+	r.workflowPollRequest.answered(err)
 	<-r.workflowPoll
 	r.recordPoll(pollContext, "workflow", pollStart, response.Task != nil, err)
 	if err != nil {

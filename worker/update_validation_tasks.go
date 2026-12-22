@@ -72,12 +72,14 @@ func (r *Registration) runOneUpdateValidation(pollContext, taskParent context.Co
 		WorkerID       string `json:"worker_id"`
 		TaskQueue      string `json:"task_queue"`
 		TimeoutSeconds int    `json:"timeout_seconds"`
-	}{WorkerID: r.workerID, TaskQueue: r.taskQueue, TimeoutSeconds: r.pollTimeoutSeconds()}
+		PollRequestID  string `json:"poll_request_id"`
+	}{WorkerID: r.workerID, TaskQueue: r.taskQueue, TimeoutSeconds: r.pollTimeoutSeconds(), PollRequestID: r.validationPollRequest.current()}
 	var response struct {
 		Task *updateValidationClaim `json:"task"`
 	}
 	start := time.Now()
 	err := r.pollTransport().Request(pollContext, "poll update validation", http.MethodPost, updateValidationPath+"/poll", protocolHeader, r.observationProtocol(), request, &response)
+	r.validationPollRequest.answered(err)
 	r.recordPoll(pollContext, "update_validation", start, response.Task != nil, err)
 	if err != nil || response.Task == nil {
 		return false, err

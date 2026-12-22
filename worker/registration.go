@@ -309,21 +309,23 @@ type Registration struct {
 	workflowSlot      chan struct{}
 	activityPoll      chan struct{}
 	workflowPoll      chan struct{}
-	querySlot         chan struct{}
-	sendQuerySlots    bool
-	closing           atomic.Bool
-	activityBusy      atomic.Int32
-	workflowBusy      atomic.Int32
-	queryBusy         atomic.Bool
-	activityRetired   atomic.Bool
-	workflowRetired   atomic.Int32
-	queryRetired      bool
-	warningAfter      time.Duration
-	logger            *slog.Logger
-	workflowTrace     func(context.Context, WorkflowTrace) func()
-	interceptors      []Interceptor
-	activityTrace     bool
-	traceCapability   tracewire.Capability
+	// The IDs of each family's open poll, guarded by its poll or slot channel.
+	activityPollRequest, workflowPollRequest, queryPollRequest, validationPollRequest pollRequest
+	querySlot                                                                         chan struct{}
+	sendQuerySlots                                                                    bool
+	closing                                                                           atomic.Bool
+	activityBusy                                                                      atomic.Int32
+	workflowBusy                                                                      atomic.Int32
+	queryBusy                                                                         atomic.Bool
+	activityRetired                                                                   atomic.Bool
+	workflowRetired                                                                   atomic.Int32
+	queryRetired                                                                      bool
+	warningAfter                                                                      time.Duration
+	logger                                                                            *slog.Logger
+	workflowTrace                                                                     func(context.Context, WorkflowTrace) func()
+	interceptors                                                                      []Interceptor
+	activityTrace                                                                     bool
+	traceCapability                                                                   tracewire.Capability
 
 	validationSlot    chan struct{}
 	validationRetired bool

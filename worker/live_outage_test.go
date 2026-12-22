@@ -1,6 +1,7 @@
 package worker_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -42,7 +43,11 @@ func newOutageProxy(t *testing.T, endpoint string) *outageProxy {
 	}
 	proxy := &outageProxy{}
 	forward := &httputil.ReverseProxy{
-		Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(target) },
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.SetURL(target)
+			// The proxy reads the answers, so its own client must decompress them.
+			r.Out.Header.Del("Accept-Encoding")
+		},
 		ModifyResponse: func(answer *http.Response) error {
 			if strings.HasSuffix(answer.Request.URL.Path, "/complete") {
 				body, err := io.ReadAll(answer.Body)
@@ -68,6 +73,28 @@ func newOutageProxy(t *testing.T, endpoint string) *outageProxy {
 	}))
 	t.Cleanup(proxy.Close)
 	return proxy
+}
+
+// loseTask loses the first poll answer that carries a task. The run then has
+// to finish long before the task's lease ends.
+func loseTask(path string) func(*outageProxy, *atomic.Int64) func(*testing.T) {
+	return func(proxy *outageProxy, _ *atomic.Int64) func(*testing.T) {
+		started := time.Now()
+		var lost atomic.Bool
+		proxy.lose = func(r *http.Request, answer *http.Response) bool {
+			if !strings.HasSuffix(r.URL.Path, path) {
+				return false
+			}
+			body, err := io.ReadAll(answer.Body)
+			answer.Body = io.NopCloser(bytes.NewReader(body))
+			return err == nil && bytes.Contains(body, []byte(`"task":{`)) && !lost.Swap(true)
+		}
+		return func(t *testing.T) {
+			if !lost.Load() || time.Since(started) > 20*time.Second {
+				t.Errorf("answer lost: %v; the run ended after %s", lost.Load(), time.Since(started))
+			}
+		}
+	}
 }
 
 // completions returns the answers to completions that contain text. It waits
@@ -144,6 +171,8 @@ func TestLiveOutagesKeepAnActivityResult(t *testing.T) {
 				}
 			}
 		},
+		"the answer that carries a workflow task is lost": loseTask("/workflow-tasks/poll"),
+		"the answer that carries an activity is lost":     loseTask("/activity-tasks/poll"),
 		"the answer to a workflow task is lost": func(proxy *outageProxy, _ *atomic.Int64) func(*testing.T) {
 			var lost atomic.Bool
 			proxy.lose = func(r *http.Request, _ *http.Response) bool {
