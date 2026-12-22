@@ -4,6 +4,18 @@ All notable changes to the Durable Workflow Go SDK are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [workflowtest 1.19.20] - 2026-12-22
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.20,
+tagged `workflowtest/v1.19.20`.
+
+### Changed
+
+- `workflowtest` requires Go SDK v1.22.1 (was v1.21.5). With v1.22.0,
+  `workflow.Patched` runs the new code for new runs, so a test that covers such a
+  place may need a fake for an activity that the new code calls. It still
+  downloads CLI 2.39.0 (Native 3.74.0).
+
 ## [1.22.1] - 2026-12-22
 
 **A short outage of the Server no longer ends a waiting client or costs a cancelled
