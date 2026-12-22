@@ -123,11 +123,11 @@ func TestObservationStopsAtScopeStepsThatAreNotRecordedYet(t *testing.T) {
 				Name: query.Name(), QueryArguments: queryArguments, workflowObservation: observation,
 			})
 			if fault != nil || abandoned {
-				t.Fatalf("query failed: %+v, abandoned=%t", fault, abandoned)
+				t.Errorf("query failed: %+v, abandoned=%t", fault, abandoned)
 			}
 			var phase string
 			if err := avro.Unmarshal(frame, &phase); err != nil || phase != test.want {
-				t.Fatalf("query observed %q (%v), want %q", phase, err, test.want)
+				t.Errorf("query observed %q (%v), want %q", phase, err, test.want)
 			}
 			refusal, invalid, abandoned := registration.executeUpdateValidation(t.Context(), &updateValidationClaim{
 				workflowObservation: observation, ID: "validation-1", UpdateID: "validation-1", Kind: "update_validation", Name: update.Name(),
