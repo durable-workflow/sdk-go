@@ -188,7 +188,9 @@ type localOutcome struct {
 }
 
 // renew renews the workflow task's lease. A refused renewal, or a
-// cancellation request the claim did not carry, ends the claim.
+// cancellation request the claim did not carry, ends the claim. Native takes a
+// task's heartbeat only with protocol 1.20, also when the worker negotiated
+// 1.24 for turn history.
 func (local *localActivities) renew() error {
 	if err := local.ctx.Err(); err != nil {
 		return errLocalClaimLost
@@ -200,7 +202,7 @@ func (local *localActivities) renew() error {
 		Cancellation json.RawMessage `json:"cancellation_request"`
 	}
 	err := r.http.Request(local.ctx, "heartbeat workflow task", http.MethodPost, local.path+"/heartbeat",
-		protocolHeader, r.workflowProtocol(), local.claim.workflowFence, &response)
+		protocolHeader, protocolVersion, local.claim.workflowFence, &response)
 	if err != nil || !response.Renewed || response.LeaseExpires.IsZero() {
 		return errors.Join(errLocalClaimLost, err)
 	}
@@ -227,7 +229,7 @@ func (local *localActivities) cancellationRequest() (json.RawMessage, error) {
 		Cancellation json.RawMessage `json:"cancellation_request"`
 	}
 	err := r.http.Request(local.ctx, "heartbeat workflow task", http.MethodPost, local.path+"/heartbeat",
-		protocolHeader, r.workflowProtocol(), local.claim.workflowFence, &response)
+		protocolHeader, protocolVersion, local.claim.workflowFence, &response)
 	if err != nil || !response.Renewed || response.LeaseExpires.IsZero() ||
 		len(response.Cancellation) == 0 || string(response.Cancellation) == "null" {
 		return nil, errors.Join(errLocalClaimLost, err)

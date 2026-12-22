@@ -6,6 +6,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.21.5] - 2026-12-22
+
+A patch release for local activities, which never finish on the published Server
+image.
+
+**Who is affected:** every worker from v1.10.0 to v1.21.4 that sets
+`worker.Config.LocalActivities` and calls `workflow.CallLocalActivity` outside a
+cancellation scope, with the Docker image of Durable Workflow Server 3.37.0 or
+later. No Server setting avoids it. The development server of the CLI up to
+2.39.0 isn't affected, so tests against it pass.
+
+**How to recognize an affected run:** the run stays `pending` or `waiting` at the
+local activity, and the worker logs `Go worker task failed` with
+`failure_reason=unsupported_protocol_version` for it again and again. The local
+activity itself hasn't run.
+
+**What to do:** upgrade the workers. Affected runs then go on by themselves,
+without a repair. If you can't upgrade yet, a worker from v1.13.0 can run the
+local activity in a cancellation scope or in `workflow.Parallel`. Add that only
+to new runs, or behind `workflow.GetVersion`.
+
+### Fixed
+
+- A worker renews the lease of a workflow task with worker protocol 1.20. It
+  sent 1.24 when it had negotiated turn history, and the Server refuses that
+  version for a task's heartbeat. A worker sends this heartbeat before, during
+  and after each local activity, so none could finish
+  ([#519](https://github.com/durable-workflow/sdk-go/issues/519)).
+
+### Tests
+
+- CI runs the worker of every commit against the published Server image, with its
+  default settings, in addition to the CLI's development server.
+
 ## [workflowtest 1.19.18] - 2026-12-22
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.18,

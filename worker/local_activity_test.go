@@ -30,13 +30,19 @@ type localServer struct {
 	// dropsStreams answers as a Server before server#1870, which does not
 	// advertise workflow_stream_directives.
 	dropsStreams bool
+	// turns negotiates worker protocol 1.24, as the published image does.
+	turns        bool
 	refuseRenew  atomic.Bool
 	renewals     atomic.Int32
 	mu           sync.Mutex
 	registration map[string]any
 	completion   map[string]any
-	failure      map[string]any
+	// completeProtocol is the protocol version of the completion.
+	completeProtocol string
+	failure          map[string]any
 }
+
+const localTurnsCapability = `"workflow_task_turns":{"supported":true,"minimum_protocol_version":"1.24"}`
 
 func (server *localServer) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 	body, _ := io.ReadAll(request.Body)
@@ -57,16 +63,27 @@ func (server *localServer) ServeHTTP(w http.ResponseWriter, request *http.Reques
 		if server.dropsStreams {
 			top = `{"workflow_streams":true}`
 		}
+		if server.turns {
+			capabilities += `,` + localTurnsCapability
+		}
 		_, _ = io.WriteString(w, `{"capabilities":`+top+`,"worker_protocol":{"version":"1.20","server_capabilities":{`+capabilities+`}}}`)
 	case "/api/worker/register":
 		server.mu.Lock()
 		server.registration = decode()
 		server.mu.Unlock()
-		_, _ = io.WriteString(w, `{"registered":true,"worker_id":"owner","task_queue":"queue","namespace":"default","runtime":"go","registration_token":"`+fixtureFence+`"}`)
+		negotiated := ""
+		if server.turns {
+			negotiated = `,"protocol_version":"` + workflowTurnsProtocol + `","server_capabilities":{` + localTurnsCapability + `}`
+		}
+		_, _ = io.WriteString(w, `{"registered":true,"worker_id":"owner","task_queue":"queue","namespace":"default","runtime":"go","registration_token":"`+fixtureFence+`"`+negotiated+`}`)
 	case workflowTaskPath + "/poll":
 		writeWorkflowClaimFixture(w, server.claim)
 	case workflowFixturePath + "/heartbeat":
 		server.renewals.Add(1)
+		if got := request.Header.Get(protocolHeader); got != protocolVersion {
+			// Native accepts no other version for a task's heartbeat.
+			server.t.Errorf("heartbeat protocol = %q", got)
+		}
 		fence := decode()
 		if fence["lease_owner"] != "owner" || fence["workflow_task_attempt"] != 2.0 {
 			server.t.Errorf("heartbeat fence = %v", fence)
@@ -81,6 +98,7 @@ func (server *localServer) ServeHTTP(w http.ResponseWriter, request *http.Reques
 	case workflowFixturePath + "/complete":
 		server.mu.Lock()
 		server.completion = decode()
+		server.completeProtocol = request.Header.Get(protocolHeader)
 		server.mu.Unlock()
 		_, _ = io.WriteString(w, `{"task_id":"task-1","run_id":"run-1","workflow_task_attempt":2,"recorded":true,"outcome":"completed"}`)
 	case workflowFixturePath + "/fail":
@@ -124,6 +142,20 @@ func runLocalWorkflow(t *testing.T, server *localServer, enabled bool,
 	}
 	_, err = worker.RunOneWorkflow(t.Context())
 	return server, err
+}
+
+// A worker that negotiated turn history renews its task's lease with the base
+// protocol, the only one Native takes there.
+func TestLocalActivityRenewsWithBaseProtocol(t *testing.T) {
+	server, err := runLocalWorkflow(t, &localServer{turns: true}, true, func(ctx workflow.Context) (string, error) {
+		return workflow.CallLocalActivity(ctx, localRef, localInput{})
+	}, func(context.Context, localInput) (string, error) { return "done", nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if server.renewals.Load() == 0 || server.completion == nil || server.completeProtocol != workflowTurnsProtocol {
+		t.Errorf("renewals = %d, completion = %v with protocol %q", server.renewals.Load(), server.completion, server.completeProtocol)
+	}
 }
 
 var localRef = durableworkflow.Activity[localInput, string]("fixture.local")
