@@ -243,7 +243,7 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 		}
 		if observed.requestID != "" {
 			outcome = "cancelled"
-			return true, r.acknowledgeActivityStop(taskContext, claim, observed.requestID)
+			return true, r.acknowledgeActivityStop(taskContext, claim, observed)
 		}
 		if observed.cause != nil {
 			return true, observed.cause
@@ -275,9 +275,9 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	} else {
 		reported = r.completeActivity(report, claim, result)
 	}
-	if requestID := r.stopBehindRefusal(taskContext, claim, reported); requestID != "" {
+	if stop := r.stopBehindRefusal(taskContext, claim, reported); stop.requestID != "" {
 		outcome = "cancelled"
-		return true, r.acknowledgeActivityStop(taskContext, claim, requestID)
+		return true, r.acknowledgeActivityStop(taskContext, claim, stop)
 	}
 	return true, reported
 }
