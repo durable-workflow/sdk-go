@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A task whose poll answer was lost starts at once. It used to wait until its
   lease ended: 5 minutes for an activity, 1 minute for a workflow task. Polls
   now carry a `poll_request_id` and repeat it after a lost answer.
+- A worker polls again after its connection goes silent. With an HTTP client
+  that has no timeout, which is the default, a poll could wait for as long as
+  the connection stayed open. A poll now ends 30 seconds after the wait it asked
+  the Server for. A timeout that you set on `HTTPClient` still applies.
 - A stopping worker keeps trying until `ShutdownTimeout`. `RunOneActivity` and
   `RunOneWorkflow` can now take until the claim ends to return while the Server
   is unreachable. Cancel their context to stop them within 5 seconds.

@@ -7,7 +7,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/worker/internal/registrationtest/alpha"
 	"go.durable-workflow.com/sdk/workflow"
 )
 
@@ -60,4 +63,65 @@ func TestAPollKeepsItsRequestIDUntilItIsAnswered(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAPollEndsSoonAfterTheServersWait(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name               string
+		wait, client, want time.Duration
+	}{
+		{"the default wait", 0, 0, 31 * time.Second},
+		{"the longest wait", time.Minute, 0, 90 * time.Second},
+		{"no wait", -1, 0, 30 * time.Second},
+		{"a client with its own timeout", 0, 10 * time.Second, 10 * time.Second},
+		{"a client timeout shorter than the wait", time.Minute, 10 * time.Second, 65 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			polls := 0
+			client := &http.Client{Timeout: tc.client, Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				answer := httptest.NewRecorder()
+				switch {
+				case r.URL.Path == "/api/cluster/info":
+					_, _ = io.WriteString(answer, `{"worker_protocol":{"version":"1.20","server_capabilities":{"query_tasks":true,"worker_deregistration_fencing":{"supported":true}}}}`)
+				case r.URL.Path == "/api/worker/register":
+					_ = json.NewEncoder(answer).Encode(workerReceipt())
+				default:
+					polls++
+					deadline, _ := r.Context().Deadline()
+					if left := time.Until(deadline); left > tc.want || left < tc.want-5*time.Second {
+						t.Errorf("%s may take %s, want %s", r.URL.Path, left, tc.want)
+					}
+					_, _ = io.WriteString(answer, `{"task":null}`)
+				}
+				return answer.Result(), nil
+			})}
+			var registry Registry
+			if err := RegisterActivity(&registry, durableworkflow.Activity[input, string]("billing.charge"), alpha.Run); err != nil {
+				t.Fatal(err)
+			}
+			registerInvoiceWorkflow(t, &registry)
+			r, err := Register(t.Context(), &registry, Config{
+				Endpoint: "http://server.test", WorkerID: "fixture-worker", TaskQueue: "queue", PollTimeout: tc.wait, HTTPClient: client,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, poll := range []func(context.Context) (bool, error){r.RunOneWorkflow, r.RunOneActivity} {
+				if _, err := poll(t.Context()); err != nil {
+					t.Error(err)
+				}
+			}
+			if polls != 2 {
+				t.Errorf("%d polls, want 2", polls)
+			}
+		})
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
+	return f(request)
 }

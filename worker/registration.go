@@ -34,6 +34,10 @@ const (
 	outcomeInputCapability   = "command_outcome_turn_inputs"
 	stagedPatchesCapability  = "staged_workflow_patches"
 	workerPollResponseBudget = 5 * time.Second
+	// silentPollBudget is how much longer than the Server's wait a poll may
+	// take when the HTTP client has no timeout. It leaves time for a large
+	// history page on a slow connection.
+	silentPollBudget = 30 * time.Second
 )
 
 var registrationTokenPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
@@ -64,9 +68,12 @@ type Config struct {
 	// PollTimeout is how long the Server may hold a poll open while it waits
 	// for a task. Zero uses the one-second default. A negative value requests
 	// an immediate poll. Other values must be whole seconds up to one minute.
+	// The worker sends its wait with each poll, so the Server's
+	// DW_WORKER_POLL_TIMEOUT doesn't change it.
 	// With an explicit setting and a finite HTTP client timeout, polls get at
-	// least five additional seconds to receive the response. The request
-	// context can still cancel a poll.
+	// least five additional seconds to receive the response. If the HTTP
+	// client has no timeout, a poll ends 30 seconds after this wait. The
+	// request context can still cancel a poll.
 	PollTimeout time.Duration
 	// MaxConcurrentWorkflowTasks is the number of workflow tasks the worker
 	// runs at once. MaxConcurrentActivityTasks is the same limit for
@@ -997,8 +1004,11 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		sendQuerySlots: request.QuerySlots > 0 && response.ServerCapabilities.QueryTaskSlots,
 		warningAfter:   warningAfter, logger: logger,
 	}
+	// The Server answers a poll within the wait it asks for, so a poll that
+	// takes much longer has lost its connection.
+	registered.pollHTTP = httpClient.WithTimeoutIfUnlimited(time.Duration(registered.pollTimeoutSeconds())*time.Second + silentPollBudget)
 	if pollTimeout != nil {
-		registered.pollHTTP = httpClient.WithMinimumTimeout(time.Duration(*pollTimeout)*time.Second + workerPollResponseBudget)
+		registered.pollHTTP = registered.pollHTTP.WithMinimumTimeout(time.Duration(*pollTimeout)*time.Second + workerPollResponseBudget)
 	}
 	sessionsConfirmed := config.WorkerSessions && slices.Contains(response.Capabilities, workerSessionsCapability)
 	for _, capability := range sessionCapabilities {
