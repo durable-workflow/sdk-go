@@ -169,7 +169,7 @@ func TestCancellationScopeRefusesUnsupportedMembers(t *testing.T) {
 			result := runScopeWorkflow(t, history, replayOptions{cooperativeCancellation: true, cancellationScopes: capability},
 				func(ctx workflow.Context, _ *workflow.CancellationScope) error { return test.body(ctx) })
 			var refused *workflow.CancellationScopeError
-			if !errors.As(result.err, &refused) || refused.Reason != test.reason || !result.workflowReturnedError {
+			if !errors.As(result.err, &refused) || refused.Reason != test.reason || result.workflowReturnedError {
 				t.Fatalf("result = %+v, err = %v", result, result.err)
 			}
 		})

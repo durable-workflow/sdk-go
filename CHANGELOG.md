@@ -6,6 +6,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**A step that the worker can't run is no longer an error in your workflow.** This
+is for workflows that use cancellation scopes.
+
+- **Before,** the workflow got a `*workflow.CancellationScopeError`, for example
+  when it opened a scope with a Server that doesn't support scopes, or called a
+  local activity in a scope on a worker without local activities. Code that
+  handles errors took that for a failure: a saga compensated steps that had
+  succeeded. Later the run could get stuck, because its next replay expected the
+  refused step and stopped with `recorded_command_mismatch`.
+- **Now,** the workflow task fails, the worker logs the reason, and the Server
+  retries the task. A worker that can run the step goes on with the run.
+- **If you caught the error on purpose,** for example to go on without a scope,
+  remove that code. The run now waits at this step until a suitable worker or
+  changed workflow code takes over. The workflow still gets the error when the
+  options of `Cancel` are invalid, and when it opens a scope after the run's
+  cancellation was delivered.
+
+**Before you upgrade,** finish or terminate the open runs that use cancellation
+scopes. Workflows without scopes need nothing: their histories replay the same
+way.
+
+### Changed
+
+- A step that the worker refuses in a cancellation scope, or a scope that it
+  can't open, fails the workflow task instead of returning a
+  `*workflow.CancellationScopeError`
+  ([.github#917](https://github.com/durable-workflow/.github/issues/917)).
+
+### Fixed
+
+- A new step in a cancelled scope returns the scope's cancellation at once.
+  Before, the Server refused the step when the code went on in the scope, for
+  example because an activity had completed just before the cancellation, and the
+  run got stuck without its cleanup. A shielded scope can now open inside a
+  cancelled one. A workflow that starts more than 1,000 steps in a cancelled scope
+  fails its task with an error that names the scope
+  ([.github#916](https://github.com/durable-workflow/.github/issues/916)).
+
 ## [1.21.6] - 2026-12-22
 
 A patch release for queries and update validators that fail or see the wrong

@@ -70,8 +70,7 @@ type LocalActivityOptions struct {
 // retry decision, but not ApplicationError.Details. Cancelling the scope
 // stops the callback by cancelling its context, under the call's
 // CancellationPolicy. Without the prepared path, a local activity in a
-// scope or in Parallel returns a *CancellationScopeError or fails the
-// workflow task. Local activities can't run in a selection.
+// scope or in Parallel fails the workflow task. Local activities can't run in a selection.
 func CallLocalActivity[In, Out any](ctx Context, ref durableworkflow.ActivityRef[In, Out], input In) (Out, error) {
 	defer workflowcontext.Pause(ctx.state())()
 	return callLocalActivity(ctx, ref, input, LocalActivityOptions{}, workflowcontext.Caller())

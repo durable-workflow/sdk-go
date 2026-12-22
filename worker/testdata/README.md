@@ -331,19 +331,8 @@ Each export is one branch of `scopeLiveScoped` in
 | `run` | Run cancellation reaches the scope's timer through a scope delivery, then the run's own delivery reaches the next activity outside the scope. A late scope opening is refused with `cancellation_scope_run_not_active`, a cleanup activity runs, and the run closes cancelled. | `51677a5a7e62fc9a211e33ae1030a83deb22e028da6fe86e36878e6c54b19d97` |
 | `shielded` | Run cancellation leaves a shielded scope's 8-second timer running. It fires, and the run's cancellation reaches the activity after it. | `a0dbfb8ec5cea852b6f162e9c7ae923ab03e7b01f5d1ab6c5462e57da02a932c` |
 | `can` | The successor of a run that completed a scope and continued as new. It opens its own scope at sequence 1. | `e7527c4808771e005589b3987cc38f16142cf5c4673497b099058fcb03c4a89e` |
-| `refused-signal` | `workflow.AwaitSignal` inside a scope returns `cancellation_scope_member_not_supported`, and the run returns that reason. | `70c5c4e3d04b7011f4d77da862a44b2eb7120fbf2d25dbdc5f4ce66a7d8e661b` |
-| `refused-abandon` | A scoped activity with `ActivityCancellationAbandon` returns `cancellation_scope_activity_abandon_not_supported`. | `e0d1a14eabc12168ef39f8c69f1520f738a47303310fe3bab394ccb0b80c4c49` |
 
-`native-3.57.0-scope-unsupported-export.json` (SHA-256
-`8d666629965a83a3b11b8681a0724df3c656a613cc3ba2bab9a5f367e74e5fb0`) was
-recorded the same way on the published `durableworkflow/server:3.57.0`
-(`sha256:50e353f1dc3b243867200b2573fffe047c2b567655e2dc2e57d8ab94175fd3ac`),
-which has no `cancellation_scopes` block. Opening a scope returns
-`cancellation_scope_execution_not_supported`, nothing is recorded, and the run
-completes with that reason.
-
-`TestNativeCancellationScopeExportsReplay` and
-`TestNative357CancellationScopeRefusalReplays` replay them. Changed workflows
+`TestNativeCancellationScopeExportsReplay` replays them. Changed workflows
 and changed histories are refused by
 `TestCancellationScopeReplayRefusesAChangedWorkflow` and
 `TestCancellationScopeReplayRefusesChangedHistory`.
@@ -939,3 +928,13 @@ defines the workflow and the signal that recorded them.
 | `native-3.73.0-condition-group-signal-after-timeout-export.json` | `a84ff4efc517719b785ba63931e94e764eaf8a70c164eeeb18fc3ae500f61bf7` | The same, with the signal after both timeouts. |
 | `native-3.73.0-condition-group-signals-around-timeout-export.json` | `50b0a77975ee7cc2106a985a8b57340b3c32f82d903284a26f3ab59f21fc47a6` | The same, with one signal before the timeouts and one after them. |
 | `native-3.73.0-condition-group-cancelled-export.json` | `3f29cafb93b4799ae218d141964865a93806da7119f8aec98e09003d89341e7d` | The run is cancelled while a group waits for its timer. The other member is a condition that already holds, so the group recorded one operation. |
+
+## A step after a scope's cancellation
+
+`native-3.75.0-go-step-after-scope-delivery-export.json` (SHA-256
+`47fa0edfb81172ea4347ba76f5aa008789fc31d9df17a7141cbca6e62b19b5bb`) is an
+unmodified history export of a run by Go v1.21.5, from a build of the Server
+3.75.0 release. The run's cancellation is requested while an activity runs in a
+cancellation scope, and the activity completes before the scope's cancellation
+is delivered. `cancelled_scope_test.go` replays it with workflows that start
+another step in the scope.

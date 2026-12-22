@@ -456,7 +456,7 @@ func TestServiceOperationCommand(t *testing.T) {
 }
 
 // Native's scope guard refuses a service call as a scope member, so the
-// workflow gets the refusal before anything is sent.
+// task fails before anything is sent.
 func TestServiceOperationRefusesACancellationScope(t *testing.T) {
 	history := append(scopeTestStart(), scopeOpened(t, 3, 1, "scope-1", rootScope, false))
 	result := runScopeWorkflow(t, history, replayOptions{cooperativeCancellation: true, cancellationScopes: scopeCapability(), serviceOperations: true},
@@ -466,7 +466,7 @@ func TestServiceOperationRefusesACancellationScope(t *testing.T) {
 		})
 	var refused *workflow.CancellationScopeError
 	if !errors.As(result.err, &refused) || refused.Reason != workflow.CancellationScopeMemberNotSupported ||
-		!result.workflowReturnedError || result.command != nil {
+		result.workflowReturnedError || result.command != nil {
 		t.Fatalf("result = %+v, err = %v", result, result.err)
 	}
 }

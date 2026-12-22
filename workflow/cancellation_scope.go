@@ -39,6 +39,11 @@ const (
 // CancellationScopeError reports a scope operation that the worker refused
 // before it reached the Server. Nothing is recorded in history. Reason is one
 // of the CancellationScope* constants.
+//
+// Workflow code gets it only for CancellationScopeInvalidRequest and
+// CancellationScopeRunNotActive. For the other reasons this worker can't run
+// the step: the workflow task fails with the error, the worker logs it, and the
+// Server retries the task, so another worker can go on with the run.
 type CancellationScopeError struct {
 	Reason  string
 	Message string
@@ -139,15 +144,21 @@ func (scope *CancellationScope) Cancel(ctx Context, options ScopeCancelOptions) 
 //
 // The Server must advertise cancellation_scopes version 1 (a Native release
 // after 3.57.0) to a worker that negotiated cooperative cancellation. Otherwise
-// WithCancellationScope returns a *CancellationScopeError with reason
-// CancellationScopeNotSupported and runs nothing.
+// the workflow task fails with reason CancellationScopeNotSupported, and the
+// body doesn't run.
 //
-// Inside a scope, Parallel, All and Select return a
-// *CancellationScopeError. Use the context from outside the scope for them.
+// Inside a scope, Parallel, All and Select fail the workflow task. Use the
+// context from outside the scope for them.
+//
+// After the scope's cancellation is delivered, no new step starts in it: each
+// one returns the same *CancellationError at once. A shielded scope can still
+// open, and belongs to the nearest enclosing scope that isn't cancelled, or to
+// the run. A workflow that starts more than 1,000 steps in a cancelled scope
+// without any other progress fails its task.
 //
 // An activity in a scope can use ActivityCancellationAbandon when the Server
 // lists abandon in its scoped activity cancellation policies (Native 3.67.0
-// and later); otherwise it returns a *CancellationScopeError with reason
+// and later); otherwise the workflow task fails with reason
 // CancellationScopeActivityAbandonNotSupported. The scope's cancellation
 // does not stop such an activity: it keeps running until its
 // schedule-to-close timeout, and its outcome is recorded. Awaiting it
@@ -173,8 +184,8 @@ func (scope *CancellationScope) Cancel(ctx Context, options ScopeCancelOptions) 
 // its name, as when no wait is open. A scoped condition wait is
 // resolved by signals, its timeout or the scope's cancellation, not by an
 // update handler: the Server does not settle a scoped condition wait from
-// an update. With an older Server, a wait that would open in a scope
-// returns a *CancellationScopeError with reason
+// an update. With an older Server, the workflow task fails when a wait would
+// open in a scope, with reason
 // CancellationScopeMemberNotSupported. A condition that already holds, or
 // a signal already delivered, opens no wait and needs no support.
 //
