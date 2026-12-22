@@ -40,7 +40,7 @@ applied at a parallel group, and large payloads stored in the dev server's
 local external payload storage, and large update and side-effect results
 stored by reference. CLI 2.39.0's development server reports its embedded
 Native release ([cli#202](https://github.com/durable-workflow/cli/issues/202)),
-which the result offload needs. The live checks also cover the Go SDK v1.21.3
+which the result offload needs. The live checks also cover the Go SDK v1.21.4
 features against Native 3.74.0: repair, immediate cancel, memo and search
 attribute upserts, ranged versions, continue-as-new options, the history
 budget, timeout cleanup, child workflow options, parallel failure policies,

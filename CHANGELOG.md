@@ -6,6 +6,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [workflowtest 1.19.18] - 2026-12-22
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.18,
+tagged `workflowtest/v1.19.18`.
+
+### Changed
+
+- `workflowtest` requires Go SDK v1.21.4 (was v1.21.3). A cancelled run no
+  longer gets stuck when the child workflow or the `abandon` activity it waited
+  for finishes during the cleanup
+  ([#515](https://github.com/durable-workflow/sdk-go/issues/515)). It still
+  downloads CLI 2.39.0 (Native 3.74.0).
+
 ## [1.21.4] - 2026-12-22
 
 A patch release for cancelled runs that leave a child workflow or an activity
