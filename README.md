@@ -53,7 +53,7 @@ into an empty directory to run the sample with the installed Go SDK.
 
 ```sh
 go mod init hello-workflow
-go get go.durable-workflow.com/sdk@v1.21.6
+go get go.durable-workflow.com/sdk@v1.22.0
 DURABLE_WORKFLOW_SERVER_URL="http://127.0.0.1:PORT" DURABLE_WORKFLOW_AUTH_TOKEN="$(cat /path/to/workdir/token)" go run .
 ```
 

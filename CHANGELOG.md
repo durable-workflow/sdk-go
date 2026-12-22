@@ -4,7 +4,7 @@ All notable changes to the Durable Workflow Go SDK are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.22.0] - 2026-12-22
 
 **A step that the worker can't run is no longer an error in your workflow.** This
 is for workflows that use cancellation scopes.
@@ -26,6 +26,11 @@ is for workflows that use cancellation scopes.
 **Before you upgrade,** finish or terminate the open runs that use cancellation
 scopes. Workflows without scopes need nothing: their histories replay the same
 way.
+
+**Runs that already went on after such an error can't be replayed any more,** with
+this release or an earlier one. You recognize them by the reason
+`recorded_command_mismatch` in the worker's log. They don't go on by themselves
+or after a repair, so terminate them and start them again if you still need them.
 
 ### Changed
 
