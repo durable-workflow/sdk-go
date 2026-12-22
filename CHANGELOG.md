@@ -6,6 +6,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- An activity that ends while the Server can't be reached keeps its result
+  ([#496](https://github.com/durable-workflow/sdk-go/issues/496)). The worker
+  sent the result once, and again only after a 503. After a short outage the
+  activity failed or ran a second time when its lease ended, up to 5 minutes
+  later. The worker now repeats a result, a failure and a workflow task's
+  completion after a lost connection or a transient Server error, until the
+  Server answers or the claim ends. It waits up to 4 seconds between requests,
+  or as long as the Server asks.
+- A result whose answer was lost is recorded once, and the repeated request
+  counts as delivered.
+- A task whose poll answer was lost starts at once. It used to wait until its
+  lease ended: 5 minutes for an activity, 1 minute for a workflow task. Polls
+  now carry a `poll_request_id` and repeat it after a lost answer.
+- A worker polls again after its connection goes silent. With an HTTP client
+  that has no timeout, which is the default, a poll could wait for as long as
+  the connection stayed open. A poll now ends 30 seconds after the wait it asked
+  the Server for. A timeout that you set on `HTTPClient` still applies.
+- A stopping worker keeps trying until `ShutdownTimeout`. `RunOneActivity` and
+  `RunOneWorkflow` can now take until the claim ends to return while the Server
+  is unreachable. Cancel their context to stop them within 5 seconds.
+
 ## [1.21.1] - 2026-12-22
 
 A patch release. It fixes three ways in which a `Parallel` group left a run

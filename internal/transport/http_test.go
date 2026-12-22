@@ -35,6 +35,17 @@ func TestWithMinimumTimeoutKeepsTheOriginalClient(t *testing.T) {
 	}
 }
 
+func TestWithTimeoutIfUnlimitedKeepsTheClientsOwnTimeout(t *testing.T) {
+	const limit = 31 * time.Second
+	for original, want := range map[time.Duration]time.Duration{0: limit, time.Second: time.Second, time.Minute: time.Minute} {
+		client := &http.Client{Timeout: original}
+		limited := (&HTTP{http: client}).WithTimeoutIfUnlimited(limit)
+		if limited.http.Timeout != want || client.Timeout != original {
+			t.Errorf("original %s: got timeout %s with original left at %s, want %s", original, limited.http.Timeout, client.Timeout, want)
+		}
+	}
+}
+
 type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(request *http.Request) (*http.Response, error) {

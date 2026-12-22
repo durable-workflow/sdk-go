@@ -119,7 +119,7 @@ func TestActivityReportRetryDoesNotOutliveTheLease(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if waitForReportRetry(ctx, 6) {
+	if waitForReportRetry(ctx, 0, &transport.Error{RetryAfterSeconds: 6}) {
 		t.Fatal("retried after the lease would have expired")
 	}
 }

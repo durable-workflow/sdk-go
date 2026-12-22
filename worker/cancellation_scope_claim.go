@@ -253,7 +253,7 @@ func (r *Registration) checkpointScopePrefix(ctx context.Context, path string, c
 	if err := r.prepareWorkflowCommands(commands); err != nil {
 		return workflowHistoryPage{}, err
 	}
-	if err := r.uploadWorkflowResults(ctx, commands); err != nil {
+	if err := r.uploadWorkflowResults(ctx, claim, commands); err != nil {
 		return workflowHistoryPage{}, err
 	}
 	body := struct {

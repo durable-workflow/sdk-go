@@ -83,12 +83,14 @@ func (r *Registration) runOneQuery(pollContext, taskParent context.Context, clai
 		WorkerID       string `json:"worker_id"`
 		TaskQueue      string `json:"task_queue"`
 		TimeoutSeconds int    `json:"timeout_seconds"`
-	}{WorkerID: r.workerID, TaskQueue: r.taskQueue, TimeoutSeconds: r.pollTimeoutSeconds()}
+		PollRequestID  string `json:"poll_request_id"`
+	}{WorkerID: r.workerID, TaskQueue: r.taskQueue, TimeoutSeconds: r.pollTimeoutSeconds(), PollRequestID: r.queryPollRequest.current()}
 	var response struct {
 		Task *queryClaim `json:"task"`
 	}
 	pollStart := time.Now()
 	err = r.pollTransport().Request(pollContext, "poll query", http.MethodPost, queryTaskPath+"/poll", protocolHeader, r.observationProtocol(), request, &response)
+	r.queryPollRequest.answered(err)
 	r.recordPoll(pollContext, "query", pollStart, response.Task != nil, err)
 	if err != nil {
 		return false, err

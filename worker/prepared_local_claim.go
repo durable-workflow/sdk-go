@@ -157,7 +157,7 @@ func (r *Registration) checkpointLocal(ctx context.Context, path string, claim *
 	if err := r.prepareWorkflowCommands(commands); err != nil {
 		return workflowHistoryPage{}, err
 	}
-	if err := r.uploadWorkflowResults(ctx, commands); err != nil {
+	if err := r.uploadWorkflowResults(ctx, claim, commands); err != nil {
 		return workflowHistoryPage{}, err
 	}
 	kind := "local"

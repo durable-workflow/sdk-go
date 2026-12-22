@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
 	"strconv"
 	"strings"
 
@@ -115,13 +116,17 @@ func (r *Registration) offloadsResults() bool {
 	return r.offloadResults || r.payloadCodec.Protector != nil
 }
 
-func (r *Registration) uploadWorkflowResults(ctx context.Context, commands []workflowCommand) error {
+func (r *Registration) uploadWorkflowResults(ctx context.Context, claim *workflowClaim, commands []workflowCommand) error {
 	for i := range commands {
 		result := commands[i].Result
 		if !r.offloadsWorkflowResult(commands[i].Type, result) {
 			continue
 		}
-		_, reference, err := r.http.UploadExternalPayload(ctx, r.payloadStorage.Storage.Transport, result.Blob)
+		var reference json.RawMessage
+		err := r.deliverReport(ctx, "upload workflow result", (&claimedTask{workflow: claim}).attrs(), func(ctx context.Context, _ bool) (err error) {
+			_, reference, err = r.http.UploadExternalPayload(ctx, r.payloadStorage.Storage.Transport, result.Blob)
+			return err
+		})
 		if err != nil {
 			return err
 		}

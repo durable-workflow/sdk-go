@@ -74,6 +74,9 @@ type avroEnvelope struct {
 // before the reply arrives, the worker releases the delivery and returns an
 // error wrapping ErrActivityDeliveryAbandoned, and the activity goes back to
 // its queue without an attempt or a retry.
+//
+// While the Server can't be reached, RunOneActivity sends the result again
+// until the activity's lease ends. If ctx ends, it gives up within 5 seconds.
 func (r *Registration) RunOneActivity(ctx context.Context) (bool, error) {
 	return r.runOneActivity(ctx, ctx, nil, nil)
 }
@@ -99,6 +102,7 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 		WorkerID          string `json:"worker_id"`
 		TaskQueue         string `json:"task_queue"`
 		TimeoutSeconds    int    `json:"timeout_seconds"`
+		PollRequestID     string `json:"poll_request_id"`
 		RegistrationToken string `json:"registration_token,omitempty"`
 	}{WorkerID: r.workerID, TaskQueue: r.taskQueue, TimeoutSeconds: r.pollTimeoutSeconds()}
 	var headers []transport.Header
@@ -117,8 +121,10 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	if err := enterSlot(pollContext, r.activityPoll); err != nil {
 		return false, err
 	}
+	poll.PollRequestID = r.activityPollRequest.current()
 	pollStart := time.Now()
 	err = r.pollTransport().Request(pollContext, "poll activity", http.MethodPost, "/api/worker/activity-tasks/poll", protocolHeader, protocolVersion, poll, &response, headers...)
+	r.activityPollRequest.answered(err)
 	<-r.activityPoll
 	r.recordPoll(pollContext, "activity", pollStart, response.Task != nil, err)
 	if err != nil {
@@ -257,20 +263,16 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	}
 
 	endSession()
-	reportDeadline := leaseExpires
-	if budget := time.Now().Add(5 * time.Second); budget.Before(reportDeadline) {
-		reportDeadline = budget
-	}
-	reportContext, reportCancel := context.WithDeadline(context.WithoutCancel(taskContext), reportDeadline)
-	defer reportCancel()
-	if err := reportContext.Err(); err != nil {
+	report, stopReport := reportContext(taskContext, leaseExpires)
+	defer stopReport()
+	if err := report.Err(); err != nil {
 		return true, fmt.Errorf("%w: %w", errActivityLeaseExpiredBeforeReport, errors.Join(err, failed))
 	}
 	if failed != nil {
 		outcome = "failed"
-		return true, r.failActivity(reportContext, claim, failed, activityContext.Err() != nil)
+		return true, r.failActivity(report, claim, failed, activityContext.Err() != nil)
 	}
-	return true, r.completeActivity(reportContext, claim, result)
+	return true, r.completeActivity(report, claim, result)
 }
 
 func (r *Registration) completeActivity(ctx context.Context, claim *activityClaim, result []byte) error {
@@ -307,8 +309,12 @@ func (r *Registration) completeActivity(ctx context.Context, claim *activityClai
 		if claim.Namespace == "" || !strings.EqualFold(claim.Namespace, r.namespace) {
 			return r.http.WrapError("upload activity result", "invalid_activity_claim", nil)
 		}
-		reference, err := r.http.UploadExternalActivityResult(ctx, storage.Transport, sealed,
-			transport.ActivityUploadFence{TaskID: claim.TaskID, AttemptID: claim.AttemptID, Owner: claim.LeaseOwner})
+		var reference json.RawMessage
+		err := r.deliverReport(ctx, "upload activity result", (&claimedTask{activity: claim}).attrs(), func(ctx context.Context, _ bool) (err error) {
+			reference, err = r.http.UploadExternalActivityResult(ctx, storage.Transport, sealed,
+				transport.ActivityUploadFence{TaskID: claim.TaskID, AttemptID: claim.AttemptID, Owner: claim.LeaseOwner})
+			return err
+		})
 		if err != nil {
 			return err
 		}
@@ -323,7 +329,7 @@ func (r *Registration) completeActivity(ctx context.Context, claim *activityClai
 	if len(body) > limit {
 		return &workflowPayloadTooLarge{part: "activity completion", bytes: len(body), limit: limit}
 	}
-	// The report may be retried. Reuse the sealed frame and exact body.
+	// The report may be sent again. Reuse the sealed frame and exact body.
 	return r.recordActivity(ctx, claim, "complete", "completed", json.RawMessage(body))
 }
 
@@ -489,9 +495,35 @@ type activityReceipt struct {
 	Outcome   string `json:"outcome"`
 	Recorded  bool   `json:"recorded"`
 	refusal   *activityReceiptRefusal
+	closed    closedActivityAttempt
+}
+
+// closedActivityAttempt is what a stale_attempt refusal says about the
+// attempt that a report names.
+type closedActivityAttempt struct {
+	TaskID         string `json:"task_id"`
+	AttemptID      string `json:"activity_attempt_id"`
+	LeaseOwner     string `json:"lease_owner"`
+	ActivityStatus string `json:"activity_status"`
+	AttemptStatus  string `json:"attempt_status"`
+	TaskStatus     string `json:"task_status"`
+}
+
+// alreadyCompleted reports whether the Server refused a repeated completion
+// because it had recorded the first one, whose answer was lost. Any other
+// refusal means that something else closed the attempt. The refusal of a
+// repeated failure doesn't say how the attempt ended, so it stays an error.
+func (receipt *activityReceipt) alreadyCompleted(claim *activityClaim, err error) bool {
+	var refused *transport.Error
+	return errors.As(err, &refused) && refused.StatusCode == http.StatusConflict && refused.Code == "stale_attempt" &&
+		receipt.closed == closedActivityAttempt{
+			TaskID: claim.TaskID, AttemptID: claim.AttemptID, LeaseOwner: claim.LeaseOwner,
+			ActivityStatus: "completed", AttemptStatus: "completed", TaskStatus: "completed",
+		}
 }
 
 func (receipt *activityReceipt) DecodeRefusal(_ int, body []byte) {
+	_ = json.Unmarshal(body, &receipt.closed)
 	if receipt.refusal != nil {
 		_ = json.Unmarshal(body, receipt.refusal)
 	}
@@ -530,38 +562,18 @@ func (r *Registration) recordActivity(ctx context.Context, claim *activityClaim,
 func (r *Registration) recordActivityWithRefusal(ctx context.Context, claim *activityClaim, action, outcome string, request any, causeRefusal *activityReceiptRefusal) error {
 	operation := action + " activity"
 	path := "/api/worker/activity-tasks/" + url.PathEscape(claim.TaskID) + "/" + action
-	receipt := activityReceipt{refusal: causeRefusal}
-	err := r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, protocolVersion, request, &receipt)
-	var refusal *transport.Error
-	if errors.As(err, &refusal) && refusal.StatusCode == http.StatusServiceUnavailable && waitForReportRetry(ctx, refusal.RetryAfterSeconds) {
-		err = r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, protocolVersion, request, &receipt)
-	}
-	if err != nil {
-		return err
-	}
-	if receipt.TaskID != claim.TaskID || receipt.AttemptID != claim.AttemptID || !receipt.Recorded || receipt.Outcome != outcome {
-		return &transport.Error{Operation: operation, Endpoint: r.http.Endpoint(), Code: "invalid_activity_receipt"}
-	}
-	return nil
-}
-
-func waitForReportRetry(ctx context.Context, seconds int) bool {
-	if ctx.Err() != nil {
-		return false
-	}
-	if seconds <= 0 {
-		return true
-	}
-	deadline, ok := ctx.Deadline()
-	if !ok || float64(seconds) >= time.Until(deadline).Seconds() {
-		return false
-	}
-	timer := time.NewTimer(time.Duration(seconds) * time.Second)
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-		return ctx.Err() == nil
-	case <-ctx.Done():
-		return false
-	}
+	return r.deliverReport(ctx, operation, (&claimedTask{activity: claim}).attrs(), func(ctx context.Context, repeated bool) error {
+		receipt := activityReceipt{refusal: causeRefusal}
+		err := r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, protocolVersion, request, &receipt)
+		if repeated && outcome == "completed" && receipt.alreadyCompleted(claim, err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if receipt.TaskID != claim.TaskID || receipt.AttemptID != claim.AttemptID || !receipt.Recorded || receipt.Outcome != outcome {
+			return &transport.Error{Operation: operation, Endpoint: r.http.Endpoint(), Code: "invalid_activity_receipt"}
+		}
+		return nil
+	})
 }

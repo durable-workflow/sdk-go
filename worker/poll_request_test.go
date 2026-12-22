@@ -1,0 +1,127 @@
+package worker
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/worker/internal/registrationtest/alpha"
+	"go.durable-workflow.com/sdk/workflow"
+)
+
+func TestAPollKeepsItsRequestIDUntilItIsAnswered(t *testing.T) {
+	t.Parallel()
+	answers := []reportAnswer{
+		answerReport(200, `{"task":null}`),
+		loseAnswer,
+		answerReport(503, `{"reason":"backend_unavailable"}`),
+		answerReport(429, `{"reason":"long_poll_capacity_exhausted"}`),
+		answerReport(200, `{"task":null}`),
+		answerReport(409, `{"reason":"worker_registration_lost_authority"}`),
+		answerReport(200, `{"task":null}`),
+	}
+	want := []int{0, 1, 1, 1, 1, 2, 3}
+	for name, poll := range map[string]func(*Registration, context.Context) (bool, error){
+		"activity": (*Registration).RunOneActivity,
+		"workflow": (*Registration).RunOneWorkflow,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var sent []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body struct {
+					ID string `json:"poll_request_id"`
+				}
+				data, _ := io.ReadAll(r.Body)
+				if err := json.Unmarshal(data, &body); err != nil {
+					t.Error(err)
+				}
+				sent = append(sent, body.ID)
+				answers[len(sent)-1](w)
+			}))
+			defer server.Close()
+			r := activityTestRegistration(t, server, registeredHandler[context.Context]{})
+			r.workflows = map[string]registeredHandler[workflow.Context]{"example": {}}
+			for range answers {
+				if worked, _ := poll(r, t.Context()); worked {
+					t.Fatal("an empty poll reported a task")
+				}
+			}
+			ids := map[string]int{}
+			for index, id := range sent {
+				if _, seen := ids[id]; !seen {
+					ids[id] = len(ids)
+				}
+				if id == "" || ids[id] != want[index] {
+					t.Fatalf("poll %d sent %q; all: %q", index, id, sent)
+				}
+			}
+		})
+	}
+}
+
+func TestAPollEndsSoonAfterTheServersWait(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name               string
+		wait, client, want time.Duration
+	}{
+		{"the default wait", 0, 0, 31 * time.Second},
+		{"the longest wait", time.Minute, 0, 90 * time.Second},
+		{"no wait", -1, 0, 30 * time.Second},
+		{"a client with its own timeout", 0, 10 * time.Second, 10 * time.Second},
+		{"a client timeout shorter than the wait", time.Minute, 10 * time.Second, 65 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			polls := 0
+			client := &http.Client{Timeout: tc.client, Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				answer := httptest.NewRecorder()
+				switch {
+				case r.URL.Path == "/api/cluster/info":
+					_, _ = io.WriteString(answer, `{"worker_protocol":{"version":"1.20","server_capabilities":{"query_tasks":true,"worker_deregistration_fencing":{"supported":true}}}}`)
+				case r.URL.Path == "/api/worker/register":
+					_ = json.NewEncoder(answer).Encode(workerReceipt())
+				default:
+					polls++
+					deadline, _ := r.Context().Deadline()
+					if left := time.Until(deadline); left > tc.want || left < tc.want-5*time.Second {
+						t.Errorf("%s may take %s, want %s", r.URL.Path, left, tc.want)
+					}
+					_, _ = io.WriteString(answer, `{"task":null}`)
+				}
+				return answer.Result(), nil
+			})}
+			var registry Registry
+			if err := RegisterActivity(&registry, durableworkflow.Activity[input, string]("billing.charge"), alpha.Run); err != nil {
+				t.Fatal(err)
+			}
+			registerInvoiceWorkflow(t, &registry)
+			r, err := Register(t.Context(), &registry, Config{
+				Endpoint: "http://server.test", WorkerID: "fixture-worker", TaskQueue: "queue", PollTimeout: tc.wait, HTTPClient: client,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, poll := range []func(context.Context) (bool, error){r.RunOneWorkflow, r.RunOneActivity} {
+				if _, err := poll(t.Context()); err != nil {
+					t.Error(err)
+				}
+			}
+			if polls != 2 {
+				t.Errorf("%d polls, want 2", polls)
+			}
+		})
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
+	return f(request)
+}

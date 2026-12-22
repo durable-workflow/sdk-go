@@ -1683,6 +1683,23 @@ concurrent use. Queries and update validation run one at a time.
 On `Stop`, the worker stops polling, waits up to `ShutdownTimeout` for every
 running task, then cancels the rest and deregisters after their reports.
 
+### Reports during an outage
+
+A worker that can't reach the Server keeps an activity's result or failure,
+and a workflow task's completion, and sends it again until the Server answers.
+The waits between requests are random and grow to at most 4 seconds, unless the
+Server asks for longer. The slot stays occupied meanwhile.
+
+- It repeats after a lost connection, a 502, 503 or 504, a 500 without a
+  specific reason, and any other 429 or 5xx answer that the Server marks as
+  retryable.
+- It stops when the claim's lease ends, because the Server then offers the task
+  again. For an activity that is up to 5 minutes. The log then says that the
+  worker gave up on the report.
+- A stopping worker gives up when `ShutdownTimeout` runs out.
+
+If only the Server's answer was lost, the outcome is still recorded once.
+
 ### Activity delivery
 
 When the Server advertises `activity_delivery_release_v1` (Native 3.39.0 and

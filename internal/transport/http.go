@@ -151,7 +151,17 @@ type Error struct {
 	StatusCode int
 	// RetryAfterSeconds carries the Server's minimum retry delay when supplied.
 	RetryAfterSeconds int
+	retryable         *bool
 	cause             error
+}
+
+// Retryable returns the refusal's retryable member, and whether the Server
+// sent one.
+func (err *Error) Retryable() (retryable, stated bool) {
+	if err.retryable == nil {
+		return false, false
+	}
+	return *err.retryable, true
 }
 
 func (err *Error) Error() string {
@@ -212,6 +222,19 @@ func (c *HTTP) WithMinimumTimeout(minimum time.Duration) *HTTP {
 	}
 	copyClient := *c.http
 	copyClient.Timeout = minimum
+	copyTransport := *c
+	copyTransport.http = &copyClient
+	return &copyTransport
+}
+
+// WithTimeoutIfUnlimited returns a transport whose requests end after limit
+// when its HTTP client sets no timeout of its own.
+func (c *HTTP) WithTimeoutIfUnlimited(limit time.Duration) *HTTP {
+	if c.http.Timeout > 0 {
+		return c
+	}
+	copyClient := *c.http
+	copyClient.Timeout = limit
 	copyTransport := *c
 	copyTransport.http = &copyClient
 	return &copyTransport
@@ -375,6 +398,7 @@ func (c *HTTP) decodeResponse(operation, method, path string, status int, reply 
 			Reason            string          `json:"reason"`
 			Code              string          `json:"code"`
 			RetryAfterSeconds json.RawMessage `json:"retry_after_seconds"`
+			Retryable         json.RawMessage `json:"retryable"`
 		}
 		failure.Code = "request_refused"
 		if err := json.Unmarshal(body, &refusal); err == nil {
@@ -382,6 +406,7 @@ func (c *HTTP) decodeResponse(operation, method, path string, status int, reply 
 			if json.Unmarshal(refusal.RetryAfterSeconds, &delay) == nil && delay > 0 {
 				failure.RetryAfterSeconds = delay
 			}
+			_ = json.Unmarshal(refusal.Retryable, &failure.retryable)
 			switch {
 			case refusal.Reason != "":
 				failure.Code = refusal.Reason
