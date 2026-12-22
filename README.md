@@ -2126,6 +2126,30 @@ Pass `ReplayOptions.SigningKey` to `ReplayExportWithOptions` to require a
 valid signature on a portable export. A recorded activity failure exposes its ordered portable causes through
 `ActivityError.Causes`. `ActivityError.Cause` carries the application failure
 with its original type, retry decision, and details.
+
+Replay compares the arguments of each activity, local activity and signal to
+another workflow with the recorded ones. After you rename a field of the
+workflow's input, an open run reads the field as empty and would give its next
+activity an empty value:
+
+```text
+The arguments of activity "charge" (step 1) differ from the recorded ones (recorded -> now):
+  [0].amount: 4200 -> 0
+```
+
+If you changed the arguments on purpose, accept it by naming the activity or
+the signal: `worker.ReplayOptions{AcceptChangedArguments: []string{"charge"}}`.
+The order of map keys doesn't matter, a null field equals a missing one, and
+`2` equals `2.0`. `ReplayOptions.ArgumentsNotCompared` is called for each step
+whose recorded arguments can't be read.
+
+A running worker compares them as well. By default it fails the workflow task
+with `activity_identity_mismatch`, and the Server holds the run until you deploy
+code that passes the recorded arguments and repair the run. The error names the
+places that differ, never the values. `Config.ChangedArguments` can be
+`worker.ChangedArgumentsWarn`, which logs the step once and goes on with the
+recorded result, or `worker.ChangedArgumentsOff`.
+
 When the workflow returns an error, the harness returns that error and a
 failed history. Replaying it verifies the recorded failure type, message,
 retry decision, and details.

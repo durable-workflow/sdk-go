@@ -146,6 +146,12 @@ func TestSelectUsesRecordedWinnerAndCancelsExactLoser(t *testing.T) {
 			if waiting := replay(history, options); waiting.err != nil || waiting.command != nil || finished {
 				t.Fatalf("selection woke before a winner was recorded: %+v", waiting)
 			}
+			in.Name = "changed"
+			var changed *ShapeMismatch
+			if result := replay(history, options); !errors.As(result.err, &changed) || changed.Sequence != 1 || changed.Reason != "activity_identity_mismatch" {
+				t.Fatalf("selection replayed with another activity argument: %+v", result)
+			}
+			in.Name = "selected"
 			winnerIndex := 0
 			winnerReceipt := selectionMember{base: 1, size: 2, index: 0, memberBase: 1, memberSize: 1, key: `"activity"`, kind: "activity"}.cancellation("activity-id")
 			var terminal historyEvent

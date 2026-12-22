@@ -968,7 +968,15 @@ func recordedStep(ctx context.Context, event historyEvent, payload stepEvent, re
 	activity := &activityStep{name: payload.Activity, schedule: payload.Execution, inlineArguments: args.blob,
 		local: payload.LocalActivity || payload.ExecutionMode == "local"}
 	if protected || args.reference.ID != "" {
+		if reader.arguments.off() {
+			activity.argumentsUnread = true
+			return replayStep{id: payload.ActivityID, activity: activity}, nil
+		}
 		arguments, blob, err := reader.openEnvelope(ctx, payloadcodec.ActivityInput, args)
+		if err != nil && ctx.Err() == nil && reader.arguments != nil && reader.arguments.test {
+			activity.argumentsUnread = true
+			return replayStep{id: payload.ActivityID, activity: activity}, nil
+		}
 		if err != nil {
 			return replayStep{}, &workflowHistoryDecodeError{event: kind, sequence: event.Sequence, cause: err}
 		}

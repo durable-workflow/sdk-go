@@ -147,6 +147,12 @@ func testActivityBarrierReplay(t *testing.T, useFutures bool) {
 			t.Fatalf("wrong activity group command: %+v, %v", command, err)
 		}
 	}
+	right.Name = "changed"
+	var changed *ShapeMismatch
+	if result := replay(history, replayOptions{}, wantCoroutines); !errors.As(result.err, &changed) || changed.Sequence != 2 || changed.Reason != "activity_identity_mismatch" {
+		t.Fatalf("activity group replayed with another argument: %+v", result)
+	}
+	right.Name = "right"
 	for _, cut := range []int{4, 7, 9} {
 		if pending := replay(history[:cut], replayOptions{}, wantCoroutines); pending.err != nil || pending.command != nil || len(pending.prefix) != 0 || calls != 0 {
 			t.Fatalf("group woke at history cut %d: %+v", cut, pending)

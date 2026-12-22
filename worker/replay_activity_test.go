@@ -116,6 +116,9 @@ func TestReplayExportPreservesAnEmptyActivityArgumentList(t *testing.T) {
 			if !errors.As(err, &mismatch) || mismatch.Reason != "activity_identity_mismatch" {
 				t.Fatalf("expected a positional arity mismatch, got %v", err)
 			}
+			if err := ReplayExportWithOptions(t.Context(), &registry, bundle, ReplayOptions{AcceptChangedArguments: []string{"fixture.no-arguments"}}); err != nil {
+				t.Fatalf("an accepted change = %v", err)
+			}
 		})
 	}
 }

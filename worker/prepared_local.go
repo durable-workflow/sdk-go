@@ -139,6 +139,11 @@ func (r *workflowReplay) resumeLocal(step replayStep, descriptor workflowCommand
 
 func (r *workflowReplay) pendingLocal(step replayStep, sequence int, descriptor workflowCommand) preparedCall {
 	activity := step.activity
+	if activity.inlineArguments != "" && descriptor.Arguments != nil {
+		// A further attempt gets the recorded arguments, like a remote
+		// activity's.
+		descriptor.Arguments = &avroEnvelope{Codec: descriptor.Arguments.Codec, Blob: activity.inlineArguments}
+	}
 	return preparedCall{
 		sequence: sequence, descriptor: descriptor, attempt: activity.started + 1, recover: activity.attempt != "",
 	}

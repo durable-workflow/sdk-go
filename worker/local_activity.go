@@ -558,10 +558,13 @@ func (r *workflowReplay) callLocalActivity(name, arguments string, options workf
 		return err
 	}
 	activity := step.activity
-	if !activity.matchesLocal(name, arguments, options, r.reader.codec.DecodeOptions) {
+	if !activity.matchesLocal(name, options) {
 		r.fault = shapeMismatch(r.cursor+1, "local activity", "local activity", "activity_identity_mismatch",
-			"workflow changed the local activity type, arguments, or retry policy", source)
+			"workflow changed the local activity type or retry policy", source)
 		return r.fault
+	}
+	if err := r.checkArguments(activity, "local activity", r.cursor+1, arguments, source); err != nil {
+		return err
 	}
 	if scope != rootScope {
 		if err := r.atWait(step, localActivityKind, source); err != nil {
@@ -595,7 +598,7 @@ func (r *workflowReplay) callLocalActivity(name, arguments string, options workf
 
 // matchesLocal compares a local call with its recorded schedule. Native
 // records the retry policy a local call sent, but not its timeouts.
-func (activity *activityStep) matchesLocal(name, arguments string, options workflowcontext.ActivityOptions, decode avro.DecodeOptions) bool {
+func (activity *activityStep) matchesLocal(name string, options workflowcontext.ActivityOptions) bool {
 	if activity.name != name {
 		return false
 	}
@@ -606,9 +609,5 @@ func (activity *activityStep) matchesLocal(name, arguments string, options workf
 			return false
 		}
 	}
-	if activity.recordedArguments == nil {
-		return activity.inlineArguments == arguments || sameDecodedAvroBlob(activity.inlineArguments, arguments, decode)
-	}
-	actual, err := decode.DecodeBlob(arguments)
-	return err == nil && activity.recordedArguments.Equal(actual)
+	return true
 }

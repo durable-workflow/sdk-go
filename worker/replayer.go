@@ -87,6 +87,14 @@ type ReplayOptions struct {
 	// paired continuation exports, and legacy Native exports that rely on
 	// completed child-resume task evidence.
 	SigningKey string
+	// AcceptChangedArguments names the activity types and signals whose
+	// arguments may differ from the recorded ones. Replay reports any other
+	// changed argument of an activity, a local activity or a signal to another
+	// workflow as a ShapeMismatch.
+	AcceptChangedArguments []string
+	// ArgumentsNotCompared is called with a description of each step whose
+	// recorded arguments can't be read, for example without their key.
+	ArgumentsNotCompared func(step string)
 }
 
 // ExportTooLarge reports an export that exceeds the configured byte limit.

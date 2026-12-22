@@ -439,18 +439,20 @@ func TestActivityScheduleMatchesEqualArgumentsInAnyMapOrder(t *testing.T) {
 	if decoded, err := avro.DecodeBlob(reordered); err != nil || !decoded.Equal(value) {
 		t.Fatalf("reordered arguments do not decode to the value: %v", err)
 	}
-	options := workflowcontext.ActivityOptions{}
 	recorded := activityStep{name: "example.echo", inlineArguments: reordered}
-	if !recorded.matches("example.echo", ordered, options, avro.DecodeOptions{}) {
-		t.Fatal("equal arguments in another map order did not match")
+	check := func(arguments string) error {
+		return (&workflowReplay{}).checkArguments(&recorded, "activity", 1, arguments, workflowcontext.Source{})
 	}
-	if !recorded.matches("example.echo", reordered, options, avro.DecodeOptions{}) {
-		t.Fatal("identical arguments did not match")
+	if err := check(ordered); err != nil {
+		t.Fatalf("equal arguments in another map order: %v", err)
 	}
-	if recorded.matches("example.echo", encodeHistoryValue(t, []any{map[string]int64{"a": 1, "b": 3}}), options, avro.DecodeOptions{}) {
+	if err := check(reordered); err != nil {
+		t.Fatalf("identical arguments: %v", err)
+	}
+	if check(encodeHistoryValue(t, []any{map[string]int64{"a": 1, "b": 3}})) == nil {
 		t.Fatal("different arguments matched")
 	}
-	if recorded.matches("example.other", ordered, options, avro.DecodeOptions{}) {
+	if recorded.matches("example.other", workflowcontext.ActivityOptions{}) {
 		t.Fatal("a different activity matched")
 	}
 }

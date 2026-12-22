@@ -20,10 +20,14 @@ type replayPayloadReader struct {
 	codec         payload.Codec
 	namespace     string
 	fetchExternal externalPayloadFetch
+	arguments     *argumentCheck
 }
 
 func (r *Registration) payloadReader() replayPayloadReader {
-	return replayPayloadReader{codec: r.payloadCodec, namespace: r.namespace, fetchExternal: r.fetchExternalPayload}
+	return replayPayloadReader{
+		codec: r.payloadCodec, namespace: r.namespace, fetchExternal: r.fetchExternalPayload,
+		arguments: &argumentCheck{mode: r.changedArguments, logger: r.logger, warned: &r.warnedArguments},
+	}
 }
 
 func (r replayPayloadReader) read(boundary payload.Boundary, blob string) (avro.Value, error) {
@@ -81,10 +85,12 @@ type externalPayloadFetch func(context.Context, transport.ExternalPayloadReferen
 
 func offlineReplayReader(options []ReplayOptions) (replayPayloadReader, error) {
 	if len(options) == 0 {
-		return replayPayloadReader{}, nil
+		return replayPayloadReader{arguments: &argumentCheck{test: true}}, nil
 	}
 	config := options[0]
-	reader := replayPayloadReader{codec: config.PayloadCodec, namespace: config.PayloadNamespace}
+	reader := replayPayloadReader{codec: config.PayloadCodec, namespace: config.PayloadNamespace, arguments: &argumentCheck{
+		test: true, accepted: config.AcceptChangedArguments, notCompared: config.ArgumentsNotCompared,
+	}}
 	if reader.codec.Protector != nil && (reader.namespace == "" || !utf8.ValidString(reader.namespace)) {
 		return replayPayloadReader{}, payload.ErrInvalidContext
 	}

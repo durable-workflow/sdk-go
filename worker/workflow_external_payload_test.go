@@ -307,6 +307,13 @@ func testActivityHistoryFetchAndOfflineReplay(t *testing.T, protected bool) {
 			t.Fatalf("protected replay accepted local activity history: %v", err)
 		}
 	}
+	delete(supplied.ExternalPayloads, activityID)
+	var notCompared []string
+	supplied.ArgumentsNotCompared = func(step string) { notCompared = append(notCompared, step) }
+	if err := replay(reader); err != nil || len(notCompared) != 1 {
+		t.Fatalf("replay without the activity's arguments = %v, not compared %q", err, notCompared)
+	}
+	supplied.ExternalPayloads[activityID] = []byte(activityArgs)
 	called := callbacks.Load()
 	inputOpened := protector.inputOpened.Load()
 	supplied.ExternalPayloads[inputID][0] ^= 1
