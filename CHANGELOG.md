@@ -24,7 +24,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `wait_cancellation_completed` ended in the moment before its worker noticed
   the cancellation. The Server refused the activity's outcome, and the worker
   never said that the activity had stopped, so the run waited until its cleanup
-  time was over. The worker now acknowledges the stop.
+  time was over. The worker now acknowledges the stop
+  ([#526](https://github.com/durable-workflow/sdk-go/issues/526)).
+- A query or an update check that arrives when the workflow is about to open a
+  cancellation scope, or to take its first step in one, sees the workflow's state
+  at that point. Before, the workflow got an error there that its own task
+  doesn't return, such as `cancellation_scope_execution_not_supported`. The query
+  then answered with the state of the failure path, and a validator could refuse
+  an update. The run itself wasn't affected
+  ([#528](https://github.com/durable-workflow/sdk-go/issues/528)).
 
 ## [workflowtest 1.19.19] - 2026-12-22
 

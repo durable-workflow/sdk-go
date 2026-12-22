@@ -52,9 +52,14 @@ func (r *Registration) replayObservation(ctx context.Context, task *workflowObse
 	if err != nil {
 		return workflow.ReadOnlyContext{}, err, false
 	}
-	if turns == nil {
-		switch tail.Kind {
-		case "WorkflowCompleted", "WorkflowFailed", "WorkflowContinuedAsNew", "WorkflowTerminated", "WorkflowTimedOut", "WorkflowCancelled":
+	// The workflow's next step in an open run is one that its own task still
+	// has to take, so the replay needs what the Server supports. In a closed
+	// run, a scope that history doesn't record was refused.
+	scopes := r.cancellationScopes
+	switch tail.Kind {
+	case "WorkflowCompleted", "WorkflowFailed", "WorkflowContinuedAsNew", "WorkflowTerminated", "WorkflowTimedOut", "WorkflowCancelled":
+		scopes = nil
+		if turns == nil {
 			prefix = prefix[:len(prefix)-1]
 		}
 	}
@@ -71,8 +76,8 @@ func (r *Registration) replayObservation(ctx context.Context, task *workflowObse
 		signalHandlers: r.signals[task.Workflow],
 		reader:         reader, turnPlan: turns, behaviorFlags: flags,
 		observeContext: true, cancellation: cancellation,
-		selectionPairs: r.selectionPairs,
-		closingTask:    workflowClosingTask(tail.Kind, tail.TaskID),
+		selectionPairs: r.selectionPairs, cancellationScopes: scopes,
+		closingTask: workflowClosingTask(tail.Kind, tail.TaskID),
 	})
 	if replay.workflowReturnedError {
 		// The error is how the run ended, not a replay failure, so the run's
