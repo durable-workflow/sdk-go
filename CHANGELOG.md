@@ -670,6 +670,22 @@ cancellation; durable-workflow/server#1882 tracks the Native fix.
     replays.
   - `worker.ActivityInfo.WorkerSessionID` names the activity's session.
 
+## [workflowtest 1.19.15] - 2026-12-22
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.15,
+tagged `workflowtest/v1.19.15`.
+
+### Changed
+
+- `workflowtest` requires Go SDK v1.21.2 (was v1.21.0). Its workers keep the
+  result of an activity that ends while the Server can't be reached
+  ([#496](https://github.com/durable-workflow/sdk-go/issues/496)), and runs no
+  longer get stuck around `AwaitCondition` beside a `Parallel` group
+  ([#495](https://github.com/durable-workflow/sdk-go/issues/495),
+  [#497](https://github.com/durable-workflow/sdk-go/issues/497),
+  [#499](https://github.com/durable-workflow/sdk-go/issues/499)). It still
+  downloads CLI 2.38.0 (Native 3.73.0).
+
 ## [workflowtest 1.19.14] - 2026-12-21
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.14,
