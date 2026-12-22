@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,6 +38,7 @@ func TestPublishedDevServerRunsCancellationScopes(t *testing.T) {
 	cancelScope := dw.Update[scopeCase, string](queue + ".cancel-scope")
 	childWaiting := make(chan struct{}, 1)
 	shieldDone := make(chan struct{}, 1)
+	var refusals atomic.Int64
 
 	call := func(ctx workflow.Context, name string) (string, error) {
 		return workflow.CallActivityWithOptions(ctx, echo, item{Name: name}, oneAttempt)
@@ -139,18 +141,16 @@ func TestPublishedDevServerRunsCancellationScopes(t *testing.T) {
 			return "", err
 		case "refusals":
 			// A scope cannot hold a parallel group. The worker refuses it
-			// before anything reaches history. Signal waits join the scope
+			// before anything reaches history, and fails the workflow task
+			// (SDK v1.22.0). Signal waits join the scope
 			// since Native 3.63.0 (SDK v1.14.0), and abandon activities since
 			// Native 3.67.0 (SDK v1.17.0).
+			refusals.Add(1)
 			group := workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
 				_, err := workflow.Parallel(ctx, func(ctx workflow.Context) (string, error) { return call(ctx, "branch") })
 				return err
 			})
-			var refused *workflow.CancellationScopeError
-			if !errors.As(group, &refused) {
-				return "", fmt.Errorf("refusals: expected a refusal, got %v", group)
-			}
-			return refused.Reason, nil
+			return "", fmt.Errorf("refusals: the workflow went on with %v", group)
 		}
 		return "", fmt.Errorf("unknown case %q", in.Case)
 	}); err != nil {
@@ -219,9 +219,21 @@ func TestPublishedDevServerRunsCancellationScopes(t *testing.T) {
 	})
 
 	t.Run("refuses members a scope cannot hold", func(t *testing.T) {
-		want := workflow.CancellationScopeMemberNotSupported
-		if got, err := start("refusals").Result(ctx); err != nil || got != want {
-			t.Fatalf("result = %q, %v; want %q", got, err, want)
+		handle := start("refusals")
+		for refusals.Load() < 2 {
+			select {
+			case <-time.After(50 * time.Millisecond):
+			case <-ctx.Done():
+				t.Fatalf("the Server sent the refused task %d times, want 2", refusals.Load())
+			}
+		}
+		// The task failed, and the run waits for another worker or other code.
+		if _, err := handle.Terminate(ctx, client.TerminationOptions{Reason: "the test is over"}); err != nil {
+			t.Fatal(err)
+		}
+		var closed *client.Error
+		if _, err := handle.Result(ctx); !errors.As(err, &closed) || closed.Code != "terminated" {
+			t.Fatalf("terminated run result error = %v", err)
 		}
 	})
 }
