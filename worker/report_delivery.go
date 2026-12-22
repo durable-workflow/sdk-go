@@ -3,8 +3,10 @@ package worker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"net/http"
+	"sync"
 	"time"
 
 	"go.durable-workflow.com/sdk/internal/transport"
@@ -17,6 +19,9 @@ const (
 	// reportRequestBudget bounds one request, so a connection that stops
 	// answering doesn't use up the whole claim.
 	reportRequestBudget = 30 * time.Second
+	// stoppingRequestBudget is the same bound once the worker stops, so that a
+	// request without an answer is repeated within its shutdown time.
+	stoppingRequestBudget = 10 * time.Second
 
 	firstReportRetryDelay = 250 * time.Millisecond
 	maxReportRetryDelay   = 4 * time.Second
@@ -53,7 +58,7 @@ func reportContext(taskContext context.Context, leaseExpires time.Time) (context
 func (r *Registration) deliverReport(ctx context.Context, operation string, attrs []any, send func(ctx context.Context, repeated bool) error) error {
 	limit := firstReportRetryDelay
 	for repeated := false; ; repeated = true {
-		request, cancel := context.WithTimeout(ctx, reportRequestBudget)
+		request, cancel := r.reportRequest(ctx)
 		err := send(request, repeated)
 		cancel()
 		if err == nil || !transientReportFailure(err) && !r.ridesOutRefusal(err) {
@@ -65,7 +70,7 @@ func (r *Registration) deliverReport(ctx context.Context, operation string, attr
 				r.logger.ErrorContext(ctx, "Go worker gave up on a task report; the Server may not have the outcome",
 					append(attrs, failureAttrs(err)...)...)
 			}
-			return err
+			return &undeliveredReport{last: err}
 		}
 		if !repeated && r.logger != nil {
 			r.logger.WarnContext(ctx, "Go worker could not deliver a task report; sending it again while the claim lasts",
@@ -73,6 +78,61 @@ func (r *Registration) deliverReport(ctx context.Context, operation string, attr
 		}
 		limit = min(2*limit, maxReportRetryDelay)
 	}
+}
+
+// reportRequest bounds one request of a report.
+func (r *Registration) reportRequest(ctx context.Context) (context.Context, context.CancelFunc) {
+	request, cancel := context.WithTimeout(ctx, reportRequestBudget)
+	if r.stopping == nil {
+		return request, cancel
+	}
+	stop := context.AfterFunc(r.stopping, func() {
+		timer := time.NewTimer(stoppingRequestBudget)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+			cancel()
+		case <-request.Done():
+		}
+	})
+	return request, func() {
+		stop()
+		cancel()
+	}
+}
+
+// undeliveredReport is the last failure of a report that the Server never
+// answered.
+type undeliveredReport struct{ last error }
+
+func (e *undeliveredReport) Error() string { return e.last.Error() }
+func (e *undeliveredReport) Unwrap() error { return e.last }
+
+// lostOutcomes collects what a stopping worker could not report.
+type lostOutcomes struct {
+	mu   sync.Mutex
+	errs []error
+}
+
+// add keeps the outcome of a finished activity whose report failed with err.
+// The kept error doesn't wrap err, which can be a cancelled context: Run's
+// caller must not take a lost outcome for an ordinary stop.
+func (l *lostOutcomes) add(claim *activityClaim, err error) {
+	var undelivered *undeliveredReport
+	if claim == nil || !errors.As(err, &undelivered) {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.errs = append(l.errs, fmt.Errorf("the worker stopped before the Server took the outcome of activity %s "+
+		"(workflow %s, attempt %d, task %s): %v. The activity has finished, and it runs again if its retry policy allows it",
+		claim.Type, claim.WorkflowID, claim.AttemptNumber, claim.TaskID, undelivered.last))
+}
+
+func (l *lostOutcomes) err() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return errors.Join(l.errs...)
 }
 
 // waitForReportRetry waits for delay, or for the Server's retry_after when

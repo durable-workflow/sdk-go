@@ -6,6 +6,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**A worker that stops now returns an error if the result of a finished activity is
+lost.**
+
+- **Who is affected:** every release, when a worker is stopped while the Server is
+  slow or away.
+- **How to recognize it:** the activity finished, but its history says
+  `ActivityFailed` with the reason `worker_deregistered` or `lease_expired`. The
+  worker logged `Go worker gave up on a task report`, and `Run` and `Stop` returned
+  as after an ordinary stop.
+- **What to do:** upgrade the workers. An affected activity ran again if its retry
+  policy allowed it. If not, check whether its work is done before you start a new
+  run.
+
 **A run no longer blocks when an argument has the same meaning, and the error now
 says which argument changed.**
 
@@ -22,6 +35,14 @@ says which argument changed.**
   ([.github#879](https://github.com/durable-workflow/.github/issues/879)).
 - `Config.ChangedArguments` can be `ChangedArgumentsWarn` or `ChangedArgumentsOff`.
   The default blocks the run, as before.
+
+### Fixed
+
+- `Worker.Run` and `Worker.Stop` return an error that names each finished activity
+  whose result the Server never took. The error isn't `context.Canceled`, so a
+  program that ignores an ordinary stop still sees it. While the worker stops, a
+  request without an answer is repeated after 10 seconds instead of 30
+  ([.github#933](https://github.com/durable-workflow/.github/issues/933)).
 
 ### Changed
 

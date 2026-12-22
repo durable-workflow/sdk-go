@@ -23,7 +23,8 @@ token, here `dev-token`.
 
 ```sh
 docker run -d --name durable-workflow-server -p 127.0.0.1:8080:8080 \
-  -e DW_AUTH_TOKEN=dev-token -e DW_WATERLINE_ENABLED=true durableworkflow/server:3
+  -e DW_AUTH_TOKEN=dev-token -e DW_WATERLINE_ENABLED=true \
+  -e DW_WATERLINE_COOKIE_SECURE=false durableworkflow/server:3
 until curl -sf http://localhost:8080/api/ready > /dev/null; do sleep 1; done
 ```
 
@@ -160,7 +161,8 @@ A worker in a process of its own runs until it is asked to stop. This one ends o
 SIGTERM, which `docker stop`, systemd and Kubernetes send, and on Ctrl+C. It takes
 no new tasks and finishes the running ones, for up to `Config.ShutdownTimeout` (20
 seconds by default). Without `signal.NotifyContext`, the process ends at once and
-a running activity is lost.
+a running activity is lost. If the Server doesn't take the result of a finished
+activity in time, `Run` returns an error that names the activity.
 
 ```go
 ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

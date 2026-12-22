@@ -48,6 +48,11 @@ func New(registry *Registry, config Config) *Worker {
 
 // Run serves the queue until stopped or ctx ends. It waits for in-flight
 // reporting before deregistering the worker. A worker can be run once.
+//
+// While it stops, it repeats the report of a finished activity until the
+// shutdown timeout ends, and for at least 5 seconds. If the Server never takes
+// the report, Run and Stop return an error that names the activity. That error
+// isn't context.Canceled, even if ctx was cancelled.
 func (w *Worker) Run(ctx context.Context) error {
 	pollContext, stop, err := w.begin(ctx)
 	if err != nil {
@@ -75,16 +80,21 @@ func (w *Worker) Run(ctx context.Context) error {
 		shutdownTimeout = defaultShutdownTimeout
 	}
 	pollFailure := serve(pollContext, stop, registration, shutdownTimeout)
+	lost := registration.lost.err()
+	stopCause := ctx.Err()
+	if lost != nil {
+		stopCause = nil
+	}
 	if registration.activityRetired.Load() {
 		// The original callback may still have side effects. Leave the
 		// claim until lease expiry, which fences any replacement attempt.
-		drainError = errActivitySlotRetired
-		return errors.Join(pollFailure, ctx.Err(), drainError)
+		drainError = errors.Join(lost, errActivitySlotRetired)
+		return errors.Join(pollFailure, stopCause, drainError)
 	}
 	closeContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), workerDeregisterBudget)
 	defer cancel()
-	drainError = registration.Deregister(closeContext)
-	return errors.Join(pollFailure, ctx.Err(), drainError)
+	drainError = errors.Join(lost, registration.Deregister(closeContext))
+	return errors.Join(pollFailure, stopCause, drainError)
 }
 
 // register repeats a registration that got no answer or a transient refusal
@@ -180,6 +190,7 @@ func (w *Worker) Stop(ctx context.Context) error {
 
 func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, shutdownTimeout time.Duration) error {
 	r.followToken(stop)
+	r.stopping = ctx
 	taskContext, cancelTasks := context.WithCancelCause(context.WithoutCancel(ctx))
 	defer cancelTasks(ErrWorkerShutdown)
 	finished := make(chan struct{})
@@ -306,7 +317,11 @@ func (r *Registration) poll(pollContext, taskContext context.Context, gate *toke
 			}
 			continue
 		}
-		if pollContext.Err() != nil || errors.Is(err, errWorkflowSlotRetired) || errors.Is(err, errQuerySlotRetired) || errors.Is(err, errUpdateValidationSlotRetired) {
+		if pollContext.Err() != nil {
+			r.lost.add(task.activity, err)
+			return nil
+		}
+		if errors.Is(err, errWorkflowSlotRetired) || errors.Is(err, errQuerySlotRetired) || errors.Is(err, errUpdateValidationSlotRetired) {
 			return nil
 		}
 		if worked {
