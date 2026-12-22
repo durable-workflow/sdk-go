@@ -424,6 +424,26 @@ query. Intervals, jitter and timeouts are whole seconds. Inside a run that a
 schedule started, `workflow.ScheduleOriginOf(ctx)` returns the schedule ID,
 occurrence time and trigger number of the fire.
 
+### Changing a running workflow
+
+Open runs replay your workflow code, so a changed step needs `workflow.Patched`:
+
+```go
+if workflow.Patched(ctx, "pause-before-approval") {
+	// The new code, for runs that get here after the change.
+	if err := workflow.Sleep(ctx, time.Hour); err != nil {
+		return "", err
+	}
+}
+```
+
+A run that reaches the call for the first time records a marker and gets true. A
+run that had already passed the place gets false and keeps the old code. Once no
+open run needs the old code, replace the call with `workflow.DeprecatePatch`.
+
+An ID in the worker's `SupportedPatchIDs` is a staged change: `Patched` returns
+false until the Server activates it.
+
 ### Ranged versions
 
 `workflow.GetVersion` selects one of several versions of a change point,

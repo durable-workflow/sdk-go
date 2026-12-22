@@ -280,6 +280,9 @@ func start[Out any](ctx context.Context, c *Client, name string, options StartOp
 
 // Result waits for the selected run's result until ctx ends. A closed run
 // with a different outcome is reported as an error.
+//
+// When no worker can take the run's next task, a warning says so after 5 and
+// 30 seconds, and the error at the deadline of ctx repeats it.
 func (h *Handle[Out]) Result(ctx context.Context) (Out, error) {
 	const operation = "read workflow result"
 	var result Out
@@ -290,9 +293,14 @@ func (h *Handle[Out]) Result(ctx context.Context) (Out, error) {
 		return result, &Error{Operation: operation, Endpoint: h.client.http.Endpoint(), Code: "invalid_execution_identity"}
 	}
 	path := "/api/workflows/" + url.PathEscape(h.WorkflowID) + "/runs/" + url.PathEscape(h.RunID)
-	poll := time.NewTicker(250 * time.Millisecond)
-	defer poll.Stop()
-
+	waiting := newWaitingRun(ctx, h.client, h.WorkflowID, path)
+	ended := func(err *Error) error {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) && waiting.missing != "" {
+			err.Detail = waiting.missing
+		}
+		return err
+	}
+	var delay time.Duration
 	for {
 		var response struct {
 			Status       string           `json:"status"`
@@ -301,6 +309,10 @@ func (h *Handle[Out]) Result(ctx context.Context) (Out, error) {
 			Failure      json.RawMessage  `json:"failure"`
 		}
 		if err := h.client.request(ctx, operation, http.MethodGet, path, nil, &response); err != nil {
+			var failed *Error
+			if errors.As(err, &failed) {
+				return result, ended(failed)
+			}
 			return result, err
 		}
 		switch response.Status {
@@ -314,10 +326,12 @@ func (h *Handle[Out]) Result(ctx context.Context) (Out, error) {
 		default:
 			return result, &Error{Operation: operation, Endpoint: h.client.http.Endpoint(), Code: "invalid_execution_status"}
 		}
+		waiting.check(ctx)
+		delay = resultPollDelay(delay)
 		select {
 		case <-ctx.Done():
-			return result, wrapError(h.client.http, operation, "request_ended", ctx.Err())
-		case <-poll.C:
+			return result, ended(wrapError(h.client.http, operation, "request_ended", ctx.Err()))
+		case <-time.After(waiting.delay(delay)):
 		}
 	}
 }

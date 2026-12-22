@@ -247,30 +247,30 @@ func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, s
 // startPollers starts one poller per workflow and activity slot and one each
 // for queries and update validation, and returns how many it started.
 func (r *Registration) startPollers(ctx, taskContext context.Context, abandonActivity <-chan struct{}, results chan<- error) int {
-	var families []func(context.Context, context.Context, *claimedTask) (bool, error)
-	if len(r.workflows) > 0 {
-		for range cap(r.workflowSlot) {
-			families = append(families, r.runOneWorkflow)
+	started := 0
+	start := func(slots int, runOne func(context.Context, context.Context, *claimedTask) (bool, error)) {
+		gate := &tokenGate{}
+		for range slots {
+			go func() { results <- r.poll(ctx, taskContext, gate, runOne) }()
 		}
+		started += slots
+	}
+	if len(r.workflows) > 0 {
+		start(cap(r.workflowSlot), r.runOneWorkflow)
 	}
 	if len(r.activities) > 0 {
 		runActivity := func(pollContext, taskContext context.Context, task *claimedTask) (bool, error) {
 			return r.runOneActivity(pollContext, taskContext, abandonActivity, task)
 		}
-		for range cap(r.activitySlot) {
-			families = append(families, runActivity)
-		}
+		start(cap(r.activitySlot), runActivity)
 	}
 	if len(r.queries) > 0 {
-		families = append(families, r.runOneQuery)
+		start(1, r.runOneQuery)
 	}
 	if r.protectedSignals || r.protectedUpdates || len(r.validators) > 0 {
-		families = append(families, r.runOneUpdateValidation)
+		start(1, r.runOneUpdateValidation)
 	}
-	for _, runOne := range families {
-		go func() { results <- r.poll(ctx, taskContext, runOne) }()
-	}
-	return len(families)
+	return started
 }
 
 func advanceWorkerDrain(finished <-chan struct{}, grace time.Duration, cancelTasks context.CancelCauseFunc, abandonActivity chan<- struct{}) {
@@ -290,17 +290,15 @@ func advanceWorkerDrain(finished <-chan struct{}, grace time.Duration, cancelTas
 	}
 }
 
-func (r *Registration) poll(pollContext, taskContext context.Context, runOne func(context.Context, context.Context, *claimedTask) (bool, error)) error {
-	refusals := 0
+func (r *Registration) poll(pollContext, taskContext context.Context, gate *tokenGate, runOne func(context.Context, context.Context, *claimedTask) (bool, error)) error {
 	for pollContext.Err() == nil {
 		var task claimedTask
-		worked, err := runOne(pollContext, taskContext, &task)
+		worked, err := gate.poll(pollContext, r.ridesOutRefusal, func() (bool, error) {
+			return runOne(pollContext, taskContext, &task)
+		})
 		if task.retired {
 			// This slot's callback may still be running. The other slots continue.
 			return nil
-		}
-		if worked || err == nil {
-			refusals = 0
 		}
 		if err == nil {
 			if !worked && r.pollTimeoutSeconds() == 0 {
@@ -323,8 +321,6 @@ func (r *Registration) poll(pollContext, taskContext context.Context, runOne fun
 			continue
 		}
 		if r.ridesOutRefusal(err) {
-			refusals++
-			waitAfterRefusedToken(pollContext, refusals)
 			continue
 		}
 		var request *transport.Error

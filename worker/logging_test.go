@@ -316,7 +316,7 @@ func TestPollLogsAFailedActivityWithoutItsInput(t *testing.T) {
 	runActivity := func(pollContext, taskContext context.Context, task *claimedTask) (bool, error) {
 		return registration.runOneActivity(pollContext, taskContext, nil, task)
 	}
-	if err := registration.poll(pollContext, t.Context(), runActivity); err != nil {
+	if err := registration.poll(pollContext, t.Context(), &tokenGate{}, runActivity); err != nil {
 		t.Fatal(err)
 	}
 	expectLogFields(t, logs.taskFailure(t, marker), map[string]string{
@@ -367,7 +367,7 @@ func TestPollLogsAFailedDecodeWithoutPayloadValues(t *testing.T) {
 		workflows: map[string]registeredHandler[workflow.Context]{"fixture.workflow": bindHandler(RegistrationSite{},
 			func(workflow.Context, narrow) (string, error) { return "unreachable", nil })},
 	}
-	if err := registration.poll(pollContext, t.Context(), registration.runOneWorkflow); err != nil {
+	if err := registration.poll(pollContext, t.Context(), &tokenGate{}, registration.runOneWorkflow); err != nil {
 		t.Fatal(err)
 	}
 	if failures.Load() != 1 {

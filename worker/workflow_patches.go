@@ -131,6 +131,20 @@ func recordedPatchMarker(event historyEvent, marker *workflowPatchMarker) (repla
 	return replayStep{resolved: event.Recorded, patch: marker, historySeq: event.Sequence}, nil
 }
 
+// patchState returns the state of a change ID at the replay's position. The
+// Server decides about an ID that the worker lists in SupportedPatchIDs. Any
+// other ID takes the patched branch once the workflow runs past its history,
+// as workflow.GetVersion takes its maximum there.
+func (r *workflowReplay) patchState(changeID string) stagedPatchState {
+	if _, staged := r.stagedPatchIDs[changeID]; staged {
+		return r.patchStates[changeID]
+	}
+	if r.cursor < len(r.steps) || r.offline {
+		return stagedPatchUnready
+	}
+	return stagedPatchActive
+}
+
 // stagedPatch makes a decision in the logical turn selected by the caller.
 // A committed turn can have more code after its final recorded command.
 func (r *workflowReplay) stagedPatch(changeID string, turn workflowTaskTurn, state stagedPatchState, source workflowcontext.Source) (bool, error) {

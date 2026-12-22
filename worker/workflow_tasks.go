@@ -415,7 +415,7 @@ func (r *Registration) claimReplayOptions(claim *workflowClaim, history workflow
 		updateHandlers: r.updates[claim.Type], updateID: claim.UpdateID, runID: claim.RunID,
 		identity:       workflowcontext.Identity{WorkflowID: claim.WorkflowID, RunID: claim.RunID},
 		signalHandlers: r.signals[claim.Type], anchorConditions: r.anchorWaits,
-		reader: r.payloadReader(), turnPlan: turns, cancellation: cancel,
+		reader: r.payloadReader(), turnPlan: turns, stagedPatchIDs: r.patchIDs, cancellation: cancel,
 		cooperativeCancellation: r.workflowCancellation,
 		timerSelection:          r.timerSelection,
 		selectionPairs:          r.selectionPairs,

@@ -24,7 +24,9 @@ type Config struct {
 	// HTTPClient controls transport and redirects. When omitted, redirects
 	// are refused. A supplied client's redirect policy applies.
 	HTTPClient *http.Client
-	// Logger receives request diagnostics at debug level. Nil disables them.
+	// Logger receives request diagnostics at debug level, and a warning when
+	// [Handle.Result] waits for a run that no worker can continue. With nil,
+	// only the warning is logged, to [slog.Default].
 	Logger *slog.Logger
 	// Metrics receives shared SDK instruments. Leave the interface nil to disable observations.
 	// A typed nil still implements the recorder interface.
@@ -82,6 +84,7 @@ type Client struct {
 	payloadCodec    payload.Codec
 	offloadLarge    bool
 	payloadPolicies *payloadPolicyCache
+	warnings        *slog.Logger
 	// messageStreams is set once discovery has advertised message_streams.
 	messageStreams *atomic.Bool
 }
@@ -97,8 +100,13 @@ func New(config Config) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	warnings := config.Logger
+	if warnings == nil {
+		warnings = slog.Default()
+	}
 	return &Client{
-		http: http, payloadCodec: config.PayloadCodec, offloadLarge: config.OffloadLargePayloads,
+		warnings: warnings,
+		http:     http, payloadCodec: config.PayloadCodec, offloadLarge: config.OffloadLargePayloads,
 		payloadPolicies: &payloadPolicyCache{now: time.Now}, messageStreams: new(atomic.Bool),
 	}, nil
 }

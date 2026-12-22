@@ -6,6 +6,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.22.0] - 2026-12-22
 
+**`workflow.Patched` now runs your new code.** In every earlier release it
+returned false, even for new runs, unless the worker listed the change ID in
+`SupportedPatchIDs`. The new code never ran, and nothing said so. Now it works as
+in the PHP, Python, Rust and TypeScript SDKs: a run that reaches the place for the
+first time records a version marker and takes the new code. A run that had already
+passed the place keeps the old code.
+
+**Check your `Patched` calls before you upgrade.** With an ID that isn't in
+`SupportedPatchIDs`, the new code runs for the first time after the upgrade, for
+new runs and for open runs that haven't reached the place.
+
+- **Tests with `RunWorkflowInProcess`** take the new code as well, so they may need
+  a fake for an activity that it calls.
+- **You used `GetVersion` instead:** nothing changes, and you can keep it. It
+  records the same marker.
+- **You listed the ID in `SupportedPatchIDs`:** nothing changes. Such a staged
+  change still waits until the Server activates it.
+- **While old and new workers run side by side,** the marker decides in both. A new
+  run that an old worker takes first still gets the old code.
+
+`DeprecatePatch` now records the marker for new runs too.
+
 **A step that the worker can't run is no longer an error in your workflow.** This
 is for workflows that use cancellation scopes.
 
@@ -45,9 +67,20 @@ clients say what they are doing and what went wrong.
   texts hold sensitive data:** earlier releases logged only a code. Texts from a
   payload decoder stay out, because they can quote the payload.
 
+- `Result` says when no worker can take the run's next task, for example
+  `no worker on the task queue "hello" runs the workflow type "greter" yet; its
+  workers run "greeter"`. A mistyped workflow type, activity type or task queue
+  looked like a slow run. The warning is logged after 5 and 30 seconds, and the
+  error at the context's deadline repeats it. With no `Logger` in the client's
+  `Config`, the warning goes to `slog.Default()`.
+
 ### Changed
 
 - Failed workflow tasks are logged as errors, with what happens next.
+- `Result` first reads after 50 milliseconds and slows down to twice a second,
+  instead of four times a second throughout. Short runs return sooner.
+- While the Server refuses the token, one poller per kind of task asks, instead of
+  all of them.
 - `Result` returns the message that the workflow failed with.
 - An error from the client says what to do when the Server can't be reached, when
   the token is missing or wrong, and when the workflow ID is already used.
@@ -62,6 +95,8 @@ clients say what they are doing and what went wrong.
 
 ### Fixed
 
+- `Patched` returns true for new runs, and `RunWorkflowInProcess` supports
+  `Patched`, `DeprecatePatch` and `GetVersion`.
 - Starting an activity survives a slow Server. The worker gave up after two tries
   of 3 seconds, and the attempt was lost although the activity never ran. It now
   waits 10 seconds per try and repeats the request until the reservation ends.
