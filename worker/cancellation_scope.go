@@ -343,6 +343,37 @@ func (scopes *scopeHistory) pending(id string) *scopeRecord {
 	return target
 }
 
+// delivered returns the outermost scope enclosing an operation in scope id
+// whose cancellation the workflow has received before the step at cursor. A
+// shielded scope stops the search, as it does for pending.
+func (scopes *scopeHistory) delivered(id string, cursor int) *scopeRecord {
+	if scopes == nil {
+		return nil
+	}
+	var cancelled *scopeRecord
+	for current := scopes.scope(id); current != nil; current = scopes.byID[current.parent] {
+		if current.delivered != nil && current.delivered.Operation <= cursor {
+			cancelled = current
+		}
+		if current.shielded {
+			break
+		}
+	}
+	return cancelled
+}
+
+// uncancelled returns the nearest scope, from id outwards, whose cancellation
+// the workflow hasn't received before the step at cursor.
+func (scopes *scopeHistory) uncancelled(id string, cursor int) string {
+	for {
+		cancelled := scopes.delivered(id, cursor)
+		if cancelled == nil {
+			return id
+		}
+		id = cancelled.parent
+	}
+}
+
 // deliveredAt returns the scope whose delivery is recorded at an
 // operation's boundary.
 func (scopes *scopeHistory) deliveredAt(sequence int) *scopeRecord {
@@ -572,6 +603,12 @@ func (r *workflowReplay) openScope(parent string, shielded bool, source workflow
 		return "", err
 	}
 	opening := r.cursor < len(r.steps) && r.steps[r.cursor].scopeStep != nil && !r.steps[r.cursor].scopeStep.request
+	if shielded {
+		parent = r.scopes.uncancelled(parent, r.cursor)
+	}
+	if err := r.stepAfterDelivery(parent); err != nil {
+		return "", err
+	}
 	if r.observing && r.cursor == len(r.steps) && r.cancellationScopes.usable() &&
 		(r.cancellation == nil || r.cancellation.delivery == 0) {
 		// A query or update validation stops at the frontier. A refusal here
@@ -599,7 +636,7 @@ func (r *workflowReplay) openScope(parent string, shielded bool, source workflow
 	if !r.scopesEnabled() || r.offline {
 		// Offline, a scope that history did not record was refused when the
 		// run executed.
-		return "", scopeRefusal(workflow.CancellationScopeNotSupported,
+		return "", r.refuseStep(workflow.CancellationScopeNotSupported,
 			"the Server does not advertise cancellation_scopes version 1 to this cooperative worker")
 	}
 	if r.claimedUpdate != nil {
@@ -679,7 +716,7 @@ func (r *workflowReplay) requestScope(scopeID string, request workflowcontext.Sc
 		return r.fault
 	}
 	if !r.scopesEnabled() {
-		return scopeRefusal(workflow.CancellationScopeNotSupported,
+		return r.refuseStep(workflow.CancellationScopeNotSupported,
 			"the Server does not advertise cancellation_scopes version 1 to this cooperative worker")
 	}
 	scope := r.scopes.scope(scopeID)
@@ -710,7 +747,7 @@ func (r *workflowReplay) handlerScopeRuntime(live bool, authored *[]workflowComm
 	return &workflowcontext.ScopeRuntime{Request: func(scopeID string, request workflowcontext.ScopeRequest, source workflowcontext.Source) error {
 		if live {
 			if !r.scopesEnabled() {
-				return scopeRefusal(workflow.CancellationScopeNotSupported,
+				return r.refuseStep(workflow.CancellationScopeNotSupported,
 					"the Server does not advertise cancellation_scopes version 1 to this cooperative worker")
 			}
 			if r.scopes.scope(scopeID) == nil {
@@ -768,35 +805,39 @@ func (r *workflowReplay) scopeLists() *cancellationScopeCapability {
 	return r.cancellationScopes
 }
 
-// scopeMember refuses an operation that cannot run in scope.
+// scopeMember refuses an operation that cannot run in scope. In a cancelled
+// scope, it returns the cancellation.
 func (r *workflowReplay) scopeMember(scope, kind string) error {
 	if scope == rootScope {
 		return nil
+	}
+	if err := r.stepAfterDelivery(scope); err != nil {
+		return err
 	}
 	switch kind {
 	case "activity", "timer", "child_workflow":
 		if r.cursor < len(r.steps) || r.scopeLists().member(kind) {
 			return nil
 		}
-		return scopeRefusal(workflow.CancellationScopePolicyNotSupported, "the Server does not list "+kind+" as a scope member")
+		return r.refuseStep(workflow.CancellationScopePolicyNotSupported, "the Server does not list "+kind+" as a scope member")
 	case signalWaitMember, conditionWaitMember:
 		// Replay takes a recorded wait. Where history records none, the
 		// wait was refused when the run executed.
 		if r.cursor < len(r.steps) && r.recordsWait(kind) || r.cursor == len(r.steps) && r.scopeLists().member(kind) {
 			return nil
 		}
-		return scopeRefusal(workflow.CancellationScopeMemberNotSupported,
+		return r.refuseStep(workflow.CancellationScopeMemberNotSupported,
 			"a "+strings.ReplaceAll(kind, "_", " ")+" can run inside a cancellation scope only when the Server lists "+kind+" as a scope member")
 	case localActivityKind:
 		// A local activity joins a scope through Native's prepared path.
 		if r.cursor < len(r.steps) || r.offline || r.prepared != nil && r.scopeLists().member(kind) {
 			return nil
 		}
-		return scopeRefusal(workflow.CancellationScopeMemberNotSupported,
+		return r.refuseStep(workflow.CancellationScopeMemberNotSupported,
 			"a local activity can run inside a cancellation scope only when the worker negotiated prepared_local_activities "+
 				"and the Server lists local_activity as a scope member")
 	default:
-		return scopeRefusal(workflow.CancellationScopeMemberNotSupported, kind+" cannot run inside a cancellation scope")
+		return r.refuseStep(workflow.CancellationScopeMemberNotSupported, kind+" cannot run inside a cancellation scope")
 	}
 }
 
@@ -810,7 +851,7 @@ func (r *workflowReplay) scopePolicy(scope, kind, policy string) error {
 	if kind == "activity" && policy == "abandon" && (lists == nil || !slices.Contains(lists.ActivityPolicies, policy)) {
 		// Native 3.67.0 lists abandon (Server #1808). Earlier Servers
 		// refuse a scoped abandon activity.
-		return scopeRefusal(workflow.CancellationScopeActivityAbandonNotSupported,
+		return r.refuseStep(workflow.CancellationScopeActivityAbandonNotSupported,
 			"an activity in a cancellation scope can use ActivityCancellationAbandon only when the Server lists abandon "+
 				"in activity_cancellation_policies")
 	}
@@ -822,7 +863,7 @@ func (r *workflowReplay) scopePolicy(scope, kind, policy string) error {
 		policies = lists.ChildPolicies
 	}
 	if !slices.Contains(policies, policy) {
-		return scopeRefusal(workflow.CancellationScopePolicyNotSupported,
+		return r.refuseStep(workflow.CancellationScopePolicyNotSupported,
 			"the Server does not list cancellation policy "+policy+" for a scoped "+kind)
 	}
 	return nil

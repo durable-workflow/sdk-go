@@ -53,7 +53,7 @@ into an empty directory to run the sample with the installed Go SDK.
 
 ```sh
 go mod init hello-workflow
-go get go.durable-workflow.com/sdk@v1.21.6
+go get go.durable-workflow.com/sdk@v1.22.0
 DURABLE_WORKFLOW_SERVER_URL="http://127.0.0.1:PORT" DURABLE_WORKFLOW_AUTH_TOKEN="$(cat /path/to/workdir/token)" go run .
 ```
 
@@ -1081,13 +1081,30 @@ normally, and returning that error closes the run as cancelled. With Native
 3.75.0 and later, a scope can open until that error is delivered; an
 unshielded one takes the run's cancellation at its first wait. After the
 delivery, or as soon as the cancellation is requested with an older Server, no
-new scope opens, and `WithCancellationScope` returns reason
+new scope opens, and `WithCancellationScope` returns a
+`*workflow.CancellationScopeError` with reason
 `cancellation_scope_run_not_active`.
 
+After a scope's cancellation is delivered, no new step starts in it. A step that
+would start there returns the scope's `*workflow.CancellationError` at once,
+whatever the code did with the first one. Run cleanup after the scope, or in a
+shielded scope: opened inside a cancelled scope, it belongs to the nearest scope
+around it that isn't cancelled. A workflow that keeps starting steps in a
+cancelled scope fails its task after 1,000 of them.
+
 A scope's members run one at a time. `workflow.Parallel`, `workflow.All` and
-`workflow.Select` are refused inside a scope with a
-`*workflow.CancellationScopeError`. Child workflows take any cancellation
-policy.
+`workflow.Select` can't run inside a scope. Child workflows take any
+cancellation policy.
+
+### Steps that the worker can't run
+
+A worker can't run every step with every Server, for example a scope with a
+Server that doesn't support scopes. Such a step isn't an error that your workflow
+can handle. The workflow task fails, the worker logs a
+`*workflow.CancellationScopeError` with the reason, and the Server retries the
+task. The run goes on when a worker that can run the step takes it, or when you
+deploy workflow code without it. So a saga doesn't compensate, and no error
+handler runs, although nothing failed.
 
 ### Abandoned activities in scopes
 
@@ -1115,9 +1132,9 @@ err := workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, 
 - If the run completes while the activity still runs, the Server cancels the
   activity with the run's other open work.
 
-With an older Server, the activity returns a
-`*workflow.CancellationScopeError` with reason
-`cancellation_scope_activity_abandon_not_supported` before it is scheduled.
+With an older Server, the workflow task fails with
+`cancellation_scope_activity_abandon_not_supported` before the activity is
+scheduled.
 
 ### Signal and condition waits in scopes
 
@@ -1151,18 +1168,16 @@ if errors.As(err, &cancelled) && cancelled.ScopeID != "" {
 - Update handlers don't settle a scoped condition wait. Signals, its
   timeout, or the scope's cancellation do.
 
-With an older Server, a wait that would open inside a scope returns a
-`*workflow.CancellationScopeError` with reason
-`cancellation_scope_member_not_supported`. A condition that already holds,
+With an older Server, the workflow task fails with
+`cancellation_scope_member_not_supported` when a wait would open inside a scope. A condition that already holds,
 or a signal delivered earlier, opens no wait and returns as before. Replay
 recomputes each scope preparation's `wait_members` from history, and refuses
 a workflow whose wait moved into, out of, or between scopes.
 
 Scopes need a Server that advertises `cancellation_scopes` version 1 to a
 worker that negotiated cooperative workflow cancellation. Native 3.58.0 is
-the first release that does. With an older Server, opening a scope returns a
-`*workflow.CancellationScopeError` with reason
-`cancellation_scope_execution_not_supported`. Recorded scopes replay offline
+the first release that does. With an older Server, the workflow task fails with
+`cancellation_scope_execution_not_supported` when the workflow opens a scope. Recorded scopes replay offline
 with `worker.ReplayExport`. `workflowtest` v1.6.0 and later run Native 3.58.0,
 so they run scopes.
 

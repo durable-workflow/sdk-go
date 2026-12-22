@@ -100,7 +100,7 @@ func (r *workflowReplay) localPolicy(scope, policy string) error {
 		return nil
 	}
 	if r.prepared == nil || !slices.Contains(r.prepared.policies, policy) {
-		return scopeRefusal(workflow.CancellationScopePolicyNotSupported,
+		return r.refuseStep(workflow.CancellationScopePolicyNotSupported,
 			"the Server does not list cancellation policy "+policy+" for a scoped local activity")
 	}
 	return nil

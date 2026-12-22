@@ -162,35 +162,8 @@ func scopeLiveScoped(ctx workflow.Context, in scopeLiveInput) (string, error) {
 			return workflow.Sleep(ctx, time.Second)
 		})
 		return scopeLiveFinish(ctx, err, "can")
-	case "refused-signal":
-		err := workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
-			_, err := workflow.AwaitSignal(ctx, durableworkflow.Signal[scopeLiveInput]("go"))
-			return err
-		})
-		return scopeLiveRefusal(err)
-	case "refused-abandon":
-		err := workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
-			_, err := workflow.CallActivityWithOptions(ctx, scopeLiveEcho, scopeLiveInput{Case: "x"}, workflow.ActivityOptions{
-				CancellationPolicy: workflow.ActivityCancellationAbandon, ScheduleToCloseTimeout: time.Minute,
-			})
-			return err
-		})
-		return scopeLiveRefusal(err)
-	case "unsupported":
-		err := workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
-			return workflow.Sleep(ctx, time.Second)
-		})
-		return scopeLiveRefusal(err)
 	}
 	return "", errors.New("unknown case")
-}
-
-func scopeLiveRefusal(err error) (string, error) {
-	var refused *workflow.CancellationScopeError
-	if errors.As(err, &refused) {
-		return "refused " + refused.Reason, nil
-	}
-	return "", fmt.Errorf("expected a refusal, got %v", err)
 }
 
 func scopeLiveChildBody(ctx workflow.Context, in scopeLiveInput) (string, error) {
@@ -225,7 +198,7 @@ func scopeLiveRegistry(t *testing.T, scoped func(workflow.Context, scopeLiveInpu
 
 // scopeLiveExports are the recorded runs. Each case names a branch of
 // scopeLiveScoped.
-var scopeLiveExports = []string{"child", "activity", "timer", "self", "nested", "run", "shielded", "can", "refused-signal", "refused-abandon"}
+var scopeLiveExports = []string{"child", "activity", "timer", "self", "nested", "run", "shielded", "can"}
 
 func scopeLiveExport(t *testing.T, name string) []byte {
 	t.Helper()
@@ -244,18 +217,6 @@ func TestNativeCancellationScopeExportsReplay(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
-	}
-}
-
-// Native 3.57.0 does not advertise cancellation_scopes. The workflow saw
-// the refusal and returned it as its result.
-func TestNative357CancellationScopeRefusalReplays(t *testing.T) {
-	export, err := os.ReadFile("testdata/native-3.57.0-scope-unsupported-export.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := ReplayExport(t.Context(), scopeLiveRegistry(t, scopeLiveScoped), export); err != nil {
-		t.Fatal(err)
 	}
 }
 

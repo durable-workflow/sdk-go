@@ -261,6 +261,8 @@ type workflowReplay struct {
 	offline             bool
 	observing           bool
 	observedRequest     int // the pending request for the run's cancellation
+	cancelledSteps      int // steps ended by stepAfterDelivery at cancelledStepsAt
+	cancelledStepsAt    int
 	embeddedHistory     bool
 	payloadLimits       workerPayloadLimits
 	reader              replayPayloadReader
