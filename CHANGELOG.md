@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A closed run can be queried when its workflow returned an error: a failed run,
+  or a cancelled run that returned its `CancellationError` after the cleanup.
+  Before, the query was refused with `query_rejected`
+  ([#522](https://github.com/durable-workflow/sdk-go/issues/522)).
+
 ## [workflowtest 1.19.18] - 2026-12-22
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.18,

@@ -74,6 +74,11 @@ func (r *Registration) replayObservation(ctx context.Context, task *workflowObse
 		selectionPairs: r.selectionPairs,
 		closingTask:    workflowClosingTask(tail.Kind, tail.TaskID),
 	})
+	if replay.workflowReturnedError {
+		// The error is how the run ended, not a replay failure, so the run's
+		// state can still be read.
+		return replay.observation, nil, abandoned
+	}
 	return replay.observation, replay.err, abandoned
 }
 
