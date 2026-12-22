@@ -6,6 +6,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [workflowtest 1.19.19] - 2026-12-22
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.19,
+tagged `workflowtest/v1.19.19`.
+
+### Changed
+
+- `workflowtest` requires Go SDK v1.21.5 (was v1.21.4). A run that is cancelled
+  at a local activity now cleans up
+  ([#520](https://github.com/durable-workflow/sdk-go/issues/520)), and a closed
+  run whose workflow returned an error can be queried
+  ([#522](https://github.com/durable-workflow/sdk-go/issues/522)). It still
+  downloads CLI 2.39.0 (Native 3.74.0).
+
 ## [1.21.5] - 2026-12-22
 
 A patch release for local activities. They never finish on the published Server
