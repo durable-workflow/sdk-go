@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -317,7 +318,8 @@ func submitUpdate[Out any](ctx context.Context, c *Client, workflowID, runID, na
 }
 
 // Result waits for the admitted update's typed result until ctx ends. It
-// reports when the Server lacks the read-only outcome capability.
+// reports when the Server lacks the read-only outcome capability. Like
+// [Handle.Result], it outlasts an outage of the Server.
 func (h *UpdateHandle[Out]) Result(ctx context.Context) (_ Out, err error) {
 	const operation = "read workflow update"
 	var zero Out
@@ -329,7 +331,12 @@ func (h *UpdateHandle[Out]) Result(ctx context.Context) (_ Out, err error) {
 	}
 	defer func() {
 		if cause := ctx.Err(); cause != nil && errors.Is(err, cause) {
-			err = wrapError(h.client.http, operation, "request_ended", err)
+			ended := wrapError(h.client.http, operation, "request_ended", err)
+			var failed *Error
+			if errors.As(err, &failed) {
+				ended.Detail = failed.Detail
+			}
+			err = ended
 		}
 	}()
 	var discovery struct {
@@ -337,7 +344,11 @@ func (h *UpdateHandle[Out]) Result(ctx context.Context) (_ Out, err error) {
 			UpdateOutcomeReads bool `json:"update_outcome_reads"`
 		} `json:"capabilities"`
 	}
-	if err := h.client.request(ctx, "discover workflow update outcomes", http.MethodGet, "/api/cluster/info", nil, &discovery); err != nil {
+	reads := newWaitingReads(h.client, fmt.Sprintf("update %q of workflow %q", h.UpdateID, h.WorkflowID))
+	err = reads.do(ctx, func(ctx context.Context) error {
+		return h.client.request(ctx, "discover workflow update outcomes", http.MethodGet, "/api/cluster/info", nil, &discovery)
+	})
+	if err != nil {
 		return zero, err
 	}
 	if !discovery.Capabilities.UpdateOutcomeReads {
@@ -348,7 +359,10 @@ func (h *UpdateHandle[Out]) Result(ctx context.Context) (_ Out, err error) {
 	defer ticker.Stop()
 	for {
 		var response updateReceipt
-		if err := h.client.requestUpdate(ctx, operation, http.MethodGet, path, nil, &response); err != nil {
+		err := reads.do(ctx, func(ctx context.Context) error {
+			return h.client.requestUpdate(ctx, operation, http.MethodGet, path, nil, &response)
+		})
+		if err != nil {
 			var rejected *UpdateRejectedError
 			if errors.As(err, &rejected) && (rejected.WorkflowID != h.WorkflowID || rejected.UpdateID != h.UpdateID) {
 				err = &Error{Operation: operation, Endpoint: h.client.http.Endpoint(), Code: "invalid_update_receipt"}

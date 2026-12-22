@@ -112,7 +112,10 @@ func TestExternalTransfersReturnClientErrors(t *testing.T) {
 	}
 	_, err = signal.Offload(t.Context(), sdk)
 	assertClientRequestError(t, err, raw, "upload external payload", "request_failed", 0)
-	_, err = handle.Result(t.Context())
+	// Result repeats a read without an answer until its deadline.
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	_, err = handle.Result(ctx)
 	assertClientRequestError(t, err, raw, "fetch external payload", "request_failed", 0)
 }
 

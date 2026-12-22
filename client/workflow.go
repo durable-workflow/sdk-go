@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -283,6 +284,10 @@ func start[Out any](ctx context.Context, c *Client, name string, options StartOp
 //
 // When no worker can take the run's next task, a warning says so after 5 and
 // 30 seconds, and the error at the deadline of ctx repeats it.
+//
+// Result outlasts an outage of the Server: a read without an answer, or with
+// status 429, 502, 503 or 504, is repeated until ctx ends. When ctx has no
+// deadline, Result gives up once the Server has been away for 5 minutes.
 func (h *Handle[Out]) Result(ctx context.Context) (Out, error) {
 	const operation = "read workflow result"
 	var result Out
@@ -294,8 +299,9 @@ func (h *Handle[Out]) Result(ctx context.Context) (Out, error) {
 	}
 	path := "/api/workflows/" + url.PathEscape(h.WorkflowID) + "/runs/" + url.PathEscape(h.RunID)
 	waiting := newWaitingRun(ctx, h.client, h.WorkflowID, path)
+	reads := newWaitingReads(h.client, fmt.Sprintf("workflow %q", h.WorkflowID))
 	ended := func(err *Error) error {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) && waiting.missing != "" {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) && waiting.missing != "" && !reads.away {
 			err.Detail = waiting.missing
 		}
 		return err
@@ -308,7 +314,10 @@ func (h *Handle[Out]) Result(ctx context.Context) (Out, error) {
 			Output       *payloadEnvelope `json:"output_envelope"`
 			Failure      json.RawMessage  `json:"failure"`
 		}
-		if err := h.client.request(ctx, operation, http.MethodGet, path, nil, &response); err != nil {
+		err := reads.do(ctx, func(ctx context.Context) error {
+			return h.client.request(ctx, operation, http.MethodGet, path, nil, &response)
+		})
+		if err != nil {
 			var failed *Error
 			if errors.As(err, &failed) {
 				return result, ended(failed)
@@ -363,7 +372,13 @@ func (c *Client) decodeOutput(ctx context.Context, operation string, boundary pa
 	default:
 		blob := output.Blob
 		if output.External != nil {
-			data, err := c.fetchExternalPayload(ctx, output.reference)
+			var data []byte
+			reads := newWaitingReads(c, operation)
+			reads.limit = outageLimit // a large result takes its time
+			err := reads.do(ctx, func(ctx context.Context) (err error) {
+				data, err = c.fetchExternalPayload(ctx, output.reference)
+				return err
+			})
 			if err != nil {
 				return err
 			}

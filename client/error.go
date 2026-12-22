@@ -29,6 +29,8 @@ type Error struct {
 	// or carries the message of the failure that ended the run Result waits for.
 	Detail string
 	cause  error
+	// unanswered says that repeating the read can help.
+	unanswered bool
 }
 
 func (err *Error) Error() string {
@@ -54,6 +56,7 @@ func publicError(source *transport.Error, cause error) *Error {
 	return &Error{
 		Operation: source.Operation, Endpoint: source.Endpoint, Code: source.Code,
 		StatusCode: source.StatusCode, RetryAfterSeconds: source.RetryAfterSeconds, Detail: source.Detail, cause: cause,
+		unanswered: source.Unanswered(),
 	}
 }
 
