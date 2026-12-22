@@ -45,12 +45,14 @@ var (
 // homepage:start
 func order(ctx workflow.Context, o Order) (string, error) {
 	// The Server records each finished step.
-	// After a crash, the workflow goes on from there.
+	// After a crash, the workflow goes on
+	// from there.
 	if _, err := workflow.CallActivity(ctx, charge, o); err != nil {
 		return "", err
 	}
 
-	// 30 seconds or three days: no process has to stay up.
+	// 30 seconds or three days:
+	// no process has to stay up.
 	if err := workflow.Sleep(ctx, 30*time.Second); err != nil {
 		return "", err
 	}
