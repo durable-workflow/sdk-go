@@ -28,8 +28,9 @@ stuck. No run got a wrong result.
 but history has parallel condition`, and the Server blocks the run.
 
 **What to do:** upgrade every worker. Runs that the Server still retries then
-continue on their own. Repair the runs that it blocked. If it refuses a repair
-because a task is active, that task continues the run.
+continue on their own. Repair the runs that it blocked. The Server refuses a
+repair while a timer is pending, such as the timeout of an open wait. In that
+case, send the run a signal that it handles.
 
 ### Fixed
 
