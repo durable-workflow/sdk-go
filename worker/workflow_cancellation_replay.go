@@ -36,13 +36,14 @@ func (boundary cancellationBoundary) supported() bool {
 }
 
 // withSpan reads the recorded or acknowledged span of a boundary. A single
-// operation has none or 1. A parallel group names its size.
+// operation has none or 1. A parallel group names its size, which history
+// omits when it is 1.
 func (boundary cancellationBoundary) withSpan(span *int) (cancellationBoundary, bool) {
 	if boundary.Kind == "parallel" {
-		if span == nil {
-			return boundary, false
+		boundary.Span = 1
+		if span != nil {
+			boundary.Span = *span
 		}
-		boundary.Span = *span
 		return boundary, boundary.supported()
 	}
 	boundary.Span = 0

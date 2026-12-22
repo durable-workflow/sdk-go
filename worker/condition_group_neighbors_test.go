@@ -25,6 +25,12 @@ func awaitBesideGroup(ctx workflow.Context, input besideGroupInput) ([]bool, err
 				func() bool { return count >= want })
 		}
 	}
+	if input.Shape == "cancelled" {
+		// Only the timer opens, so the recorded group has one member.
+		return workflow.Parallel(ctx, atLeast(1), func(ctx workflow.Context) (bool, error) {
+			return true, workflow.Sleep(ctx, time.Hour)
+		})
+	}
 	first, group, after := 1, 2, 0
 	switch input.Shape {
 	case "woken":
@@ -133,5 +139,17 @@ func TestSignalAfterConditionGroupTimedOut(t *testing.T) {
 				t.Fatal("the export has no signal claim")
 			}
 		})
+	}
+}
+
+// History names a delivery's span only beyond one operation, and a held
+// condition leaves a group with one.
+func TestCancellationOfGroupWithOneOpenMember(t *testing.T) {
+	export, err := os.ReadFile(besideGroupExport("cancelled"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ReplayExport(t.Context(), besideGroupRegistry(t), export); err != nil {
+		t.Fatal(err)
 	}
 }

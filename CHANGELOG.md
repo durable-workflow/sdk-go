@@ -8,23 +8,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.21.1] - 2026-12-22
 
-A patch release. It fixes two ways in which a `Parallel` group of condition
-waits left a run stuck. The run's result was never wrong.
+A patch release. It fixes three ways in which a `Parallel` group left a run
+stuck. No run got a wrong result.
 
-**Who is affected:** workflows that call `workflow.AwaitCondition` inside
-`workflow.Parallel`, and
+**Who is affected:** workflows that use `workflow.AwaitCondition` with
+`workflow.Parallel`, when
 
-- await another condition right before the group, which was already true or
-  which a signal satisfied; or
-- receive a signal that is applied after every wait in the group has timed out,
-  for example because the worker was away or busy.
+1. the workflow awaits a condition right before a group of condition waits, and
+   that condition was already true or a signal satisfied it;
+2. a signal is applied after every wait in the group has timed out, for example
+   because the worker was away or busy; or
+3. the run is cancelled while it waits for a group that recorded only one
+   operation, such as a timer beside a condition that was already true. A group
+   with a single branch is affected too.
 
-**How to recognize an affected run:** its workflow tasks fail and it makes no
-progress. In the first case the failure is `recorded_command_mismatch` with the
-message `workflow authored condition wait but history has parallel condition`,
-and the Server blocks the run. In the second case the worker logs
-`grouped condition claim has no open sibling` or
-`grouped condition input has no open sibling`, and the Server keeps retrying.
+**How to recognize an affected run:** it makes no progress, and the worker logs
+`Go worker task failed` for it. In the first case the failure is
+`recorded_command_mismatch` with the message `workflow authored condition wait
+but history has parallel condition`, and the Server blocks the run.
 
 **What to do:** upgrade every worker. Runs that the Server still retries then
 continue on their own. Repair the runs that it blocked. If it refuses a repair
@@ -39,6 +40,9 @@ because a task is active, that task continues the run.
 - A signal that arrives when every wait of a condition group has timed out is
   delivered like any signal that no open wait can take
   ([#497](https://github.com/durable-workflow/sdk-go/issues/497)).
+- A cancellation delivered at a group with one recorded operation is read
+  correctly. History leaves out the group's size when it is 1
+  ([#499](https://github.com/durable-workflow/sdk-go/issues/499)).
 
 Histories that replayed on v1.21.0 replay the same way.
 

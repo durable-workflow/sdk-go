@@ -938,3 +938,4 @@ defines the workflow and the signal that recorded them.
 | `native-3.73.0-condition-group-signal-before-timeout-export.json` | `a51059a77ef8c6983745dc1bc363724706816246e8693995a4948b96d7742c89` | A signal arrives while the worker is away, before both waits of the group time out. Two more waits follow. |
 | `native-3.73.0-condition-group-signal-after-timeout-export.json` | `a84ff4efc517719b785ba63931e94e764eaf8a70c164eeeb18fc3ae500f61bf7` | The same, with the signal after both timeouts. |
 | `native-3.73.0-condition-group-signals-around-timeout-export.json` | `50b0a77975ee7cc2106a985a8b57340b3c32f82d903284a26f3ab59f21fc47a6` | The same, with one signal before the timeouts and one after them. |
+| `native-3.73.0-condition-group-cancelled-export.json` | `3f29cafb93b4799ae218d141964865a93806da7119f8aec98e09003d89341e7d` | The run is cancelled while a group waits for its timer. The other member is a condition that already holds, so the group recorded one operation. |
