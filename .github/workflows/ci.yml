@@ -79,7 +79,7 @@ jobs:
           go test -race -count=1 ./...
           go build -buildvcs=false -o "$RUNNER_TEMP/workflowcheck" ./cmd/workflowcheck
           cd ..
-          go vet -vettool="$RUNNER_TEMP/workflowcheck" ./examples/firstworkflow
+          go vet -vettool="$RUNNER_TEMP/workflowcheck" ./examples/...
           if go vet -vettool="$RUNNER_TEMP/workflowcheck" ./metrics > "$RUNNER_TEMP/workflowcheck-empty.log" 2>&1; then
             echo "workflowcheck accepted a package without workflow functions" >&2
             exit 1

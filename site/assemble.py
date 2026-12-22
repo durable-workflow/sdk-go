@@ -20,6 +20,8 @@ import shutil
 from pathlib import Path
 from string import Template
 
+from example_excerpt import excerpt, render as render_code
+
 SITE = Path(__file__).resolve().parent
 ORIGIN = 'https://go.durable-workflow.com'
 HOST = 'go.durable-workflow.com'
@@ -27,6 +29,7 @@ HOME = f'{HOST}/sdk'
 REPOSITORY = 'https://github.com/durable-workflow/sdk-go'
 SITE_NAME = 'Durable Workflow for Go'
 TOKEN_PLACEHOLDER = '__CLOUDFLARE_WEB_ANALYTICS_TOKEN__'
+EXAMPLE = SITE.parent / 'examples' / 'order' / 'order.go'
 INDEX = 'index.html'
 FRONT_MATTER_KEYS = ('path', 'name', 'synopsis')
 
@@ -201,7 +204,9 @@ def landing_page(pages: list[Page], modules: list[Module], go_version: str, chro
         items.append(f'      <li><a href="{page.url}">{escape(module.path)}</a>{synopsis}'
                      f'<p>{module.version}</p></li>')
     body = template('landing.html').substitute(
-        sdk_version=modules[0].version, go_version=escape(go_version), modules='\n'.join(items))
+        example=render_code(excerpt(EXAMPLE.read_text(encoding='utf-8'))),
+        version_number=modules[0].version.removeprefix('v'), sdk_version=modules[0].version,
+        go_version=escape(go_version), modules='\n'.join(items))
     return render(chrome, title=SITE_NAME, body=body, body_class='dw-landing', canonical=f'{ORIGIN}/',
                   description='Build and replay durable workflows in Go with the Durable Workflow '
                               'client and worker SDK.')

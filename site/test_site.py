@@ -2,13 +2,16 @@
 """Tests for the go.durable-workflow.com assembler and site checks."""
 from __future__ import annotations
 
+from html import unescape
 import importlib.util
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
 
 SITE = Path(__file__).resolve().parent
+sys.path.insert(0, str(SITE))
 
 
 def load(name: str):
@@ -35,7 +38,8 @@ FRAGMENTS = {
                      '<h2 id="pkg-overview">package workflowtest</h2>\n'
                      '<pre class="chroma">func Run(<a href="../workflow/#Context">workflow.Context</a>)</pre>'),
     'client': ('client', 'Package client starts runs.', '<h2 id="pkg-overview">package client</h2>'),
-    'worker': ('worker', 'Package worker runs tasks.', '<h2 id="pkg-overview">package worker</h2>'),
+    'worker': ('worker', 'Package worker runs tasks.', '<h2 id="pkg-overview">package worker</h2>'
+               '<h3 id="RunWorkflowInProcess">func RunWorkflowInProcess</h3>'),
     'examples': ('', '', '<h3 id="pkg-directories">Directories</h3>\n<table>\n  <tbody>\n  </tbody>\n</table>'),
 }
 MODULES = [
@@ -153,11 +157,21 @@ class Portal(unittest.TestCase):
     def test_landing_links_into_the_reference(self) -> None:
         self.build()
         html = (self.site / 'index.html').read_text()
-        self.assertIn('href="/sdk/">Browse the API reference', html)
+        self.assertIn('href="/sdk/">API reference', html)
         self.assertIn('<a href="/sdk/workflowtest/">go.durable-workflow.com/sdk/workflowtest</a>', html)
         self.assertIn('go get go.durable-workflow.com/sdk@latest', html)
-        self.assertIn('Release v1.17.1', html)
+        self.assertIn('Go SDK 1.17.1 · Go 1.26 or newer', html)
         self.assertEqual(check_site.check_wording(self.site), [])
+
+    def test_landing_shows_the_marked_lines_of_the_example(self) -> None:
+        self.build()
+        code = assemble.excerpt(assemble.EXAMPLE.read_text())
+        self.assertTrue(12 <= len(code.splitlines()) <= 18, code)
+        self.assertLessEqual(max(map(len, code.splitlines())), 70)
+        shown = (self.site / 'index.html').read_text().split('<code id="dw-example-code">')[1].split('</code>')[0]
+        self.assertEqual(unescape(re.sub(r'<[^>]+>', '', shown)), code + '\n')
+        with self.assertRaisesRegex(ValueError, 'homepage:start'):
+            assemble.excerpt('package main')
 
     def test_analytics_token_is_validated_and_required_when_publishing(self) -> None:
         self.build()
