@@ -265,7 +265,7 @@ jobs:
           persist-credentials: false
       # quickstart.yml follows the same text with the published module.
       - name: Follow the README's first workflow literally, with this commit's SDK
-        run: python3 scripts/ci/quickstart.py --checkout .
+        run: python3 scripts/ci/quickstart.py --checkout
 
   target-branch-qualification:
     name: Target branch qualification

@@ -6,8 +6,8 @@ one Bash session in an empty directory and saves the program under the name that
 the text gives it. The last shell block starts the program; it runs twice, and
 the last line of its output must be the result that README.md shows.
 
-    quickstart.py               with the published package
-    quickstart.py --checkout .  with the SDK of a checkout in its place
+    quickstart.py             with the published package
+    quickstart.py --checkout  with the SDK of this checkout in its place
 
 It needs Docker and the SDK's language, and it uses port 8080.
 """
@@ -26,13 +26,12 @@ LANGUAGE, PROGRAM = "go", "main.go"
 EXAMPLE = ROOT / "examples/firstworkflow/main.go"
 
 
-def use_checkout(checkout):
-    return f"go mod edit -replace go.durable-workflow.com/sdk={shlex.quote(str(checkout))}\ngo mod tidy\n"
+USE_CHECKOUT = f"go mod edit -replace go.durable-workflow.com/sdk={shlex.quote(str(ROOT))}\ngo mod tidy\n"
 
 
 def main():
     options = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    options.add_argument("--checkout", type=lambda path: pathlib.Path(path).resolve())
+    options.add_argument("--checkout", action="store_true")
     checkout = options.parse_args().checkout
 
     section = (ROOT / "README.md").read_text().split(SECTION + "\n", 1)[1].split("\n## ", 1)[0]
@@ -53,7 +52,7 @@ def main():
             elif language == LANGUAGE:
                 steps.append(f"cp {shlex.quote(str(saved))} {PROGRAM}\n")
                 if checkout:
-                    steps.append(use_checkout(checkout))
+                    steps.append(USE_CHECKOUT)
         for number in (1, 2):
             steps.append(f"{{\n{shell[-1]}}} | tee {shlex.quote(home)}/output{number}\n")
         started = time.monotonic()
