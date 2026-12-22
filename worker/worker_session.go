@@ -295,7 +295,7 @@ func (r *Registration) renewWorkerSession(ctx context.Context, held *heldWorkerS
 		held.renewed = started
 		r.sessions.mu.Unlock()
 	case errors.As(err, &refused) && (refused.Code == "invalid_worker_session_receipt" ||
-		refused.StatusCode >= 400 && refused.StatusCode < 500 && refused.StatusCode != http.StatusTooManyRequests):
+		refused.StatusCode >= 400 && refused.StatusCode < 500 && refused.StatusCode != http.StatusTooManyRequests && !r.ridesOut(refused)):
 		r.sessions.drop(held)
 		r.logger.WarnContext(ctx, "Go worker no longer holds a worker session",
 			append([]any{"worker_id", r.workerID, "worker_session_id", held.id}, failureAttrs(err)...)...)

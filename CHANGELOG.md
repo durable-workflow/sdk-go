@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- A running worker no longer stops at the first poll that the Server refuses
+  with 401 or 403. It logs an error and tries again, and stops when one kind of
+  request has been refused for 5 minutes. `Run` then returns the new
+  `TokenRefusedError`, which names the route and the status. This also covers
+  heartbeats, which a worker could lose for good without stopping. Claimed work
+  goes on meanwhile: a refused token no longer cancels running activities, and a
+  refused result or completion is sent again while the lease lasts. The new
+  `Config.RefusedTokenTimeout` changes the time
+  (durable-workflow/.github#911).
+
 ### Fixed
 
 - A cancelled run lost its cleanup when an activity with the policy
