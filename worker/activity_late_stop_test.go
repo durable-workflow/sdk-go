@@ -21,11 +21,13 @@ func TestARefusedOutcomeAcknowledgesTheCancellationThatItMissed(t *testing.T) {
 	for name, row := range map[string]struct {
 		failure   error
 		cancelled bool
+		outages   int
 	}{
-		"a result":              {nil, true},
-		"a failure":             {errors.New("the activity failed"), true},
-		"a lost lease":          {nil, false},
-		"a lease lost, failure": {errors.New("the activity failed"), false},
+		"a result":                           {nil, true, 0},
+		"a failure":                          {errors.New("the activity failed"), true, 0},
+		"a Server that is away for a moment": {nil, true, 2},
+		"a lost lease":                       {nil, false, 0},
+		"a lease lost, failure":              {errors.New("the activity failed"), false, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var refused atomic.Bool
@@ -44,12 +46,16 @@ func TestARefusedOutcomeAcknowledgesTheCancellationThatItMissed(t *testing.T) {
 						_, _ = io.WriteString(w, `{`+fence+`,"can_continue":true,"cancel_requested":false,"heartbeat_recorded":false}`)
 					case row.cancelled:
 						_, _ = io.WriteString(w, `{`+fence+`,"can_continue":false,"cancel_requested":true,"heartbeat_recorded":false,"reason":"attempt_closed",
-							"cancellation_acknowledgement":{"request_id":"request-1","cancellation_history_event_id":"event-1","callback_state":"unknown"}}`)
+							"cancellation_acknowledgement":{"request_id":"request-1","cancellation_history_event_id":"event-1","callback_state":"unknown","cleanup_deadline_at":"2099-01-01T00:00:30.000000Z"}}`)
 					default:
 						_, _ = io.WriteString(w, `{`+fence+`,"can_continue":false,"cancel_requested":false,"heartbeat_recorded":false,"reason":"stale_attempt"}`)
 					}
 				case "/api/worker/activity-tasks/task-1/acknowledge-cancellation":
-					acknowledged.Add(1)
+					if acknowledged.Add(1) <= int32(row.outages) {
+						w.WriteHeader(http.StatusServiceUnavailable)
+						_, _ = io.WriteString(w, `{"reason":"storage_unavailable","message":"storage unavailable"}`)
+						return
+					}
 					_, _ = io.WriteString(w, `{`+fence+`,"request_id":"request-1","acknowledged":true,"history_event_id":"event-2","heartbeat_recorded":false}`)
 				default:
 					t.Errorf("unexpected request %s", req.URL.Path)
@@ -68,7 +74,7 @@ func TestARefusedOutcomeAcknowledgesTheCancellationThatItMissed(t *testing.T) {
 			defer cancel()
 			worked, err := registration.RunOneActivity(ctx)
 			if row.cancelled {
-				if !worked || err != nil || acknowledged.Load() != 1 {
+				if !worked || err != nil || acknowledged.Load() != int32(row.outages)+1 {
 					t.Fatalf("worked=%t, err=%v, acknowledgements=%d", worked, err, acknowledged.Load())
 				}
 				assertTaskMetric(t, recorder, "activity", "cancelled")

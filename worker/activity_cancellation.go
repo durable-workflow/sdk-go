@@ -41,7 +41,13 @@ func (claim *activityClaim) fence() activityFence {
 type activityStop struct {
 	cause     error
 	requestID string
+	// cleanupEnds is when the Server stops waiting for the acknowledgement.
+	cleanupEnds time.Time
 }
+
+// stopAcknowledgementGrace is how long an acknowledgement is repeated at least,
+// also when this worker's clock is ahead of the Server's.
+const stopAcknowledgementGrace = 5 * time.Second
 
 type activityStatus struct {
 	activityFence
@@ -55,6 +61,7 @@ type activityStatus struct {
 		RequestID         string `json:"request_id"`
 		CancellationEvent string `json:"cancellation_history_event_id"`
 		CallbackState     string `json:"callback_state"`
+		CleanupDeadline   string `json:"cleanup_deadline_at"`
 	} `json:"cancellation_acknowledgement"`
 }
 
@@ -87,6 +94,9 @@ func (r *Registration) observeActivityOnce(ctx context.Context, claim *activityC
 		if receipt := status.Cancellation; receipt != nil && receipt.RequestID != "" &&
 			receipt.CancellationEvent != "" && receipt.CallbackState == "unknown" {
 			stop.requestID = receipt.RequestID
+			if ends, err := time.Parse(time.RFC3339Nano, receipt.CleanupDeadline); err == nil {
+				stop.cleanupEnds = ends
+			}
 		}
 		return stop
 	}
@@ -123,22 +133,34 @@ func activityStopCause(reason string) error {
 	}
 }
 
-// stopBehindRefusal returns the cancellation request to acknowledge when the
+// stopBehindRefusal returns the stop to acknowledge when the
 // Server refuses the outcome of an activity that ended without having noticed
 // its cancellation. The Server drops that outcome, and holds the run's
 // cancellation until it knows that the activity has stopped.
-func (r *Registration) stopBehindRefusal(ctx context.Context, claim *activityClaim, reported error) string {
+func (r *Registration) stopBehindRefusal(ctx context.Context, claim *activityClaim, reported error) activityStop {
 	var refused *transport.Error
 	if !r.observeActivity || !errors.As(reported, &refused) || refused.StatusCode != http.StatusConflict || refused.Code != "stale_attempt" {
-		return ""
+		return activityStop{}
 	}
-	return r.observeActivityOnce(context.WithoutCancel(ctx), claim).requestID
+	return r.observeActivityOnce(context.WithoutCancel(ctx), claim)
 }
 
-func (r *Registration) acknowledgeActivityStop(ctx context.Context, claim *activityClaim, requestID string) error {
+// acknowledgeActivityStop tells the Server that a cancelled activity has
+// stopped. The run waits for that until its cleanup time ends, so the
+// acknowledgement is repeated for as long while the Server doesn't answer.
+func (r *Registration) acknowledgeActivityStop(ctx context.Context, claim *activityClaim, stop activityStop) error {
+	ends := time.Now().Add(stopAcknowledgementGrace)
+	if stop.cleanupEnds.After(ends) {
+		ends = stop.cleanupEnds
+	}
+	report, done := reportContext(ctx, ends)
+	defer done()
+	return r.deliverReport(report, "acknowledge activity cancellation", []any{"task_id", claim.TaskID},
+		func(ctx context.Context, _ bool) error { return r.sendActivityStop(ctx, claim, stop.requestID) })
+}
+
+func (r *Registration) sendActivityStop(ctx context.Context, claim *activityClaim, requestID string) error {
 	const operation = "acknowledge activity cancellation"
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
 	path := "/api/worker/activity-tasks/" + url.PathEscape(claim.TaskID) + "/acknowledge-cancellation"
 	request := struct {
 		activityFence
