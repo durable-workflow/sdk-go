@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A cancelled run lost its cleanup when an activity with the policy
+  `wait_cancellation_completed` ended in the moment before its worker noticed
+  the cancellation. The Server refused the activity's outcome, and the worker
+  never said that the activity had stopped, so the run waited until its cleanup
+  time was over. The worker now acknowledges the stop.
+
 ## [workflowtest 1.19.19] - 2026-12-22
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.19,
