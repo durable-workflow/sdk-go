@@ -26,7 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Replay refused every such race in a run with a cancellation request, also one that had ended
   before the request. It now replays them.
-- A run that is cancelled before it reaches such a race gets the cancellation there.
+- A run that is cancelled before it reaches such a race, or a `Parallel` with child workflows, gets
+  the cancellation there.
 
 ## [1.26.1] - 2026-12-23
 

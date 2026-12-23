@@ -57,6 +57,11 @@ func TestPublishedServerCancelsAroundRaces(t *testing.T) {
 			}
 			return err
 		},
+		"group of children": func(ctx workflow.Context) error {
+			call := func(ctx workflow.Context) (string, error) { return workflow.CallChildWorkflow(ctx, child, input{}) }
+			_, err := workflow.Parallel(ctx, call, call)
+			return err
+		},
 		"group of conditions": func(ctx workflow.Context) error {
 			wait := func(key string) func(workflow.Context) (bool, error) {
 				return func(ctx workflow.Context) (bool, error) {
@@ -147,6 +152,8 @@ func TestPublishedServerCancelsAroundRaces(t *testing.T) {
 						timers = 1
 						reach("SignalWaitOpened", 1)
 						err = client.Signal(ctx, run, noted, input{})
+					case "group of children":
+						timers = 1
 					case "group of conditions":
 						timers = 1
 						reach("ConditionWaitOpened", 2)

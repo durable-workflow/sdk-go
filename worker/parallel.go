@@ -517,10 +517,6 @@ func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, policy str
 		return nil, err
 	}
 	if r.cursor == len(r.steps) {
-		if children && r.cancellation != nil && r.cancellation.delivery == 0 {
-			r.fault = errChildGroupCancellation
-			return nil, r.fault
-		}
 		if err := r.requestGroupCancellation(base, count); err != nil {
 			return nil, err
 		}
