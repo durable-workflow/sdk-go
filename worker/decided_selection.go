@@ -161,7 +161,7 @@ func (r *workflowReplay) recordsCondition(condition *selectionCondition, base in
 	}
 	block, _ := selectionSteps(r.steps, r.cursor+1)
 	for _, step := range block {
-		if step.condition != nil && step.condition.Occurrence != "" && step.condition.Occurrence != condition.fields.Occurrence {
+		if step.condition != nil && step.condition.Occurrence != "" && !condition.fields.sameWait(step.condition.Occurrence) {
 			return false
 		}
 	}

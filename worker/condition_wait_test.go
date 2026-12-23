@@ -51,8 +51,8 @@ func TestCompiledConditionOccurrencesDependOnLogicalBranchAndOrdinal(t *testing.
 		t.Run(pair.Recorded+" to "+pair.Candidate, func(t *testing.T) {
 			recorded := fixture.Waits[pair.Recorded]
 			candidate := fixture.Waits[pair.Candidate]
-			original := conditionOccurrence(recorded.Branch, recorded.Ordinal)
-			changed := conditionOccurrence(candidate.Branch, candidate.Ordinal)
+			original := conditionOccurrence(keepsClockPrefix, recorded.Branch, recorded.Ordinal)
+			changed := conditionOccurrence(keepsClockPrefix, candidate.Branch, candidate.Ordinal)
 			if (original == changed) != pair.SameOccurrence {
 				t.Fatalf("occurrence IDs %q and %q, same expected %t", original, changed, pair.SameOccurrence)
 			}
@@ -276,7 +276,7 @@ func TestCompiledConditionLiveReplayKeepsOccurrenceAndRemainingBudget(t *testing
 	}
 	original := replay(startHistory, makeHandler(options), nil)
 	if original.err != nil || original.command == nil || original.command.Type != "open_condition_wait" ||
-		original.command.Occurrence != conditionOccurrence(wait.Branch, wait.Ordinal) || original.command.Policy != "occurrence" ||
+		original.command.Occurrence != conditionOccurrence(keepsClockPrefix, wait.Branch, wait.Ordinal) || original.command.Policy != "occurrence" ||
 		original.command.Budget == nil || *original.command.Budget != int64(timeout/time.Second) {
 		t.Fatalf("initial condition produced %+v", original)
 	}
@@ -347,7 +347,7 @@ func TestCompiledConditionLiveReplayKeepsOccurrenceAndRemainingBudget(t *testing
 	iteration := replay(completed, loop, nil)
 	next := fixture.Waits["root_loop_second"]
 	if iteration.err != nil || iteration.command == nil || iteration.command.Type != "open_condition_wait" ||
-		iteration.command.Occurrence != conditionOccurrence(next.Branch, next.Ordinal) || iteration.command.Sequence != 3 {
+		iteration.command.Occurrence != conditionOccurrence(keepsClockPrefix, next.Branch, next.Ordinal) || iteration.command.Sequence != 3 {
 		t.Fatalf("next loop pass did not allocate a distinct logical occurrence: %+v", iteration)
 	}
 }
@@ -465,6 +465,76 @@ func TestConditionWakeReplaysCommittedUpdateOnce(t *testing.T) {
 	var count int64
 	if err := decodeTestResult(finished.command.Result.Blob, &count); err != nil || count != 1 {
 		t.Fatalf("offline replay applied the update %d times: %v", count, err)
+	}
+}
+
+// An update that makes the condition true moves the clock to the time at which
+// the Server accepted it, in the first run and in a replay.
+func TestConditionMovesTheClockToItsUpdate(t *testing.T) {
+	type stateKey struct{}
+	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	arrived, applied := start.Add(3*time.Hour), start.Add(3*time.Hour+time.Second)
+	options := workflow.ConditionOptions{Key: "fixture.approval", Revision: "r1", Timeout: 24 * time.Hour}
+	var seen time.Time
+	run := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (int64, error) {
+		count := new(int64)
+		ctx = workflow.WithValue(ctx, stateKey{}, count)
+		_, err := workflow.AwaitCondition(ctx, options, func() bool { return *count > 0 })
+		seen = ctx.Now()
+		if err != nil {
+			return 0, err
+		}
+		return *count, workflow.Sleep(ctx, time.Second)
+	})
+	update := bindHandler(RegistrationSite{}, func(ctx workflow.Context, amount int64) (int64, error) {
+		*ctx.Value(stateKey{}).(*int64) += amount
+		return amount, nil
+	})
+	input := workflowUpdateTestInput(t)
+	for _, inputClock := range []bool{false, true} {
+		replay := func(events []historyEvent, wait string, opensInputClock bool) replayResult {
+			t.Helper()
+			result, abandoned := runWorkflowReplay(t.Context(), events, start, input, run, replayOptions{
+				runID: "run-1", conditionUpdateWait: wait, opensInputClock: opensInputClock,
+				updateHandlers: map[string]registeredHandler[workflow.Context]{"approve": update},
+			})
+			if abandoned || result.err != nil {
+				t.Fatalf("condition replay failed: abandoned=%v, result=%+v", abandoned, result)
+			}
+			return result
+		}
+		want := start
+		if inputClock {
+			want = arrived
+		}
+		events := []historyEvent{{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"}}
+		opened := replay(events, "", inputClock)
+		if opened.command == nil || strings.HasPrefix(opened.command.Occurrence, inputClockPrefix) != inputClock {
+			t.Fatalf("expected an open condition: %+v", opened)
+		}
+		events, record := conditionFixtureOpen(t, events, opened.command, start, start.Add(options.Timeout), "wait-1", "timer-1")
+		accepted := map[string]any{
+			"workflow_run_id": "run-1", "workflow_command_id": "command-1", "update_id": "update-1", "update_name": "approve",
+			"arguments": avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, []any{int64(1)})},
+		}
+		events = appendConditionFixtureEvent(t, events, "UpdateAccepted", arrived, accepted)
+		events = appendConditionFixtureEvent(t, events, "UpdateApplied", applied, accepted)
+		completed := maps.Clone(accepted)
+		completed["result"] = avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, int64(1))}
+		events = appendConditionFixtureEvent(t, events, "UpdateCompleted", applied, completed)
+		record["input_receipt_sequence"] = 5
+		settled := appendConditionFixtureEvent(t, slices.Clone(events), "ConditionWaitSatisfied", applied, record)
+		// A worker of either release follows the recorded wait.
+		for _, opens := range []bool{false, true} {
+			seen = time.Time{}
+			if first := replay(events, "wait-1", opens); first.command == nil || first.command.Type != "start_timer" || !seen.Equal(want) {
+				t.Errorf("first run: input clock %v, worker %v: %v, want %v", inputClock, opens, seen, want)
+			}
+			seen = time.Time{}
+			if again := replay(settled, "", opens); again.command == nil || again.command.Type != "start_timer" || !seen.Equal(want) {
+				t.Errorf("replay: input clock %v, worker %v: %v, want %v", inputClock, opens, seen, want)
+			}
+		}
 	}
 }
 

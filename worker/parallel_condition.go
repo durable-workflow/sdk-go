@@ -32,6 +32,7 @@ func (r *workflowReplay) matchParallelCondition(wait *parallelConditionWait, ini
 	if initial {
 		// Admission can change after a worker replacement. The original
 		// wait determines the deadline policy when replay reconstructs it.
+		wait.fields.follow(step.condition.Occurrence)
 		wait.fields.Policy, wait.fields.Budget = step.condition.Policy, step.condition.Budget
 		wait.deadline = step.condition.deadline
 	} else if wait.fields.Policy == "occurrence" && !wait.deadline.Equal(step.condition.deadline) {
@@ -152,8 +153,8 @@ func (r *workflowReplay) resolveParallelConditionSignal(waits []*parallelConditi
 		if r.evaluateCondition(wait.predicate) {
 			wait.satisfied, wait.step = true, -1
 			closed++
-			if recorded.clock.After(clock) {
-				clock = recorded.clock
+			if resolved := wait.fields.clockAfterInput(r.now, signal.at, recorded.clock); resolved.After(clock) {
+				clock = resolved
 			}
 		} else {
 			if wait.fields.Policy == "occurrence" {

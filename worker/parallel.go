@@ -140,7 +140,7 @@ func (r *workflowReplay) startParallelBranch(parent workflowcontext.Context, cal
 			if err := beginWait(); err != nil {
 				return false, err
 			}
-			fields, err := makeCondition(options, conditionOccurrence([]conditionBranch{position}, 0))
+			fields, err := makeCondition(options, r.conditionOccurrence([]conditionBranch{position}, 0))
 			if err == nil && predicate == nil {
 				err = errors.New("condition requires a predicate")
 			}

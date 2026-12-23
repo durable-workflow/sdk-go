@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"time"
 
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/payload"
@@ -18,6 +19,7 @@ type acceptedWorkflowUpdate struct {
 	Name      string          `json:"update_name"`
 	Arguments json.RawMessage `json:"arguments"`
 	sequence  int
+	at        time.Time
 }
 
 type workflowUpdateOutcome struct {
@@ -57,7 +59,7 @@ func projectWorkflowUpdates(history []historyEvent, runID string) (map[string]*w
 				return nil, errors.New("invalid or duplicate workflow update admission")
 			}
 			accepted := payload.acceptedWorkflowUpdate
-			accepted.sequence = event.Sequence
+			accepted.sequence, accepted.at = event.Sequence, event.Recorded
 			if byID == nil {
 				byID = make(map[string]*workflowUpdateOutcome)
 			}
