@@ -258,6 +258,8 @@ type Registration struct {
 	stopping context.Context //nolint:containedctx // Reports outlive the poll context but follow its end.
 	// lost holds the outcomes that the Server never took from a stopping worker.
 	lost lostOutcomes
+	// link is the running worker's.
+	link *serverLink
 	// followsToken is set once Run rides out a refused token.
 	followsToken    bool
 	workerID        string

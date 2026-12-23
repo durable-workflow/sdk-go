@@ -139,12 +139,12 @@ func (r *Registration) settleActivityDelivery(pollContext, taskContext context.C
 }
 
 // ambiguousDeliveryAnswer reports whether an admit or release may or may not
-// have reached the Server: no answer, a timeout, or a retryable refusal.
+// have reached the Server: no complete answer, a timeout, or a retryable refusal.
 func ambiguousDeliveryAnswer(err error) bool {
 	var refused *transport.Error
 	if !errors.As(err, &refused) {
 		return true
 	}
-	return refused.StatusCode == 0 || refused.StatusCode == http.StatusTooManyRequests ||
+	return serverLost(err) || refused.StatusCode == 0 || refused.StatusCode == http.StatusTooManyRequests ||
 		refused.StatusCode >= http.StatusInternalServerError
 }

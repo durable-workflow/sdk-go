@@ -92,9 +92,10 @@ func (w *Worker) Run(ctx context.Context) error {
 	if shutdownTimeout == 0 {
 		shutdownTimeout = defaultShutdownTimeout
 	}
+	link := newServerLink(w.config)
 	var earlier []*service
 	for forgotten := 0; ; forgotten++ {
-		registration, err := w.register(pollContext)
+		registration, err := w.register(pollContext, link)
 		if err != nil {
 			if len(earlier) > 0 && pollContext.Err() != nil {
 				err = ctx.Err()
@@ -103,6 +104,7 @@ func (w *Worker) Run(ctx context.Context) error {
 			drainError = finishServices(earlier)
 			return errors.Join(err, drainError)
 		}
+		registration.link = link
 		registered := time.Now()
 		if len(earlier) == 0 {
 			registration.logStarted(pollContext)
@@ -193,22 +195,18 @@ func registerAgainDelay(forgotten int) time.Duration {
 
 // register repeats a registration that got no answer or a transient refusal
 // until ctx ends, so a worker can start before its Server.
-func (w *Worker) register(ctx context.Context) (*Registration, error) {
-	logger := w.config.Logger
-	if logger == nil {
-		logger = slog.Default()
-	}
+func (w *Worker) register(ctx context.Context, link *serverLink) (*Registration, error) {
 	delay := firstReportRetryDelay
 	for {
 		registration, err := w.registerOnce(ctx)
 		if err == nil || !transientReportFailure(err) {
+			link.answered(ctx)
 			return registration, err
 		}
 		if ctx.Err() != nil {
 			return nil, errors.Join(err, context.Cause(ctx))
 		}
-		logger.WarnContext(ctx, "Go worker can't register yet; it tries again",
-			append([]any{"worker_id", w.config.WorkerID, "task_queue", w.config.TaskQueue}, failureAttrs(err)...)...)
+		link.failed(ctx, "Go worker can't register yet; it tries again until the Server answers", err)
 		select {
 		case <-time.After(delay):
 		case <-ctx.Done():
@@ -405,6 +403,7 @@ func advanceWorkerDrain(finished <-chan struct{}, grace time.Duration, cancelTas
 }
 
 func (r *Registration) poll(pollContext, taskContext context.Context, gate *tokenGate, runOne func(context.Context, context.Context, *claimedTask) (bool, error)) error {
+	failures := 0
 	for pollContext.Err() == nil {
 		var task claimedTask
 		worked, err := gate.poll(pollContext, r.ridesOutRefusal, func() (bool, error) {
@@ -415,6 +414,8 @@ func (r *Registration) poll(pollContext, taskContext context.Context, gate *toke
 			return nil
 		}
 		if err == nil {
+			failures = 0
+			r.link.answered(pollContext)
 			if !worked && r.pollTimeoutSeconds() == 0 {
 				waitBeforeNextPoll(pollContext)
 			}
@@ -434,6 +435,7 @@ func (r *Registration) poll(pollContext, taskContext context.Context, gate *toke
 		if registrationUnknown(err) {
 			// A task of this registration is lost. The run waits, and the Server
 			// sends the task again.
+			r.link.answered(pollContext)
 			return fmt.Errorf("%w: %w", errRegistrationUnknown, err)
 		}
 		if worked {
@@ -451,10 +453,16 @@ func (r *Registration) poll(pollContext, taskContext context.Context, gate *toke
 			continue
 		}
 		var request *transport.Error
-		if !errors.As(err, &request) || (request.StatusCode != 0 && request.StatusCode != http.StatusTooManyRequests && request.StatusCode < http.StatusInternalServerError) {
+		if !errors.As(err, &request) {
 			return err
 		}
-		waitBeforeNextPoll(pollContext)
+		if serverLost(err) {
+			r.link.failed(pollContext, "Go worker lost the Server; it tries again until the Server answers", err)
+		} else if request.StatusCode != 0 && request.StatusCode != http.StatusTooManyRequests {
+			return err
+		}
+		failures++
+		waitBeforeRetry(pollContext, failures, err)
 	}
 	return nil
 }

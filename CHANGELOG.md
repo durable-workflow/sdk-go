@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.25.0] - 2026-12-23
 
-**A worker survives a Server that was replaced, and a computer that slept.**
+**A worker survives a Server that restarts or was replaced, and a computer that slept.**
 
 ### Changed
 
@@ -24,6 +24,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sends it again.
 - A worker whose registration the Server doesn't accept any more asks for queries once a
   second. It used to ask again at once.
+- While the Server doesn't answer, each poller waits longer after every attempt, up to 4
+  seconds. It used to ask four times a second. The worker logs one line when it loses the
+  Server and one when the Server answers again.
+
+### Fixed
+
+- `Worker.Run` ended with `HTTP 200 (response_read_failed)` when the connection broke in the
+  middle of an answer to a poll, for example because the Server or a proxy in front of it
+  restarted. Now the worker asks again. A refusal such as 401 stays one, even if its text
+  broke off ([#557](https://github.com/durable-workflow/sdk-go/issues/557)).
+- A worker asks for the admission of an activity again if the answer to it broke off. It
+  used to give up the activity.
 
 ## [workflowtest 1.19.22] - 2026-12-23
 
