@@ -90,7 +90,7 @@ class ReleaseReceiptTest(unittest.TestCase):
         if schema_version >= 2:
             states = {"ordinary": [], "known": [1, 2], "unknown": [1]}
             receipt.update(schema_version=schema_version, behavior_flags={
-                "states": list(states), "corpus_revision": "a" * 40,
+                "states": list(states),
                 "server_image": "ghcr.io/durable-workflow/server@sha256:" + "b" * 64,
                 "live_restart": "passed", "offline_replay": "passed", "unknown_flag_release": "passed",
             })

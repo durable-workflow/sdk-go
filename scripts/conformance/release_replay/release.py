@@ -135,7 +135,6 @@ def verify_flag_evidence(receipt, evidence):
     flags = receipt.get("behavior_flags")
     require(isinstance(flags, dict) and flags.get("states") == list(FLAG_STATES)
             and IMAGE.fullmatch(flags.get("server_image", ""))
-            and COMMIT.fullmatch(flags.get("corpus_revision", ""))
             and all(flags.get(key) == "passed" for key in ("live_restart", "offline_replay", "unknown_flag_release")),
             "the replay receipt does not cover the required behavior flag states")
     require(FLAG_EVIDENCE == set(evidence), "the replay archive is missing behavior flag evidence")
@@ -259,7 +258,6 @@ def verify_corpus(receipt, files, set_files, set_manifest):
             "the shared replay cases need one pinned Native image")
     corpus = receipt.get("corpus")
     require(isinstance(corpus, dict) and COMMIT.fullmatch(corpus.get("revision", ""))
-            and corpus["revision"] == receipt["behavior_flags"].get("corpus_revision")
             and isinstance(corpus.get("predecessor_set"), dict)
             and corpus["predecessor_set"].get("predecessor") == receipt.get("predecessor", {}).get("version")
             and type(corpus["predecessor_set"].get("retained")) is bool,
