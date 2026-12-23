@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Analyzer
+
+- `workflowcheck` reports a step whose error nothing reads, as in
+  `workflow.Sleep(ctx, time.Hour)` on a line of its own. The workflow goes on if that step
+  fails, and completes. It also reports a prepared step that nothing awaits, because such a
+  step never runs. Assign the results to `_` if that is on purpose
+  ([.github#959](https://github.com/durable-workflow/.github/issues/959)).
+
 ### Changed
 
 - The worker understands condition waits that a later release will open. After such a wait,

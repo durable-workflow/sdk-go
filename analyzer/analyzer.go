@@ -129,6 +129,8 @@ func (s *scan) inspect(current block) {
 			if node.Op == token.ARROW {
 				s.report(node.OpPos, "channel communication can block workflow replay")
 			}
+		case *ast.ExprStmt:
+			s.checkDropped(node, current.mode)
 		case *ast.RangeStmt:
 			s.checkRange(node, current.mode)
 		case *ast.CallExpr:
@@ -164,6 +166,32 @@ func (s *scan) checkRange(loop *ast.RangeStmt, mode executionMode) {
 		if functionPath(callee) == "maps" && (callee.Name() == "Keys" || callee.Name() == "Values" || callee.Name() == "All") {
 			s.report(loop.For, mapOrder)
 		}
+	}
+}
+
+// checkDropped reports a call that is a statement of its own, so that nothing
+// reads its results. Assigning them to _ says that this is on purpose.
+func (s *scan) checkDropped(statement *ast.ExprStmt, mode executionMode) {
+	call, ok := ast.Unparen(statement.X).(*ast.CallExpr)
+	if !ok || mode != workflowBody {
+		return
+	}
+	callee := typeutil.StaticCallee(s.pass.TypesInfo, call)
+	if functionPath(callee) != workflowPackage {
+		return
+	}
+	results := callee.Signature().Results()
+	if results.Len() == 0 {
+		return
+	}
+	if first, ok := types.Unalias(results.At(0).Type()).(*types.Pointer); ok {
+		if future, ok := types.Unalias(first.Elem()).(*types.Named); ok && future.Obj().Name() == "Future" {
+			s.report(call.Fun.Pos(), "a prepared step doesn't run by itself; pass it to workflow.Select or workflow.All, or call Get")
+			return
+		}
+	}
+	if types.Identical(results.At(results.Len()-1).Type(), types.Universe.Lookup("error").Type()) {
+		s.report(call.Fun.Pos(), "nothing reads the error of this step, so the workflow goes on if it fails; return the error or handle it")
 	}
 }
 

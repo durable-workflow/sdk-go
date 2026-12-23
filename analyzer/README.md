@@ -12,6 +12,8 @@ The analyzer finds functions and literals whose first parameter is an SDK
 `workflow.Context` or `workflow.ReadOnlyContext`. It follows directly resolved
 calls within the package and checks their wall-clock and random inputs, map
 iteration, native concurrency, and common filesystem, HTTP, and database I/O.
+It reports a step whose error nothing reads, and a prepared step that nothing
+awaits, because it never runs. Assign the results to `_` if that is on purpose.
 It checks command use in read-only handlers, condition predicates, and
 `SideEffect` callbacks. An analyzed package with no workflow functions produces
 a diagnostic so a package selection mistake is visible in CI.
