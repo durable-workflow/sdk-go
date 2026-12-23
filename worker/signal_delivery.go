@@ -231,3 +231,22 @@ func (r *workflowReplay) takeDeliveredSignal(name string) *signalDelivery {
 	}
 	return nil
 }
+
+// decodeDeliveredSignal decodes the input of a delivered signal for name.
+func (r *workflowReplay) decodeDeliveredSignal(delivery *signalDelivery, name string, destination any) error {
+	arguments, err := r.deliveryArguments(delivery)
+	if err == nil && len(arguments) != 1 {
+		err = errors.New("Go signals require exactly one input argument")
+	}
+	if err == nil {
+		err = arguments[0].Decode(destination)
+	}
+	if err != nil {
+		r.fault = &workflowHistoryDecodeError{
+			event: "SignalReceived", sequence: delivery.receiptSequence, reason: "payload_type_mismatch",
+			value: signalValue(name, destination), cause: err,
+		}
+		return r.fault
+	}
+	return nil
+}
