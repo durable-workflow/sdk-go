@@ -70,6 +70,12 @@ func (r *workflowReplay) parallelConditions(parent workflowcontext.ReadOnlyConte
 		return err
 	}
 	base := r.nextSequence()
+	if cancelled, err := r.groupCancellation(base, len(waits), source); cancelled {
+		return err
+	}
+	if err := r.cancelBeforeWaits(base, len(waits)); err != nil {
+		return err
+	}
 	fresh := r.cursor == len(r.steps)
 	for index, wait := range waits {
 		wait.member = parallelConditionMember{base: base, size: len(waits), index: index}

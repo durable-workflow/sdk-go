@@ -462,11 +462,6 @@ func (r *workflowReplay) parallel(parent workflowcontext.Context, callbacks []fu
 		r.fault = errors.New("parallel condition groups require a workflow without update handlers")
 		return r.fault
 	}
-	if len(conditions) != 0 && r.cancellation != nil {
-		// Native delivers cancellation to activity and timer groups only.
-		r.fault = errors.New("parallel condition groups require a workflow without cancellation delivery")
-		return r.fault
-	}
 	if len(conditions) != 0 {
 		if err := r.parallelConditions(parent.ReadOnly(), conditions, source); err != nil {
 			return err
@@ -522,10 +517,6 @@ func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, policy str
 		return nil, err
 	}
 	if r.cursor == len(r.steps) {
-		if children && r.cancellation != nil && r.cancellation.delivery == 0 {
-			r.fault = errChildGroupCancellation
-			return nil, r.fault
-		}
 		if err := r.requestGroupCancellation(base, count); err != nil {
 			return nil, err
 		}

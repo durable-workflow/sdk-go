@@ -111,11 +111,6 @@ func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, v
 			delays[index] = delay
 		}
 	}
-	if waits && r.cancellation != nil {
-		// Native delivers cancellation to activity/timer selections only.
-		r.fault = errors.New("child, signal and condition selections require a workflow without cancellation delivery")
-		return result, r.fault
-	}
 	if waits {
 		winner, err := r.decidedBySignal(members, source)
 		if err != nil || winner >= 0 {
@@ -130,6 +125,11 @@ func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, v
 		if err != nil || won {
 			result.Winner, result.Satisfied = condition.member, true
 			result.Cancel = cancelUnstarted(members[1-condition.member])
+			return result, err
+		}
+	}
+	if waits {
+		if err := r.cancelBeforeWaits(base, len(leaves)); err != nil {
 			return result, err
 		}
 	}
@@ -270,7 +270,8 @@ func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, v
 // without the list, it is admitted only when history records such a pair.
 func (r *workflowReplay) admitsSelectionPair(first, second string) bool {
 	if r.cursor < len(r.steps) {
-		return r.steps[r.cursor].selectionHistory != nil
+		step := r.steps[r.cursor]
+		return step.selectionHistory != nil || step.cancellation != nil
 	}
 	if r.selectionPairs == nil && r.offline {
 		return addedSelectionPairRecorded(r.steps)

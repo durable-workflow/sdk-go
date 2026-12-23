@@ -355,8 +355,8 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 				if err != nil {
 					return nil, nil, err
 				}
-				if selected.base != 0 && (options.cancellation != nil || payload.ConditionInputOrder != "") {
-					return nil, nil, errors.New("selection condition replay requires unordered wait outcomes without cancellation delivery")
+				if selected.base != 0 && payload.ConditionInputOrder != "" {
+					return nil, nil, errors.New("selection condition replay requires unordered wait outcomes")
 				}
 			}
 			if selected.reopen {
@@ -375,8 +375,8 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 				continue
 			}
 			if conditionMember.base != 0 {
-				if options.cancellation != nil || payload.ConditionInputOrder != "" {
-					return nil, nil, errors.New("grouped condition replay requires legacy wait outcomes without cancellation delivery")
+				if payload.ConditionInputOrder != "" {
+					return nil, nil, errors.New("grouped condition replay requires legacy wait outcomes")
 				}
 				if payload.Index != len(steps)+1 {
 					return nil, nil, errors.New("grouped condition has an unexpected physical wait sequence")
