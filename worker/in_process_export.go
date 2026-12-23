@@ -11,9 +11,8 @@ import (
 	"go.durable-workflow.com/sdk/worker/internal/failure"
 )
 
-// inProcessRunID is the synthetic workflow and run ID of an in-process run.
-// The export records it as both IDs, so workflow code reads the same identity
-// in process and when the export replays.
+// inProcessRunID is the synthetic ID of an in-process run. The first run's ID
+// is also the workflow ID.
 func inProcessRunID(workflowType string, startedAt time.Time, arguments string) string {
 	identity := sha256.Sum256([]byte(startedAt.Format(time.RFC3339Nano) + "\x00" + workflowType + "\x00" + arguments))
 	return fmt.Sprintf("in-process-%x", identity[:16])
@@ -26,12 +25,15 @@ func (history inProcessHistory) export(workflowType string, startedAt time.Time,
 		return nil, fmt.Errorf("encode in-process memo: %w", err)
 	}
 	capturedAt := history.events[len(history.events)-1].Recorded
-	runID := inProcessRunID(workflowType, startedAt, arguments)
+	runID := history.runID
 	status := "running"
 	var closedAt any
 	output := map[string]any{"available": false, "codec": nil, "data": nil}
 	failures := []map[string]any{}
 	outputEntry := inProcessMissingPayloadEntry("payloads.output.data")
+	if history.events[len(history.events)-1].Kind == "WorkflowCancelled" {
+		status, closedAt = "cancelled", capturedAt
+	}
 	if result != "" {
 		status, closedAt = "completed", capturedAt
 		output = map[string]any{"available": true, "codec": "avro", "data": result}
@@ -62,8 +64,11 @@ func (history inProcessHistory) export(workflowType string, startedAt time.Time,
 	events := make([]map[string]any, len(history.events))
 	for index, event := range history.events {
 		events[index] = map[string]any{
-			"id": fmt.Sprintf("%s-%d", runID, event.Sequence), "type": event.Kind,
+			"id": event.ID, "type": event.Kind,
 			"sequence": event.Sequence, "recorded_at": event.Recorded, "payload": event.Payload,
+		}
+		if event.CommandID != "" {
+			events[index]["workflow_command_id"] = event.CommandID
 		}
 	}
 	payloads := []map[string]any{
@@ -86,7 +91,7 @@ func (history inProcessHistory) export(workflowType string, startedAt time.Time,
 		"exported_at": capturedAt,
 		"redaction":   map[string]bool{"applied": false},
 		"workflow": map[string]any{
-			"instance_id": runID, "run_id": runID, "workflow_type": workflowType, "status": status,
+			"instance_id": history.workflowID, "run_id": runID, "workflow_type": workflowType, "status": status,
 			"source_runtime": "go", "source_process_class": "in_process_test",
 			"started_at": startedAt, "closed_at": closedAt, "last_history_sequence": len(events),
 			"memo": []any{}, "memo_payload": avroEnvelope{Codec: "avro", Blob: memo},

@@ -76,7 +76,7 @@ func TestInProcessExecutionReplaysFakesAndSkipsTimer(t *testing.T) {
 	}
 }
 
-func TestInProcessExecutionRejectsAnUnsupportedCommand(t *testing.T) {
+func TestInProcessExecutionStopsAWorkflowThatNeverEnds(t *testing.T) {
 	var registry worker.Registry
 	ref := dw.Workflow[dw.Unit, dw.Unit]("test.continuing")
 	if err := worker.RegisterWorkflow(&registry, ref, func(ctx workflow.Context, _ dw.Unit) (dw.Unit, error) {
@@ -85,8 +85,8 @@ func TestInProcessExecutionRejectsAnUnsupportedCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	run, err := worker.RunWorkflowInProcess(t.Context(), &registry, ref, dw.Unit{}, time.Unix(0, 0))
-	if err == nil || !strings.Contains(err.Error(), "continue_as_new") {
-		t.Fatalf("unsupported command returned err=%v", err)
+	if err == nil || !strings.Contains(err.Error(), "didn't end within") {
+		t.Fatalf("a workflow that always continues returned err=%v", err)
 	}
 	stoppedHistory(t, run.History, "StartAccepted", "WorkflowStarted")
 	if err := worker.ReplayExport(t.Context(), &registry, run.History); err == nil || !strings.Contains(err.Error(), "complete") {

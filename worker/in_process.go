@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	dw "go.durable-workflow.com/sdk"
@@ -15,6 +17,7 @@ import (
 	"go.durable-workflow.com/sdk/internal/names"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	"go.durable-workflow.com/sdk/worker/internal/failure"
+	"go.durable-workflow.com/sdk/workflow"
 )
 
 // InProcessRun contains a typed workflow result and a synthetic history. Complete
@@ -24,145 +27,297 @@ import (
 type InProcessRun[Out any] struct {
 	Result  Out
 	History []byte
+	// SentSignals are the signals that the workflow sent to other workflows.
+	SentSignals []InProcessSentSignal
 }
 
-// RunWorkflowInProcess runs the worker's replay engine with a virtual clock
-// and the caller's activity fakes. Give each parallel test its own Registry.
+// RunWorkflowInProcess runs a workflow with the worker's replay engine, a
+// virtual clock and the caller's activity fakes. Give each parallel test its
+// own Registry.
 //
-// It supports activities, local activities, sequential timers, SideEffect,
-// UpsertMemo and UpsertSearchAttributes. Patched and GetVersion decide as they
-// do for a new run. Any other step, such as a child workflow, a signal, Parallel
-// or Select, returns an error that names it. Test those against a Server with
-// the workflowtest module.
+// Timers and the waiting time between retries pass at once on the virtual
+// clock. An activity runs its fake and ends at once. If a fake returns an
+// error, it runs again as the call's retry policy says. The last error reaches
+// the workflow as a [durableworkflow.ActivityError], as it does on a Server.
+// Fakes take no time, so an activity's deadlines never pass.
 //
-// If a fake returns an error, it runs again as the call's retry policy says,
-// and the waiting time passes on the virtual clock. The last error reaches the
-// workflow as a [durableworkflow.ActivityError], as it does on a Server. Fakes take no time,
-// so an activity's deadlines never pass.
+// Options say what else happens: [InProcessSignal], [InProcessCancellation],
+// [InProcessChild], [InProcessNeverFinishes] and [InProcessExternalSignal]. If
+// the workflow continues as new, its next run follows, and the result and the
+// history are those of the last run. Without an option, a workflow that waits
+// for a signal returns an error that says what it waits for.
+//
+// These need a Server; test them with the workflowtest module: queries and
+// updates, the cancellation of a scope, streams and service operations.
 //
 // An error returned by the workflow fails the run, and the run's History
 // records that failure. Errors after the workflow starts also return the
 // history recorded so far.
 func RunWorkflowInProcess[In, Out any](
-	ctx context.Context, registry *Registry, ref dw.WorkflowRef[In, Out], input In, startTime time.Time,
-) (run InProcessRun[Out], runErr error) {
+	ctx context.Context, registry *Registry, ref dw.WorkflowRef[In, Out], input In, startTime time.Time, options ...InProcessOption,
+) (result InProcessRun[Out], runErr error) {
 	startTime = startTime.UTC()
 	if startTime.IsZero() || startTime.Year() < 1 || startTime.Year() > 9999 {
-		return run, errors.New("in-process workflow requires a serializable start time")
+		return result, errors.New("in-process workflow requires a serializable start time")
 	}
 	registered, err := registry.declaration()
 	if err != nil {
-		return run, err
+		return result, err
 	}
 	workflowType := names.TrimWire(ref.Name())
-	handler, found := registered.WorkflowHandlers[workflowType]
-	if !found {
-		return run, fmt.Errorf("in-process workflow %q is not registered", workflowType)
+	if _, found := registered.WorkflowHandlers[workflowType]; !found {
+		return result, fmt.Errorf("in-process workflow %q is not registered", workflowType)
 	}
 	value, err := avro.ValueOf(input)
 	if err != nil {
-		return run, fmt.Errorf("encode in-process workflow input: %w", err)
+		return result, fmt.Errorf("encode in-process workflow input: %w", err)
 	}
-	frame, err := avro.EncodeValue(value)
+	arguments, err := avro.EncodeBlob(avro.Array(value))
 	if err != nil {
-		return run, fmt.Errorf("encode in-process workflow input frame: %w", err)
+		return result, fmt.Errorf("encode in-process workflow argument envelope: %w", err)
 	}
-	argumentBlob, err := avro.EncodeBlob(avro.Array(value))
-	if err != nil {
-		return run, fmt.Errorf("encode in-process workflow argument envelope: %w", err)
+	plan := inProcessPlan{children: map[string]childFake{}, open: map[string]bool{}, external: map[string]*workflow.ExternalSignalError{}}
+	for _, option := range options {
+		if err := option(&plan); err != nil {
+			return result, err
+		}
 	}
+	slices.SortStableFunc(plan.inputs, func(left, right inProcessInput) int { return cmp.Compare(left.after, right.after) })
 	if err := ctx.Err(); err != nil {
-		return run, err
+		return result, err
 	}
 	ctx, cancel := replayExecutionContext(ctx)
 	defer cancel()
-	now := startTime
-	runID := inProcessRunID(workflowType, startTime, argumentBlob)
-	identity := workflowcontext.Identity{WorkflowID: runID, RunID: runID}
-	history := inProcessHistory{fakeErrors: map[string]error{}}
-	started := map[string]string{"workflow_type": workflowType}
-	if err := history.record("StartAccepted", now, started); err != nil {
-		return run, err
+	ended, err := runInProcess(ctx, registered, plan, workflowType, arguments, startTime)
+	result.History, result.SentSignals = ended.export, ended.sent
+	if err != nil {
+		return result, err
 	}
-	if err := history.record("WorkflowStarted", now, started); err != nil {
-		return run, err
+	blob, err := base64.StdEncoding.DecodeString(ended.result)
+	if err != nil {
+		return result, err
 	}
-	defer func() {
-		if runErr == nil || run.History != nil || history.events[len(history.events)-1].Kind == "WorkflowCompleted" {
-			return
+	if err := avro.Unmarshal(blob, &result.Result); err != nil {
+		return result, fmt.Errorf("decode in-process workflow result: %w", err)
+	}
+	return result, nil
+}
+
+// inProcessOutcome is how the last run of an in-process workflow ended.
+type inProcessOutcome struct {
+	result string
+	export []byte
+	sent   []InProcessSentSignal
+}
+
+// runInProcess runs the workflow and the runs that continue it as new.
+func runInProcess(ctx context.Context, registered registryDeclaration, plan inProcessPlan, workflowType, arguments string, at time.Time) (inProcessOutcome, error) {
+	budget := inProcessTaskLimit
+	workflowID := inProcessRunID(workflowType, at, arguments)
+	var sent []InProcessSentSignal
+	for begin := at; ; {
+		run := &inProcessRun{
+			inProcessHistory: inProcessHistory{
+				workflowID: workflowID, runID: inProcessRunID(workflowType, at, arguments), fakeErrors: map[string]error{},
+			},
+			ctx: ctx, registered: registered, plan: plan, now: at, begin: begin,
+			open: map[int]*inProcessStep{}, deadlines: map[string]time.Time{}, reached: map[string]string{}, sent: sent,
 		}
-		prefix, err := history.export(workflowType, startTime, argumentBlob, "", nil)
-		if err != nil {
-			runErr = errors.Join(runErr, err)
-			return
+		next, outcome, err := run.execute(workflowType, arguments, &budget)
+		if next == nil || err != nil {
+			outcome.sent = run.sent
+			return outcome, err
 		}
-		run.History = prefix
-	}()
-	for {
-		if err := ctx.Err(); err != nil {
-			return run, err
+		if next.WorkflowType != "" {
+			workflowType = next.WorkflowType
 		}
-		local := &inProcessLocal{ctx: ctx, registered: registered, fakeErrors: history.fakeErrors, offset: history.nextSequence()}
-		replayed, _ := runWorkflowReplay(ctx, history.events, startTime, frame, handler, replayOptions{
-			local: local, identity: identity, metadata: metadataCapabilities{memo: true, attributes: true},
-		})
-		if replayed.err != nil {
-			if !replayed.workflowReturnedError {
-				return run, replayed.err
-			}
-			if err := history.recordPrefix(now, replayed.prefix); err != nil {
-				return run, errors.Join(replayed.err, err)
-			}
-			report := workflowRunFailure(replayed.err)
-			run.History, err = history.export(workflowType, startTime, argumentBlob, "", &report)
-			if err != nil {
-				return run, errors.Join(replayed.err, err)
-			}
-			return run, history.withFakeError(replayed.err)
-		}
-		if err := history.recordPrefix(now, replayed.prefix); err != nil {
-			return run, err
-		}
-		if len(replayed.prefix) != 0 && replayed.command == nil {
-			// The task ended at a wait after these commands. They are
-			// recorded now, so replay again.
-			continue
-		}
-		command := replayed.command
-		if command == nil {
-			return run, errors.New("in-process workflow reached an unsupported wait or command prefix")
-		}
-		switch command.Type {
-		case "start_timer":
-			now, err = history.fireTimer(now, command)
-			if err != nil {
-				return run, err
-			}
-		case "schedule_activity":
-			now, err = history.runActivity(ctx, now, command, registered)
-			if err != nil {
-				return run, err
-			}
-		case "complete_workflow":
-			result, err := base64.StdEncoding.DecodeString(command.Result.Blob)
-			if err != nil {
-				return run, err
-			}
-			if err := avro.Unmarshal(result, &run.Result); err != nil {
-				return run, fmt.Errorf("decode in-process workflow result: %w", err)
-			}
-			if err := history.record("WorkflowCompleted", now, map[string]*avroEnvelope{"output": command.Result}); err != nil {
-				return run, err
-			}
-			run.History, err = history.export(workflowType, startTime, argumentBlob, command.Result.Blob, nil)
-			return run, err
-		default:
-			return run, fmt.Errorf("in-process workflow does not support command %q", command.Type)
+		arguments, at, plan, sent = next.Arguments.Blob, run.now, run.plan, run.sent
+		if _, found := registered.WorkflowHandlers[workflowType]; !found {
+			return outcome, fmt.Errorf("in-process workflow %q is not registered", workflowType)
 		}
 	}
 }
 
+// execute runs one run to its end. It returns the command that continues it as
+// new, if there is one.
+func (run *inProcessRun) execute(workflowType, arguments string, budget *int) (next *workflowCommand, outcome inProcessOutcome, runErr error) {
+	startedAt := run.now
+	frame, err := inProcessInputFrame(arguments, run.registered.WorkflowHandlers[workflowType].unitInput)
+	if err != nil {
+		return nil, outcome, err
+	}
+	started := map[string]string{"workflow_type": workflowType}
+	for _, kind := range []string{"StartAccepted", "WorkflowStarted"} {
+		if err := run.record(kind, run.now, started); err != nil {
+			return nil, outcome, err
+		}
+	}
+	closed := false
+	defer func() {
+		if runErr == nil || closed {
+			return
+		}
+		prefix, err := run.export(workflowType, startedAt, arguments, "", nil)
+		if err != nil {
+			runErr = errors.Join(runErr, err)
+			return
+		}
+		outcome.export = prefix
+	}()
+	var claim *claimedSignal
+	for {
+		if err := run.ctx.Err(); err != nil {
+			return nil, outcome, err
+		}
+		if *budget--; *budget < 0 {
+			return nil, outcome, fmt.Errorf("the in-process workflow didn't end within %d workflow tasks", inProcessTaskLimit)
+		}
+		replayed, err := run.replay(workflowType, startedAt, frame, claim)
+		if err != nil {
+			return nil, outcome, err
+		}
+		if replayed.err != nil && !replayed.workflowReturnedError {
+			return nil, outcome, replayed.err
+		}
+		if boundary := replayed.cancellationIntent; boundary != nil {
+			if err := run.recordCommands(replayed.prefix); err != nil {
+				return nil, outcome, err
+			}
+			if err := run.deliverCancellation(*boundary); err != nil {
+				return nil, outcome, err
+			}
+			continue
+		}
+		commands := replayed.prefix
+		var last *workflowCommand
+		if command := replayed.command; command != nil {
+			switch command.Type {
+			case "complete_workflow", "continue_as_new":
+				last = command
+			default:
+				commands = append(slices.Clone(commands), *command)
+			}
+		}
+		if claim != nil {
+			if err := run.apply(run.pending, commands); err != nil {
+				return nil, outcome, err
+			}
+			claim, run.pending = nil, nil
+		}
+		if err := run.recordCommands(commands); err != nil {
+			return nil, outcome, errors.Join(replayed.err, err)
+		}
+		if replayed.err != nil {
+			closed = true
+			var cancelled *workflow.CancellationError
+			if run.delivered && errors.As(replayed.err, &cancelled) {
+				if err := run.recordCancelled(); err != nil {
+					return nil, outcome, err
+				}
+				outcome.export, err = run.export(workflowType, startedAt, arguments, "", nil)
+				return nil, outcome, errors.Join(replayed.err, err)
+			}
+			report := workflowRunFailure(replayed.err)
+			outcome.export, err = run.export(workflowType, startedAt, arguments, "", &report)
+			if err != nil {
+				return nil, outcome, errors.Join(replayed.err, err)
+			}
+			return nil, outcome, run.withFakeError(replayed.err)
+		}
+		if last != nil && last.Type == "continue_as_new" {
+			return last, outcome, run.record("WorkflowContinuedAsNew", run.now, map[string]any{
+				"sequence": run.nextSequence(), "closed_reason": "continued",
+			})
+		}
+		if last != nil && run.delivered {
+			// A cancelled run ends cancelled, whatever the workflow returns.
+			if err := run.recordCancelled(); err != nil {
+				return nil, outcome, err
+			}
+			closed = true
+			outcome.result = last.Result.Blob
+			outcome.export, err = run.export(workflowType, startedAt, arguments, "", nil)
+			return nil, outcome, err
+		}
+		if last != nil {
+			if err := run.record("WorkflowCompleted", run.now, map[string]*avroEnvelope{"output": last.Result}); err != nil {
+				return nil, outcome, err
+			}
+			closed = true
+			outcome.result = last.Result.Blob
+			outcome.export, err = run.export(workflowType, startedAt, arguments, last.Result.Blob, nil)
+			return nil, outcome, err
+		}
+		if intent := replayed.preparedIntent; intent != nil {
+			if err := run.openLocals(intent); err != nil {
+				return nil, outcome, err
+			}
+			commands = nil
+		}
+		if replayed.scopeIntent != nil {
+			if err := run.openScope(replayed.scopeIntent); err != nil {
+				return nil, outcome, err
+			}
+			continue
+		}
+		waits := len(commands) == 0
+		if command := replayed.command; command != nil && (!run.cancelled || run.delivered) {
+			waits = opensStep(command.Type)
+		}
+		if !waits {
+			// The commands are recorded now, so replay again.
+			continue
+		}
+		if claim, err = run.goOn(); err != nil {
+			return nil, outcome, err
+		}
+	}
+}
+
+// replay runs one workflow task.
+func (run *inProcessRun) replay(workflowType string, startedAt time.Time, frame []byte, claim *claimedSignal) (replayResult, error) {
+	options := replayOptions{
+		local:          &inProcessLocal{ctx: run.ctx, registered: run.registered, fakeErrors: run.fakeErrors, offset: run.nextSequence()},
+		identity:       workflowcontext.Identity{WorkflowID: run.workflowID, RunID: run.runID},
+		runID:          run.runID,
+		metadata:       metadataCapabilities{memo: true, attributes: true},
+		signal:         claim,
+		signalHandlers: run.registered.SignalHandlers[workflowType],
+		updateHandlers: run.registered.UpdateHandlers[workflowType],
+		// What a Native Server advertises.
+		prepared:         &preparedLocalSupport{groups: true, policies: []string{"try_cancel", "wait_cancellation_completed"}},
+		anchorConditions: true, cooperativeCancellation: true, timerSelection: true, externalSignals: true,
+		selectionPairs: inProcessSelectionPairs(), groupPolicies: groupPolicies, targetBuild: true,
+		children:           childCapabilities{explicitID: true, timeoutCleanup: true},
+		cancellationScopes: inProcessScopes(), scopeDelivery: true,
+	}
+	if run.cancelled {
+		cancellation, err := readCancellationHistory(run.events, run.runID)
+		if err != nil {
+			return replayResult{}, err
+		}
+		options.cancellation = cancellation
+	}
+	result, _ := runWorkflowReplay(run.ctx, run.events, startedAt, frame, run.registered.WorkflowHandlers[workflowType], options)
+	return result, nil
+}
+
+// inProcessInputFrame is the handler's input from a list of one argument.
+func inProcessInputFrame(arguments string, unitInput bool) ([]byte, error) {
+	value, err := avro.DecodeBlob(arguments)
+	if err != nil {
+		return nil, fmt.Errorf("decode in-process workflow input: %w", err)
+	}
+	items, listed := value.Items()
+	if !listed {
+		return nil, errors.New("in-process workflow input isn't a list of arguments")
+	}
+	return positionalArgumentFrame(items, unitInput)
+}
+
 type inProcessHistory struct {
+	workflowID string
+	runID      string
 	fakeErrors map[string]error // by attempt ID
 	events     []historyEvent
 	activities []map[string]any
@@ -175,117 +330,9 @@ func (history *inProcessHistory) record(kind string, at time.Time, payload any) 
 		return fmt.Errorf("record in-process %s: %w", kind, err)
 	}
 	history.events = append(history.events, historyEvent{
-		Sequence: len(history.events) + 1, Kind: kind, Recorded: at, Payload: body,
+		ID: fmt.Sprintf("%s-%d", history.runID, len(history.events)+1), Sequence: len(history.events) + 1, Kind: kind, Recorded: at, Payload: body,
 	})
 	return nil
-}
-
-func (history *inProcessHistory) fireTimer(at time.Time, command *workflowCommand) (time.Time, error) {
-	fired := at.Add(time.Duration(command.DelaySeconds) * time.Second)
-	if fired.Year() > 9999 {
-		return at, errors.New("in-process workflow timer exceeded the history timestamp range")
-	}
-	timerID := fmt.Sprintf("timer-%d", command.Sequence)
-	fields := map[string]any{
-		"sequence": command.Sequence, "timer_id": timerID, "delay_seconds": command.DelaySeconds, "fire_at": fired,
-	}
-	if err := history.record("TimerScheduled", at, fields); err != nil {
-		return at, err
-	}
-	if err := history.record("TimerFired", fired, fields); err != nil {
-		return at, err
-	}
-	history.timers = append(history.timers, map[string]any{
-		"id": timerID, "sequence": command.Sequence, "status": "fired", "delay_seconds": command.DelaySeconds,
-		"created_at": at, "fire_at": fired, "fired_at": fired,
-	})
-	return fired, nil
-}
-
-// runActivity runs the fake until it succeeds or its retry policy ends, and
-// returns the time after the waits between the attempts.
-func (history *inProcessHistory) runActivity(ctx context.Context, at time.Time, command *workflowCommand, registered registryDeclaration) (time.Time, error) {
-	handler, found := registered.ActivityHandlers[command.ActivityType]
-	if !found {
-		return at, fmt.Errorf("no in-process activity fake is registered for %q", command.ActivityType)
-	}
-	arguments, err := json.Marshal(command.Arguments)
-	if err != nil {
-		return at, err
-	}
-	activityID := fmt.Sprintf("activity-%d", command.Sequence)
-	fields := map[string]any{
-		"sequence": command.Sequence, "activity_type": command.ActivityType,
-		"activity_execution_id": activityID,
-	}
-	schedule := map[string]any{"arguments": command.Arguments}
-	if command.TaskQueue != "" {
-		schedule["queue"] = command.TaskQueue
-	}
-	if command.CancellationPolicy != "" {
-		schedule["cancellation_policy"] = command.CancellationPolicy
-	}
-	if command.WorkerSession != nil {
-		schedule["worker_session"] = command.WorkerSession
-	}
-	if command.RetryPolicy != nil || command.ActivityTimeouts != (workflowcontext.ActivityTimeouts{}) {
-		var recorded activitySchedule
-		if command.RetryPolicy != nil {
-			recorded.Policy.ActivityRetryPolicy = *command.RetryPolicy
-		}
-		recorded.Policy.ActivityTimeouts = command.ActivityTimeouts
-		schedule["retry_policy"] = recorded.Policy
-	}
-	fields["activity"] = schedule
-	if err := history.record("ActivityScheduled", at, fields); err != nil {
-		return at, err
-	}
-	delete(fields, "activity")
-	activity := map[string]any{
-		"id": activityID, "sequence": command.Sequence, "activity_type": command.ActivityType,
-		"status": "running", "payload_codec": "avro", "arguments": command.Arguments, "result": nil,
-		"created_at": at, "started_at": at, "closed_at": nil,
-	}
-	history.activities = append(history.activities, activity)
-	var attempts []map[string]any
-	for number := 1; ; number++ {
-		attemptID := inProcessAttemptID("attempt", command.Sequence, number)
-		fields["activity_attempt_id"] = attemptID
-		if err := history.record("ActivityStarted", at, fields); err != nil {
-			return at, err
-		}
-		attempt := map[string]any{"id": attemptID, "status": "running", "started_at": at, "closed_at": nil}
-		attempts = append(attempts, attempt)
-		activity["attempts"], activity["attempt_count"], activity["current_attempt_id"] = attempts, number, attemptID
-		info := ActivityAttemptInfo{ActivityInfo: ActivityInfo{ExecutionID: activityID, AttemptID: attemptID, AttemptNumber: number}, ActivityType: command.ActivityType}
-		result, failed := invokeActivity(context.WithValue(ctx, activityInfoKey{}, info.ActivityInfo), handler,
-			&activityClaim{PayloadCodec: "avro", Arguments: arguments}, replayPayloadReader{}, nil, info)
-		if err := ctx.Err(); err != nil {
-			return at, err
-		}
-		attempt["closed_at"] = at
-		if failed == nil {
-			resultPayload := avroEnvelope{Codec: "avro", Blob: base64.StdEncoding.EncodeToString(result)}
-			fields["result"] = resultPayload
-			activity["status"], activity["result"], activity["closed_at"], attempt["status"] = "completed", resultPayload, at, "completed"
-			return at, history.record("ActivityCompleted", at, fields)
-		}
-		attempt["status"] = "failed"
-		history.fakeErrors[attemptID] = failed
-		report, retried := inProcessFailure(failed, command.RetryPolicy, number)
-		recorded := inProcessFailureFields(fields, attemptID, report)
-		if !retried {
-			activity["status"], activity["closed_at"] = "failed", at
-			return at, history.record("ActivityFailed", at, recorded)
-		}
-		if err := history.record("ActivityRetryScheduled", at, recorded); err != nil {
-			return at, err
-		}
-		at = at.Add(time.Duration(localBackoff(command.RetryPolicy, number)) * time.Second)
-		if at.Year() > 9999 {
-			return at, errors.New("in-process workflow retry exceeded the history timestamp range")
-		}
-	}
 }
 
 // withFakeError adds the fake's own error to an activity error that the
@@ -428,7 +475,12 @@ func (history *inProcessHistory) nextSequence() int {
 	sequence := 1
 	for _, event := range history.events {
 		switch event.Kind {
-		case "ActivityScheduled", "TimerScheduled", "VersionMarkerRecorded", "SideEffectRecorded", "MemoUpserted", "SearchAttributesUpserted":
+		case "TimerScheduled":
+			// A condition's timeout belongs to the condition.
+			if !strings.Contains(string(event.Payload), `"timer_kind":"condition_timeout"`) {
+				sequence++
+			}
+		case "ActivityScheduled", "ChildWorkflowScheduled", "SignalWaitOpened", "ConditionWaitOpened", "ExternalSignalRequested", scopeOpenedEvent, "VersionMarkerRecorded", "SideEffectRecorded", "MemoUpserted", "SearchAttributesUpserted":
 			sequence++
 		}
 	}

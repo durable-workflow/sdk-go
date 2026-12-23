@@ -17,6 +17,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     as a `*durableworkflow.ActivityError`, so a test can check how the workflow
     handles it. Before, the first error ended the test.
   - `SideEffect`, `UpsertMemo` and `UpsertSearchAttributes` work.
+  - Child workflows, signals, `Select`, `Parallel`, conditions, continue-as-new,
+    signals to other workflows and the cancellation of a run work. Options say
+    what happens while the workflow runs: `InProcessChild`, `InProcessSignal`,
+    `InProcessCancellation`, `InProcessNeverFinishes` and
+    `InProcessExternalSignal`. The result lists the `SentSignals`.
+  - If nothing in the test ends a wait, the error says what the workflow waits
+    for.
+- Runnable examples for `Parallel`, `Select`, `AwaitCondition`,
+  `CallChildWorkflow`, `Saga`, `CancellationError`, `WithCancellationScope` and
+  `ContinueAsNew`.
 - The package pages of `workflow` and `client` begin with an overview.
 
 ## [1.23.2] - 2026-12-23
