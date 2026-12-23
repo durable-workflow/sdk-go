@@ -196,7 +196,7 @@ func TestNativeServiceOperationExportsReplay(t *testing.T) {
 func TestNativeServiceOperationClaimsReplayTheirRecordedCommands(t *testing.T) {
 	for _, name := range svcCases {
 		t.Run(name, func(t *testing.T) {
-			fixture := loadClaimFixture(t, svcExport(name, false), svcRegistry(t, nil))
+			fixture := loadRecordedRun(t, svcExport(name, false), svcRegistry(t, nil))
 			history := fixture.history
 			for end := 2; end < len(history); end++ {
 				next := history[end]
@@ -212,7 +212,7 @@ func TestNativeServiceOperationClaimsReplayTheirRecordedCommands(t *testing.T) {
 				if history[end-1].Kind == "CooperativeCancellationRequested" {
 					continue
 				}
-				result := fixture.replay(t, end, nil)
+				result := fixture.replay(t, end)
 				if result.err != nil || result.command == nil || result.command.Type != want {
 					t.Fatalf("claim after event %d: command %+v, err %v; want %s", end, result.command, result.err, want)
 				}

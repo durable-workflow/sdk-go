@@ -65,12 +65,10 @@ func (clock replayClock) matchesHistory(history []historyEvent) bool {
 type workflowClaim struct {
 	workflowFence
 	workflowHistoryPage
-	claimedSignal
 	TaskID         string            `json:"task_id"`
 	Kind           string            `json:"task_kind"`
 	RunID          string            `json:"run_id"`
 	Type           string            `json:"workflow_type"`
-	UpdateID       string            `json:"workflow_update_id"`
 	LeaseExpires   time.Time         `json:"lease_expires_at"`
 	PayloadCodec   string            `json:"payload_codec"`
 	Arguments      json.RawMessage   `json:"arguments"`
@@ -80,16 +78,15 @@ type workflowClaim struct {
 	Turn           *workflowTaskTurn `json:"workflow_task_turn,omitempty"`
 	EffectiveFlags []string          `json:"effective_sdk_behavior_flags,omitempty"`
 	Clock          replayClock       `json:"replay_clock"`
-	OpenWaitID     string            `json:"open_wait_id"`
 	historyBudgetClaim
-	EventType      string          `json:"workflow_event_type"`
-	ResumeSourceID string          `json:"resume_source_id"`
-	TraceOrigin    json.RawMessage `json:"observability_context"`
-	TraceLinks     json.RawMessage `json:"observability_links"`
-	traceParent    string
+	Started     time.Time       `json:"started_at"`
+	ResumeKind  string          `json:"resume_source_kind"`
+	Command     string          `json:"workflow_command_id"`
+	TraceOrigin json.RawMessage `json:"observability_context"`
+	TraceLinks  json.RawMessage `json:"observability_links"`
+	traceParent string
 
-	PatchState   *stagedPatchClaim      `json:"staged_workflow_patch_state,omitempty"`
-	PendingInput *workflowTaskTurnInput `json:"workflow_task_pending_input,omitempty"`
+	PatchState *stagedPatchClaim `json:"staged_workflow_patch_state,omitempty"`
 
 	// Sticky execution (sticky_cache.go). A suffix claim's history_events
 	// start after history_after_sequence, the boundary this worker reported
@@ -309,9 +306,6 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 	if !clock.validFor(claim.RunID) {
 		return replayResult{err: errors.New("workflow task requires a canonical replay clock"), skipReport: hasCancellation}, false
 	}
-	if hasCancellation && claim.UpdateID != "" {
-		return replayResult{err: errors.New("a workflow update claim can't carry a cancellation"), skipReport: true}, false
-	}
 	input, err := r.payloadReader().handlerArgument(ctx, payload.WorkflowInput, claim.PayloadCodec, claim.Arguments, handler.unitInput)
 	if err != nil {
 		return replayResult{err: err, skipReport: hasCancellation}, false
@@ -336,7 +330,6 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 			return replayResult{err: err, skipReport: hasCancellation}, false
 		}
 		options.watch = newWorkflowWatch(ctx, r.logger, r.warningAfter, claim.Type, claim.RunID)
-		// claimedSignal decodes the claim's workflow_command_id.
 		options.streamIdentity = claim.Command
 		if options.streamIdentity == "" {
 			options.streamIdentity = claim.TaskID
@@ -352,9 +345,6 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 		return result, abandoned
 	}
 	scoped := func(history workflowHistoryPage, cancel *cancellationReplay) (replayResult, bool) {
-		if claim.UpdateID != "" {
-			return replay(history, cancel)
-		}
 		return r.replayScopes(ctx, path, claim, history, cancel, local, replay)
 	}
 	if hasCancellation {
@@ -373,67 +363,23 @@ func (r *Registration) claimReplayOptions(claim *workflowClaim, history workflow
 			return replayOptions{}, err
 		}
 	}
-	turns, err := r.stagedPatchReplay(claim, history.workflowTurnProjection)
+	patches, err := r.claimedPatchStates(claim)
 	if err != nil {
 		return replayOptions{}, err
-	}
-	if turns == nil && history.workflowTurnProjection.hasChildInputs(history.Events, claim.PendingInput) {
-		if claim.Turn == nil {
-			return replayOptions{}, errors.New("workflow claim with plain child inputs has no turn")
-		}
-		turns = &replayTurnPlan{projection: history.workflowTurnProjection, current: claim.Turn, pending: claim.PendingInput}
-	}
-	if turns == nil && flags != nil && len(flags.activations) != 0 {
-		turns = &replayTurnPlan{projection: history.workflowTurnProjection, current: claim.Turn, pending: claim.PendingInput}
-	}
-	if turns == nil && claim.Turn != nil && hasParallelWaits(history.Events) {
-		turns = &replayTurnPlan{projection: history.workflowTurnProjection, current: claim.Turn, pending: claim.PendingInput}
-	}
-	if cancel != nil && claim.Turn != nil {
-		if turns == nil {
-			turns = &replayTurnPlan{projection: history.workflowTurnProjection, current: claim.Turn, pending: claim.PendingInput}
-		}
-		turns.cancellation = cancel
-		if claim.ResumeKind == "cancellation_request" {
-			if claim.ResumeSourceID != cancel.cause.RequestID {
-				return replayOptions{}, errors.New("workflow cancellation wake identifies a different request")
-			}
-			turns.cancellationWake = cancel.delivery == 0 && claim.PendingInput == nil
-		}
-		if claim.ResumeKind == "child_workflow_run" && cancel.delivery == 0 && claim.PendingInput == nil {
-			turns.cancellationChild = &childCancellationWake{
-				runID: claim.ResumeSourceID, openWaitID: claim.OpenWaitID, eventKind: claim.EventType,
-			}
-		}
 	}
 	budget := claim.historyBudgetClaim.record(claim.LastSequence)
 	options := replayOptions{
 		payloadLimits: r.payloadLimits, behaviorFlags: flags,
-		updateHandlers: r.updates[claim.Type], updateID: claim.UpdateID, runID: claim.RunID,
+		updateHandlers: r.updates[claim.Type], runID: claim.RunID, taskID: claim.TaskID, taskStarted: claim.Started,
 		identity:       workflowcontext.Identity{WorkflowID: claim.WorkflowID, RunID: claim.RunID},
 		signalHandlers: r.signals[claim.Type],
-		reader:         r.payloadReader(), turnPlan: turns, stagedPatchIDs: r.patchIDs, cancellation: cancel,
+		reader:         r.payloadReader(), turns: history.Turns, patchStates: patches, stagedPatchIDs: r.patchIDs, cancellation: cancel,
 		historyBudget: &budget,
 	}
 	if r.logger != nil {
 		options.logger = r.logger.With((&claimedTask{workflow: claim}).attrs()...)
 		if claim.traceParent != "" {
 			options.logger = options.logger.With("trace_id", claim.traceParent[3:35], "trace_parent_span_id", claim.traceParent[36:52])
-		}
-	}
-	if claim.ResumeKind == "workflow_signal" {
-		signal := claim.claimedSignal
-		signal.Run = claim.RunID
-		options.signal = &signal
-	}
-	if claim.ResumeKind == "condition_input" && claim.EventType == "UpdateApplied" {
-		if claim.OpenWaitID == "" || claim.ResumeSourceID == "" {
-			return replayOptions{}, errors.New("condition input claim is missing its open wait or update source")
-		}
-		options.conditionUpdateWait = claim.OpenWaitID
-		if turns != nil {
-			turns.conditionUpdateWait = claim.OpenWaitID
-			turns.conditionUpdateSource = claim.ResumeSourceID
 		}
 	}
 	return options, nil
@@ -591,14 +537,13 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 		return err
 	}
 	var body any = request
-	if r.payloadCodec.Protector != nil || len(replay.prefix) != 0 || claim.UpdateID != "" || (replay.command != nil && replay.command.Exception != nil) {
+	if r.payloadCodec.Protector != nil || len(replay.prefix) != 0 || (replay.command != nil && replay.command.Exception != nil) {
 		frame, err := json.Marshal(request)
 		if err != nil {
 			return err
 		}
 		limit := r.payloadLimits.completion()
-		if len(frame) > limit && claim.UpdateID != "" && len(request.Commands) == 1 && request.Commands[0].Type == "complete_update" {
-			request.Commands[0] = *oversizedUpdateResult(claim.UpdateID)
+		for len(frame) > limit && refuseLargestUpdate(request.Commands) {
 			frame, err = json.Marshal(request)
 			if err != nil {
 				return err
@@ -635,6 +580,22 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 	}
 	claim.stickyKept = request.StickyCache != nil && !claim.sticky.closed
 	return nil
+}
+
+// refuseLargestUpdate replaces the update result that takes the most room in
+// an oversized completion. That caller gets an error, and the workflow goes on.
+func refuseLargestUpdate(commands []workflowCommand) bool {
+	largest := -1
+	for index, command := range commands {
+		if command.Type == "complete_update" && (largest < 0 || len(command.Result.Blob) > len(commands[largest].Result.Blob)) {
+			largest = index
+		}
+	}
+	if largest < 0 {
+		return false
+	}
+	commands[largest] = *oversizedUpdateResult(commands[largest].UpdateID)
+	return true
 }
 
 type workflowCompletionReceipt struct {
@@ -709,11 +670,11 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 		failure.Message = "Go workflow payload exceeds the Server limit"
 		failure.Reason = "payload_too_large"
 	}
-	var signalFault *conditionSignalFault
+	var signalFault *signalHandlerFault
 	if errors.As(fault, &signalFault) {
 		failure.Type = "GoWorkflowSignalHandlerFailure"
-		failure.Message = signalFault.message
-		failure.Reason = signalFault.reason
+		failure.Message = "Go workflow signal handler failed"
+		failure.Reason = "signal_handler_failed"
 		failure.Sequence = signalFault.sequence
 		failure.StackTrace = boundedHandlerText(fault.Error(), 4096)
 	}
@@ -721,13 +682,6 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 		failure.Type = "GoWorkflowCauseReaderRequired"
 		failure.Message = "The Server refused this worker a workflow history page that retains activity failure causes"
 		failure.Reason = causeReaderRequiredReason
-	}
-	var conditionClock *UnsupportedConditionClockError
-	if errors.As(fault, &conditionClock) {
-		failure.Type = "GoWorkflowConditionClockUnsupported"
-		failure.Message = "Recorded workflow condition requires a compatible resolution clock"
-		failure.Reason = unsupportedConditionClockReason
-		failure.Sequence = conditionClock.Sequence
 	}
 	return r.reportWorkflowTaskFailure(ctx, path, claim, failure)
 }

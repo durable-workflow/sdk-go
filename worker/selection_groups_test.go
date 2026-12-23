@@ -1,7 +1,6 @@
 package worker
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -200,109 +199,6 @@ func TestSelectionGroupsReplayNativeExports(t *testing.T) {
 	}
 }
 
-// Each signal applied to a selection member came from a workflow task that
-// claimed it before Native recorded the wake or the winner. Replaying that
-// task produces the command its completion recorded: the reopened condition
-// wait after a false wake, or the step after the winner.
-func TestSelectionGroupsClaimMatchesRecordedApplication(t *testing.T) {
-	for _, name := range []string{"child-condition-reopen", "condition-group-reopen", "signal-wins-group"} {
-		t.Run(name, func(t *testing.T) {
-			fixture := loadClaimFixture(t, "testdata/native-3.62.0-select-"+name+"-export.json", selectGroupsRegistry(t, false))
-			applications := fixture.appliedSignals(t)
-			if len(applications) == 0 {
-				t.Fatal("fixture records no signal application")
-			}
-			for applied, receipt := range applications {
-				if fixture.history[applied-2].Kind != "MessageCursorAdvanced" {
-					t.Fatalf("application %d has no cursor advance before it", applied)
-				}
-				claim := fixture.receipts[receipt]
-				live := fixture.replay(t, applied-2, &claim)
-				if live.err != nil || (live.command == nil && len(live.prefix) == 0) {
-					t.Fatalf("claim of receipt %d failed the task: %+v (%v)", receipt, live, live.err)
-				}
-				// The completion records the wake, the winner and the
-				// cancelled condition timer before the next command.
-				recorded := applied
-				for recorded < len(fixture.history) {
-					kind := fixture.history[recorded].Kind
-					if kind != "ConditionWaitSatisfied" && kind != "SelectionResolved" && kind != "TimerCancelled" {
-						break
-					}
-					recorded++
-				}
-				if reopened := fixture.history[recorded]; reopened.Kind == "ConditionWaitOpened" {
-					// A false wake: the task reopens the member's wait with
-					// the rest of its timeout.
-					var wait struct {
-						Sequence int    `json:"sequence"`
-						Timeout  *int64 `json:"timeout_seconds"`
-					}
-					if err := json.Unmarshal(reopened.Payload, &wait); err != nil {
-						t.Fatal(err)
-					}
-					if live.command != nil || len(live.prefix) != 1 {
-						t.Fatalf("false wake of receipt %d produced %+v %+v", receipt, live.prefix, live.command)
-					}
-					command := live.prefix[0]
-					if command.Type != "open_condition_wait" || command.Sequence != wait.Sequence ||
-						(wait.Timeout == nil) != (command.Timeout == nil) || (wait.Timeout != nil && *wait.Timeout != *command.Timeout) {
-						t.Fatalf("false wake of receipt %d reopened %+v, recorded %+v", receipt, command, wait)
-					}
-					continue
-				}
-				offline := fixture.replay(t, recorded, nil)
-				if offline.err != nil {
-					t.Fatalf("history through %d: %v", recorded, offline.err)
-				}
-				if !sameCommandType(live.command, offline.command) || !samePrefixTypes(live.prefix, offline.prefix) {
-					t.Fatalf("claim of receipt %d produced %+v %+v, recorded history produced %+v %+v",
-						receipt, live.prefix, live.command, offline.prefix, offline.command)
-				}
-			}
-		})
-	}
-}
-
-func samePrefixTypes(left, right []workflowCommand) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for i := range left {
-		if !sameCommandType(&left[i], &right[i]) {
-			return false
-		}
-	}
-	return true
-}
-
-// On a server with DW_WORKFLOW_TURN_ENROLLMENT=true, Native opened turn 2 for
-// the noise signal at event 6. The child finished at event 8 before a task
-// applied that signal, and Native resolved the selection for the child at
-// event 9. The task that claims the signal sees the recorded winner on its
-// own turn, delivers the signal to the losing condition and completes.
-func TestSelectionGroupsClaimAfterARacedChildWin(t *testing.T) {
-	fixture := loadClaimFixture(t, "testdata/native-3.62.0-select-raced-claim-turns-export.json", selectGroupsRegistry(t, false))
-	if len(fixture.history) != 9 || fixture.history[7].Kind != "ChildRunCompleted" || fixture.history[8].Kind != "SelectionResolved" {
-		t.Fatalf("fixture history changed: %d events", len(fixture.history))
-	}
-	claim := fixture.receipts[6]
-	closed := 5
-	turn := workflowTaskTurn{Sequence: 2, HistoryStart: 6}
-	fixture.options.turnPlan = &replayTurnPlan{
-		projection: workflowTurnProjection{Turns: []workflowTaskTurn{{Sequence: 1, HistoryStart: 2, HistoryEnd: &closed}, turn}},
-		current:    &turn, pending: &workflowTaskTurnInput{HistorySequence: 6, TurnSequence: 2},
-	}
-	live := fixture.replay(t, len(fixture.history), &claim)
-	if live.err != nil || live.command == nil || live.command.Type != "complete_workflow" || live.command.Result == nil {
-		t.Fatalf("raced claim = %+v (%v)", live.command, live.err)
-	}
-	var result string
-	if err := decodeTestResult(live.command.Result.Blob, &result); err != nil || result != "0:child slow" {
-		t.Fatalf("raced claim returned %q (%v)", result, err)
-	}
-}
-
 // Select refuses a group or condition pair Native doesn't admit before any
 // command, and the Prepare functions refuse members they can't run.
 func TestSelectionGroupsRefuseUnsupportedMembers(t *testing.T) {
@@ -380,7 +276,7 @@ func TestSelectionGroupsRefuseUnsupportedMembers(t *testing.T) {
 				_, err = workflow.Select(ctx, members...)
 				return "", err
 			})
-			opened, _ := runWorkflowReplay(t.Context(), turnFixtureHistory("StartAccepted", "WorkflowStarted"), start, input, handler, replayOptions{})
+			opened, _ := runWorkflowReplay(t.Context(), bareHistory("StartAccepted", "WorkflowStarted"), start, input, handler, replayOptions{})
 			if len(opened.prefix) != 0 || opened.command != nil || !opened.workflowReturnedError ||
 				opened.err == nil || !strings.Contains(opened.err.Error(), "workflow selection takes") {
 				t.Fatalf("Select(%s) = %+v (%v)", name, opened, opened.err)
@@ -406,7 +302,7 @@ func TestSelectionGroupsRefuseUnsupportedMembers(t *testing.T) {
 			}
 			return workflow.All(ctx, group)
 		})
-		opened, _ := runWorkflowReplay(t.Context(), turnFixtureHistory("StartAccepted", "WorkflowStarted"), start, input, handler, replayOptions{})
+		opened, _ := runWorkflowReplay(t.Context(), bareHistory("StartAccepted", "WorkflowStarted"), start, input, handler, replayOptions{})
 		if len(opened.prefix) != 0 || opened.command != nil || !opened.workflowReturnedError ||
 			opened.err == nil || !strings.Contains(opened.err.Error(), "condition or child group futures") {
 			t.Fatalf("All over a %s future = %+v (%v)", name, opened, opened.err)
@@ -422,7 +318,7 @@ func TestSelectionGroupsRefuseUnsupportedMembers(t *testing.T) {
 		_, err = wait.Get(ctx)
 		return "", err
 	})
-	opened, _ := runWorkflowReplay(t.Context(), turnFixtureHistory("StartAccepted", "WorkflowStarted"), start, input, handler, replayOptions{})
+	opened, _ := runWorkflowReplay(t.Context(), bareHistory("StartAccepted", "WorkflowStarted"), start, input, handler, replayOptions{})
 	if opened.err != nil || opened.command == nil || opened.command.Type != "open_condition_wait" ||
 		opened.command.Key != "ready" || opened.command.parallelGroup.ID != "" {
 		t.Fatalf("Get on a condition future = %+v (%v)", opened.command, opened.err)
@@ -434,7 +330,7 @@ func TestSelectionGroupsRefuseUnsupportedMembers(t *testing.T) {
 		}
 		return group.Get(ctx)
 	})
-	opened, _ = runWorkflowReplay(t.Context(), turnFixtureHistory("StartAccepted", "WorkflowStarted"), start, input, handler, replayOptions{})
+	opened, _ = runWorkflowReplay(t.Context(), bareHistory("StartAccepted", "WorkflowStarted"), start, input, handler, replayOptions{})
 	scheduled := slices.Clone(opened.prefix)
 	if opened.command != nil {
 		scheduled = append(scheduled, *opened.command)

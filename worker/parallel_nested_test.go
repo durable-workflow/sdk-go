@@ -36,7 +36,7 @@ func TestNestedParallelGroupsCarryTheirPath(t *testing.T) {
 			})
 	}
 	handler := bindHandler(RegistrationSite{}, nested)
-	opened, abandoned := runWorkflowReplay(t.Context(), turnFixtureHistory("StartAccepted", "WorkflowStarted"), start, input, handler, replayOptions{})
+	opened, abandoned := runWorkflowReplay(t.Context(), bareHistory("StartAccepted", "WorkflowStarted"), start, input, handler, replayOptions{})
 	if abandoned || opened.err != nil || len(opened.prefix) != 3 {
 		t.Fatalf("open = %+v", opened)
 	}
@@ -45,7 +45,7 @@ func TestNestedParallelGroupsCarryTheirPath(t *testing.T) {
 		{"parallel-calls:1:3/1", "parallel-timers:2:2/0"},
 		{"parallel-calls:1:3/2", "parallel-timers:2:2/1"},
 	}
-	history := turnFixtureHistory("StartAccepted", "WorkflowStarted")
+	history := bareHistory("StartAccepted", "WorkflowStarted")
 	for index, command := range opened.prefix {
 		var got []string
 		for _, frame := range command.parallelGroup.Path {

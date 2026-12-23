@@ -26,7 +26,6 @@ type externalSignalPlan struct {
 
 var (
 	externalSignalSender  = dw.Workflow[externalSignalPlan, string]("goparity.sender.plan")
-	externalSignalRelease = dw.Signal[externalSignalOrder]("release")
 	externalSignalExports = []string{
 		"testdata/native-3.56.0-external-signal-export.json",
 		"testdata/native-3.56.0-external-signal-turns-export.json",

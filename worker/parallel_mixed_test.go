@@ -55,7 +55,7 @@ func TestParallelMixesAnActivityAndATimer(t *testing.T) {
 	timer := func(sequence int, kind string) historyEvent {
 		return event(sequence, kind, 1, map[string]any{"timer_id": "right-timer", "delay_seconds": 5})
 	}
-	history := turnFixtureHistory("StartAccepted", "WorkflowStarted")
+	history := bareHistory("StartAccepted", "WorkflowStarted")
 	scheduled := append(slices.Clone(history),
 		activity(3, "ActivityScheduled", map[string]any{
 			"activity": map[string]any{"arguments": avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, []any{parallelActivityInput{"left"}})}},

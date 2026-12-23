@@ -46,7 +46,7 @@ func replayCancelledScope(t *testing.T, after func(workflow.Context, error) erro
 	}); err != nil {
 		t.Fatal(err)
 	}
-	fixture := loadClaimFixture(t, "testdata/native-3.75.0-go-step-after-scope-delivery-export.json", &registry)
+	fixture := loadRecordedRun(t, "testdata/native-3.75.0-go-step-after-scope-delivery-export.json", &registry)
 	cancellation, err := readCancellationHistory(fixture.history, fixture.options.runID)
 	if err != nil {
 		t.Fatal(err)

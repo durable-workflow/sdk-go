@@ -190,7 +190,7 @@ func TestObservationWhileCancelledWorkStops(t *testing.T) {
 	}
 	for _, mode := range []string{"activity", "activity-scope", "child", "child-scope"} {
 		t.Run(mode, func(t *testing.T) {
-			fixture := loadClaimFixture(t, "testdata/native-3.75.0-go-stopping-"+mode+"-export.json", &registry)
+			fixture := loadRecordedRun(t, "testdata/native-3.75.0-go-stopping-"+mode+"-export.json", &registry)
 			for size := 2; size < len(fixture.history); size++ {
 				prefix := fixture.history[:size]
 				cancellation, err := readCancellationHistory(prefix, fixture.options.runID)

@@ -120,8 +120,8 @@ func runInProcess(ctx context.Context, registered registryDeclaration, plan inPr
 			inProcessHistory: inProcessHistory{
 				workflowID: workflowID, runID: inProcessRunID(workflowType, at, arguments), fakeErrors: map[string]error{},
 			},
-			ctx: ctx, registered: registered, plan: plan, now: at, begin: begin,
-			open: map[int]*inProcessStep{}, deadlines: map[string]time.Time{}, reached: map[string]string{}, sent: sent,
+			ctx: ctx, workflowType: workflowType, registered: registered, plan: plan, now: at, begin: begin,
+			open: map[int]*inProcessStep{}, reached: map[string]string{}, sent: sent,
 		}
 		next, outcome, err := run.execute(workflowType, arguments, &budget)
 		if next == nil || err != nil {
@@ -164,7 +164,6 @@ func (run *inProcessRun) execute(workflowType, arguments string, budget *int) (n
 		}
 		outcome.export = prefix
 	}()
-	var claim *claimedSignal
 	for {
 		if err := run.ctx.Err(); err != nil {
 			return nil, outcome, err
@@ -172,7 +171,7 @@ func (run *inProcessRun) execute(workflowType, arguments string, budget *int) (n
 		if *budget--; *budget < 0 {
 			return nil, outcome, fmt.Errorf("the in-process workflow didn't end within %d workflow tasks", inProcessTaskLimit)
 		}
-		replayed, err := run.replay(workflowType, startedAt, frame, claim)
+		replayed, err := run.replay(workflowType, startedAt, frame)
 		if err != nil {
 			return nil, outcome, err
 		}
@@ -197,12 +196,6 @@ func (run *inProcessRun) execute(workflowType, arguments string, budget *int) (n
 			default:
 				commands = append(slices.Clone(commands), *command)
 			}
-		}
-		if claim != nil {
-			if err := run.apply(run.pending, commands); err != nil {
-				return nil, outcome, err
-			}
-			claim, run.pending = nil, nil
 		}
 		if err := run.recordCommands(commands); err != nil {
 			return nil, outcome, errors.Join(replayed.err, err)
@@ -268,22 +261,21 @@ func (run *inProcessRun) execute(workflowType, arguments string, budget *int) (n
 			// The commands are recorded now, so replay again.
 			continue
 		}
-		if claim, err = run.goOn(); err != nil {
+		if err := run.goOn(); err != nil {
 			return nil, outcome, err
 		}
 	}
 }
 
 // replay runs one workflow task.
-func (run *inProcessRun) replay(workflowType string, startedAt time.Time, frame []byte, claim *claimedSignal) (replayResult, error) {
+func (run *inProcessRun) replay(workflowType string, startedAt time.Time, frame []byte) (replayResult, error) {
 	options := replayOptions{
-		local:           &inProcessLocal{ctx: run.ctx, registered: run.registered, fakeErrors: run.fakeErrors, offset: run.nextSequence()},
-		identity:        workflowcontext.Identity{WorkflowID: run.workflowID, RunID: run.runID},
-		runID:           run.runID,
-		signal:          claim,
-		signalHandlers:  run.registered.SignalHandlers[workflowType],
-		updateHandlers:  run.registered.UpdateHandlers[workflowType],
-		opensInputClock: run.plan.inputClock,
+		local:          &inProcessLocal{ctx: run.ctx, registered: run.registered, fakeErrors: run.fakeErrors, offset: run.nextSequence()},
+		identity:       workflowcontext.Identity{WorkflowID: run.workflowID, RunID: run.runID},
+		runID:          run.runID,
+		signalHandlers: run.registered.SignalHandlers[workflowType],
+		updateHandlers: run.registered.UpdateHandlers[workflowType],
+		taskStarted:    run.now,
 	}
 	if run.cancelled {
 		cancellation, err := readCancellationHistory(run.events, run.runID)

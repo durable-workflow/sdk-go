@@ -1,21 +1,14 @@
 package worker
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"go.durable-workflow.com/sdk"
-	"go.durable-workflow.com/sdk/avro"
-	"go.durable-workflow.com/sdk/internal/historyexport"
-	"go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/workflow"
 )
 
@@ -171,66 +164,6 @@ func TestNativeGroupUpdateExportsReplay(t *testing.T) {
 	}
 }
 
-// A live claim for an update that arrives while a group waits replays every
-// earlier update first, including one Native applied after a member had
-// already resolved. It answers with the state those updates built.
-func TestClaimedUpdateInsideAGroupSeesEarlierGroupUpdates(t *testing.T) {
-	for _, name := range []string{"par-partial-two-updates", "select-two-updates"} {
-		for _, export := range []string{name, name + "-turns"} {
-			t.Run(export, func(t *testing.T) {
-				bundle, _, err := decodeReplayExport(groupUpdateExport(t, export), nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				var claims []string
-				for _, event := range bundle.Events {
-					if event.Type == "UpdateAccepted" {
-						var accepted acceptedWorkflowUpdate
-						if err := json.Unmarshal(event.Payload, &accepted); err != nil {
-							t.Fatal(err)
-						}
-						claims = append(claims, accepted.ID)
-					}
-				}
-				if len(claims) != 2 {
-					t.Fatalf("export has %d update admissions, want 2", len(claims))
-				}
-				// The claim's history ends at the second admission.
-				var history []historyEvent
-				for _, event := range bundle.Events {
-					event.Kind, event.TaskID = event.Type, event.WorkflowTaskID
-					history = append(history, event.historyEvent)
-					if event.Kind == "UpdateAccepted" && strings.Contains(string(event.Payload), claims[1]) {
-						break
-					}
-				}
-				declaration, err := groupUpdateRegistry(t, groupUpdateWorkflows).declaration()
-				if err != nil {
-					t.Fatal(err)
-				}
-				handler := declaration.WorkflowHandlers[bundle.Workflow.Type]
-				reader := offlineRedriveLikeReader(t)
-				input, err := reader.handlerArgument(t.Context(), payload.WorkflowInput, bundle.Payloads.Codec, bundle.Payloads.Arguments.Data, handler.unitInput)
-				if err != nil {
-					t.Fatal(err)
-				}
-				result, abandoned := runWorkflowReplay(t.Context(), history, bundle.Workflow.StartedAt, input, handler, replayOptions{
-					reader: reader, runID: bundle.Workflow.RunID, updateID: claims[1],
-					updateHandlers: declaration.UpdateHandlers[bundle.Workflow.Type],
-				})
-				if abandoned || result.err != nil || result.command == nil || result.command.Type != "complete_update" ||
-					result.command.UpdateID != claims[1] {
-					t.Fatalf("claimed update = %+v, abandoned %v", result, abandoned)
-				}
-				var got int
-				if err := decodeTestResult(result.command.Result.Blob, &got); err != nil || got != 2 {
-					t.Fatalf("claimed update result = %d, %v; want 2", got, err)
-				}
-			})
-		}
-	}
-}
-
 func TestGroupUpdateReplayRefusesAChangedWorkflow(t *testing.T) {
 	changed := map[string]func(workflow.Context, *groupUpdateState) (string, error){
 		// Sequential activities where the group was recorded.
@@ -254,132 +187,4 @@ func TestGroupUpdateReplayRefusesAChangedWorkflow(t *testing.T) {
 			t.Fatalf("%s: a changed workflow replayed the recorded group update", name)
 		}
 	}
-}
-
-func TestGroupUpdateReplayRefusesChangedHistory(t *testing.T) {
-	registry := groupUpdateRegistry(t, groupUpdateWorkflows)
-	for name, test := range map[string]struct {
-		export string
-		edit   func(*testing.T, map[string]any)
-	}{
-		// Move the update's application after the group's last member
-		// resolution. No open wait then owns it.
-		"an update applied after the group closed": {"par-activities", func(t *testing.T, body map[string]any) {
-			events := body["history_events"].([]any)
-			var updates, rest []any
-			for _, raw := range events {
-				switch raw.(map[string]any)["type"] {
-				case "UpdateApplied", "UpdateCompleted", "MessageCursorAdvanced":
-					updates = append(updates, raw)
-				default:
-					rest = append(rest, raw)
-				}
-			}
-			last := slices.IndexFunc(rest, func(raw any) bool { return raw.(map[string]any)["type"] == "WorkflowCompleted" })
-			reordered := slices.Concat(rest[:last], updates, rest[last:])
-			for index, raw := range reordered {
-				raw.(map[string]any)["sequence"] = index + 1
-			}
-			body["history_events"] = reordered
-		}},
-		// Native records the update's input application on a turn. Without
-		// it, the group cannot own the update.
-		"a group update without its turn application": {"par-partial-two-updates-turns", func(t *testing.T, body map[string]any) {
-			inputs := body["workflow_task_turn_inputs"].([]any)
-			if len(inputs) == 0 {
-				t.Fatal("export has no turn inputs")
-			}
-			body["workflow_task_turn_inputs"] = inputs[1:]
-		}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			changed := editPortableBody(t, groupUpdateExport(t, test.export), func(body map[string]any) { test.edit(t, body) })
-			err := ReplayExport(t.Context(), registry, changed)
-			if err == nil {
-				t.Fatal("replay accepted the changed group update history")
-			}
-			t.Log(err)
-		})
-	}
-}
-
-func TestBindGroupUpdatesRequiresOrderedLaterTurns(t *testing.T) {
-	first := replayStep{updates: []*workflowUpdateOutcome{{appliedAt: 8}, {appliedAt: 12}}}
-	for name, test := range map[string]struct {
-		applications map[int]int
-		want         int
-	}{
-		"each on a later turn":        {map[int]int{8: 2, 12: 3}, 3},
-		"no application":              {map[int]int{8: 2}, -1},
-		"applied on the group's turn": {map[int]int{8: 1, 12: 3}, -1},
-		"applied out of order":        {map[int]int{8: 3, 12: 2}, -1},
-		"two on one later turn":       {map[int]int{8: 2, 12: 2, 20: 4}, 2},
-	} {
-		t.Run(name, func(t *testing.T) {
-			turn, err := bindGroupUpdates(first, test.applications, 1)
-			if test.want < 0 {
-				if err == nil {
-					t.Fatalf("bound updates to turn %d", turn)
-				}
-				return
-			}
-			if err != nil || turn != test.want {
-				t.Fatalf("bound updates to turn %d, %v; want %d", turn, err, test.want)
-			}
-			if _, left := test.applications[8]; left {
-				t.Fatal("the update application was not consumed")
-			}
-		})
-	}
-}
-
-// Condition groups keep their restriction: an update can change what a
-// sibling predicate reads, and Native has no group re-evaluation for it.
-func TestParallelConditionGroupsStillRefuseUpdateHandlers(t *testing.T) {
-	wf := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) ([]bool, error) {
-		branch := func(branch workflow.Context) (bool, error) {
-			return workflow.AwaitCondition(branch, workflow.ConditionOptions{Key: "ready", Revision: "fixture", Timeout: time.Minute}, func() bool { return false })
-		}
-		return workflow.Parallel(ctx, branch, branch)
-	})
-	update := bindHandler(RegistrationSite{}, func(workflow.Context, durableworkflow.Unit) (durableworkflow.Unit, error) {
-		return durableworkflow.Unit{}, nil
-	})
-	history := []historyEvent{{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"}}
-	input, err := avro.Marshal(durableworkflow.Unit{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	result, abandoned := runWorkflowReplay(t.Context(), history, time.Now(), input, wf, replayOptions{
-		updateHandlers: map[string]registeredHandler[workflow.Context]{"bump": update},
-	})
-	if abandoned || result.err == nil || !strings.Contains(result.err.Error(), "parallel condition groups require a workflow without update handlers") {
-		t.Fatalf("condition group with update handlers = %v, %+v", result.err, result)
-	}
-}
-
-// editPortableBody changes the replay body of a Native export and seals it
-// again so replay reaches the history checks.
-func editPortableBody(t *testing.T, export []byte, edit func(map[string]any)) []byte {
-	t.Helper()
-	decoded, err := historyexport.Decode(export)
-	if err != nil {
-		t.Fatal(err)
-	}
-	bundle := decoded.(map[string]any)
-	edit(bundle["replay_body"].(map[string]any))
-	integrity := bundle["integrity"].(map[string]any)
-	delete(bundle, "integrity")
-	canonical, err := historyexport.EncodeCanonical(bundle)
-	if err != nil {
-		t.Fatal(err)
-	}
-	checksum := sha256.Sum256(canonical)
-	integrity["checksum"] = hex.EncodeToString(checksum[:])
-	bundle["integrity"] = integrity
-	changed, err := json.Marshal(bundle)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return changed
 }

@@ -48,17 +48,18 @@ func (h workflowLogHandler) WithGroup(name string) slog.Handler {
 	return h
 }
 
+// advanceReplayCursor leaves a step that ends in the turn that records it.
 func (r *workflowReplay) advanceReplayCursor() {
-	r.turnIndex = max(r.turnIndex, r.steps[r.cursor].resumeTurn)
 	r.cursor++
 	r.skipHandlerRequests()
 	r.refreshWorkflowLogging()
+	// An error ends the workflow's next operation.
+	_ = r.runMessages(0, 0)
 }
 
 func (r *workflowReplay) refreshWorkflowLogging() {
 	if r.logGate != nil {
-		r.logGate.live.Store(r.claimedUpdate == nil && r.cursor == len(r.steps) &&
-			(len(r.turns) == 0 || r.turns[r.turnIndex].HistoryEnd == nil))
+		r.logGate.live.Store(r.cursor == len(r.steps))
 	}
 }
 

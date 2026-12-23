@@ -61,9 +61,6 @@ func localDescriptor(name, arguments string, options workflowcontext.ActivityOpt
 // prepareLocal asks the claim to admit and run a scoped local activity at
 // the frontier.
 func (r *workflowReplay) prepareLocal(name, arguments string, options workflowcontext.ActivityOptions, scope string) error {
-	if r.claimedUpdate != nil {
-		return r.yield(nil)
-	}
 	if err := r.checkpointable(); err != nil {
 		return err
 	}
@@ -78,9 +75,6 @@ func (r *workflowReplay) prepareLocal(name, arguments string, options workflowco
 // activity that has no outcome, or to recover the attempt a lost claim
 // left running.
 func (r *workflowReplay) resumeLocal(step replayStep, descriptor workflowCommand) error {
-	if r.claimedUpdate != nil {
-		return r.yield(nil)
-	}
 	if r.local == nil {
 		r.fault = errors.New("a recorded local activity has no outcome, and this worker does not run local activities")
 		return r.fault
@@ -107,9 +101,6 @@ func (r *workflowReplay) pendingLocal(step replayStep, sequence int, descriptor 
 func (r *workflowReplay) admitLocalGroup(base int, commands []workflowCommand) error {
 	if r.observing || r.offline {
 		r.prefix = append(r.prefix, commands...)
-		return r.yield(nil)
-	}
-	if r.claimedUpdate != nil {
 		return r.yield(nil)
 	}
 	if err := r.checkpointable(); err != nil {

@@ -116,7 +116,15 @@ func TestNativeOffloadedPayloadsReplay(t *testing.T) {
 			if err := json.Unmarshal(fixture.Export, &export); err != nil {
 				t.Fatal(err)
 			}
+			// History repeats a signal's input and keeps an update's answer.
+			// Replay reads neither.
+			unread := map[string]bool{}
 			for _, event := range export.Body.Events {
+				if event.Type == "SignalApplied" || event.Type == "UpdateCompleted" {
+					for id := range fixture.Objects {
+						unread[id] = unread[id] || strings.Contains(string(event.Payload), id)
+					}
+				}
 				if event.Type != "SideEffectRecorded" && event.Type != "UpdateCompleted" {
 					continue
 				}
@@ -138,6 +146,9 @@ func TestNativeOffloadedPayloadsReplay(t *testing.T) {
 				t.Fatal("replay without the referenced objects succeeded")
 			}
 			for id := range fixture.Objects {
+				if unread[id] {
+					continue
+				}
 				changed := objects()
 				changed[id][len(changed[id])/2] ^= 1
 				err := ReplayExportWithOptions(t.Context(), registry, fixture.Export, ReplayOptions{ExternalPayloads: changed})

@@ -37,7 +37,7 @@ func TestReplayExportDeliversRecordedCancellation(t *testing.T) {
 				_, err := workflow.AwaitSignal(ctx, dw.Signal[struct{ Value int }]("finish"))
 				return err
 			},
-			original: `"history_start_sequence": 4`, invalid: `"history_start_sequence": 6`,
+			original: `"call_kind": "signal"`, invalid: `"call_kind": "timer"`,
 		},
 		{
 			name: "after settling timer", fixture: "cooperative-cancellation-timer.json",

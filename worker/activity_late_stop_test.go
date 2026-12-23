@@ -23,11 +23,8 @@ func TestARefusedOutcomeAcknowledgesTheCancellationThatItMissed(t *testing.T) {
 		cancelled bool
 		outages   int
 	}{
-		"a result":                           {nil, true, 0},
-		"a failure":                          {errors.New("the activity failed"), true, 0},
-		"a Server that is away for a moment": {nil, true, 2},
-		"a lost lease":                       {nil, false, 0},
-		"a lease lost, failure":              {errors.New("the activity failed"), false, 0},
+		"a lost lease":          {nil, false, 0},
+		"a lease lost, failure": {errors.New("the activity failed"), false, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var refused atomic.Bool

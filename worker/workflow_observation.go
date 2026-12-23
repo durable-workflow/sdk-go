@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"slices"
 
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	"go.durable-workflow.com/sdk/payload"
@@ -48,7 +47,7 @@ func (r *Registration) replayObservation(ctx context.Context, task *workflowObse
 	prefix = withoutParentCloseRecords(prefix, func(event historyEvent) string { return event.Kind })
 	prefix = withoutServerClose(prefix)
 	tail := prefix[len(prefix)-1]
-	turns, flags, err := r.observationTurnPlan(task, prefix)
+	turns, flags, err := r.observedTurns(task, prefix)
 	if err != nil {
 		return workflow.ReadOnlyContext{}, err, false
 	}
@@ -58,9 +57,7 @@ func (r *Registration) replayObservation(ctx context.Context, task *workflowObse
 	switch tail.Kind {
 	case "WorkflowCompleted", "WorkflowFailed", "WorkflowContinuedAsNew", "WorkflowTerminated", "WorkflowTimedOut", "WorkflowCancelled":
 		runOpen = false
-		if turns == nil {
-			prefix = prefix[:len(prefix)-1]
-		}
+		prefix = prefix[:len(prefix)-1]
 	}
 	cancellation, err := readCancellationHistory(prefix, task.Run)
 	if err != nil {
@@ -73,7 +70,7 @@ func (r *Registration) replayObservation(ctx context.Context, task *workflowObse
 		offline: true, updateHandlers: r.updates[task.Workflow], runID: task.Run,
 		identity:       workflowcontext.Identity{WorkflowID: task.WorkflowID, RunID: task.Run},
 		signalHandlers: r.signals[task.Workflow],
-		reader:         reader, turnPlan: turns, behaviorFlags: flags,
+		reader:         reader, turns: turns, behaviorFlags: flags,
 		observeContext: true, cancellation: cancellation,
 		runOpen:     runOpen,
 		closingTask: workflowClosingTask(tail.Kind, tail.TaskID),
@@ -86,32 +83,14 @@ func (r *Registration) replayObservation(ctx context.Context, task *workflowObse
 	return replay.observation, replay.err, abandoned
 }
 
-// observationTurnPlan returns the read-only turn plan for an observation, or
-// nil for plain replay. The Server projects turns onto any read-only task once
-// the run has a turn row and the registration reads flags, children, groups
-// or staged patches. Like claimReplayOptions, use a turn plan only when the
-// history needs one (#334).
-func (r *Registration) observationTurnPlan(task *workflowObservation, prefix []historyEvent) (*replayTurnPlan, *replayBehaviorFlags, error) {
-	flagSnapshot := slices.ContainsFunc(prefix, func(event historyEvent) bool {
-		return event.Kind == sdkBehaviorFlagActivation
-	})
-	childInputs := task.workflowTurnProjection.hasChildInputs(prefix, nil)
-	parallelInputs := hasParallelWaits(prefix)
-	needsTurnPlan := r.stagedPatches || childInputs || flagSnapshot || parallelInputs
-	if !needsTurnPlan || (task.Turns == nil && task.Inputs == nil && !flagSnapshot) {
-		return nil, nil, nil
-	}
-	if len(task.Turns) == 0 || task.Inputs == nil {
-		return nil, nil, errors.New("observation requires a negotiated logical turn snapshot")
-	}
+// observedTurns returns the turns that an observation carries, and the behavior
+// flags recorded in them.
+func (r *Registration) observedTurns(task *workflowObservation, prefix []historyEvent) ([]workflowTaskTurn, *replayBehaviorFlags, error) {
 	if err := r.checkRecordedStagedPatches(prefix); err != nil {
 		return nil, nil, err
 	}
 	flags, err := task.workflowTurnProjection.snapshotBehaviorFlags(prefix, true)
-	if err != nil {
-		return nil, nil, err
-	}
-	return &replayTurnPlan{projection: task.workflowTurnProjection, readOnly: true}, flags, nil
+	return task.Turns, flags, err
 }
 
 // withoutServerClose drops a terminate or an immediate cancel from the end of

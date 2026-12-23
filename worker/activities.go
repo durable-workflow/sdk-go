@@ -256,18 +256,11 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	if err := report.Err(); err != nil {
 		return true, fmt.Errorf("%w: %w", errActivityLeaseExpiredBeforeReport, errors.Join(err, failed))
 	}
-	var reported error
 	if failed != nil {
 		outcome = "failed"
-		reported = r.failActivity(report, claim, failed, activityContext.Err() != nil)
-	} else {
-		reported = r.completeActivity(report, claim, result)
+		return true, r.failActivity(report, claim, failed, activityContext.Err() != nil)
 	}
-	if stop := r.stopBehindRefusal(taskContext, claim, reported); stop.requestID != "" {
-		outcome = "cancelled"
-		return true, r.acknowledgeActivityStop(taskContext, claim, stop)
-	}
-	return true, reported
+	return true, r.completeActivity(report, claim, result)
 }
 
 func (r *Registration) completeActivity(ctx context.Context, claim *activityClaim, result []byte) error {

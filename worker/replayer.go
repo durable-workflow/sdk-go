@@ -260,14 +260,10 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 func replayDecodedExport(ctx context.Context, registry *Registry, export []byte, options []ReplayOptions, bundle *exportedHistoryBundle, portable bool, reader replayPayloadReader, continuation *recordedContinuation) error {
 	var err error
 	tracked := bundle.Version == 3 || (portable && (bundle.Turns != nil || bundle.Inputs != nil))
-	var turns *replayTurnPlan
+	var turns workflowTurnProjection
 	if tracked {
-		turns = &replayTurnPlan{}
-		if err := json.Unmarshal(bundle.Turns, &turns.projection.Turns); err != nil || len(turns.projection.Turns) == 0 {
+		if err := json.Unmarshal(bundle.Turns, &turns.Turns); err != nil || len(turns.Turns) == 0 {
 			return errors.New("tracked workflow export requires recorded turns")
-		}
-		if err := json.Unmarshal(bundle.Inputs, &turns.projection.Inputs); err != nil || turns.projection.Inputs == nil {
-			return errors.New("tracked workflow export requires recorded input applications")
 		}
 	}
 	if !portable && (!bundle.Complete || bundle.Redaction == nil || bundle.Redaction.Applied) {
@@ -281,17 +277,7 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 	}
 	events := withoutParentCloseRecords(bundle.Events, func(event exportedHistoryEvent) string { return event.Type })
 	terminal := events[len(events)-1]
-	if turns != nil && len(events) < len(bundle.Events) {
-		// The closing turn ends at the records dropped after the outcome.
-		last := &turns.projection.Turns[len(turns.projection.Turns)-1]
-		if last.HistoryEnd != nil && *last.HistoryEnd > terminal.Sequence {
-			end := terminal.Sequence
-			last.HistoryEnd = &end
-		}
-	}
-	if turns == nil {
-		events = events[:len(events)-1]
-	}
+	events = events[:len(events)-1]
 	history := make([]historyEvent, 0, len(events))
 	for _, event := range events {
 		event.Kind = event.Type
@@ -313,16 +299,9 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 		// the history before the request, as a query does.
 		closed := terminal.historyEvent
 		closed.Kind = terminal.Type
-		full := history
-		if turns == nil {
-			full = append(history[:len(history):len(history)], closed)
-		}
+		full := append(history[:len(history):len(history)], closed)
 		if kept := withoutServerClose(full); len(kept) < len(full) {
 			history, serverClosed = kept, true
-			if turns != nil {
-				// The history ends in a turn's waits, as a query reads it.
-				turns.readOnly = true
-			}
 		}
 	}
 	if continuation == nil && bundle.Workflow.Status == "failed" && bundle.Workflow.ClosedReason == "timed_out" &&
@@ -331,10 +310,6 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 		if errors.Is(err, errTimedOutByServer) {
 			// The Server timed the run out. Replay checks the history
 			// before the close, as a query reads it.
-			if turns != nil {
-				history = history[:len(history)-1]
-				turns.readOnly = true
-			}
 			history, serverClosed = withoutTimeoutClose(history), true
 			recordedCancellation, err = readCancellationHistory(history, bundle.Workflow.RunID)
 		}
@@ -382,19 +357,9 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 	if err != nil {
 		return err
 	}
-	var flags *replayBehaviorFlags
-	if turns != nil {
-		flags, err = turns.projection.snapshotBehaviorFlags(history, false)
-		if err != nil {
-			return err
-		}
-		if !portable && bundle.Workflow.SourceRuntime == "standalone_server" &&
-			len(bundle.Tasks) != 0 && recordedCancellation == nil {
-			turns.childResumes = &childResumeEvidence{bundle: bundle, wire: export}
-			if len(options) == 1 {
-				turns.childResumes.signingKey = options[0].SigningKey
-			}
-		}
+	flags, err := turns.snapshotBehaviorFlags(history, false)
+	if err != nil {
+		return err
 	}
 	start, err := workflowStartLength(history)
 	if err != nil {
@@ -427,7 +392,7 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 		offline: true, behaviorFlags: flags,
 		updateHandlers: declaration.UpdateHandlers[bundle.Workflow.Type],
 		signalHandlers: declaration.SignalHandlers[bundle.Workflow.Type],
-		reader:         reader, turnPlan: turns, conditionBindings: conditionBindings, readConditionClock: true,
+		reader:         reader, turns: turns.Turns, conditionBindings: conditionBindings,
 		runID: runID, cancellation: recordedCancellation, continuation: continuation,
 		identity:    workflowcontext.Identity{WorkflowID: bundle.Workflow.InstanceID, RunID: bundle.Workflow.RunID},
 		closingTask: workflowClosingTask(terminal.Type, terminal.WorkflowTaskID),

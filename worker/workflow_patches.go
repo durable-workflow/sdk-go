@@ -87,7 +87,9 @@ func (r *Registration) checkRecordedStagedPatches(events []historyEvent) error {
 	return nil
 }
 
-func (r *Registration) stagedPatchReplay(claim *workflowClaim, projection workflowTurnProjection) (*replayTurnPlan, error) {
+// claimedPatchStates reads the Server's decisions about the staged patches
+// that this worker supports.
+func (r *Registration) claimedPatchStates(claim *workflowClaim) (map[string]stagedPatchState, error) {
 	if claim.PatchState == nil && (claim.Turn == nil || !r.stagedPatches) {
 		return nil, nil
 	}
@@ -114,7 +116,7 @@ func (r *Registration) stagedPatchReplay(claim *workflowClaim, projection workfl
 			return nil, errors.New("workflow claim reports readiness for an undeclared patch")
 		}
 	}
-	return &replayTurnPlan{projection: projection, current: claim.Turn, pending: claim.PendingInput, patches: states}, nil
+	return states, nil
 }
 
 type workflowPatchMarker struct {

@@ -278,7 +278,7 @@ func (cancel *cancellationReplay) bind(steps []replayStep, timerCancelled bool, 
 	if cancel.Kind == "timer" && !timerCancelled && step.resolvedAt == 0 {
 		return nil, errors.New("workflow cancellation did not settle its recorded timer")
 	}
-	if wait := step.condition; wait != nil && wait.Timeout != nil && !timerCancelled && !wait.fired && !wait.cancelled {
+	if wait := step.condition; wait != nil && wait.Timeout != nil && wait.timerID != "" && !timerCancelled && !wait.fired && !wait.timerCancelled {
 		return nil, errors.New("workflow cancellation did not settle its recorded condition timeout")
 	}
 	if step.activity != nil {
@@ -395,7 +395,10 @@ func (cancel *cancellationReplay) checkTimer(event historyEvent, payload stepEve
 	}
 	step := &steps[len(steps)-1]
 	if cancel.Kind == "condition" && payload.TimerKind == "condition_timeout" {
-		return step.validateCancelledConditionTimeout(payload)
+		if step.condition == nil || step.id != payload.ConditionID || step.condition.timerID != payload.TimerID || step.resolvedAt != 0 {
+			return errors.New("workflow timer cancellation differs from its recorded condition timeout")
+		}
+		return nil
 	}
 	if cancel.Kind != "timer" || payload.TimerKind != "" || step.kind() != "timer" || step.id != payload.TimerID || step.delay != payload.Delay ||
 		step.timerFireAt.IsZero() || !step.timerFireAt.Equal(payload.FireAt) || step.resolvedAt != 0 {
@@ -453,6 +456,9 @@ func (r *workflowReplay) requestCancellation(kind string) error {
 	if r.cancellation == nil || r.cancellation.delivery != 0 {
 		return nil
 	}
+	if err := r.runMessages(len(r.steps)-r.cursor, 0); err != nil {
+		return err
+	}
 	// A newly authored prefix must commit before the Server can acknowledge
 	// a cancellation at a later operation. The next claim can replay it.
 	if len(r.prefix) == 0 {
@@ -466,6 +472,9 @@ func (r *workflowReplay) requestCancellation(kind string) error {
 func (r *workflowReplay) requestGroupCancellation(base, span int) error {
 	if r.cancellation == nil || r.cancellation.delivery != 0 {
 		return nil
+	}
+	if err := r.runMessages(len(r.steps)-r.cursor, 0); err != nil {
+		return err
 	}
 	if len(r.prefix) == 0 {
 		r.cancellationIntent = &cancellationBoundary{Operation: base, Kind: "parallel", Span: span}
@@ -493,10 +502,8 @@ func (r *workflowReplay) groupCancellation(base, span int, source workflowcontex
 	if r.steps[r.cursor].cancelledBeforeSchedule {
 		steps = 1
 	}
-	for range steps {
-		if err := r.advance(cancel.at); err != nil {
-			return true, err
-		}
+	if err := r.advanceBy(steps, cancel.at); err != nil {
+		return true, err
 	}
 	r.cancellationApplied = true
 	return true, cancel.cause

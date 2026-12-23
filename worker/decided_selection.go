@@ -1,7 +1,6 @@
 package worker
 
 import (
-	"encoding/json"
 	"errors"
 
 	"go.durable-workflow.com/sdk/avro"
@@ -29,94 +28,67 @@ func (step replayStep) raceSignal() string {
 
 // decidedBySignal reports the first signal member that has already arrived
 // when the selection begins, or -1. It decodes the signal's input into the
-// member's destination.
+// member's destination. Nothing else of the selection starts.
 func (r *workflowReplay) decidedBySignal(members []workflowcontext.SelectMember, source workflowcontext.Source) (int, error) {
-	recorded := ""
 	if r.cursor < len(r.steps) {
-		if recorded = r.steps[r.cursor].raceSignal(); recorded == "" {
-			return -1, nil
-		}
+		return r.recordedSignalDecision(members, source)
 	}
 	for index, member := range members {
-		if member.Kind != "signal" || !r.hasDeliveredSignal(member.Name) {
+		if member.Kind != "signal" {
 			continue
 		}
-		if recorded == "" && (r.observing || r.offline) {
+		receipt := r.peekSignal(member.Name)
+		if receipt == nil && !r.undelivered[member.Name] {
+			continue
+		}
+		if r.observing || r.offline {
 			// The record is a new step, which only a workflow task can take.
 			return -1, r.yield(nil)
 		}
-		delivery := r.takeDeliveredSignal(member.Name)
-		if recorded != "" && delivery.receipt.SignalID != recorded {
-			delivery.consumed = false
-			continue
+		if receipt == nil {
+			// The signal has arrived, but the Server gives it only to a wait.
+			return -1, r.yield(&workflowCommand{
+				Type: "open_signal_wait", Sequence: r.nextSequence(), SignalName: member.Name, source: source,
+			})
 		}
-		if err := r.decodeDeliveredSignal(delivery, member.Name, member.Destination); err != nil {
+		if err := r.decodeSignal(r.takeSignal(member.Name), member.Destination); err != nil {
 			return -1, err
 		}
-		if recorded != "" {
+		return index, r.recordSideEffect(func() (avro.Value, error) {
+			return avro.ValueOf(map[string]string{raceSignalKey: receipt.SignalID})
+		}, &map[string]string{})
+	}
+	return -1, nil
+}
+
+func (r *workflowReplay) recordedSignalDecision(members []workflowcontext.SelectMember, source workflowcontext.Source) (int, error) {
+	step := r.steps[r.cursor]
+	recorded := step.raceSignal()
+	for index, member := range members {
+		if member.Kind != "signal" {
+			continue
+		}
+		if step.signal != nil && step.selectionHistory == nil && step.signal.name == member.Name {
+			if step.resolved.IsZero() {
+				return -1, r.yield(nil)
+			}
+			if err := r.decodeSignal(step.signal.receipt, member.Destination); err != nil {
+				return -1, err
+			}
+			return index, r.advance(step.resolved)
+		}
+		if receipt := r.peekSignal(member.Name); recorded != "" && receipt != nil && receipt.SignalID == recorded {
+			if err := r.decodeSignal(r.takeSignal(member.Name), member.Destination); err != nil {
+				return -1, err
+			}
 			r.advanceReplayCursor()
 			return index, nil
 		}
-		return index, r.recordSideEffect(func() (avro.Value, error) {
-			return avro.ValueOf(map[string]string{raceSignalKey: delivery.receipt.SignalID})
-		}, &map[string]string{})
 	}
 	if recorded != "" {
 		return -1, r.wrongCommand("selection", "a selection that a signal had decided", source)
 	}
 	return -1, nil
-}
-
-// undeliveredSignals returns the names of the signals that history has
-// received and not yet applied. Native delivers each of them in a workflow
-// task of its own, except the one that the current task claims.
-func undeliveredSignals(history []historyEvent, claim *claimedSignal) map[string]bool {
-	names := make(map[string]string)
-	for _, event := range history {
-		if event.Kind != "SignalReceived" && event.Kind != "SignalApplied" {
-			continue
-		}
-		var signal signalPayload
-		if json.Unmarshal(event.Payload, &signal) != nil {
-			continue
-		}
-		if event.Kind == "SignalReceived" {
-			names[signal.SignalID] = signal.SignalName
-		} else {
-			delete(names, signal.SignalID)
-		}
-	}
-	if claim != nil {
-		delete(names, claim.ID)
-	}
-	undelivered := make(map[string]bool, len(names))
-	for _, name := range names {
-		undelivered[name] = true
-	}
-	return undelivered
-}
-
-// awaitsDecision reports whether a signal that can decide the selection has
-// arrived but isn't delivered yet. The selection then starts nothing: the
-// signal's own workflow task follows and decides it.
-func (r *workflowReplay) awaitsDecision(members []workflowcontext.SelectMember) bool {
-	if r.offline || r.observing || r.claimedUpdate != nil {
-		return false
-	}
-	for _, member := range members {
-		if member.Kind == "signal" && r.awaitsDelivery[member.Name] {
-			return true
-		}
-		if member.Kind != "condition" {
-			continue
-		}
-		for name := range r.signalHandlers {
-			if r.awaitsDelivery[name] {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // cancelUnstarted answers CancelLosers for a selection that started nothing.
@@ -133,17 +105,15 @@ func cancelUnstarted(loser workflowcontext.SelectMember) func(workflowcontext.So
 
 var errLoserStays = errors.New("the Server cancels only activity and timer selection losers")
 
-// recordsCondition reports whether the next recorded step is the selection
-// with this condition. After a selection that started nothing, the next one
-// has the same first sequence. The occurrence of its condition tells them
-// apart.
-func (r *workflowReplay) recordsCondition(condition *selectionCondition, base int) bool {
+// recordsSelection reports whether the next recorded step is the selection
+// with this condition.
+func (r *workflowReplay) recordsSelection(condition *selectionCondition, base int) bool {
 	if r.cursor == len(r.steps) || r.steps[r.cursor].selectionHistory == nil || r.steps[r.cursor].selection.base != base {
 		return false
 	}
 	block, _ := selectionSteps(r.steps, r.cursor+1)
 	for _, step := range block {
-		if step.condition != nil && step.condition.Occurrence != "" && !condition.fields.sameWait(step.condition.Occurrence) {
+		if step.condition != nil && !r.sameOccurrence(condition.conditionWait, step.condition) {
 			return false
 		}
 	}

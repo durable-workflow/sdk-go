@@ -158,54 +158,6 @@ func TestParallelTimerHistoryKeepsItsGroupIdentity(t *testing.T) {
 	}
 }
 
-func TestTrackedParallelTimerBarrierUsesItsFinalFiring(t *testing.T) {
-	start := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
-	left := parallelPosition{base: 1, size: 2, index: 0}
-	right := parallelPosition{base: 1, size: 2, index: 1}
-	history := []historyEvent{
-		{Kind: "StartAccepted", Sequence: 1}, {Kind: "WorkflowStarted", Sequence: 2},
-		parallelTimerEvent(t, 3, "TimerScheduled", "left", left, 3, start),
-		parallelTimerEvent(t, 4, "TimerScheduled", "right", right, 1, start),
-		parallelTimerEvent(t, 5, "TimerFired", "right", right, 1, start.Add(time.Second)),
-		parallelTimerEvent(t, 6, "TimerFired", "left", left, 3, start.Add(3*time.Second)),
-	}
-	input, err := avro.Marshal(dw.Unit{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	groupScheduled := 4
-	first := workflowTaskTurn{Sequence: 1, HistoryStart: 2, HistoryEnd: &groupScheduled}
-	tail := workflowTaskTurn{Sequence: 2, HistoryStart: 6}
-	handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ dw.Unit) ([]string, error) {
-		return workflow.Parallel(ctx, func(branch workflow.Context) (string, error) {
-			return "left", workflow.Sleep(branch, 3*time.Second)
-		}, func(branch workflow.Context) (string, error) {
-			return "right", workflow.Sleep(branch, time.Second)
-		})
-	})
-	plan := replayTurnPlan{projection: workflowTurnProjection{Turns: []workflowTaskTurn{first}}, readOnly: true}
-	result, abandoned := runWorkflowReplay(t.Context(), history, start, input, handler, replayOptions{offline: true, turnPlan: &plan})
-	if abandoned || result.err != nil || result.command != nil || !result.observation.Now().Equal(start) {
-		t.Fatalf("read-only replay observed unapplied timers: %+v", result)
-	}
-	plan = replayTurnPlan{
-		projection: workflowTurnProjection{Turns: []workflowTaskTurn{first, tail}},
-		current:    &tail,
-		pending:    &workflowTaskTurnInput{TurnSequence: tail.Sequence, HistorySequence: 6},
-	}
-	result, abandoned = runWorkflowReplay(t.Context(), history, start, input, handler, replayOptions{turnPlan: &plan})
-	if abandoned || result.err != nil || !result.observation.Now().Equal(start.Add(3*time.Second)) {
-		t.Fatalf("recorded barrier did not resume at its final firing: %+v", result)
-	}
-	checkParallelResult(t, result)
-
-	plan.pending.HistorySequence = 5
-	result, _ = runWorkflowReplay(t.Context(), history, start, input, handler, replayOptions{turnPlan: &plan})
-	if result.err == nil {
-		t.Fatal("accepted an early timer firing as the barrier's pending input")
-	}
-}
-
 func TestParallelBranchPanicJoinsParkedBranches(t *testing.T) {
 	input, err := avro.Marshal(dw.Unit{})
 	if err != nil {
@@ -301,5 +253,16 @@ func TestTimerFuturesReplayAsATimerGroup(t *testing.T) {
 	if abandoned || finished.err != nil || finished.command == nil || finished.command.Type != "complete_workflow" ||
 		decodeTestResult(finished.command.Result.Blob, &value) != nil || value != start.Add(4*time.Second).Format(time.RFC3339) {
 		t.Fatalf("timer futures did not replay: %+v", finished)
+	}
+}
+
+func checkParallelResult(t *testing.T, result replayResult) {
+	t.Helper()
+	if result.command == nil || result.command.Type != "complete_workflow" || result.command.Result == nil || len(result.prefix) != 0 {
+		t.Fatalf("parallel workflow did not complete exactly once: %+v", result)
+	}
+	var values []string
+	if err := decodeTestResult(result.command.Result.Blob, &values); err != nil || !slices.Equal(values, []string{"left", "right"}) {
+		t.Fatalf("parallel branch results = %v, %v", values, err)
 	}
 }

@@ -53,7 +53,7 @@ func TestParallelChildrenReplayAsOneBarrier(t *testing.T) {
 			"result": avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, "child "+names[index])},
 		})
 	}
-	history := turnFixtureHistory("StartAccepted", "WorkflowStarted")
+	history := bareHistory("StartAccepted", "WorkflowStarted")
 	scheduled := append(slices.Clone(history),
 		event(3, "ChildWorkflowScheduled", 0, 0, nil), event(4, "ChildRunStarted", 0, 1, nil),
 		event(5, "ChildWorkflowScheduled", 1, 0, nil), event(6, "ChildRunStarted", 1, 1, nil))

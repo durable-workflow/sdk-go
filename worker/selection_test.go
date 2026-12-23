@@ -80,7 +80,7 @@ func TestSelectUsesRecordedWinnerAndCancelsExactLoser(t *testing.T) {
 				assertReplayCoroutinesStopped(t, started, 1)
 				return result
 			}
-			initial := turnFixtureHistory("StartAccepted", "WorkflowStarted")
+			initial := bareHistory("StartAccepted", "WorkflowStarted")
 			options := replayOptions{}
 			opened := replay(initial, options)
 			if opened.err != nil || opened.command != nil || len(opened.prefix) != 2 || finished {
@@ -177,26 +177,24 @@ func TestSelectUsesRecordedWinnerAndCancelsExactLoser(t *testing.T) {
 				marker.Outcome = "failed"
 			}
 			wake := add("SelectionResolved", marker, nil)
-			for _, plan := range []*replayTurnPlan{nil, selectionTurnPlan(wake.Sequence, 0)} {
-				result := replay(history, replayOptions{turnPlan: plan})
-				if result.err != nil || !finished || len(result.prefix) != 1 || result.command == nil ||
-					result.command.Type != "complete_workflow" || result.command.Result.Blob != encodeHistoryValue(t, winner) {
-					t.Fatalf("selection did not resume its %s winner: %+v", winner, result)
-				}
-				cancel := result.prefix[0]
-				if cancel.Type != cancelSelectionCommand || cancel.selectionReceipt == nil ||
-					*cancel.SelectionIndex != 1-winnerIndex || cancel.SelectionIdentity == winnerReceipt.SelectionIdentity ||
-					!result.observation.Now().Equal(terminal.Recorded) {
-					t.Fatalf("selection did not target the original loser: %+v", cancel)
-				}
-				wire, err := json.Marshal(cancel)
-				if err != nil {
-					t.Fatal(err)
-				}
-				var receipt selectionReceipt
-				if err := json.Unmarshal(wire, &receipt); err != nil || receipt.SelectionIdentity != cancel.SelectionIdentity {
-					t.Fatalf("losing identity was not serialized: %s, %v", wire, err)
-				}
+			result := replay(history, replayOptions{})
+			if result.err != nil || !finished || len(result.prefix) != 1 || result.command == nil ||
+				result.command.Type != "complete_workflow" || result.command.Result.Blob != encodeHistoryValue(t, winner) {
+				t.Fatalf("selection did not resume its %s winner: %+v", winner, result)
+			}
+			cancel := result.prefix[0]
+			if cancel.Type != cancelSelectionCommand || cancel.selectionReceipt == nil ||
+				*cancel.SelectionIndex != 1-winnerIndex || cancel.SelectionIdentity == winnerReceipt.SelectionIdentity ||
+				!result.observation.Now().Equal(terminal.Recorded) {
+				t.Fatalf("selection did not target the original loser: %+v", cancel)
+			}
+			wire, err := json.Marshal(cancel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var receipt selectionReceipt
+			if err := json.Unmarshal(wire, &receipt); err != nil || receipt.SelectionIdentity != cancel.SelectionIdentity {
+				t.Fatalf("losing identity was not serialized: %s, %v", wire, err)
 			}
 			waitAfterCancellation = true
 			next := replay(history, options)
@@ -213,17 +211,11 @@ func TestSelectUsesRecordedWinnerAndCancelsExactLoser(t *testing.T) {
 				add("TimerCancelled", timer.parallelGroup, timerFields)
 			}
 			add("SelectionOperationCancelled", loserReceipt, nil)
-			closed := add("WorkflowCompleted", struct{}{}, nil)
-			for _, plan := range []*replayTurnPlan{nil, selectionTurnPlan(wake.Sequence, closed.Sequence)} {
-				events := history
-				if plan == nil {
-					events = history[:len(history)-1]
-				}
-				result := replay(events, replayOptions{offline: true, turnPlan: plan})
-				if result.err != nil || !finished || len(result.prefix) != 0 || result.command == nil ||
-					result.command.Result.Blob != encodeHistoryValue(t, winner) {
-					t.Fatalf("offline replay moved the winner or repeated cancellation: %+v", result)
-				}
+			add("WorkflowCompleted", struct{}{}, nil)
+			result = replay(history[:len(history)-1], replayOptions{offline: true})
+			if result.err != nil || !finished || len(result.prefix) != 0 || result.command == nil ||
+				result.command.Result.Blob != encodeHistoryValue(t, winner) {
+				t.Fatalf("offline replay moved the winner or repeated cancellation: %+v", result)
 			}
 			requestCancellation = false
 			if dropped := replay(history[:len(history)-1], replayOptions{offline: true}); dropped.err == nil {
@@ -246,18 +238,10 @@ func TestSelectUsesRecordedWinnerAndCancelsExactLoser(t *testing.T) {
 				}
 				stop.Payload = body
 			}
-			closed.TaskID = stop.TaskID
-			closed.Sequence--
-			for _, plan := range []*replayTurnPlan{nil, selectionTurnPlan(wake.Sequence, closed.Sequence)} {
-				events := cleaned
-				if plan != nil {
-					events = append(cleaned, closed)
-				}
-				result := replay(events, replayOptions{offline: true, turnPlan: plan, closingTask: "closing-task"})
-				if result.err != nil || !finished || len(result.prefix) != 0 || result.command == nil ||
-					result.command.Result.Blob != encodeHistoryValue(t, winner) {
-					t.Fatalf("run close cleanup changed the selection winner: %+v", result)
-				}
+			result = replay(cleaned, replayOptions{offline: true, closingTask: "closing-task"})
+			if result.err != nil || !finished || len(result.prefix) != 0 || result.command == nil ||
+				result.command.Result.Blob != encodeHistoryValue(t, winner) {
+				t.Fatalf("run close cleanup changed the selection winner: %+v", result)
 			}
 
 			// Both operations can resolve before the worker resumes. Equal
@@ -274,25 +258,12 @@ func TestSelectUsesRecordedWinnerAndCancelsExactLoser(t *testing.T) {
 			for index := terminal.Sequence; index < len(history); index++ {
 				history[index].Recorded = terminal.Recorded
 			}
-			for _, plan := range []*replayTurnPlan{nil, selectionTurnPlan(len(history), 0)} {
-				result := replay(history, replayOptions{turnPlan: plan})
-				if result.err != nil || !finished || len(result.prefix) != 0 || result.command == nil ||
-					result.command.Type != "complete_workflow" || result.command.Result.Blob != encodeHistoryValue(t, winner) ||
-					!result.observation.Now().Equal(terminal.Recorded) {
-					t.Fatalf("equal timestamps changed the recorded %s winner: %+v", winner, result)
-				}
+			result = replay(history, replayOptions{})
+			if result.err != nil || !finished || len(result.prefix) != 0 || result.command == nil ||
+				result.command.Type != "complete_workflow" || result.command.Result.Blob != encodeHistoryValue(t, winner) ||
+				!result.observation.Now().Equal(terminal.Recorded) {
+				t.Fatalf("equal timestamps changed the recorded %s winner: %+v", winner, result)
 			}
 		})
 	}
-}
-
-func selectionTurnPlan(cut, end int) *replayTurnPlan {
-	firstEnd := 4
-	last := workflowTaskTurn{Sequence: 2, HistoryStart: cut}
-	plan := &replayTurnPlan{current: &last}
-	if end != 0 {
-		last.HistoryEnd, plan.current = &end, nil
-	}
-	plan.projection.Turns = []workflowTaskTurn{{Sequence: 1, HistoryStart: 2, HistoryEnd: &firstEnd}, last}
-	return plan
 }

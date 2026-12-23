@@ -125,7 +125,7 @@ func invalidScopeHistory(detail string) error {
 // readScopeHistory reads the run's scope tree before step projection.
 func readScopeHistory(history []historyEvent, runID string) (*scopeHistory, error) {
 	var scopes *scopeHistory
-	for index, event := range history {
+	for _, event := range history {
 		switch event.Kind {
 		case scopeOpenedEvent, scopeRequestStepEvent, scopeRequestedEvent, scopeConflictEvent, scopePreparedEvent, scopeDeliveredEvent:
 		default:
@@ -178,17 +178,6 @@ func readScopeHistory(history []historyEvent, runID string) (*scopeHistory, erro
 		case scopePreparedEvent, scopeDeliveredEvent:
 			if err := scopes.boundary(scope, payload, event); err != nil {
 				return nil, err
-			}
-			if event.Kind == scopePreparedEvent {
-				// The preparation froze the waits its history had opened.
-				if err := checkWaitMembers(history[:index], scope.id, payload.Waits); err != nil {
-					return nil, err
-				}
-				for _, descendant := range payload.Descendants {
-					if err := checkWaitMembers(history[:index], descendant.ScopeID, descendant.Waits); err != nil {
-						return nil, err
-					}
-				}
 			}
 		}
 	}
@@ -341,24 +330,11 @@ func (scopes *scopeHistory) uncancelled(id string, cursor int) string {
 	}
 }
 
-// deliveredAt returns the scope whose delivery is recorded at an
-// operation's boundary.
-func (scopes *scopeHistory) deliveredAt(sequence int) *scopeRecord {
-	if scopes == nil {
-		return nil
-	}
-	for _, scope := range scopes.byID {
-		if scope.delivered != nil && scope.delivered.Operation == sequence {
-			return scope
-		}
-	}
-	return nil
-}
-
 // scopeStep is the replay projection of a scope opening or request.
 type scopeStep struct {
 	scope   *scopeRecord
 	request bool
+	taskID  string
 }
 
 type scopedEventPayload struct {
@@ -396,7 +372,7 @@ func collectScopeEvent(event historyEvent, scopes *scopeHistory, steps, held *[]
 		}
 		scope := scopes.scope(payload.ScopeID)
 		step := replayStep{
-			scopeStep: &scopeStep{scope: scope, request: event.Kind == scopeRequestStepEvent},
+			scopeStep: &scopeStep{scope: scope, request: event.Kind == scopeRequestStepEvent, taskID: selectionTaskID(event.TaskID)},
 			openedAt:  event.Sequence, resolvedAt: event.Sequence, resolved: event.Recorded,
 		}
 		if step.scopeStep.request {
@@ -606,9 +582,6 @@ func (r *workflowReplay) openScope(parent string, shielded bool, source workflow
 		return "", r.refuseStep(workflow.CancellationScopeNotSupported,
 			"history doesn't record this cancellation scope")
 	}
-	if r.claimedUpdate != nil {
-		return "", r.yield(nil)
-	}
 	if err := r.checkpointable(); err != nil {
 		return "", err
 	}
@@ -625,7 +598,7 @@ func (r *workflowReplay) openScope(parent string, shielded bool, source workflow
 // recorded step at this position shows that the scope was refused before.
 func (r *workflowReplay) canOpenPendingCancellation() bool {
 	return r.cancellation.delivery == 0 && r.cursor == len(r.steps) && !r.offline &&
-		r.claimedUpdate == nil && r.cancellation.scopeRefused != r.nextSequence() && r.checkpointBlocker() == nil
+		r.cancellation.scopeRefused != r.nextSequence() && r.checkpointBlocker() == nil
 }
 
 // checkpointable refuses a turn whose earlier commands cannot commit
@@ -639,9 +612,14 @@ func (r *workflowReplay) checkpointable() error {
 }
 
 func (r *workflowReplay) checkpointBlocker() error {
-	for _, command := range r.prefix {
+	for index, command := range r.prefix {
 		switch command.Type {
-		case cancelSelectionCommand, scopeRequestCommand, "open_condition_wait", "open_signal_wait":
+		case "open_condition_wait":
+			if index+1 < len(r.prefix) && r.prefix[index+1].Type == resolveConditionCommand && r.prefix[index+1].Sequence == command.Sequence {
+				continue
+			}
+			return errors.New("cancellation scope opening or delivery cannot follow an open condition wait in the same workflow task")
+		case cancelSelectionCommand, scopeRequestCommand, "open_signal_wait":
 			return fmt.Errorf("cancellation scope opening or delivery cannot follow %s in the same workflow task", command.Type)
 		case localActivityCommand:
 			// Native records a plain local activity only with the task's
@@ -701,8 +679,9 @@ func scopeRequestCommandFor(scopeID string, request workflowcontext.ScopeRequest
 
 // handlerScopeRuntime lets an update handler request a scope's
 // cancellation. A live handler adds the command to its completion. A
-// replayed handler matches a recorded request after the open wait.
-func (r *workflowReplay) handlerScopeRuntime(live bool, authored *[]workflowCommand) *workflowcontext.ScopeRuntime {
+// replayed handler matches a recorded request after the open wait. If the
+// update failed or has no answer yet, there is none.
+func (r *workflowReplay) handlerScopeRuntime(update *workflowUpdate, live bool, authored *[]workflowCommand) *workflowcontext.ScopeRuntime {
 	return &workflowcontext.ScopeRuntime{Request: func(scopeID string, request workflowcontext.ScopeRequest, source workflowcontext.Source) error {
 		if live {
 			if r.scopes.scope(scopeID) == nil {
@@ -711,7 +690,10 @@ func (r *workflowReplay) handlerScopeRuntime(live bool, authored *[]workflowComm
 			*authored = append(*authored, scopeRequestCommandFor(scopeID, request, source))
 			return nil
 		}
-		for index := r.cursor + 1; index < len(r.steps); index++ {
+		if !update.answered || update.failed != "" {
+			return nil
+		}
+		for index := r.nextStep; index < len(r.steps); index++ {
 			step := r.steps[index]
 			if step.scopeStep == nil || !step.scopeStep.request || r.handlerRequests[index] {
 				continue
@@ -813,14 +795,17 @@ func (r *workflowReplay) requestScopeDelivery(kind, scope string, sequence int, 
 		// The operation finished before the request.
 		return nil
 	}
-	if step != nil && r.cursor == len(r.steps)-1 && (r.observing && r.runOpen || r.claimedUpdate != nil) {
+	if step != nil && r.cursor == len(r.steps)-1 && r.observing && r.runOpen {
 		// The operation has stopped, but its scope's cancellation isn't
-		// delivered yet. A query, a validation or an update still sees the
-		// workflow waiting for it, as with a run's cancellation.
+		// delivered yet. A query or a validation still sees the workflow
+		// waiting for it, as with a run's cancellation.
 		return r.yield(nil)
 	}
-	if r.offline || r.claimedUpdate != nil {
+	if r.offline {
 		return nil
+	}
+	if err := r.runMessages(len(r.steps)-r.cursor, 0); err != nil {
+		return err
 	}
 	if target.prepared != nil && target.prepared.Operation != sequence {
 		r.fault = errors.New("cancellation scope delivery was prepared at another operation")

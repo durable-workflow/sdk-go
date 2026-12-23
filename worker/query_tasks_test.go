@@ -234,18 +234,6 @@ func TestQueryReadsWorkflowContextAtItsHistoryCut(t *testing.T) {
 			checkObservation(t, frame, wake, "resumed")
 		}
 	})
-	t.Run("tracked timer receipt awaiting application", func(t *testing.T) {
-		claim := *task
-		end := 3
-		claim.Turns = []workflowTaskTurn{{Sequence: 1, HistoryStart: 2, HistoryEnd: &end}}
-		claim.Inputs = []workflowTaskTurnInput{}
-		worker.stagedPatches = true
-		frame, fault, abandoned := worker.executeQuery(ctx, &claim)
-		if fault != nil || abandoned {
-			t.Fatalf("query replay failed: %v, abandoned=%t", fault, abandoned)
-		}
-		checkObservation(t, frame, start, "waiting")
-	})
 }
 
 func TestQueryUsesTheBehaviorFlagsOfItsSnapshotTurn(t *testing.T) {

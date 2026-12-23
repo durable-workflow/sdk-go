@@ -106,7 +106,7 @@ func TestBufferedSignalReplayRefusesChangedHistory(t *testing.T) {
 		{name: "repeated start with another outcome", path: bufferedSignalExports["signal-with-start that reuses the open run"],
 			from: `"outcome":"returned_existing_active"`, to: `"outcome":"started_new"`, want: "repeats its start"},
 		{name: "wait takes an unknown buffered receipt", path: bufferedSignalExports["signal before the first wait and during a timer"],
-			from: `"type":"SignalWaitOpened"`, want: "unknown buffered receipt"},
+			from: `"type":"SignalWaitOpened"`, want: "outside sequential replay order"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			export, err := os.ReadFile(tc.path)

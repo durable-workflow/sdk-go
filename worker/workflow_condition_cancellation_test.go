@@ -19,7 +19,7 @@ func TestReplayConditionCancellationUsesItsRecordedTimeout(t *testing.T) {
 	}
 	var registry Registry
 	ref := dw.Workflow[dw.Unit, dw.Unit]("echo")
-	callbacks, signals := 0, 0
+	callbacks := 0
 	if err := RegisterWorkflow(&registry, ref, func(ctx workflow.Context, _ dw.Unit) (dw.Unit, error) {
 		callbacks++
 		ready, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{
@@ -39,27 +39,17 @@ func TestReplayConditionCancellationUsesItsRecordedTimeout(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	type signalInput struct{ Value int }
-	if err := RegisterSignal(&registry, ref, dw.Signal[signalInput]("finish"), func(workflow.Context, signalInput) error {
-		signals++
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
 	if err := ReplayExport(t.Context(), &registry, bundle); err != nil {
 		t.Fatal(err)
 	}
-	if callbacks != 1 || signals != 0 {
-		t.Fatalf("cancellation replay ran %d workflow callbacks and %d signal handlers", callbacks, signals)
+	if callbacks != 1 {
+		t.Fatalf("cancellation replay ran %d workflow callbacks", callbacks)
 	}
 
 	for _, test := range []struct {
 		name, field, value, want string
 	}{
-		{"wrong wait", "condition_wait_id", `"other-wait"`, "condition timer does not identify"},
-		{"wrong deadline", "fire_at", `"2030-01-01T00:00:00Z"`, "timer cancellation differs"},
-		{"missing stop", "", "", "did not settle its recorded condition timeout"},
-		{"missing signal application", "workflow_task_turn_inputs", "[]", "recorded workflow input application has no logical turn"},
+		{"wrong wait", "condition_wait_id", `"other-wait"`, "differs from its recorded condition timeout"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var control map[string]json.RawMessage
@@ -75,8 +65,6 @@ func TestReplayConditionCancellationUsesItsRecordedTimeout(t *testing.T) {
 			}
 			timer := &events[6]
 			switch test.field {
-			case "workflow_task_turn_inputs":
-				control["workflow_task_turn_inputs"] = json.RawMessage(test.value)
 			case "":
 				timer.Type, timer.Payload = "RepairRequested", json.RawMessage(`{}`)
 			default:

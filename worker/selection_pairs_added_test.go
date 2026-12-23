@@ -176,9 +176,9 @@ func TestNative367ScopedAbandonExportsReplay(t *testing.T) {
 // and then continues with that result. In after the result recorded after
 // the delivery wakes the run, and its task finds nothing new to do.
 func TestNative367ScopedAbandonClaims(t *testing.T) {
-	claim := func(name string) (deliveryFixture, []map[string]any) {
+	claim := func(name string) (recordedRun, []map[string]any) {
 		path := "testdata/native-3.67.0-scope-abandon-" + name + "-export.json"
-		fixture := loadClaimFixture(t, path, abandonRegistry(t, abandonScoped))
+		fixture := loadRecordedRun(t, path, abandonRegistry(t, abandonScoped))
 		return fixture, exportEvents(t, native367Export(t, "scope-abandon-"+name))
 	}
 	at := func(events []map[string]any, kind string) int {
@@ -186,19 +186,19 @@ func TestNative367ScopedAbandonClaims(t *testing.T) {
 	}
 
 	fixture, events := claim("before")
-	delivering := fixture.replay(t, at(events, "CancellationScopeDelivered")-1, nil)
+	delivering := fixture.replay(t, at(events, "CancellationScopeDelivered")-1)
 	if intent := delivering.scopeIntent; delivering.err != nil || intent == nil || intent.route != "deliver" ||
 		intent.boundary.Operation != 2 || intent.boundary.Kind != "activity" {
 		t.Fatalf("before the delivery: %+v (%v)", delivering, delivering.err)
 	}
-	delivered := fixture.replay(t, at(events, "CancellationScopeDelivered"), nil)
+	delivered := fixture.replay(t, at(events, "CancellationScopeDelivered"))
 	if delivered.err != nil || delivered.command == nil || delivered.command.Type != "schedule_activity" ||
 		delivered.command.ActivityType != abandonEcho.Name() || delivered.command.Sequence != 4 {
 		t.Fatalf("after the delivery: %+v (%v)", delivered, delivered.err)
 	}
 
 	fixture, events = claim("after")
-	woken := fixture.replay(t, at(events, "ActivityCompleted"), nil)
+	woken := fixture.replay(t, at(events, "ActivityCompleted"))
 	if woken.err != nil || woken.command != nil || len(woken.prefix) != 0 || woken.scopeIntent != nil {
 		t.Fatalf("the late result's task: %+v (%v)", woken, woken.err)
 	}
@@ -317,7 +317,7 @@ func TestSelectionPairsWithATimer(t *testing.T) {
 			return "", err
 		})
 		t.Run(name, func(t *testing.T) {
-			opened, _ := runWorkflowReplay(t.Context(), turnFixtureHistory("StartAccepted", "WorkflowStarted"), start, input, handler,
+			opened, _ := runWorkflowReplay(t.Context(), bareHistory("StartAccepted", "WorkflowStarted"), start, input, handler,
 				replayOptions{})
 			if opened.err != nil || len(opened.prefix) != len(test.commands) {
 				t.Fatalf("Select = %+v (%v)", opened, opened.err)

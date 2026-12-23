@@ -87,7 +87,6 @@ func TestRunOneWorkflowUsesTheFrozenPatchStateOfTheResumingTurn(t *testing.T) {
 			claim.Turn = &workflowTaskTurn{Sequence: 2, HistoryStart: 4}
 			claim.Turns = []workflowTaskTurn{{Sequence: 1, HistoryStart: 2, HistoryEnd: &end}, *claim.Turn}
 			claim.Inputs = []workflowTaskTurnInput{}
-			claim.PendingInput = &workflowTaskTurnInput{HistorySequence: 4, TurnSequence: 2}
 			claim.PatchState = &stagedPatchClaim{TurnSequence: 2, States: map[string]string{"earlier": "active", "new": tc.state}}
 			worker := newWorkflowTaskHTTPWorker(t, func(ctx workflow.Context, _ durableworkflow.Unit) (durableworkflow.Unit, error) {
 				if workflow.Patched(ctx, "earlier") {
@@ -162,8 +161,8 @@ func TestStagedPatchClaimRefusesAnUnboundSnapshot(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			claim := workflowClaim{Turn: &turn, PatchState: tc.state}
-			if plan, err := worker.stagedPatchReplay(&claim, workflowTurnProjection{}); err == nil || plan != nil {
-				t.Fatalf("unbound snapshot yielded %v, %v", plan, err)
+			if states, err := worker.claimedPatchStates(&claim); err == nil || states != nil {
+				t.Fatalf("unbound snapshot yielded %v, %v", states, err)
 			}
 		})
 	}

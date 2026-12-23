@@ -7,7 +7,6 @@ import (
 	"maps"
 	"regexp"
 	"slices"
-	"strings"
 
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/names"
@@ -231,10 +230,10 @@ func (r *workflowReplay) receiveMessages(stream string, maxItems int, check func
 		// as the Rust SDK does. Native gives those receipts to later waits
 		// too, which then return no new message.
 		step := r.steps[r.cursor-1]
-		if step.signal == nil || step.signal.name != messageStreamSignal || step.signal.receiptSequence != sequence {
+		if step.signal == nil || step.signal.name != messageStreamSignal || step.signal.receipt.sequence != sequence {
 			return nil
 		}
-		_, resolution := step.signal.resolution()
+		resolution := max(step.signal.receipt.sequence, step.signal.openedSequence)
 		for ; r.inbox.absorbed < len(r.inbox.receipts) && r.inbox.receipts[r.inbox.absorbed].sequence < resolution; r.inbox.absorbed++ {
 			receipt := r.inbox.receipts[r.inbox.absorbed]
 			if err := r.inbox.accept(r.taskContext, r.reader, receipt.argument, receipt.sequence); err != nil {
@@ -245,7 +244,7 @@ func (r *workflowReplay) receiveMessages(stream string, maxItems int, check func
 		return nil
 	}
 	for {
-		for r.hasDeliveredSignal(messageStreamSignal) {
+		for r.peekSignal(messageStreamSignal) != nil {
 			if err := take(); err != nil {
 				return nil, err
 			}
@@ -270,18 +269,4 @@ func (r *workflowReplay) receiveMessages(stream string, maxItems int, check func
 			return nil, err
 		}
 	}
-}
-
-// streamCursorEvent reports whether event is the MessageCursorAdvanced that
-// records a message stream cursor, which follows the completion that moved
-// it. A signal's instance cursor uses an instance: stream key.
-func streamCursorEvent(event historyEvent, payload stepEvent) (bool, error) {
-	if event.Kind != "MessageCursorAdvanced" || strings.HasPrefix(payload.Stream, "instance:") {
-		return false, nil
-	}
-	if !messageStreamNamePattern.MatchString(payload.Stream) || payload.Previous == nil || *payload.Previous < 0 ||
-		payload.Position <= *payload.Previous {
-		return true, errors.New("message stream cursor advance is invalid")
-	}
-	return true, nil
 }

@@ -2,187 +2,85 @@ package worker
 
 import (
 	"errors"
-	"time"
+	"fmt"
 
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
-type parallelConditionWait struct {
-	fields    conditionFields
-	predicate func() bool
-	budget    time.Duration
-	source    workflowcontext.Source
-	member    parallelConditionMember
-	deadline  time.Time
-	step      int
-	satisfied bool
+func conditionGroupID(member parallelConditionMember) string {
+	return fmt.Sprintf("parallel-calls:%d:%d", member.base, member.size)
 }
 
-func (r *workflowReplay) matchParallelCondition(wait *parallelConditionWait, initial bool) error {
-	if r.cursor == len(r.steps) {
-		return r.conditionMismatch("parallel_condition_reopen_missing", "recorded wake is missing the authored reopen", wait.source)
-	}
-	step := r.steps[r.cursor]
-	if step.parallelCondition != wait.member || step.condition == nil {
-		return r.conditionMismatch("parallel_condition_identity_mismatch", "recorded condition does not match its authored sibling", wait.source)
-	}
-	if len(r.turns) != 0 && step.parallelOpenTurn != r.turnIndex {
-		return r.conditionMismatch("parallel_condition_open_turn_mismatch", "condition opening does not belong to the current logical turn", wait.source)
-	}
-	if initial {
-		// Admission can change after a worker replacement. The original
-		// wait determines the deadline policy when replay reconstructs it.
-		wait.fields.follow(step.condition.Occurrence)
-		wait.fields.Policy, wait.fields.Budget = step.condition.Policy, step.condition.Budget
-		wait.deadline = step.condition.deadline
-	} else if wait.fields.Policy == "occurrence" && !wait.deadline.Equal(step.condition.deadline) {
-		return r.conditionMismatch("parallel_condition_deadline_mismatch", "condition reopen changed its occurrence deadline", wait.source)
-	}
-	if err := r.matchCondition(wait.fields, *step.condition, wait.budget, wait.source); err != nil {
-		return err
-	}
-	wait.step = r.cursor
-	// Matching an open sibling consumes its command only. A recorded
-	// wake advances the logical turn when the dispatcher applies it.
-	r.cursor++
-	r.refreshWorkflowLogging()
-	return nil
+func (group parallelGroup) condition() (parallelConditionMember, error) {
+	member, err := group.position("condition", "parallel-calls")
+	return parallelConditionMember(member), err
 }
 
-func (r *workflowReplay) scheduleParallelCondition(wait *parallelConditionWait) error {
-	if len(r.prefix) == parallelBatchLimit {
-		r.fault = errors.New("parallel condition waits exceed the command batch limit")
-		return r.fault
-	}
-	r.prefix = append(r.prefix, workflowCommand{
-		Type: "open_condition_wait", Sequence: r.nextSequence(),
-		conditionFields: wait.fields, parallelGroup: wait.member.wire(), source: wait.source,
-	})
-	return nil
-}
-
-func (r *workflowReplay) parallelConditions(parent workflowcontext.ReadOnlyContext, waits []*parallelConditionWait, source workflowcontext.Source) error {
-	if err := r.applyDeliveredSignals(parent); err != nil {
+// parallelConditions waits until each condition of a group has ended. The
+// conditions that were already true aren't among them.
+func (r *workflowReplay) parallelConditions(waits []*conditionWait, source workflowcontext.Source) error {
+	if err := r.runLateSignals(); err != nil {
 		return err
 	}
 	base := r.nextSequence()
-	fresh := r.cursor == len(r.steps)
-	for index, wait := range waits {
-		wait.member = parallelConditionMember{base: base, size: len(waits), index: index}
-		if fresh {
-			if !r.offline && wait.fields.Timeout != nil {
-				wait.fields.Policy, wait.fields.Budget = "occurrence", wait.fields.Timeout
-			}
-			if err := r.scheduleParallelCondition(wait); err != nil {
-				return err
-			}
-		} else if err := r.matchParallelCondition(wait, true); err != nil {
-			return err
-		}
+	member := func(index int) parallelConditionMember {
+		return parallelConditionMember{base: base, size: len(waits), index: index}
 	}
-	if fresh {
+	if r.cursor == len(r.steps) {
+		if len(r.prefix)+len(waits) > parallelBatchLimit {
+			r.fault = errors.New("parallel condition waits exceed the command batch limit")
+			return r.fault
+		}
+		for index, wait := range waits {
+			command := wait.open(base + index)
+			command.parallelGroup = member(index).wire()
+			r.prefix = append(r.prefix, command)
+		}
 		return r.yield(nil)
 	}
-	for remaining := len(waits); remaining > 0; {
-		next := r.nextParallelConditionOutcome(waits)
+	for index, wait := range waits {
+		wait.step = r.cursor + index
+		if wait.step >= len(r.steps) || r.steps[wait.step].condition == nil || r.steps[wait.step].parallelCondition != member(index) {
+			return r.conditionMismatch("parallel_condition_identity_mismatch", "recorded condition does not match its authored sibling", wait.source)
+		}
+		if err := r.matchCondition(wait, r.steps[wait.step]); err != nil {
+			return err
+		}
+		for r.steps[wait.step].condition.next != 0 {
+			wait.step = r.steps[wait.step].condition.next - 1
+		}
+	}
+	span := conditionGroupEnd(r.steps, r.cursor) - r.cursor
+	open := len(waits)
+	for ; open > 0; open-- {
+		var next *conditionWait
+		for _, wait := range waits {
+			if at := r.steps[wait.step].resolvedAt; !wait.ended && at != 0 && (next == nil || at < r.steps[next.step].resolvedAt) {
+				next = wait
+			}
+		}
 		if next == nil {
-			return r.yield(nil)
+			break
 		}
-		step := r.steps[next.step]
-		if len(r.turns) != 0 {
-			if step.resumeTurn < r.turnIndex {
-				return r.conditionMismatch("parallel_condition_wake_turn_mismatch", "condition wake moved backwards through logical turns", next.source)
-			}
-			r.turnIndex = step.resumeTurn
-			r.refreshWorkflowLogging()
-		}
-		if step.condition.fired {
-			if err := r.advanceParallelConditionClock(step.resolved, source); err != nil {
-				return err
-			}
-			next.satisfied, next.step = r.evaluateCondition(next.predicate), -1
-			if r.fault != nil {
-				return r.fault
-			}
-			remaining--
-			continue
-		}
-		signal := step.condition.signal
-		if err := r.applyConditionSignal(signal, parent); err != nil {
-			r.fault = err
+		if err := r.endCondition(next, span); err != nil {
 			return err
 		}
-		closed, err := r.resolveParallelConditionSignal(waits, signal)
-		if err != nil {
+	}
+	if open > 0 {
+		if err := r.runMessages(span, 0); err != nil {
 			return err
 		}
-		remaining -= closed
-		if !signal.applied && remaining != 0 {
-			return r.yield(nil)
+		if next := r.stepAfter(span); next < len(r.steps) {
+			return r.wrongCommand("parallel condition", r.steps[next].kind(), source)
 		}
-	}
-	return nil
-}
-
-func (r *workflowReplay) nextParallelConditionOutcome(waits []*parallelConditionWait) *parallelConditionWait {
-	var next *parallelConditionWait
-	for _, wait := range waits {
-		if wait.step < 0 || r.steps[wait.step].resolvedAt == 0 {
-			continue
+		if err := r.resolveConditions(waits, span); err != nil {
+			return err
 		}
-		if next == nil || r.steps[wait.step].resolvedAt < r.steps[next.step].resolvedAt {
-			next = wait
-		}
-	}
-	return next
-}
-
-func (r *workflowReplay) resolveParallelConditionSignal(waits []*parallelConditionWait, signal *conditionSignal) (int, error) {
-	var clock time.Time
-	var reopen []*parallelConditionWait
-	closed := 0
-	for _, wait := range waits {
-		if wait.step < 0 || r.steps[wait.step].condition.signal != signal {
-			continue
-		}
-		recorded := r.steps[wait.step].condition
-		if r.evaluateCondition(wait.predicate) {
-			wait.satisfied, wait.step = true, -1
-			closed++
-			if resolved := wait.fields.clockAfterInput(r.now, signal.at, recorded.clock); resolved.After(clock) {
-				clock = resolved
+		for _, wait := range waits {
+			if !wait.ended {
+				return r.yield(nil)
 			}
-		} else {
-			if wait.fields.Policy == "occurrence" {
-				wait.fields.Timeout = remainingConditionTime(wait.deadline, signal.at, wait.budget)
-			}
-			reopen = append(reopen, wait)
-		}
-		if r.fault != nil {
-			return 0, r.fault
 		}
 	}
-	if err := r.advanceParallelConditionClock(clock, waits[0].source); err != nil {
-		return 0, err
-	}
-	for _, wait := range reopen {
-		if signal.applied {
-			if err := r.matchParallelCondition(wait, false); err != nil {
-				return 0, err
-			}
-		} else if err := r.scheduleParallelCondition(wait); err != nil {
-			return 0, err
-		}
-	}
-	return closed, nil
-}
-
-func (r *workflowReplay) advanceParallelConditionClock(clock time.Time, source workflowcontext.Source) error {
-	if !clock.IsZero() {
-		if clock.Before(r.now) {
-			return r.conditionMismatch("condition_wait_resolution_clock_invalid", "recorded condition resolution moved the replay clock backwards", source)
-		}
-		r.now = clock
-	}
-	return nil
+	return r.advanceBy(span, r.now)
 }

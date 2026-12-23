@@ -154,8 +154,7 @@ func classifyFailure(err error) (code, reason string, status int) {
 		request   *transport.Error
 		query     *queryFailure
 		update    *updateHandlerUnavailable
-		signal    *conditionSignalFault
-		clock     *UnsupportedConditionClockError
+		signal    *signalHandlerFault
 	)
 	switch {
 	case err == nil:
@@ -179,9 +178,7 @@ func classifyFailure(err error) (code, reason string, status int) {
 	case errors.Is(err, ErrActivityCancelled):
 		return "activity_cancelled", "", 0
 	case errors.As(err, &signal):
-		return "signal_handler_failure", signal.reason, 0
-	case errors.As(err, &clock):
-		return unsupportedConditionClockReason, "", 0
+		return "signal_handler_failure", "signal_handler_failed", 0
 	case errors.As(err, &mismatch):
 		return "shape_mismatch", mismatch.Reason, 0
 	case errors.As(err, &history):

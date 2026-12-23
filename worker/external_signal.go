@@ -130,22 +130,3 @@ func (r *workflowReplay) signalExternal(signal workflowcontext.ExternalSignal, s
 	}
 	return recorded.outcome, nil
 }
-
-// bindExternalSignal binds an external signal to the turn that reads its
-// outcome: the one after the turn whose completion recorded it. As for a
-// service call, a recorded outcome input must name
-// that turn, and a history without one infers it.
-func (projection workflowTurnProjection) bindExternalSignal(step *replayStep, applications map[int]int, turnIndex, lastTurn int) (int, error) {
-	resume := projection.commandTurn(step.resolvedAt) + 1
-	if step.resolvedAt == 0 || resume <= turnIndex || resume > lastTurn {
-		return 0, errors.New("external signal outcome has no later workflow turn")
-	}
-	if applied, recorded := applications[step.resolvedAt]; recorded {
-		if applied != resume {
-			return 0, errors.New("external signal outcome is applied on a different workflow turn")
-		}
-		delete(applications, step.resolvedAt)
-	}
-	step.resumeTurn = resume
-	return resume, nil
-}

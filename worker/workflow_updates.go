@@ -14,6 +14,13 @@ import (
 
 const updateHandlerUnavailableReason = "update_handler_unavailable"
 
+// The exception classes that this SDK gives an update's failure.
+const (
+	failedUpdateClass    = "GoUpdateHandlerFailure"
+	unknownUpdateClass   = "GoUnknownUpdate"
+	undecodedUpdateClass = "GoUpdateDecodeFailure"
+)
+
 type updateHandlerUnavailable struct {
 	name     string
 	sequence int
@@ -40,23 +47,25 @@ func oversizedUpdateResult(id string) *workflowCommand {
 	}
 }
 
-func (r *workflowReplay) applyWorkflowUpdate(update acceptedWorkflowUpdate, limit int, live bool) (command *workflowCommand, decodeFault *workflowHistoryDecodeError) {
+// answerUpdate runs an update's handler. It returns the answer and the scope
+// cancellations that the handler requested.
+func (r *workflowReplay) answerUpdate(update *workflowUpdate, live bool) (command *workflowCommand, requests []workflowCommand, decodeFault *workflowHistoryDecodeError) {
 	failed := &workflowCommand{
 		Type: "fail_update",
 		updateCommand: updateCommand{
-			UpdateID: update.ID, Message: "Go update handler failed", ExceptionClass: "GoUpdateHandlerFailure",
+			UpdateID: update.ID, Message: "Go update handler failed", ExceptionClass: failedUpdateClass,
 		},
 	}
 	defer func() {
 		if recover() != nil {
 			failed.Message = "Go update handler panicked"
-			command = failed
+			command, requests = failed, nil
 		}
 	}()
 	handler, found := r.updateHandlers[update.Name]
 	if !found {
-		failed.ExceptionClass, failed.Message = "GoUnknownUpdate", "Go update handler is not registered"
-		return failed, nil
+		failed.ExceptionClass, failed.Message = unknownUpdateClass, "Go update handler is not registered"
+		return failed, nil, nil
 	}
 	input, err := r.reader.handlerArgument(r.taskContext, payload.UpdateInput, "avro", update.Arguments, false)
 	if err != nil {
@@ -64,11 +73,11 @@ func (r *workflowReplay) applyWorkflowUpdate(update acceptedWorkflowUpdate, limi
 	}
 	ctx, stop := r.handlerContext(workflowcontext.ReadOnlyContext(r.operationContext), live)
 	defer stop()
-	var requests []workflowCommand
-	ctx = workflowcontext.WithScopeRuntime(ctx, r.handlerScopeRuntime(live, &requests))
+	var authored []workflowCommand
+	ctx = workflowcontext.WithScopeRuntime(ctx, r.handlerScopeRuntime(update, live, &authored))
 	output, err := handler.execute(workflow.Context(ctx), input, r.watch.run)
 	if r.fault != nil {
-		return failed, nil
+		return failed, nil, nil
 	}
 	if err != nil {
 		var inputError *handlerInputError
@@ -89,68 +98,24 @@ func (r *workflowReplay) applyWorkflowUpdate(update acceptedWorkflowUpdate, limi
 				}
 			}
 		}
-		return failed, nil
+		return failed, nil, nil
 	}
-	if limit > 0 && base64.StdEncoding.EncodedLen(len(output)) > limit {
-		return oversizedUpdateResult(update.ID), nil
+	if limit := r.payloadLimits.payload(); live && limit > 0 && base64.StdEncoding.EncodedLen(len(output)) > limit {
+		return oversizedUpdateResult(update.ID), nil, nil
 	}
-	// Scope cancellations the handler requested ride in its completion.
-	r.updateRequests = requests
 	return &workflowCommand{
 		Type: "complete_update", updateCommand: updateCommand{UpdateID: update.ID},
 		Result: &avroEnvelope{Codec: "avro", Blob: base64.StdEncoding.EncodeToString(output)},
-	}, nil
+	}, authored, nil
 }
 
-func failedUpdateArguments(command *workflowCommand, update acceptedWorkflowUpdate, cause error) (*workflowCommand, *workflowHistoryDecodeError) {
-	command.ExceptionClass = "GoUpdateDecodeFailure"
+func failedUpdateArguments(command *workflowCommand, update *workflowUpdate, cause error) (*workflowCommand, []workflowCommand, *workflowHistoryDecodeError) {
+	command.ExceptionClass = undecodedUpdateClass
 	command.ExceptionType = "update_argument_decode_failed"
 	command.Message = "Go update arguments could not be decoded"
 	nonRetryable := true
 	command.NonRetryable = &nonRetryable
-	return command, &workflowHistoryDecodeError{
-		event: "UpdateAccepted", sequence: update.sequence, reason: "payload_type_mismatch", cause: cause,
+	return command, nil, &workflowHistoryDecodeError{
+		event: "UpdateAccepted", sequence: update.accepted, reason: "payload_type_mismatch", cause: cause,
 	}
-}
-
-func (r *workflowReplay) applyRecordedUpdates() error {
-	if r.cursor >= len(r.steps) {
-		return nil
-	}
-	for _, recorded := range r.steps[r.cursor].updates {
-		handler, registered := r.updateHandlers[recorded.accepted.Name]
-		if !registered {
-			r.fault = &updateHandlerUnavailable{name: recorded.accepted.Name, sequence: recorded.accepted.sequence}
-			return r.fault
-		}
-		source := workflowcontext.Source{File: handler.site.File, Line: handler.site.Line}
-		// The original completion already passed admission. A later worker's
-		// response budget cannot change successful recorded outcomes.
-		outcome, decodeFault := r.applyWorkflowUpdate(recorded.accepted, 0, false)
-		if r.fault != nil {
-			return r.fault
-		}
-		if decodeFault != nil {
-			r.fault = decodeFault
-			return r.fault
-		}
-		if outcome.Result == nil {
-			r.fault = shapeMismatch(r.cursor+1, "failed update", "successful update", "recorded_command_detail_mismatch",
-				"workflow update no longer reproduces its recorded success", source)
-			return r.fault
-		}
-		actual, err := r.reader.codec.DecodeOptions.DecodeBlob(outcome.Result.Blob)
-		if err != nil {
-			r.fault = &workflowHistoryDecodeError{
-				event: "UpdateCompleted", sequence: recorded.finishedAt, reason: "payload_type_mismatch", cause: err,
-			}
-			return r.fault
-		}
-		if !recorded.value.Equal(actual) {
-			r.fault = shapeMismatch(r.cursor+1, "update outcome", "recorded update outcome",
-				"recorded_command_detail_mismatch", "workflow update did not reproduce its recorded result", source)
-			return r.fault
-		}
-	}
-	return nil
 }

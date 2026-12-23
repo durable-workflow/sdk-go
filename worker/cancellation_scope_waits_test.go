@@ -1,8 +1,6 @@
 package worker
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -12,35 +10,6 @@ import (
 
 	"go.durable-workflow.com/sdk/workflow"
 )
-
-func TestScopedWaitDescriptorHash(t *testing.T) {
-	raw := func(values ...any) []json.RawMessage {
-		facts := make([]json.RawMessage, 0, len(values))
-		for _, value := range values {
-			encoded, err := json.Marshal(value)
-			if err != nil {
-				t.Fatal(err)
-			}
-			facts = append(facts, encoded)
-		}
-		return facts
-	}
-	// The Rust SDK's PHP json_encode vector: '/', non-ASCII and U+2028
-	// are escaped as UTF-16 units, DEL is not.
-	got, err := descriptorHash(raw("scope/é😀", "event/a", "\u007f", "x y", true, nil), "")
-	if err != nil || got != "afde5922dded878e86ff3e376d9ebd20804265c8df877ac50bcd6d3ca0b22aa8" {
-		t.Fatalf("hash = %s, %v", got, err)
-	}
-	// Native's untimed signal wait facts (server tests/execution/scope_waits.rs).
-	got, err = descriptorHash(raw("01SCOPE", "01OPENING", "signal", 2, "01WAIT", nil, nil, nil, "approve", nil, nil, nil), "[]")
-	sum := sha256.Sum256([]byte(`["01SCOPE","01OPENING","signal",2,"01WAIT",null,null,null,"approve",null,null,null,[]]`))
-	if err != nil || got != hex.EncodeToString(sum[:]) {
-		t.Fatalf("hash = %s, %v", got, err)
-	}
-	if _, err := descriptorHash(raw(1.5), ""); err == nil {
-		t.Fatal("a fractional fact was hashed")
-	}
-}
 
 func TestNativeScopedWaitExportsReplay(t *testing.T) {
 	registry := scopeWaitRegistry(t, scopeWaitScoped)
@@ -104,32 +73,6 @@ func TestNativeKeptScopedSignalExportsReplay(t *testing.T) {
 	}
 }
 
-// The task that applies a kept signal claims it for its cancelled wait. The
-// claim matches that wait's receipt, and no later AwaitSignal can take it.
-func TestClaimedKeptSignalStaysWithItsWait(t *testing.T) {
-	arguments := json.RawMessage(`{"codec":"avro","blob":"AA=="}`)
-	steps := []replayStep{{
-		id:            "wait-1",
-		scopeDelivery: &scopeRecord{},
-		signal: &signalStep{name: "go", received: time.Unix(1, 0), event: signalPayload{
-			SignalName: "go", SignalID: "signal-1", CommandID: "command-1", RunID: "run-1", Arguments: arguments,
-		}},
-	}}
-	claim := &claimedSignal{Name: "go", ID: "signal-1", Command: "command-1", Run: "run-1", Arguments: arguments}
-	delivery, err := claimKeptSignal(steps, claim)
-	if err != nil || delivery == nil {
-		t.Fatalf("claim = %+v, %v", delivery, err)
-	}
-	replay := &workflowReplay{deliveries: []*signalDelivery{delivery}}
-	if !delivery.consumed || delivery.applied != 0 || replay.hasDeliveredSignal("go") || replay.takeDeliveredSignal("go") != nil {
-		t.Fatalf("a later wait can take the kept signal: %+v", delivery)
-	}
-	claim.Run = "run-2"
-	if _, err := claimKeptSignal(steps, claim); err == nil {
-		t.Fatal("a claim for another run matched the kept signal")
-	}
-}
-
 func TestScopedWaitReplayRefusesAChangedWorkflow(t *testing.T) {
 	inScope := func(ctx workflow.Context, body func(workflow.Context) error) error {
 		return workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{},
@@ -178,30 +121,10 @@ func TestScopedWaitReplayRefusesAChangedWorkflow(t *testing.T) {
 
 func TestScopedWaitReplayRefusesChangedHistory(t *testing.T) {
 	registry := scopeWaitRegistry(t, scopeWaitScoped)
-	member := func(edit func(map[string]any)) func(map[string]any) {
-		return func(body map[string]any) {
-			editEvent(body, "CancellationScopeDeliveryPrepared", func(payload map[string]any) {
-				edit(payload["wait_members"].([]any)[0].(map[string]any))
-			})
-		}
-	}
 	for name, test := range map[string]struct {
 		export string
 		edit   func(map[string]any)
 	}{
-		"a wait member with another hash": {"signal", member(func(wait map[string]any) {
-			wait["descriptor_hash"] = strings.Repeat("0", 64)
-		})},
-		"a wait member with another timer":  {"condition", member(func(wait map[string]any) { wait["timer_id"] = nil })},
-		"a wait member with an extra field": {"signal", member(func(wait map[string]any) { wait["scope_id"] = "other" })},
-		"a preparation without its wait": {"condition", func(body map[string]any) {
-			editEvent(body, "CancellationScopeDeliveryPrepared", func(payload map[string]any) { payload["wait_members"] = []any{} })
-		}},
-		"a descendant without its wait": {"nested", func(body map[string]any) {
-			editEvent(body, "CancellationScopeDeliveryPrepared", func(payload map[string]any) {
-				payload["descendant_members"].([]any)[0].(map[string]any)["wait_members"] = []any{}
-			})
-		}},
 		"a wait cancellation with another schema": {"signal", func(body map[string]any) {
 			editEvent(body, signalWaitCancelledEvent, func(payload map[string]any) {
 				payload["cancellation_scope"].(map[string]any)["schema"] = "durable-workflow.scoped-wait-cancellation/v2"
@@ -215,14 +138,8 @@ func TestScopedWaitReplayRefusesChangedHistory(t *testing.T) {
 		"a wait cancellation of another wait": {"signal", func(body map[string]any) {
 			editEvent(body, signalWaitCancelledEvent, func(payload map[string]any) { payload["signal_wait_id"] = "other" })
 		}},
-		"a wait cancellation without its timer": {"condition", func(body map[string]any) {
-			editEvent(body, conditionWaitCancelledEvent, func(payload map[string]any) { payload["timer_id"] = nil })
-		}},
 		"a wait opened in another scope": {"signal", func(body map[string]any) {
 			editEvent(body, "SignalWaitOpened", func(payload map[string]any) { payload["cancellation_scope_id"] = "other" })
-		}},
-		"a timeout in another scope": {"condition", func(body map[string]any) {
-			editEvent(body, "TimerScheduled", func(payload map[string]any) { payload["cancellation_scope_id"] = nil })
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -336,29 +253,5 @@ func TestScopeWaitReceiptsMatchTheirHistory(t *testing.T) {
 	unscoped := scopeWaitReceipt{Kind: "signal", WaitID: "w1", Sequence: 2, Cancelled: &yes, EventID: "e5"}
 	if err := checkWaitReceipts([]scopeWaitReceipt{unscoped}, history); err == nil {
 		t.Fatal("a wait cancellation without a scope block was accepted")
-	}
-}
-
-func TestKeptSignalClaimDeliversTheSignal(t *testing.T) {
-	scope := &scopeRecord{id: "scope-1"}
-	signal := &signalStep{
-		name: "go", received: time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC), receiptSequence: 6,
-		event: signalPayload{SignalID: "s1", CommandID: "c1", RunID: "run-1", Arguments: json.RawMessage(`{"codec":"avro","blob":"AA=="}`)},
-	}
-	steps := []replayStep{{id: "w1", scope: "scope-1", signal: signal, scopeDelivery: scope}}
-	claim := &claimedSignal{ID: "s1", Command: "c1", Run: "run-1", Name: "go", Arguments: json.RawMessage(`{"codec":"avro","blob":"AA=="}`)}
-	delivery, err := claimKeptSignal(steps, claim)
-	if err != nil || delivery == nil || delivery.receipt.SignalID != "s1" || delivery.applied != 0 {
-		t.Fatalf("delivery = %+v, %v", delivery, err)
-	}
-	other := *claim
-	other.Command = "c2"
-	if _, err := claimKeptSignal(steps, &other); err == nil {
-		t.Fatal("a claim for another command was accepted")
-	}
-	// A wait its scope's fence cancelled keeps no signal.
-	steps[0].waitStop = scope
-	if delivery, err := claimKeptSignal(steps, claim); err != nil || delivery != nil {
-		t.Fatalf("delivery = %+v, %v", delivery, err)
 	}
 }

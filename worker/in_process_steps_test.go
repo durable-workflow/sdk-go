@@ -476,7 +476,7 @@ func TestInProcessShapes(t *testing.T) {
 			return choose(ctx, condition, workflow.PrepareTimer(time.Hour))
 		}, []worker.InProcessOption{
 			worker.InProcessSignal(stepDecision, word{"a"}, time.Minute), worker.InProcessSignal(stepDecision, word{"b"}, 2*time.Minute),
-		}, "0 0s 2"},
+		}, "0 2m0s 2"},
 		{"a timer wins against a condition", func(ctx workflow.Context, _ number) (string, error) {
 			options, met := arrived(2)(ctx)
 			condition, err := workflow.PrepareCondition(options, met)
