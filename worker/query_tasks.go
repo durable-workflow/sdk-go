@@ -15,6 +15,10 @@ import (
 
 const queryTaskPath = "/api/worker/query-tasks"
 
+// staleQueryPollDelay passes before the next query poll of a worker whose
+// registration doesn't count any more.
+const staleQueryPollDelay = time.Second
+
 func (r *Registration) observationProtocol() string {
 	if r.flagReader {
 		return workflowTurnsProtocol
@@ -86,7 +90,8 @@ func (r *Registration) runOneQuery(pollContext, taskParent context.Context, clai
 		PollRequestID  string `json:"poll_request_id"`
 	}{WorkerID: r.workerID, TaskQueue: r.taskQueue, TimeoutSeconds: r.pollTimeoutSeconds(), PollRequestID: r.queryPollRequest.current()}
 	var response struct {
-		Task *queryClaim `json:"task"`
+		Task   *queryClaim `json:"task"`
+		Status string      `json:"poll_status"`
 	}
 	pollStart := time.Now()
 	err = r.pollTransport().Request(pollContext, "poll query", http.MethodPost, queryTaskPath+"/poll", protocolHeader, r.observationProtocol(), request, &response)
@@ -97,6 +102,14 @@ func (r *Registration) runOneQuery(pollContext, taskParent context.Context, clai
 	}
 	task := response.Task
 	if task == nil {
+		if response.Status == "stale_worker_registration" {
+			// Servers before 3.76.0 say this at once and also of a worker that they
+			// don't know. The other polls or a heartbeat find out what is the case.
+			select {
+			case <-time.After(staleQueryPollDelay):
+			case <-pollContext.Done():
+			}
+		}
 		return false, nil
 	}
 	r.queryBusy.Store(true)
