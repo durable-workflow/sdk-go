@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 )
 
@@ -30,11 +31,7 @@ func VerifyPortableEnvelope(wire []byte, signingKey string) (map[string]any, err
 		return nil, errors.New("unsupported portable workflow history export envelope")
 	}
 	delete(outer, "integrity")
-	canonical, err := EncodeCanonical(outer)
-	if err != nil {
-		return nil, err
-	}
-	if err := verifyPortableReplayIntegrity(integrity, canonical, signingKey); err != nil {
+	if err := verifyPortableReplayIntegrity(integrity, outer, signingKey); err != nil {
 		return nil, err
 	}
 	return body, validatePortableReplayBody(body)
@@ -52,17 +49,21 @@ func VerifyLegacyEnvelope(wire []byte, signingKey string) error {
 		return errors.New("workflow history export is missing integrity metadata")
 	}
 	delete(outer, "integrity")
-	canonical, err := EncodeCanonical(outer)
+	return verifyPortableReplayIntegrity(integrity, outer, signingKey)
+}
+
+func verifyPortableReplayIntegrity(integrity, export map[string]any, signingKey string) error {
+	canonical, err := EncodeCanonical(export)
 	if err != nil {
 		return err
 	}
-	return verifyPortableReplayIntegrity(integrity, canonical, signingKey)
-}
-
-func verifyPortableReplayIntegrity(integrity map[string]any, canonical []byte, signingKey string) error {
-	checksum := sha256.Sum256(canonical)
+	if !hasChecksum(canonical, integrity) {
+		if canonical, err = EncodeCanonical(asPHPArrays(export)); err != nil {
+			return err
+		}
+	}
 	if integrity["canonicalization"] != "json-recursive-ksort-v1" || integrity["checksum_algorithm"] != "sha256" ||
-		integrity["checksum"] != hex.EncodeToString(checksum[:]) {
+		!hasChecksum(canonical, integrity) {
 		return errors.New("portable workflow history checksum verification failed")
 	}
 	if integrity["key_id"] != nil && !nonemptyHistoryString(integrity["key_id"]) {
@@ -89,6 +90,41 @@ func verifyPortableReplayIntegrity(integrity map[string]any, canonical []byte, s
 		return errors.New("portable workflow history signature verification failed")
 	}
 	return nil
+}
+
+func hasChecksum(canonical []byte, integrity map[string]any) bool {
+	checksum := sha256.Sum256(canonical)
+	return integrity["checksum"] == hex.EncodeToString(checksum[:])
+}
+
+// asPHPArrays is the form that Servers 3.0 to 3.76 compute the checksum over.
+// A PHP array whose keys are 0, 1, 2 and so on is a list there, and so is an
+// empty one, although the file says {}.
+func asPHPArrays(value any) any {
+	switch value := value.(type) {
+	case []any:
+		list := make([]any, len(value))
+		for i, item := range value {
+			list[i] = asPHPArrays(item)
+		}
+		return list
+	case map[string]any:
+		list, object := make([]any, 0, len(value)), make(map[string]any, len(value))
+		for i := range len(value) {
+			if item, exists := value[strconv.Itoa(i)]; exists {
+				list = append(list, asPHPArrays(item))
+			}
+		}
+		if len(list) == len(value) {
+			return list
+		}
+		for name, item := range value {
+			object[name] = asPHPArrays(item)
+		}
+		return object
+	default:
+		return value
+	}
 }
 
 func validatePortableReplayBody(body map[string]any) error {
