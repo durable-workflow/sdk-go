@@ -587,7 +587,8 @@ func matchCancelledReplay(replayed replayResult, cancelled *cancellationReplay, 
 		}
 		return replayed.err
 	}
-	if replayed.command == nil || replayed.command.Type != "complete_workflow" {
+	// The Server closes a cancelled run that continues as new as cancelled.
+	if replayed.command == nil || (replayed.command.Type != "complete_workflow" && replayed.command.Type != "continue_as_new") {
 		return shapeMismatch(sequence, "workflow cancellation cleanup", "different workflow outcome",
 			"recorded_command_mismatch", "workflow did not finish its recorded cancellation cleanup", source)
 	}

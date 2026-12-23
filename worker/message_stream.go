@@ -37,6 +37,8 @@ type streamInbox struct {
 	// and absorbed counts those a receive has taken.
 	receipts []streamReceipt
 	absorbed int
+	// known has the streams that history names.
+	known map[string]bool
 }
 
 type streamReceipt struct {
@@ -84,7 +86,7 @@ type messageStreamCompletion struct {
 }
 
 func newStreamInbox() *streamInbox {
-	return &streamInbox{pending: map[string][]streamMessage{}, cursors: map[string]int64{}, waits: map[string]int64{}}
+	return &streamInbox{pending: map[string][]streamMessage{}, cursors: map[string]int64{}, waits: map[string]int64{}, known: map[string]bool{}}
 }
 
 // seedStreamInbox reads the runtime signal's receipts, and applies the
@@ -108,7 +110,11 @@ func seedStreamInbox(ctx context.Context, reader replayPayloadReader, history []
 		}
 		inbox.receipts = append(inbox.receipts, streamReceipt{sequence: event.Sequence, argument: arguments[0]})
 		var delivery streamDelivery
-		if arguments[0].Decode(&delivery) == nil && delivery.Schema == messageStreamCursorSchema {
+		if arguments[0].Decode(&delivery) != nil {
+			continue
+		}
+		inbox.known[delivery.Stream] = true
+		if delivery.Schema == messageStreamCursorSchema {
 			inbox.checkpoint(delivery)
 		}
 	}
@@ -264,6 +270,12 @@ func (r *workflowReplay) receiveMessages(stream string, maxItems int, check func
 			r.inbox.cursors[stream] = batch[len(batch)-1].Position
 			delete(r.inbox.waits, stream)
 			return received, nil
+		}
+		if !r.offline && !r.inbox.known[stream] {
+			// The wait would send the stream's name, which the Server doesn't have.
+			if err := r.refuseUncovered("message streams", "read from"); err != nil {
+				return nil, err
+			}
 		}
 		r.inbox.waits[stream] = r.inbox.cursors[stream]
 		if err := take(); err != nil {

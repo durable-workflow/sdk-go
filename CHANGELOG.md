@@ -129,7 +129,8 @@ Also fixed:
   A local activity that stops because its context is cancelled still counts as cancelled.
 - With a payload `Protector`, a query of a run that started before any worker had registered was
   always refused with `query_rejected`. It is answered now.
-- `worker.ReplayExport` refused the history of a cancelled run whose cleanup used a race.
+- `worker.ReplayExport` refused the history of a cancelled run whose cleanup used a race, left an
+  activity of a group behind, or continued as new.
 - A query on a run whose code no longer fits its history answers with the step, the line and what to
   do, as the worker's log does. With encrypted payloads, it answers without details.
 - When a workflow returns an error, the worker logs "Go workflow ended with an error" as a warning. It

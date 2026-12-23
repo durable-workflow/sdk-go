@@ -476,7 +476,11 @@ func runCloseCleanupStart(history []historyEvent, task string) int {
 			var stop struct {
 				Reason string `json:"cancellation_reason"`
 			}
-			if json.Unmarshal(event.Payload, &stop) != nil || stop.Reason != "run_closed" {
+			if json.Unmarshal(event.Payload, &stop) != nil {
+				return end
+			}
+			// At the end of a cancelled run, the event names the cancellation instead.
+			if stop.Reason != "run_closed" && (stop.Reason != "" || event.CommandID == "") {
 				return end
 			}
 		case "TimerCancelled":

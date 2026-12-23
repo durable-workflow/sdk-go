@@ -74,6 +74,25 @@ func TestPublishedServerCleanupUsesEveryStep(t *testing.T) {
 			}
 			return err
 		},
+		"race that the timer wins": func(ctx workflow.Context, _ dw.WorkflowRef[input, string]) error {
+			work, err := workflow.PrepareActivityWithOptions(echo, input{}, workflow.ActivityOptions{TaskQueue: "nobody"})
+			if err == nil {
+				_, err = workflow.Select(ctx, work, workflow.PrepareTimer(time.Second))
+			}
+			return err
+		},
+		"group that ends with a failure": func(ctx workflow.Context, _ dw.WorkflowRef[input, string]) error {
+			never := func(ctx workflow.Context) (string, error) {
+				return workflow.CallActivityWithOptions(ctx, echo, input{}, workflow.ActivityOptions{TaskQueue: "nobody"})
+			}
+			refused := func(ctx workflow.Context) (string, error) {
+				return workflow.CallActivity(ctx, dw.Activity[input, string]("refuse"), input{})
+			}
+			if _, err := workflow.Parallel(ctx, never, refused); err == nil {
+				return errors.New("the group succeeded")
+			}
+			return nil
+		},
 		"child": func(ctx workflow.Context, flow dw.WorkflowRef[input, string]) error {
 			_, err := workflow.CallChildWorkflow(ctx, flow, input{Role: "child"})
 			return err
@@ -132,6 +151,9 @@ func TestPublishedServerCleanupUsesEveryStep(t *testing.T) {
 							return "", err
 						}
 						return "", cancelled
+					}),
+					worker.RegisterActivity(&registry, dw.Activity[input, string]("refuse"), func(context.Context, input) (string, error) {
+						return "", &dw.ApplicationError{Type: "Refused", Message: "refused", NonRetryable: true}
 					}),
 					worker.RegisterActivity(&registry, echo, func(_ context.Context, in input) (string, error) {
 						if text, last := strings.CutPrefix(in.Role, "cleanup: "); last {

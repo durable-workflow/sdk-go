@@ -435,7 +435,7 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			}
 			fallthrough
 		case "ActivityCancellationAcknowledged":
-			if i >= closeCleanup && payload.CancellationReason == "run_closed" {
+			if i >= closeCleanup && event.Kind == "ActivityCancelled" {
 				if abandoned, err := recordAbandonedCloseCleanup(event, payload, steps); abandoned {
 					if err != nil {
 						return nil, nil, err
