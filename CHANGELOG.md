@@ -8,8 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.26.1] - 2026-12-23
 
-**Exported history files with an empty map are accepted.** The SDK refused them, although nobody
-had changed them.
+**Exported history files with an empty map are accepted.** Since 3.0, the Server computes a wrong
+checksum for them, so the SDK refused them, although nobody had changed them.
 
 - **Who is affected:** anyone who downloads a history with `ExportPortableHistory` or replays one
   with `ReplayExport`, `ReplayContinuation` or the replay test. It happens with the files of every
@@ -22,9 +22,8 @@ had changed them.
 
 ### Fixed
 
-- Servers up to 3.76.0 compute the checksum over a form of the file in which an empty map is
-  `[]`. The SDK accepts the checksum over that form and over the file as it is, which is what
-  Server 3.77.0 uses. A changed file still fails.
+- Servers 3.0 to 3.76.0 compute the checksum as if an empty map were `[]`. Server 3.77.0 computes
+  it over the file as it is. The SDK accepts both. A changed file still fails.
 
 ## [1.26.0] - 2026-12-23
 

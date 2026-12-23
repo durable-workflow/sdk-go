@@ -97,9 +97,12 @@ func hasChecksum(canonical []byte, integrity map[string]any) bool {
 	return integrity["checksum"] == hex.EncodeToString(checksum[:])
 }
 
-// asPHPArrays is the form that Servers 3.0 to 3.76 compute the checksum over.
-// A PHP array whose keys are 0, 1, 2 and so on is a list there, and so is an
-// empty one, although the file says {}.
+// asPHPArrays is what Servers 3.0 to 3.76.0 compute the checksum over, wrongly.
+// An empty map is a list there, and so is a map with the keys "0", "1" and so
+// on, although the file shows maps.
+//
+// Delete this in the first release after the one for Server 3.77.0. Then no
+// supported Server writes such files.
 func asPHPArrays(value any) any {
 	switch value := value.(type) {
 	case []any:
