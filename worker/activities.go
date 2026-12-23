@@ -455,19 +455,23 @@ func (r *Registration) failActivity(ctx context.Context, claim *activityClaim, f
 		LeaseOwner string              `json:"lease_owner"`
 		Failure    failure.Application `json:"failure"`
 	}{AttemptID: claim.AttemptID, LeaseOwner: claim.LeaseOwner, Failure: report}
-	var refusal activityReceiptRefusal
-	err := r.recordActivityWithRefusal(ctx, claim, "fail", "failed", request, &refusal)
-	if request.Failure.Causes != nil && r.resendWithoutCauses(ctx, claim, err, refusal) {
+	receipt := activityReceipt{refusal: &activityReceiptRefusal{}}
+	err := r.recordActivityReceipt(ctx, claim, "fail", "failed", request, &receipt)
+	if request.Failure.Causes != nil && r.resendWithoutCauses(ctx, claim, err, *receipt.refusal) {
 		// The Server recorded nothing. Report the same failure without
 		// the list; the top-level values alone decide retry.
 		request.Failure.Causes = nil
-		err = r.recordActivity(ctx, claim, "fail", "failed", request)
+		err = r.recordActivityReceipt(ctx, claim, "fail", "failed", request, &receipt)
 	}
 	if err == nil && !interrupted && r.logger != nil {
 		attrs := append((&claimedTask{activity: claim}).attrs(), "worker_id", r.workerID, "attempt", claim.AttemptNumber)
-		message := "Go activity failed; its retry policy decides whether it runs again"
-		if report.NonRetryable {
-			message = "Go activity failed and isn't retried"
+		message := "Go activity failed and isn't retried"
+		if receipt.NextAttemptAt != nil {
+			message = "Go activity failed and runs again"
+			attrs = append(attrs, "next_attempt_at", *receipt.NextAttemptAt)
+			if receipt.MaxAttempts != nil {
+				attrs = append(attrs, "max_attempts", *receipt.MaxAttempts)
+			}
 		}
 		r.logger.WarnContext(ctx, message, append(attrs, failureAttrs(failed)...)...)
 	}
@@ -486,8 +490,12 @@ type activityReceipt struct {
 	AttemptID string `json:"activity_attempt_id"`
 	Outcome   string `json:"outcome"`
 	Recorded  bool   `json:"recorded"`
-	refusal   *activityReceiptRefusal
-	closed    closedActivityAttempt
+	// NextAttemptAt is set when a failed activity runs again, and MaxAttempts
+	// when its attempts have a limit.
+	NextAttemptAt *time.Time `json:"next_attempt_at"`
+	MaxAttempts   *int       `json:"max_attempts"`
+	refusal       *activityReceiptRefusal
+	closed        closedActivityAttempt
 }
 
 // closedActivityAttempt is what a stale_attempt refusal says about the
@@ -548,15 +556,15 @@ func (r *Registration) resendWithoutCauses(ctx context.Context, claim *activityC
 }
 
 func (r *Registration) recordActivity(ctx context.Context, claim *activityClaim, action, outcome string, request any) error {
-	return r.recordActivityWithRefusal(ctx, claim, action, outcome, request, nil)
+	return r.recordActivityReceipt(ctx, claim, action, outcome, request, &activityReceipt{})
 }
 
-func (r *Registration) recordActivityWithRefusal(ctx context.Context, claim *activityClaim, action, outcome string, request any, causeRefusal *activityReceiptRefusal) error {
+func (r *Registration) recordActivityReceipt(ctx context.Context, claim *activityClaim, action, outcome string, request any, receipt *activityReceipt) error {
 	operation := action + " activity"
 	path := "/api/worker/activity-tasks/" + url.PathEscape(claim.TaskID) + "/" + action
 	return r.deliverReport(ctx, operation, (&claimedTask{activity: claim}).attrs(), func(ctx context.Context, repeated bool) error {
-		receipt := activityReceipt{refusal: causeRefusal}
-		err := r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, protocolVersion, request, &receipt)
+		*receipt = activityReceipt{refusal: receipt.refusal}
+		err := r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, protocolVersion, request, receipt)
 		if repeated && outcome == "completed" && receipt.alreadyCompleted(claim, err) {
 			return nil
 		}

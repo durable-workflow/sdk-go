@@ -538,7 +538,7 @@ func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, policy str
 		local := command.Type == preparedLocalGroupCommand
 		if local {
 			matches = step.activity != nil && step.activity.local && step.parallelBarrier == member &&
-				step.activity.matchesLocal(command.ActivityType, entry.options)
+				step.activity.name == command.ActivityType
 		}
 		switch {
 		case local:

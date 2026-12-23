@@ -22,6 +22,8 @@ type SagaOptions struct {
 //
 // Register a compensation after its forward step succeeds. Keep the Saga
 // local to the workflow function: registrations are rebuilt on every replay.
+// An activity's error reaches the workflow, and starts the compensation, only if
+// it's final: see ActivityRetryPolicy.
 // The zero value is ready to use with the default options. A Saga is not safe
 // for concurrent use.
 type Saga struct {

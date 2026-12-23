@@ -109,8 +109,11 @@ func (options LocalActivityOptions) prepare() (workflowcontext.ActivityOptions, 
 	if err != nil {
 		return workflowcontext.ActivityOptions{}, err
 	}
-	if prepared.RetryPolicy != nil && prepared.RetryPolicy.MaxAttempts > maxLocalActivityAttempts {
-		return workflowcontext.ActivityOptions{}, errors.New("local activities support at most 100 attempts")
+	if policy := prepared.RetryPolicy; policy != nil {
+		if policy.MaxAttempts > maxLocalActivityAttempts {
+			return workflowcontext.ActivityOptions{}, errors.New("local activities support at most 100 attempts")
+		}
+		policy.MaxAttempts = max(1, policy.MaxAttempts)
 	}
 	if prepared.StartToClose == 0 && prepared.ScheduleToClose == 0 && prepared.Heartbeat == 0 {
 		prepared.StartToClose = int64(DefaultLocalActivityStartToCloseTimeout / time.Second)

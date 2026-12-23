@@ -18,6 +18,12 @@
 //   - [AwaitSignal] waits for the next input of a signal, and [AwaitCondition]
 //     until something in the workflow's state is true.
 //
+// An activity that fails runs again, with growing waits, until it succeeds. Its
+// error reaches the workflow only if it's final: the activity returns a
+// [durableworkflow.ApplicationError] with NonRetryable, or an
+// [ActivityRetryPolicy] limits the attempts. A step that must not run twice
+// needs MaxAttempts: 1.
+//
 // Return an error of a step right away, or handle it. A failed activity gives a
 // [durableworkflow.ActivityError], and a failed child a
 // [durableworkflow.ChildWorkflowError].

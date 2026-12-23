@@ -273,7 +273,7 @@ func (local *localActivities) run(name, arguments string, options workflowcontex
 	policy := options.RetryPolicy
 	maxAttempts := 1
 	if policy != nil {
-		maxAttempts = max(1, policy.MaxAttempts)
+		maxAttempts = policy.MaxAttempts
 	}
 	started := time.Now()
 	var total time.Time
@@ -554,7 +554,7 @@ func (r *workflowReplay) callLocalActivity(name, arguments string, options workf
 		return err
 	}
 	activity := step.activity
-	if !activity.matchesLocal(name, options) {
+	if activity.name != name {
 		r.fault = shapeMismatch(r.cursor+1, "local activity", "local activity", "activity_identity_mismatch",
 			"workflow changed the local activity type or retry policy", source)
 		return r.fault
@@ -590,20 +590,4 @@ func (r *workflowReplay) callLocalActivity(name, arguments string, options workf
 	}
 	r.advanceReplayCursor()
 	return nil
-}
-
-// matchesLocal compares a local call with its recorded schedule. Native
-// records the retry policy a local call sent, but not its timeouts.
-func (activity *activityStep) matchesLocal(name string, options workflowcontext.ActivityOptions) bool {
-	if activity.name != name {
-		return false
-	}
-	if policy := options.RetryPolicy; policy != nil {
-		recorded := activity.schedule.Policy.ActivityRetryPolicy
-		if policy.MaxAttempts != max(1, recorded.MaxAttempts) || !slices.Equal(policy.BackoffSeconds, recorded.BackoffSeconds) ||
-			!slices.Equal(policy.NonRetryableErrorTypes, recorded.NonRetryableErrorTypes) {
-			return false
-		}
-	}
-	return true
 }

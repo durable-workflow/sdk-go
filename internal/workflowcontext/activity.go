@@ -51,7 +51,8 @@ type ActivityTimeouts struct {
 
 // ActivityRetryPolicy contains the normalized retry settings in commands and history.
 type ActivityRetryPolicy struct {
-	MaxAttempts            int      `json:"max_attempts"`
-	BackoffSeconds         []int64  `json:"backoff_seconds,omitempty"`
+	// Zero attempts and a nil backoff leave the default to the Server.
+	MaxAttempts            int      `json:"max_attempts,omitempty"`
+	BackoffSeconds         []int64  `json:"backoff_seconds,omitzero"`
 	NonRetryableErrorTypes []string `json:"non_retryable_error_types,omitempty"`
 }

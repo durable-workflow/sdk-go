@@ -15,6 +15,26 @@ this SDK needs Durable Workflow Server 3.77.0 or later, and the Server at http:/
 
 ### Changed
 
+- **An activity without a retry policy now runs until it succeeds**, with waits of one second,
+  doubled up to 100. Server 3.77.0 does this. A step that must not run twice needs
+  `RetryPolicy: &workflow.ActivityRetryPolicy{MaxAttempts: 1}`. An activity whose error is final
+  returns an `ApplicationError` with `NonRetryable`; without one of the two, the workflow never
+  sees the error, and a saga doesn't compensate.
+  - `ActivityRetryPolicy` without `MaxAttempts` has no limit, where it meant one attempt. Without
+    `Backoff` it uses the waits above, where it retried at once; an empty list still does.
+    A local activity and a child workflow keep one attempt.
+  - `RunWorkflowInProcess` retries in the same way. A fake that fails 100 times in a row ends
+    the test with an error that says what to set.
+  - You can change the retry policy in the code while runs are open. Replay no longer compares it.
+  - The worker's log says when a failed activity runs again.
+- **A condition is checked by the worker with everything that has arrived.** One workflow task
+  brings a step's result and all signals and updates before it. The worker runs their handlers in
+  order, answers each update, and goes on with the workflow in the same task.
+  - Conditions can stand beside update handlers in `Select` and `Parallel`.
+  - A signal's handler runs as soon as the workflow goes on, where it waited for the next
+    condition. `AwaitSignal` still returns a signal that came while the workflow waited for
+    something else.
+  - A condition that is already true is recorded in history.
 - A worker checks the Server's version once, when it starts. Before, it asked for each
   feature separately, and a workflow could fail in the middle of a run because the Server
   lacked one. A Server built from source, version `0.0.0`, passes the check.

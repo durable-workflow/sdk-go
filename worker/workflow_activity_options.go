@@ -41,17 +41,10 @@ func (schedule activitySchedule) matches(options workflowcontext.ActivityOptions
 		}
 	}
 	recorded := schedule.Policy
-	if (options.StartToClose != 0 && options.StartToClose != recorded.StartToClose) ||
-		(options.ScheduleToStart != 0 && options.ScheduleToStart != recorded.ScheduleToStart) ||
-		(options.ScheduleToClose != 0 && options.ScheduleToClose != recorded.ScheduleToClose) ||
-		(options.Heartbeat != 0 && options.Heartbeat != recorded.Heartbeat) {
-		return false
-	}
-	policy := options.RetryPolicy
-	return policy == nil ||
-		(policy.MaxAttempts == max(1, recorded.MaxAttempts) &&
-			slices.Equal(policy.BackoffSeconds, recorded.BackoffSeconds) &&
-			slices.Equal(policy.NonRetryableErrorTypes, recorded.NonRetryableErrorTypes))
+	return (options.StartToClose == 0 || options.StartToClose == recorded.StartToClose) &&
+		(options.ScheduleToStart == 0 || options.ScheduleToStart == recorded.ScheduleToStart) &&
+		(options.ScheduleToClose == 0 || options.ScheduleToClose == recorded.ScheduleToClose) &&
+		(options.Heartbeat == 0 || options.Heartbeat == recorded.Heartbeat)
 }
 
 func validActivityTimeout(kind string) bool {

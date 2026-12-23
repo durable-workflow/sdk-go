@@ -85,6 +85,7 @@ func (options ChildWorkflowOptions) prepare(prepared *workflowcontext.ChildWorkf
 		if err != nil {
 			return errors.New("child workflow retry policy: " + err.Error())
 		}
+		policy.MaxAttempts = max(1, policy.MaxAttempts)
 		prepared.RetryPolicy = &policy
 	}
 	for _, timeout := range []struct {

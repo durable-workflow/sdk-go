@@ -726,6 +726,9 @@ func (run *inProcessRun) openActivity(step *inProcessStep) error {
 	step.id = fmt.Sprintf("activity-%d", command.Sequence)
 	maps.Copy(step.fields, map[string]any{"activity_type": name, "activity_execution_id": step.id})
 	schedule := map[string]any{"arguments": command.Arguments}
+	if command.Type != preparedLocalGroupCommand {
+		command.RetryPolicy = activityRetries(command.RetryPolicy)
+	}
 	if command.Type == preparedLocalGroupCommand {
 		// From here on it differs from other activities only in the history.
 		command.Type = "schedule_activity"
@@ -804,5 +807,37 @@ func (run *inProcessRun) attemptActivity(step *inProcessStep) (string, map[strin
 	if step.due.Year() > 9999 {
 		return "", nil, errors.New("in-process workflow retry exceeded the history timestamp range")
 	}
+	if run.failsForever(step) {
+		return "", nil, fmt.Errorf("activity fake %q: %w. It failed %d times in a row, and nothing limits its attempts: "+
+			"set MaxAttempts in its retry policy, or return an ApplicationError with NonRetryable",
+			command.ActivityType, failed, step.attempt)
+	}
 	return "", nil, run.record("ActivityRetryScheduled", run.now, fields)
+}
+
+// activityRetries is the policy that the Server gives an activity.
+func activityRetries(authored *workflowcontext.ActivityRetryPolicy) *workflowcontext.ActivityRetryPolicy {
+	var policy workflowcontext.ActivityRetryPolicy
+	if authored != nil {
+		policy = *authored
+	}
+	if policy.BackoffSeconds == nil {
+		policy.BackoffSeconds = []int64{1, 2, 4, 8, 16, 32, 64, 100}
+	}
+	return &policy
+}
+
+// failsForever reports whether an activity without a limit keeps failing, and
+// the workflow waits for nothing else that could end.
+func (run *inProcessRun) failsForever(step *inProcessStep) bool {
+	if step.command.RetryPolicy.MaxAttempts != 0 || step.attempt < 100 || len(run.plan.inputs) != 0 {
+		return false
+	}
+	for _, other := range run.open {
+		failing := other.command.Type == "schedule_activity" && other.attempt != 0 && other.command.RetryPolicy.MaxAttempts == 0
+		if !other.never && !failing {
+			return false
+		}
+	}
+	return true
 }

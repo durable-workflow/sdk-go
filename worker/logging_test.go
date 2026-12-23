@@ -163,9 +163,11 @@ func TestActivityLogsAnAcknowledgedFailure(t *testing.T) {
 		name         string
 		nonRetryable bool
 		recorded     bool
+		next         string
 		wantLog      string
 	}{
-		{name: "acknowledged retryable", recorded: true, wantLog: "Go activity failed; its retry policy decides whether it runs again"},
+		{name: "acknowledged retryable", recorded: true, next: `,"max_attempts":5,"next_attempt_at":"2026-12-23T10:00:01Z"`, wantLog: "Go activity failed and runs again"},
+		{name: "last attempt", recorded: true, next: `,"next_attempt_at":null`, wantLog: "Go activity failed and isn't retried"},
 		{name: "acknowledged terminal", nonRetryable: true, recorded: true, wantLog: "Go activity failed and isn't retried"},
 		{name: "unacknowledged failure"},
 	} {
@@ -177,7 +179,7 @@ func TestActivityLogsAnAcknowledgedFailure(t *testing.T) {
 					claim["run_id"], claim["attempt_number"] = "fixture-run", 1
 					_ = json.NewEncoder(w).Encode(map[string]any{"task": claim})
 				case "/api/worker/activity-tasks/task-1/fail":
-					_, _ = fmt.Fprintf(w, `{"task_id":"task-1","activity_attempt_id":"attempt-1","outcome":"failed","recorded":%t}`, test.recorded)
+					_, _ = fmt.Fprintf(w, `{"task_id":"task-1","activity_attempt_id":"attempt-1","outcome":"failed","recorded":%t%s}`, test.recorded, test.next)
 				case "/api/worker/activity-tasks/task-1/status":
 					continueActivity(w, "task-1", "attempt-1")
 				default:
@@ -211,6 +213,9 @@ func TestActivityLogsAnAcknowledgedFailure(t *testing.T) {
 				"task_kind": "activity", "activity_type": "example.echo", "activity_task_id": "task-1",
 				"activity_attempt_id": "attempt-1", "workflow_run_id": "fixture-run", "failure_reason": "fixture.retry",
 			})
+			if next := logs.records[0]["next_attempt_at"]; (next != "") != strings.Contains(test.wantLog, "again") {
+				t.Errorf("the failure record says that the next attempt is at %q", next)
+			}
 			if !strings.Contains(logs.records[0]["error"], marker) {
 				t.Errorf("the failure record leaves out the activity's error: %v", logs.records[0])
 			}

@@ -99,6 +99,7 @@ func TestInProcessExecutionReportsAnActivityFakeError(t *testing.T) {
 	ref := dw.Workflow[dw.Unit, string]("test.fake-error")
 	fake := dw.Activity[dw.Unit, string]("test.failing")
 	failure := errors.New("fixture operation failed")
+	var limit *workflow.ActivityRetryPolicy
 	if err := worker.RegisterActivity(&registry, fake, func(context.Context, dw.Unit) (string, error) {
 		return "", failure
 	}); err != nil {
@@ -108,10 +109,15 @@ func TestInProcessExecutionReportsAnActivityFakeError(t *testing.T) {
 		if err := workflow.Sleep(ctx, time.Hour); err != nil {
 			return "", err
 		}
-		return workflow.CallActivity(ctx, fake, input)
+		return workflow.CallActivityWithOptions(ctx, fake, input, workflow.ActivityOptions{RetryPolicy: limit})
 	}); err != nil {
 		t.Fatal(err)
 	}
+	_, err := worker.RunWorkflowInProcess(t.Context(), &registry, ref, dw.Unit{}, time.Unix(0, 0))
+	if !errors.Is(err, failure) || !strings.Contains(err.Error(), `"test.failing": fixture operation failed. It failed 100 times in a row`) {
+		t.Fatalf("a fake that always fails returned err=%v", err)
+	}
+	limit = &workflow.ActivityRetryPolicy{MaxAttempts: 1}
 	run, err := worker.RunWorkflowInProcess(t.Context(), &registry, ref, dw.Unit{}, time.Unix(0, 0))
 	if !errors.Is(err, failure) {
 		t.Fatalf("failed fake returned err=%v", err)

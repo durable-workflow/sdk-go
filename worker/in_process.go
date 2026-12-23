@@ -349,7 +349,7 @@ func inProcessFailure(failed error, policy *workflowcontext.ActivityRetryPolicy,
 	if applicationReport {
 		report.Causes = failure.PortableChain(failed)
 	}
-	if policy == nil || number >= policy.MaxAttempts || report.NonRetryable {
+	if policy == nil || policy.MaxAttempts != 0 && number >= policy.MaxAttempts || report.NonRetryable {
 		return report, false
 	}
 	return report, !slices.Contains(policy.NonRetryableErrorTypes, report.Type)

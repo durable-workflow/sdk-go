@@ -33,7 +33,7 @@ func register(code func(workflow.Context, order) (string, error)) *worker.Regist
 	fake := func(done string) func(context.Context, order) (string, error) {
 		return func(_ context.Context, input order) (string, error) {
 			if done == "charged" && input.ID == "order-2" {
-				return "", errors.New("the card was refused")
+				return "", &dw.ApplicationError{Type: "CardRefused", Message: "the card was refused", NonRetryable: true}
 			}
 			fmt.Println(done, input.ID)
 			return done, nil
