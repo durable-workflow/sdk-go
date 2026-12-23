@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.24.0] - 2026-12-23
+
+**`worker.RunWorkflowInProcess` tests every ordinary workflow without a Server.** Until
+now it refused signals, `Select`, `Parallel`, conditions, child workflows and more.
+
 ### Added
 
 - `worker.RunWorkflowInProcess` tests more workflows without a Server
