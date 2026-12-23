@@ -938,3 +938,16 @@ unmodified history export of a run by Go v1.21.5, from a build of the Server
 cancellation scope, and the activity completes before the scope's cancellation
 is delivered. `cancelled_scope_test.go` replays it with workflows that start
 another step in the scope.
+
+## A race that is decided when it begins
+
+These are unmodified history exports of runs on Native 3.75.0. Each workflow
+runs an activity, two races with the same members, another activity and a timer.
+The signal arrives with the start. `decided_selection_test.go` defines the
+workflows and replays the exports.
+
+| File | SHA-256 | History |
+| --- | --- | --- |
+| `native-3.75.0-go-decided-race-signals-export.json` | `4506473c2c4a4ca25644ff22409e614316d13d14ffa6a2a561349021a223f047` | The signal decides the first race against a child. The second race starts both members, and the child wins. |
+| `native-3.75.0-go-decided-race-conditions-export.json` | `317b276080a2928217319ca0c34209d5e10f5632bac419cb2251011033223675` | The same with a condition against a timer. |
+| `native-3.75.0-go-v1.23.0-race-signals-export.json` | `c9b554a6602c4bc6b6b4ea4950fd1909974b54c1d8fc7cd6a6a07e1e96d3874d` | A run by Go v1.23.0, which started the first race although the signal was there. |

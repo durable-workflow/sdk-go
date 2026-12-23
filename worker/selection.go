@@ -109,13 +109,20 @@ func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, v
 		r.fault = errors.New("child, signal and condition selections require a workflow without cancellation delivery")
 		return result, r.fault
 	}
+	if waits {
+		winner, err := r.decidedBySignal(members, source)
+		if err != nil || winner >= 0 {
+			if err == nil {
+				result.Winner, result.Cancel = winner, cancelUnstarted(members[1-winner])
+			}
+			return result, err
+		}
+	}
 	if condition != nil {
 		won, err := r.prepareSelectionCondition(condition, members[condition.member], view, base, source)
 		if err != nil || won {
 			result.Winner, result.Satisfied = condition.member, true
-			result.Cancel = func(workflowcontext.Source) error {
-				return errors.New("the selection resolved before its other member started")
-			}
+			result.Cancel = cancelUnstarted(members[1-condition.member])
 			return result, err
 		}
 	}
@@ -234,7 +241,7 @@ func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, v
 	}
 	if kind := loser.selection.kind; kind != "activity" && kind != "timer" {
 		result.Cancel = func(workflowcontext.Source) error {
-			return errors.New("the Server cancels only activity and timer selection losers")
+			return errLoserStays
 		}
 		return result, nil
 	}
@@ -303,7 +310,7 @@ func (r *workflowReplay) prepareSelectionCondition(condition *selectionCondition
 	if r.fault != nil {
 		return false, r.fault
 	}
-	if satisfied && r.cursor < len(r.steps) && r.steps[r.cursor].selectionHistory != nil && r.steps[r.cursor].selection.base == base {
+	if satisfied && r.recordsCondition(condition, base) {
 		return false, r.conditionMismatch("condition_wait_predicate_mismatch", "predicate resolved before a recorded selection opened", source)
 	}
 	return satisfied, nil

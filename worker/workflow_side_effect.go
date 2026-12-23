@@ -50,7 +50,7 @@ func (r *workflowReplay) sideEffect(callback func() (avro.Value, error), destina
 		return r.recordSideEffect(callback, destination)
 	}
 	step := r.steps[r.cursor]
-	if step.sideEffect == nil {
+	if step.sideEffect == nil || step.raceSignal() != "" {
 		return r.wrongCommand("side effect", step.kind(), source)
 	}
 	defer r.watch.pause()()

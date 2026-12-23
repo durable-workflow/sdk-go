@@ -60,10 +60,12 @@ func (selection Selection) CancelLosers() error {
 // PrepareCondition makes a condition member and PrepareChildGroup a child
 // group member. A condition wins when a signal handler makes its predicate
 // true, and Get returns true. When its timeout expires first it wins with
-// false. A false wake reopens the same condition wait. If the predicate is
-// already true when Select runs, the condition wins at once and the other
-// member doesn't start. A child group wins when its last child completes,
+// false. A false wake reopens the same condition wait. A child group wins when its last child completes,
 // or at its first child failure.
+//
+// If a member is already decided when Select runs, because its signal has
+// arrived or its predicate is true, it wins at once, the first one in the
+// list. Select then starts nothing, and CancelLosers has nothing to cancel.
 //
 // A losing child, or each child of a losing group, keeps running under its
 // parent-close policy. A timer that loses to a child, a group or a

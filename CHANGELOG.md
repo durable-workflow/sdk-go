@@ -6,6 +6,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.23.1] - 2026-12-23
+
+**A race that is already decided when it begins ends at once, and no longer blocks
+the run.**
+
+- **Who is affected:** every release with `workflow.Select`, if the signal for the race
+  arrives before the race begins, for example during the activity before it.
+- **How to recognize it:**
+  - A race with `PrepareSignal` waits until the child ends, although the signal has
+    arrived.
+  - After a race that a condition had already decided, the next race blocks the run: its
+    workflow tasks fail with `condition_wait_predicate_mismatch`, although you didn't
+    change the code.
+  - The workflow fails with "the selection resolved before its other member started",
+    because it returns the error of `CancelLosers`.
+- **What to do:** upgrade the workers. If the tasks of a run fail with
+  `condition_wait_predicate_mismatch`, then run `dw workflow:repair <workflow-id>`. A run
+  that waits for the child goes on when the child ends.
+
+### Fixed
+
+- If a signal of `workflow.Select` has arrived before the race begins, it wins at once,
+  the first one in the list if there are two. The race starts nothing, as with a condition
+  that is already true. The worker records which signal won, as a side effect in the run's
+  history. A race that an earlier release started replays as it was recorded
+  ([.github#942](https://github.com/durable-workflow/.github/issues/942)).
+- A race that follows a decided one with the same members is replayed as its own.
+- `CancelLosers` returns no error if the race was decided when it began and the loser is a
+  timer or an activity.
+
 ## [workflowtest 1.19.21] - 2026-12-22
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.21,
