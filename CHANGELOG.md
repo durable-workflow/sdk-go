@@ -123,6 +123,7 @@ Also fixed:
 
 - A run that is cancelled while it waits in a `Select` or `Parallel` for a condition, a signal or a
   child workflow runs its cleanup.
+- A workflow that opens a scope while its run is being cancelled can cancel that scope itself.
 - **A local activity that ends after its run was cancelled keeps its outcome.** The worker used to
   throw it away: the workflow got the cancellation there, and nothing in the history said that the
   activity had run. Now the workflow gets the outcome, and the cancellation goes to its next call.
