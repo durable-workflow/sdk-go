@@ -25,6 +25,13 @@ var errActivitySlotRetired = errors.New("shutdown retired an activity slot with 
 // registration of a computer that slept for a day.
 var errRegistrationUnknown = errors.New("the Server doesn't know this worker")
 
+// registrationUnknown reports whether the Server refused a request because it
+// doesn't know the worker.
+func registrationUnknown(err error) bool {
+	var request *transport.Error
+	return errors.As(err, &request) && request.Code == "worker_not_registered"
+}
+
 const (
 	registerAgainMemory    = 3 * time.Minute
 	registerAgainMax       = time.Minute
@@ -415,7 +422,7 @@ func (r *Registration) poll(pollContext, taskContext context.Context, gate *toke
 		}
 		if pollContext.Err() != nil {
 			r.lost.add(task.activity, err)
-			if worked && errors.Is(context.Cause(pollContext), errRegistrationUnknown) {
+			if worked && errors.Is(context.Cause(pollContext), errRegistrationUnknown) && !registrationUnknown(err) {
 				r.logger.WarnContext(pollContext, "The Server took no result of a task from before it lost this Go worker",
 					append(append([]any{"worker_id", r.workerID}, task.attrs()...), failureAttrs(err)...)...)
 			}
@@ -423,6 +430,11 @@ func (r *Registration) poll(pollContext, taskContext context.Context, gate *toke
 		}
 		if errors.Is(err, errWorkflowSlotRetired) || errors.Is(err, errQuerySlotRetired) || errors.Is(err, errUpdateValidationSlotRetired) {
 			return nil
+		}
+		if registrationUnknown(err) {
+			// A task of this registration is lost. The run waits, and the Server
+			// sends the task again.
+			return fmt.Errorf("%w: %w", errRegistrationUnknown, err)
 		}
 		if worked {
 			attrs := append([]any{"worker_id", r.workerID}, task.attrs()...)
@@ -439,9 +451,6 @@ func (r *Registration) poll(pollContext, taskContext context.Context, gate *toke
 			continue
 		}
 		var request *transport.Error
-		if errors.As(err, &request) && request.Code == "worker_not_registered" {
-			return fmt.Errorf("%w: %w", errRegistrationUnknown, err)
-		}
 		if !errors.As(err, &request) || (request.StatusCode != 0 && request.StatusCode != http.StatusTooManyRequests && request.StatusCode < http.StatusInternalServerError) {
 			return err
 		}
