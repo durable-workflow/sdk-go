@@ -584,9 +584,30 @@ func (run *inProcessRun) signalFields(input inProcessInput, command, wait string
 	}
 }
 
+// wokenConditions are the condition waits that a signal closes: the last one,
+// and the others of its group. An older one stays open, for example the loser
+// of a race.
+func (run *inProcessRun) wokenConditions() []*inProcessStep {
+	var woken []*inProcessStep
+	for _, sequence := range slices.Backward(slices.Sorted(maps.Keys(run.open))) {
+		step := run.open[sequence]
+		if step.command.Type != "open_condition_wait" {
+			continue
+		}
+		if len(woken) != 0 {
+			last, path := woken[0].command.Path, step.command.Path
+			if len(last) == 0 || len(path) == 0 || last[0].Mode == "select" || last[0].ID != path[0].ID {
+				continue
+			}
+		}
+		woken = append(woken, step)
+	}
+	slices.Reverse(woken)
+	return woken
+}
+
 // apply records that the workflow task delivered a signal, before the task's
-// commands. A condition wait takes every signal. If the workflow waits on, its
-// commands open the wait again.
+// commands. If the workflow waits on, its commands open the wait again.
 func (run *inProcessRun) apply(signal *receivedSignal, commands []workflowCommand) error {
 	if err := run.record("MessageCursorAdvanced", run.now, map[string]any{
 		"stream_key": "instance:" + run.workflowID, "previous_position": run.inputs - 1, "new_position": run.inputs,
@@ -609,12 +630,8 @@ func (run *inProcessRun) apply(signal *receivedSignal, commands []workflowComman
 		delete(run.open, taken.command.Sequence)
 		return run.resolveSelection(taken, true)
 	}
-	for _, sequence := range slices.Sorted(maps.Keys(run.open)) {
-		step := run.open[sequence]
-		if step.command.Type != "open_condition_wait" {
-			continue
-		}
-		delete(run.open, sequence)
+	for _, step := range run.wokenConditions() {
+		delete(run.open, step.command.Sequence)
 		reopened := slices.ContainsFunc(commands, func(command workflowCommand) bool {
 			return command.Type == "open_condition_wait" && command.Occurrence == step.command.Occurrence
 		})

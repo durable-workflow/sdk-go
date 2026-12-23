@@ -497,6 +497,26 @@ func TestInProcessShapes(t *testing.T) {
 			}
 			return choose(ctx, condition, child)
 		}, nil, "0 5h0m0s 2"},
+		{"a condition that lost stays open", func(ctx workflow.Context, _ number) (string, error) {
+			options, met := arrived(4)(ctx)
+			condition, err := workflow.PrepareCondition(options, met)
+			if err != nil {
+				return "", err
+			}
+			result, err := choose(ctx, condition, workflow.PrepareTimer(time.Hour))
+			if err != nil {
+				return "", err
+			}
+			options, met = arrived(3)(ctx)
+			reached, err := workflow.AwaitCondition(ctx, options, met)
+			if err != nil {
+				return "", err
+			}
+			return fmt.Sprint(result, " ", reached), workflow.Sleep(ctx, 10*time.Hour)
+		}, []worker.InProcessOption{
+			worker.InProcessSignal(stepDecision, word{"a"}, time.Minute), worker.InProcessSignal(stepDecision, word{"b"}, 90*time.Minute),
+			worker.InProcessSignal(stepDecision, word{"c"}, 2*time.Hour), worker.InProcessSignal(stepDecision, word{"d"}, 3*time.Hour),
+		}, "1 1h0m0s 2 true"},
 		{"a group of children wins against a timer", func(ctx workflow.Context, _ number) (string, error) {
 			first, err := workflow.PrepareChildWorkflow(stepChild, number{1})
 			if err != nil {
