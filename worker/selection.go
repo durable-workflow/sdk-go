@@ -152,21 +152,19 @@ func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, v
 		matches = step.selection == leaf.planned
 		switch leaf.Kind {
 		case "activity":
-			matches = matches && step.activity != nil && step.activity.matches(leaf.Name, leaf.Activity)
+			matches = matches && step.activity != nil && step.activity.name == leaf.Name
 		case "timer":
-			matches = matches && step.delay == delays[index]
+			// The recorded duration applies.
 		case "child":
 			matches = matches && step.child != nil && step.child.identity.WorkflowType == leaf.Name &&
-				step.child.identity.RequestedID == leaf.Child.WorkflowID && childPolicy(step.child.identity.Cancellation) == "abandon" &&
-				childPolicy(step.child.identity.ParentClose) == childPolicy(leaf.Child.ParentClosePolicy)
+				step.child.identity.RequestedID == leaf.Child.WorkflowID
 		case "signal":
 			matches = matches && step.signal != nil && step.signal.name == leaf.Name
 		case "condition":
 			matches = matches && step.condition != nil
 			if matches {
-				// A replay keeps the recorded deadline policy.
 				condition.fields.follow(step.condition.Occurrence)
-				condition.fields.Policy, condition.fields.Budget = step.condition.Policy, step.condition.Budget
+				condition.budget = condition.fields.keepLimit(*step.condition)
 				if err := r.matchCondition(condition.fields, *step.condition, condition.budget, source); err != nil {
 					return result, err
 				}

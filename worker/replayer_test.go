@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -97,6 +98,7 @@ func TestReplayExportMatchesLiveCommandsAndReportsAuthoredLine(t *testing.T) {
 	}{
 		{name: "unchanged", delay: time.Second, value: "same"},
 		{name: "changed delay", delay: 2 * time.Second, value: "same"},
+		{name: "changed step", value: "same"},
 		{name: "changed output", delay: time.Second, value: "different"},
 	}
 	for _, tc := range cases {
@@ -104,6 +106,10 @@ func TestReplayExportMatchesLiveCommandsAndReportsAuthoredLine(t *testing.T) {
 			var registry Registry
 			if err := RegisterWorkflow(&registry, ref, func(ctx workflow.Context, _ durableworkflow.Unit) (string, error) {
 				_, sourceFile, sourceLine, _ = runtime.Caller(0)
+				if tc.delay == 0 {
+					_, err := workflow.SideEffect(ctx, func() (string, error) { return "", nil })
+					return tc.value, err
+				}
 				if err := workflow.Sleep(ctx, tc.delay); err != nil {
 					return "", err
 				}
@@ -113,7 +119,7 @@ func TestReplayExportMatchesLiveCommandsAndReportsAuthoredLine(t *testing.T) {
 			}
 
 			err := ReplayExport(ctx, &registry, bundle)
-			if tc.name == "unchanged" {
+			if tc.name == "unchanged" || tc.name == "changed delay" {
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -123,11 +129,11 @@ func TestReplayExportMatchesLiveCommandsAndReportsAuthoredLine(t *testing.T) {
 			if !errors.As(err, &mismatch) || filepath.Base(mismatch.File) != filepath.Base(sourceFile) {
 				t.Fatalf("expected a source-linked mismatch, got %v", err)
 			}
-			if tc.name == "changed delay" &&
-				(mismatch.Sequence != 1 || mismatch.Line != sourceLine+1 ||
-					mismatch.Reason != "timer_delay_mismatch" ||
-					mismatch.Expected != "timer with 2s delay" || mismatch.Recorded != "timer with 1s delay") {
-				t.Fatalf("mismatch = %+v, authored line = %d", mismatch, sourceLine+1)
+			if tc.name == "changed step" &&
+				(mismatch.Sequence != 1 || mismatch.Line != sourceLine+2 ||
+					mismatch.Reason != "recorded_command_mismatch" ||
+					mismatch.Expected != "side effect" || mismatch.Recorded != "timer") {
+				t.Fatalf("mismatch = %+v, authored line = %d", mismatch, sourceLine+2)
 			}
 		})
 	}
@@ -176,8 +182,13 @@ func TestReplayDirectoryNamesTheFirstDivergingExport(t *testing.T) {
 	}
 	good := timerBundle(t, start, timerEvent(3, "TimerScheduled", 1, "timer-1", 1, start),
 		timerEvent(4, "TimerFired", 1, "timer-1", 1, start.Add(time.Second)))
-	changed := timerBundle(t, start, timerEvent(3, "TimerScheduled", 1, "timer-1", 2, start),
-		timerEvent(4, "TimerFired", 1, "timer-1", 2, start.Add(2*time.Second)))
+	other := durableworkflow.Workflow[durableworkflow.Unit, string]("fixture.other")
+	if err := RegisterWorkflow(&registry, other, func(workflow.Context, durableworkflow.Unit) (string, error) {
+		return "same", nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	changed := bytes.Replace(good, []byte(`"fixture.timer"`), []byte(`"fixture.other"`), 1)
 	directory := fstest.MapFS{
 		"first.json":       &fstest.MapFile{Data: good},
 		"second.json":      &fstest.MapFile{Data: good},

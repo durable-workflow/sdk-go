@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/transport"
+	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	"go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/workflow"
 )
@@ -716,4 +718,20 @@ func TestUnitQueryAcceptsTheArgumentListsAUnitSignalAccepts(t *testing.T) {
 			t.Fatalf("struct query result = %q, %v", got, fault)
 		}
 	})
+}
+
+// The caller of a query sees which step of the workflow's code no longer fits.
+// With protected payloads, the answer names no detail.
+func TestQueryReplayFailureNamesTheChangedStep(t *testing.T) {
+	fault := shapeMismatch(1, "side effect", "timer", "recorded_command_mismatch",
+		"workflow authored side effect but history has timer", workflowcontext.Source{File: "/app/flow.go", Line: 12})
+	message := queryReplayFailure(fmt.Errorf("replay: %w", fault), false).Message
+	for _, part := range []string{"Go query could not replay workflow history: ", "flow.go:12", "history has timer", "workflow.GetVersion"} {
+		if !strings.Contains(message, part) {
+			t.Errorf("message %q lacks %q", message, part)
+		}
+	}
+	if message := queryReplayFailure(fault, true).Message; message != "Go query could not replay workflow history" {
+		t.Errorf("protected message = %q", message)
+	}
 }

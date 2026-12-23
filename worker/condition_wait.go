@@ -71,6 +71,20 @@ func (fields *conditionFields) follow(recorded string) {
 	}
 }
 
+// keepLimit takes the time limit of the recorded wait, whatever the workflow
+// says now, and returns it as a duration.
+func (fields *conditionFields) keepLimit(recorded conditionStep) time.Duration {
+	fields.Policy, fields.Budget, fields.Timeout = recorded.Policy, recorded.Budget, recorded.Timeout
+	switch {
+	case recorded.Budget != nil:
+		return time.Duration(*recorded.Budget) * time.Second
+	case recorded.Timeout != nil:
+		return time.Duration(*recorded.Timeout) * time.Second
+	default:
+		return 0
+	}
+}
+
 // clockAfterInput is the workflow clock after an input that arrived at the
 // given time has made the condition true. The Server's clock is the time that
 // history records for the wait itself, if there is one.
@@ -148,9 +162,7 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 			fields.follow(recorded.Occurrence)
 		}
 		if first && recorded != nil && (recorded.Occurrence == fields.Occurrence || recorded.Occurrence == "") {
-			// A replay selects its recorded policy. Negotiation only controls
-			// new occurrences.
-			fields.Policy, fields.Budget = recorded.Policy, recorded.Budget
+			options.Timeout = fields.keepLimit(*recorded)
 			fields.Occurrence = recorded.Occurrence
 		}
 		continues := recorded != nil && recorded.Occurrence == fields.Occurrence && (first || fields.Occurrence != "")

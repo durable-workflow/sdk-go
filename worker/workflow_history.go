@@ -168,9 +168,14 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 		if event.Sequence != i+1 {
 			return nil, nil, errors.New("workflow history sequence is incomplete or reordered")
 		}
-		if i < start {
-			continue
-		}
+	}
+	// A step that the task recorded while it ran can have recorded the
+	// claimed signal with it.
+	claimed := options.signal == nil || signalRecorded(history, options.signal.ID)
+	order := newReplayOrder(history, start)
+	for order.more() {
+		i := order.next()
+		event := history[i]
 		var payload stepEvent
 		if err := json.Unmarshal(event.Payload, &payload); err != nil {
 			return nil, nil, errors.New("invalid workflow history payload")
@@ -180,6 +185,26 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 				return nil, nil, errors.New("reused workflow history has inconsistent redrive provenance")
 			}
 			event.Recorded = payload.ReusedRecordedAt
+		}
+		if payload.Index > len(steps)+len(heldRequests) && !messageEvent(event.Kind) &&
+			(conditionGroup != nil && !conditionGroup.complete(steps) || awaitsMessage(steps)) {
+			// This step was recorded while the task that delivers a message
+			// was still running, so the message comes first.
+			if order.messageFirst(i) {
+				continue
+			}
+			if !claimed && signalReceived(history[:i], options.signal.ID) {
+				claimed = true
+				if deliveries, err = claimSignal(options, steps, deliveries, conditionGroup, conditionSignals); err != nil {
+					return nil, nil, err
+				}
+				if last := steps[lastOperation(steps)-1]; last.selectionHistory != nil {
+					last.selectionHistory.claimed = true
+				}
+			}
+			if conditionGroup != nil {
+				conditionGroup.endWithSignal(steps)
+			}
 		}
 		if len(heldRequests) != 0 && payload.Index > len(steps) {
 			steps, heldRequests = append(steps, heldRequests...), nil
@@ -806,57 +831,65 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			return nil, nil, errors.New("recorded timed condition is missing its timer schedule")
 		}
 	}
-	if receipt := options.signal; receipt != nil {
-		if conditionGroup != nil && !conditionGroup.complete(steps) {
-			return steps, deliveries, conditionGroup.bindSignal(steps, receipt, conditionSignals)
-		}
-		if len(steps) == 0 && options.cancellation != nil {
-			return steps, deliveries, nil
-		}
-		for index := range steps {
-			step := &steps[index]
-			if step.selectionHistory != nil && step.signal != nil && step.resolved.IsZero() &&
-				step.signal.event.SignalID == receipt.ID {
-				if !step.lostSelection() {
-					return steps, deliveries, step.acceptClaimedSignal(receipt)
-				}
-				matches, err := sameSignalEnvelope(step.signal.event.Arguments, receipt.Arguments)
-				if err != nil || !matches || step.signal.event.RunID != receipt.Run || step.signal.event.CommandID != receipt.Command {
-					return nil, nil, errors.New("signal claim does not match the received input for its wait")
-				}
-				return steps, append(deliveries, step.signal.delivery(0)), nil
+	if !claimed {
+		deliveries, err = claimSignal(options, steps, deliveries, conditionGroup, conditionSignals)
+	}
+	return steps, deliveries, err
+}
+
+// claimSignal gives the claimed signal to the wait that takes it, or adds it
+// to the deliveries.
+func claimSignal(options replayOptions, steps []replayStep, deliveries []*signalDelivery, conditionGroup *conditionGroupHistory, conditionSignals map[string]*conditionSignal) ([]*signalDelivery, error) {
+	receipt := options.signal
+	if conditionGroup != nil && !conditionGroup.complete(steps) {
+		return deliveries, conditionGroup.bindSignal(steps, receipt, conditionSignals)
+	}
+	if len(steps) == 0 && options.cancellation != nil {
+		return deliveries, nil
+	}
+	for index := range steps {
+		step := &steps[index]
+		if step.selectionHistory != nil && step.signal != nil && step.resolved.IsZero() &&
+			step.signal.event.SignalID == receipt.ID {
+			if !step.lostSelection() {
+				return deliveries, step.acceptClaimedSignal(receipt)
 			}
-		}
-		if delivery, err := claimKeptSignal(steps, receipt); err != nil || delivery != nil {
-			if err != nil {
-				return nil, nil, err
+			matches, err := sameSignalEnvelope(step.signal.event.Arguments, receipt.Arguments)
+			if err != nil || !matches || step.signal.event.RunID != receipt.Run || step.signal.event.CommandID != receipt.Command {
+				return nil, errors.New("signal claim does not match the received input for its wait")
 			}
-			return steps, append(deliveries, delivery), nil
-		}
-		if options.cancellation == nil && !claimHasWait(steps, receipt) {
-			delivery, err := claimSignalDelivery(receipt, conditionSignals)
-			if err != nil {
-				return nil, nil, err
-			}
-			return steps, append(deliveries, delivery), nil
-		}
-		step := &steps[len(steps)-1]
-		if open := openConditionStep(steps); open >= 0 {
-			step = &steps[open]
-		}
-		if step.condition != nil {
-			cancel := options.cancellation
-			resolvesWait := cancel == nil || (cancel.delivery != 0 && step.cancellation == nil)
-			return steps, deliveries, step.acceptConditionSignal(receipt, conditionSignals, resolvesWait)
-		}
-		if options.cancellation != nil {
-			return steps, deliveries, nil
-		}
-		if err := step.acceptClaimedSignal(receipt); err != nil {
-			return nil, nil, err
+			return append(deliveries, step.signal.delivery(0)), nil
 		}
 	}
-	return steps, deliveries, nil
+	if delivery, err := claimKeptSignal(steps, receipt); err != nil || delivery != nil {
+		if err != nil {
+			return nil, err
+		}
+		return append(deliveries, delivery), nil
+	}
+	if options.cancellation == nil && !claimHasWait(steps, receipt) {
+		delivery, err := claimSignalDelivery(receipt, conditionSignals)
+		if err != nil {
+			return nil, err
+		}
+		return append(deliveries, delivery), nil
+	}
+	step := &steps[len(steps)-1]
+	if open := openConditionStep(steps); open >= 0 {
+		step = &steps[open]
+	}
+	if step.condition != nil {
+		cancel := options.cancellation
+		resolvesWait := cancel == nil || (cancel.delivery != 0 && step.cancellation == nil)
+		return deliveries, step.acceptConditionSignal(receipt, conditionSignals, resolvesWait)
+	}
+	if options.cancellation != nil {
+		return deliveries, nil
+	}
+	if err := step.acceptClaimedSignal(receipt); err != nil {
+		return nil, err
+	}
+	return deliveries, nil
 }
 
 func workflowStartLength(history []historyEvent) (int, error) {

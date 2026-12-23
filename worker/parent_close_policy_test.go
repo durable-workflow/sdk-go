@@ -65,10 +65,8 @@ func TestNativeParentCloseExportsReplay(t *testing.T) {
 			if err := ReplayExport(t.Context(), authored, export); err != nil {
 				t.Fatalf("replay: %v", err)
 			}
-			// A workflow that no longer authors the recorded policy is refused.
-			err = ReplayExport(t.Context(), abandoning, export)
-			if err == nil || !strings.Contains(err.Error(), "child type or options") {
-				t.Fatalf("replay with the default policy = %v", err)
+			if err := ReplayExport(t.Context(), abandoning, export); err != nil {
+				t.Fatalf("replay with the default policy: %v", err)
 			}
 		})
 	}

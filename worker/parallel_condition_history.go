@@ -171,3 +171,20 @@ func (group *conditionGroupHistory) bindSignal(steps []replayStep, claim *claime
 	}
 	return nil
 }
+
+// endWithSignal ends the open members with the group's applied signal. The
+// workflow went on after the group, so that signal met every condition. A step
+// that the task recorded while it ran can stand before their own records.
+func (group *conditionGroupHistory) endWithSignal(steps []replayStep) {
+	if group.signal == nil {
+		return
+	}
+	for _, index := range group.latest {
+		if step := &steps[index-1]; step.resolved.IsZero() {
+			step.condition.stream, step.condition.signal = group.stream, group.signal
+			step.resolved, step.resolvedAt = group.signal.at, group.signal.application
+		}
+	}
+	group.lastSignal, group.lastReopen = group.signal, -1
+	group.signal, group.stream = nil, ""
+}

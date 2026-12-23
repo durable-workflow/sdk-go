@@ -209,23 +209,15 @@ func TestNative367ScopedAbandonClaims(t *testing.T) {
 	}
 }
 
-func TestNative367ScopedAbandonReplayRefusesAChangedWorkflow(t *testing.T) {
+// The activity keeps its recorded policy, so that it ends as it did.
+func TestNative367ScopedAbandonReplaysWithAChangedPolicy(t *testing.T) {
 	tryCancel := func(ctx workflow.Context, in abandonInput) (string, error) {
-		err := workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
-			_, err := workflow.CallActivityWithOptions(ctx, abandonSlow, in, workflow.ActivityOptions{
-				CancellationPolicy: workflow.ActivityCancellationTryCancel, ScheduleToCloseTimeout: time.Minute,
-				RetryPolicy: &workflow.ActivityRetryPolicy{MaxAttempts: 1},
-			})
-			return err
-		})
-		return "", err
+		return abandonScopedWith(ctx, in, workflow.ActivityCancellationTryCancel)
 	}
 	for _, name := range abandonCases {
 		t.Run(name, func(t *testing.T) {
-			err := ReplayExport(t.Context(), abandonRegistry(t, tryCancel), native367Export(t, "scope-abandon-"+name))
-			var mismatch *ShapeMismatch
-			if !errors.As(err, &mismatch) {
-				t.Fatalf("replay with try_cancel = %v", err)
+			if err := ReplayExport(t.Context(), abandonRegistry(t, tryCancel), native367Export(t, "scope-abandon-"+name)); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}

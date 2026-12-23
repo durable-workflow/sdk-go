@@ -325,6 +325,10 @@ type selectionHistory struct {
 	cancelTurn   int
 	cancelCursor int
 	consumed     bool
+	// claimed says that the task's signal decides the selection, and that the
+	// task has recorded a step after it. The Server records the winner when
+	// the task completes.
+	claimed bool
 	// condition is the history index of a condition member's latest
 	// physical wait, and reopens counts its reopened waits.
 	condition int
@@ -683,7 +687,7 @@ func checkSelectionHistory(steps []replayStep) error {
 			// A group child or a condition's false wake can resolve without
 			// winning.
 			single := member.selection.kind != "group" && member.selection.kind != "condition"
-			if group.resolvedAt == 0 && single && member.resolvedAt != 0 {
+			if group.resolvedAt == 0 && !group.claimed && single && member.resolvedAt != 0 {
 				return errors.New("selection terminal event is missing its recorded winner")
 			}
 		}

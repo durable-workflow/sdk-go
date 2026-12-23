@@ -34,7 +34,7 @@ type ShapeMismatch struct {
 	Line     int
 	// Reason is a stable code: recorded_command_mismatch,
 	// recorded_command_detail_mismatch, recorded_commands_unconsumed,
-	// timer_delay_mismatch, activity_identity_mismatch, or
+	// activity_identity_mismatch, or
 	// side_effect_result_missing.
 	Reason string
 	detail string
@@ -673,11 +673,6 @@ func (r *workflowReplay) sleep(duration time.Duration, source workflowcontext.So
 	if err := r.sameScope(step, scope, "timer", source); err != nil {
 		return err
 	}
-	if step.delay != delay {
-		r.fault = shapeMismatch(r.cursor+1, fmt.Sprintf("timer with %ds delay", delay), fmt.Sprintf("timer with %ds delay", step.delay),
-			"timer_delay_mismatch", "workflow changed delay", source)
-		return r.fault
-	}
 	if err := r.atWait(step, "timer", source); err != nil {
 		return err
 	}
@@ -737,9 +732,9 @@ func (r *workflowReplay) callActivity(name, arguments string, options workflowco
 		return err
 	}
 	activity := step.activity
-	if !activity.matches(name, options) {
-		r.fault = shapeMismatch(r.cursor+1, "activity", "activity", "activity_identity_mismatch",
-			"workflow changed the activity type or options", source)
+	if activity.name != name {
+		r.fault = shapeMismatch(r.cursor+1, "activity "+name, "activity "+activity.name, "activity_identity_mismatch",
+			"workflow changed the activity type", source)
 		return r.fault
 	}
 	if err := r.checkArguments(activity, "activity", r.cursor+1, arguments, source); err != nil {
@@ -774,13 +769,6 @@ func activityCommand(name, arguments string, options workflowcontext.ActivityOpt
 		ActivityTimeouts: options.ActivityTimeouts, RetryPolicy: options.RetryPolicy,
 		CancellationPolicy: options.CancellationPolicy, WorkerSession: options.WorkerSession, source: source,
 	}
-}
-
-func (activity *activityStep) matches(name string, options workflowcontext.ActivityOptions) bool {
-	if activity.reused {
-		return activity.name == name
-	}
-	return activity.name == name && activity.schedule.matches(options)
 }
 
 func (r *workflowReplay) decodeActivityResult(activity *activityStep, destination any) error {

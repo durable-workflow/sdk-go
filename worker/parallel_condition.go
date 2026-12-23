@@ -30,10 +30,8 @@ func (r *workflowReplay) matchParallelCondition(wait *parallelConditionWait, ini
 		return r.conditionMismatch("parallel_condition_open_turn_mismatch", "condition opening does not belong to the current logical turn", wait.source)
 	}
 	if initial {
-		// Admission can change after a worker replacement. The original
-		// wait determines the deadline policy when replay reconstructs it.
 		wait.fields.follow(step.condition.Occurrence)
-		wait.fields.Policy, wait.fields.Budget = step.condition.Policy, step.condition.Budget
+		wait.budget = wait.fields.keepLimit(*step.condition)
 		wait.deadline = step.condition.deadline
 	} else if wait.fields.Policy == "occurrence" && !wait.deadline.Equal(step.condition.deadline) {
 		return r.conditionMismatch("parallel_condition_deadline_mismatch", "condition reopen changed its occurrence deadline", wait.source)

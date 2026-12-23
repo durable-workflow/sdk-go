@@ -175,11 +175,9 @@ func (r *workflowReplay) callChildWorkflow(name, arguments string, options workf
 	}
 	child := step.child
 	identity := child.identity
-	if identity.WorkflowType != name || identity.RequestedID != options.WorkflowID ||
-		childPolicy(identity.ParentClose) != childPolicy(options.ParentClosePolicy) ||
-		childPolicy(identity.Cancellation) != childPolicy(options.CancellationPolicy) {
+	if identity.WorkflowType != name || identity.RequestedID != options.WorkflowID {
 		r.fault = shapeMismatch(r.cursor+1, "child workflow", "child workflow", "recorded_command_detail_mismatch",
-			"workflow changed the child type or options", source)
+			"workflow changed the child type or its workflow ID", source)
 		return r.fault
 	}
 	if err := r.atWait(step, "child", source); err != nil {

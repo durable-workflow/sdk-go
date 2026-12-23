@@ -212,19 +212,21 @@ func TestCancellationScopeCancelValidatesItsOptions(t *testing.T) {
 	}
 }
 
-func TestCancellationScopeReplayRefusesAChangedScope(t *testing.T) {
+// A recorded scope keeps its shielding: this one lets the run's cancellation
+// in, whatever the workflow says now.
+func TestCancellationScopeReplayKeepsTheRecordedShielding(t *testing.T) {
 	history := append(scopeTestStart(), scopeOpened(t, 3, 1, "scope-1", rootScope, false))
 	input, err := avro.Marshal("in")
 	if err != nil {
 		t.Fatal(err)
 	}
 	handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ string) (string, error) {
-		return "", workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{Shielded: true},
+		return "done", workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{Shielded: true},
 			func(workflow.Context, *workflow.CancellationScope) error { return nil })
 	})
 	result, _ := runWorkflowReplay(t.Context(), history, time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC), input, handler,
 		replayOptions{runID: "run-1", cooperativeCancellation: true, cancellationScopes: scopeCapability()})
-	if result.err == nil || !strings.Contains(result.err.Error(), "shielding") {
+	if result.err != nil || result.command == nil || result.command.Type != "complete_workflow" {
 		t.Fatalf("result = %+v, err = %v", result, result.err)
 	}
 }

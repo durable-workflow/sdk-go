@@ -8,26 +8,62 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.26.2] - 2026-12-23
 
-**A run that has passed a race can be cancelled again with its cleanup.**
+**Three faults that stop open runs are fixed: a changed option, a cancellation scope directly after
+a signal, and a cancellation after a race.** In all three, the run stays open, every new workflow
+task fails, and the worker's log shows the error. Runs that stand still today go on by themselves
+once the updated worker runs. They need no repair.
+
+**1. You changed an option of a step that is already in the history.**
+
+- **Who is affected:** anyone who changes a timeout, task queue, retry policy, cancellation policy or worker
+  session of an activity, the retry policy of a local activity, the duration of a timer, the time
+  limit of a condition, the parent close or cancellation policy of a child workflow, the failure
+  policy of a group, or the shielding of a scope, while runs are open.
+- **How to recognize it:** the log says `shape_mismatch` with "workflow changed the activity type or
+  options", "workflow changed delay" or a similar text.
+- **What to do:** update the workers. A step that history already holds keeps its recorded options.
+  The new ones apply from the next call on.
+
+**2. A workflow opens a cancellation scope directly after a signal it waited for.**
+
+- **Who is affected:** workflows that call `WithCancellationScope` right after `AwaitSignal`, or
+  after a condition, race or group that a signal ended, when another workflow task follows. A
+  condition that an update made true isn't affected.
+- **How to recognize it:** the log says "cancellation scope opening is outside sequential replay
+  order".
+- **What to do:** update the workers.
+
+**3. You cancel a run that has passed a race.**
 
 - **Who is affected:** workflows that use `Select` with a condition, a signal or a child workflow,
   or `Parallel` with only conditions, and that you cancel with `RequestCancellation`. It doesn't
   matter how long ago the race ended.
-- **How to recognize it:** after the request, every workflow task of the run fails, and the error
-  in the worker's log ends with "without cancellation delivery". The run closes when its cleanup time is over, 10
-  minutes by default, and its cleanup hasn't run.
-- **What to do:** update the workers. A run whose cleanup time isn't over yet goes on by itself. In
-  a run that has closed already, the cleanup stays undone.
-- **What still doesn't work:** cancelling a run **while** it waits in such a race. It closes
-  without its cleanup, as before, and the worker's log now says why. That needs a change in the
-  Server.
+- **How to recognize it:** after the request, the error in the log ends with "without cancellation
+  delivery". The run closes when its cleanup time is over, 10 minutes by default, and its cleanup
+  hasn't run.
+- **What to do:** update the workers. In a run that has closed already, the cleanup stays undone.
+- **What still doesn't work:** cancelling a run **while** it waits in such a race. It closes without
+  its cleanup, as before, and the log now says why. That needs a change in the Server.
+
+### Changed
+
+- Replay compares the type and the order of the steps, their names and arguments, a child's own
+  workflow ID, and a condition's key and revision. It no longer compares options. It also no longer
+  notices two swapped timers, or two swapped calls of the same activity with equal arguments.
+- `AllSettled` in place of `All`, or the reverse, is still another step, because its result is
+  another one.
+- `ShapeMismatch.Reason` no longer has the value `timer_delay_mismatch`.
 
 ### Fixed
 
-- Replay refused every such race in a run with a cancellation request, also one that had ended
-  before the request. It now replays them.
+- Server 3.76.0 and earlier record a scope when it opens, and the signal that led to it only when
+  the task ends. The SDK now reads this order.
+- Replay refused every race with a condition, a signal or a child in a run with a cancellation
+  request, also one that had ended before the request. It now replays them.
 - A run that is cancelled before it reaches such a race, or a `Parallel` with child workflows, gets
   the cancellation there.
+- A query on a run whose code no longer fits its history answers with the step, the line and what to
+  do, as the worker's log does. With encrypted payloads, it answers without details.
 
 ## [1.26.1] - 2026-12-23
 
