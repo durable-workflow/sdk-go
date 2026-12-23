@@ -639,9 +639,15 @@ func (r *workflowReplay) requestScope(scopeID string, request workflowcontext.Sc
 	if err := r.canRun(); err != nil {
 		return err
 	}
+	scope := r.scopes.scope(scopeID)
+	recorded := r.cursor < len(r.steps) && r.steps[r.cursor].scopeStep != nil && r.steps[r.cursor].scopeStep.request
+	if scope != nil && scope.request != nil && !recorded {
+		// The scope is being cancelled already, so this call had nothing to ask for.
+		return nil
+	}
 	if r.cursor < len(r.steps) {
 		step := r.steps[r.cursor]
-		if step.scopeStep == nil || !step.scopeStep.request {
+		if !recorded {
 			return r.wrongCommand("scope cancellation request", step.kind(), source)
 		}
 		if step.scopeStep.scope == nil || step.scopeStep.scope.id != scopeID {
@@ -660,18 +666,14 @@ func (r *workflowReplay) requestScope(scopeID string, request workflowcontext.Sc
 			"workflow cancelled a scope beyond its recorded history", source)
 		return r.fault
 	}
-	scope := r.scopes.scope(scopeID)
 	if scope == nil {
 		r.fault = errors.New("workflow cancelled a scope that is not recorded in this run")
 		return r.fault
 	}
 	r.prefix = append(r.prefix, scopeRequestCommandFor(scopeID, request, source))
-	if scope.request == nil {
-		// The Server records the request when this task completes and
-		// leaves a task to deliver it. End the turn here.
-		return r.yield(nil)
-	}
-	return nil
+	// The Server records the request when this task completes and leaves a
+	// task to deliver it. End the turn here.
+	return r.yield(nil)
 }
 
 func scopeRequestCommandFor(scopeID string, request workflowcontext.ScopeRequest, source workflowcontext.Source) workflowCommand {
