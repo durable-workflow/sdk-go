@@ -97,7 +97,7 @@ func TestPublishedServerCancelsDuringALocalActivity(t *testing.T) {
 					attempts++
 					lock.Unlock()
 					<-started
-					if _, err := run.RequestCancellation(ctx, client.CancellationOptions{Reason: "enough"}); err != nil {
+					if _, err := run.Cancel(ctx, client.CancelOptions{Reason: "enough"}); err != nil {
 						t.Error(err)
 					}
 					switch in.Case {

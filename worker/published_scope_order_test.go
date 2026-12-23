@@ -161,7 +161,7 @@ func TestPublishedServerReplaysAScopeBehindAMessage(t *testing.T) {
 				}
 				stop()
 				if err == nil && inside == "timer, cancelled" {
-					_, err = run.RequestCancellation(ctx, client.CancellationOptions{Reason: "enough"})
+					_, err = run.Cancel(ctx, client.CancelOptions{Reason: "enough"})
 				}
 				if err != nil {
 					t.Fatal(err)

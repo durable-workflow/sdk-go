@@ -66,7 +66,7 @@ func TestTraceParentUsesOnlyAdvertisedControlPlaneOperations(t *testing.T) {
 						t.Error("trace changed the update admission key")
 					}
 					response = `{"workflow_id":"order","run_id":"run","update_id":"update","update_name":"approve","request_id":"update-key","update_status":"accepted"}`
-				case "/api/workflows/order/runs/run/request-cancellation":
+				case "/api/workflows/order/runs/run/cancel":
 					wantTrace = test.traceCancel
 					response = `{"accepted":true,"workflow_id":"order","run_id":"run","cancellation_request":{
 						"request_id":"cancel","requested_at":"2026-12-06T13:00:00Z","cleanup_deadline_at":"2026-12-06T13:00:01Z"}}`
@@ -101,7 +101,7 @@ func TestTraceParentUsesOnlyAdvertisedControlPlaneOperations(t *testing.T) {
 			if _, err := StartUpdate(ctx, run, dw.Update[Input, int]("approve"), Input{3}, UpdateOptions{RequestID: "update-key"}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := run.RequestCancellation(ctx, CancellationOptions{}); err != nil {
+			if _, err := run.Cancel(ctx, CancelOptions{}); err != nil {
 				t.Fatal(err)
 			}
 			var wantDiscoveries int32

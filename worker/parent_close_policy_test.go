@@ -86,9 +86,9 @@ func TestParentClosePolicyCommand(t *testing.T) {
 	}{
 		{policy: "", want: ""},
 		{policy: workflow.ParentCloseAbandon, want: "abandon"},
-		{policy: workflow.ParentCloseRequestCancel, want: "request_cancel"},
 		{policy: workflow.ParentCloseTerminate, want: "terminate"},
 		{policy: workflow.ParentCloseRequestCancellation, want: "request_cancellation"},
+		{policy: "request_cancel", refused: "invalid child workflow parent-close policy"},
 		{policy: "close", refused: "invalid child workflow parent-close policy"},
 	} {
 		t.Run(string(test.policy), func(t *testing.T) {

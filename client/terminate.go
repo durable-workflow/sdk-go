@@ -22,7 +22,7 @@ type TerminationReceipt struct {
 }
 
 // Terminate closes the selected run immediately with status terminated.
-// Unlike RequestCancellation, the workflow runs no cleanup code: the Server
+// Unlike Cancel, the workflow runs no cleanup code: the Server
 // records the termination, and pending activities, timers and child
 // workflows are abandoned according to their own policies. Result then
 // returns an *Error with Code "terminated".
@@ -36,7 +36,7 @@ func (h *Handle[Out]) Terminate(ctx context.Context, options TerminationOptions)
 	return TerminationReceipt{CommandID: commandID}, err
 }
 
-// closeRun sends the terminate, cancel or archive command to the selected run
+// closeRun sends the terminate or archive command to the selected run
 // and returns the accepted command's ID. noun names the command in errors.
 func (h *Handle[Out]) closeRun(ctx context.Context, command, outcome, noun, reason string) (string, error) {
 	operation := command + " workflow run"

@@ -129,7 +129,7 @@ func TestPublishedServerCancelsAroundRaces(t *testing.T) {
 				var requested sync.Once
 				request := func() {
 					requested.Do(func() {
-						if _, err := run.RequestCancellation(ctx, client.CancellationOptions{Reason: "enough"}); err != nil {
+						if _, err := run.Cancel(ctx, client.CancelOptions{Reason: "enough"}); err != nil {
 							t.Error(err)
 						}
 					})

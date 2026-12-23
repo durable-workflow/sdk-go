@@ -21,8 +21,8 @@
 //
 // # Stop a run
 //
-// [Handle.RequestCancellation] asks the workflow to stop and lets it clean up.
-// [Handle.Cancel] and [Handle.Terminate] end the run at once, without cleanup.
+// [Handle.Cancel] asks the workflow to stop and lets it clean up.
+// [Handle.Terminate] ends the run at once, without cleanup.
 //
 // # Look at runs
 //

@@ -455,7 +455,7 @@ func TestPublishedServerCancellationBehindATrueCondition(t *testing.T) {
 	run.stop()
 	run.tell("a")
 	run.waitFor("TimerFired", 1)
-	if _, err := run.handle.RequestCancellation(run.ctx, client.CancellationOptions{Reason: "enough"}); err != nil {
+	if _, err := run.handle.Cancel(run.ctx, client.CancelOptions{Reason: "enough"}); err != nil {
 		t.Fatal(err)
 	}
 	run.work(run.endpoint)

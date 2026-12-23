@@ -126,12 +126,9 @@ type ParentClosePolicy string
 const (
 	// ParentCloseAbandon leaves the child running. It is the default.
 	ParentCloseAbandon ParentClosePolicy = "abandon"
-	// ParentCloseRequestCancel cancels the child at once, without cooperative
-	// cleanup, and records it as cancelled.
-	ParentCloseRequestCancel ParentClosePolicy = "request_cancel"
-	// ParentCloseRequestCancellation asks the child to cancel cooperatively,
-	// under the parent's cancellation lineage and cleanup deadline. The
-	// child's waits return a *CancellationError so it can clean up.
+	// ParentCloseRequestCancellation asks the child to cancel, under
+	// the parent's cancellation lineage and cleanup deadline. The child's
+	// waits return a *CancellationError so it can clean up.
 	ParentCloseRequestCancellation ParentClosePolicy = "request_cancellation"
 	// ParentCloseTerminate terminates the child at once.
 	ParentCloseTerminate ParentClosePolicy = "terminate"
@@ -186,7 +183,7 @@ func childCall[In, Out any](ref durableworkflow.WorkflowRef[In, Out], input In, 
 		return "", "", prepared, errors.New("invalid child workflow cancellation policy")
 	}
 	switch options.ParentClosePolicy {
-	case "", ParentCloseAbandon, ParentCloseRequestCancel, ParentCloseRequestCancellation, ParentCloseTerminate:
+	case "", ParentCloseAbandon, ParentCloseRequestCancellation, ParentCloseTerminate:
 	default:
 		return "", "", prepared, errors.New("invalid child workflow parent-close policy")
 	}

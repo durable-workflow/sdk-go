@@ -29,7 +29,7 @@ func TestMetricRouteTemplatesContainNoRequestValues(t *testing.T) {
 		{"/api/workflows/order-alpha/runs/run-alpha/signal/approval-alpha", "/workflows/{workflow_id}/runs/{run_id}/signal/{name}"},
 		{"/api/workflows/order-alpha/runs/run-alpha/query/status-alpha", "/workflows/{workflow_id}/runs/{run_id}/query/{name}"},
 		{"/api/workflows/order-alpha/runs/run-alpha/update/confirm-alpha", "/workflows/{workflow_id}/runs/{run_id}/update/{name}"},
-		{"/api/workflows/order-alpha/runs/run-alpha/request-cancellation", "/workflows/{workflow_id}/runs/{run_id}/request-cancellation"},
+		{"/api/workflows/order-alpha/runs/run-alpha/cancel", "/workflows/{workflow_id}/runs/{run_id}/cancel"},
 		{"/api/workflows/order-alpha/updates/update-alpha", "/workflows/{workflow_id}/updates/{update_id}"},
 		{"/api/worker/register", "/worker/register"},
 		{"/api/worker/heartbeat", "/worker/heartbeat"},
@@ -73,7 +73,7 @@ func TestMetricRouteTemplatesContainNoRequestValues(t *testing.T) {
 		"/api/workflows//runs/run-1", "/api/workflows/order/runs//query/inspect",
 		"/api/worker/workflow-tasks//history", "/api/worker/registrations//deregister",
 		"/api/schedules/schedule-1", "/api/workflows/order/runs/run-1/history/export",
-		"/api/workflows/order/request-cancellation", "/api/worker/activity-tasks/task-1/renew",
+		"/api/workflows/order/cancel", "/api/worker/activity-tasks/task-1/renew",
 		"/api/workflows/private-operation", "/api/worker/activity-tasks/task-1/unknown",
 	} {
 		if got := metricRoute(path); got != "unknown" {

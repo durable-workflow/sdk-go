@@ -30,6 +30,9 @@ const (
 	ClosedReasonTimedOut   ClosedReason = "timed_out"
 	ClosedReasonCancelled  ClosedReason = "cancelled"
 	ClosedReasonTerminated ClosedReason = "terminated"
+	// ClosedReasonCleanupTimedOut belongs to a cancelled run whose cleanup
+	// took longer than it was allowed to. Its status is cancelled.
+	ClosedReasonCleanupTimedOut ClosedReason = "cleanup_timed_out"
 )
 
 // TimeoutKind names the activity deadline that expired.

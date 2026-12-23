@@ -22,17 +22,29 @@ with this release:
 go get go.durable-workflow.com/sdk@v1.27.0 go.durable-workflow.com/sdk/integrations/laravel@v0.15.0
 ```
 
+**`Cancel` now lets the workflow clean up.** Until now it closed the run at once, and its code never
+got the chance to refund a payment; `Terminate` still does that. A cancelled workflow gets a
+`*workflow.CancellationError` from the call that it waits in and closes as cancelled when it has
+returned. It has ten minutes, or what you set as `CleanupTimeout`. Programs that cancel workflows
+are updated together with the workers, because Server 3.77.0 answers `Cancel` differently and no
+longer has the route of `RequestCancellation`.
+
 **Names that are gone:**
 
 | Name | Instead |
 | --- | --- |
 | `workflow.ServiceOperationsUnavailableError`, `workflow.CancellationScopePolicyNotSupported`, `workflow.CancellationScopeActivityAbandonNotSupported` | Nothing. The worker reported them for Servers that it no longer starts with. Remove the code that handles them |
+| `Handle.RequestCancellation`, `client.CancellationOptions`, `client.CancellationReceipt` | `Handle.Cancel`, `client.CancelOptions`, `client.CancelReceipt`, with the same fields |
+| `client.CancelReceipt.CommandID` | `RequestID` |
+| `workflow.ParentCloseRequestCancel` | `workflow.ParentCloseRequestCancellation`, or `workflow.ParentCloseTerminate` to close the child at once. Runs that are open can keep going with either |
 | `client.Client.SupportsCommandRequestKeys` | Nothing. Every Server from 3.77.0 on supports request IDs |
 | `worker.UnsupportedConditionClockError` | Nothing. No history of a Server from 3.76.0 on causes it |
 | `dwlaravel.SignalURLsSupported` | Nothing. Every Server from 3.77.0 on supports signal URLs |
 
 ### Added
 
+- `ClosedReasonCleanupTimedOut` belongs to a cancelled run whose cleanup took too long. Its status
+  is cancelled.
 - `Handle.Archive` keeps a closed run when the retention time of its namespace ends.
 - `Client.ListWorkers`, `DescribeWorker`, `ListTaskQueues` and `DescribeTaskQueue` show which
   workers are registered and how many tasks wait.
