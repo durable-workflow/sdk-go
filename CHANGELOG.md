@@ -96,6 +96,9 @@ Also fixed:
   child workflow runs its cleanup.
 - A query on a run whose code no longer fits its history answers with the step, the line and what to
   do, as the worker's log does. With encrypted payloads, it answers without details.
+- When a workflow returns an error, the worker logs "Go workflow ended with an error" as a warning. It
+  used to log an error that said "the run waits and the Server sends the task again", although the run
+  had ended.
 
 ### Removed
 
