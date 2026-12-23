@@ -45,4 +45,10 @@
 // [CancellationError]. Clean up, then return the error. With
 // [WithCancellationScope] you can cancel some steps and go on with others, or
 // shield the cleanup.
+//
+// # Tests
+//
+// [go.durable-workflow.com/sdk/worker.RunWorkflowInProcess] runs a workflow
+// without a Server, and its waits take no time. The examples on this page use
+// it.
 package workflow
