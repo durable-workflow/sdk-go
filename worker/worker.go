@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -19,7 +20,14 @@ var ErrWorkerShutdown = errors.New("worker shutdown")
 
 var errActivitySlotRetired = errors.New("shutdown retired an activity slot with a running callback")
 
+// errRegistrationUnknown is a poll that the Server refuses because it doesn't
+// know the worker: it has started with another database, or it has deleted the
+// registration of a computer that slept for a day.
+var errRegistrationUnknown = errors.New("the Server doesn't know this worker")
+
 const (
+	registerAgainMemory    = 3 * time.Minute
+	registerAgainMax       = time.Minute
 	defaultShutdownTimeout = 20 * time.Second
 	activityStopGrace      = 500 * time.Millisecond
 	workerDeregisterBudget = 4 * time.Second
@@ -49,6 +57,9 @@ func New(registry *Registry, config Config) *Worker {
 // Run serves the queue until stopped or ctx ends. It waits for in-flight
 // reporting before deregistering the worker. A worker can be run once.
 //
+// If the Server no longer knows the worker, for example because it has started
+// with an empty database, the worker registers again.
+//
 // While it stops, it repeats the report of a finished activity until the
 // shutdown timeout ends, and for at least 5 seconds. If the Server never takes
 // the report, Run and Stop return an error that names the activity. That error
@@ -70,31 +81,107 @@ func (w *Worker) Run(ctx context.Context) error {
 	if err := pollContext.Err(); err != nil {
 		return ctx.Err()
 	}
-	registration, err := w.register(pollContext)
-	if err != nil {
-		return err
-	}
-	registration.logStarted(pollContext)
 	shutdownTimeout := w.config.ShutdownTimeout
 	if shutdownTimeout == 0 {
 		shutdownTimeout = defaultShutdownTimeout
 	}
-	pollFailure := serve(pollContext, stop, registration, shutdownTimeout)
-	lost := registration.lost.err()
-	stopCause := ctx.Err()
-	if lost != nil {
-		stopCause = nil
+	var earlier []*service
+	for forgotten := 0; ; forgotten++ {
+		registration, err := w.register(pollContext)
+		if err != nil {
+			if len(earlier) > 0 && pollContext.Err() != nil {
+				err = ctx.Err()
+			}
+			stop(ErrWorkerShutdown)
+			drainError = finishServices(earlier)
+			return errors.Join(err, drainError)
+		}
+		registered := time.Now()
+		if len(earlier) == 0 {
+			registration.logStarted(pollContext)
+		} else {
+			// Activities of the lost registration still hold their slots.
+			registration.activitySlot = earlier[0].registration.activitySlot
+		}
+		current := startService(pollContext, stop, registration, shutdownTimeout)
+		select {
+		case <-current.done:
+			stop(ErrWorkerShutdown)
+			drainError = w.finish(ctx, current, earlier)
+			stopCause := ctx.Err()
+			if current.registration.lost.err() != nil {
+				stopCause = nil
+			}
+			return errors.Join(current.failure, stopCause, drainError)
+		case <-current.forgotten:
+		}
+		earlier = append(earlier, current)
+		if time.Since(registered) > registerAgainMemory {
+			forgotten = 0
+		}
+		wait := registerAgainDelay(forgotten)
+		registration.logger.WarnContext(pollContext, "The Server no longer knows this Go worker; it registers again",
+			"worker_id", registration.workerID, "task_queue", registration.taskQueue, "in", wait)
+		select {
+		case <-time.After(wait):
+		case <-pollContext.Done():
+		}
 	}
-	if registration.activityRetired.Load() {
+}
+
+// service is one registration that serves the queue.
+type service struct {
+	registration *Registration
+	// forgotten closes when the Server no longer knows the registration. Its
+	// polls end then, and its running tasks go on.
+	forgotten chan struct{}
+	// done closes when no task runs any more. failure is set by then.
+	done    chan struct{}
+	failure error
+}
+
+func startService(ctx context.Context, stop context.CancelCauseFunc, r *Registration, shutdownTimeout time.Duration) *service {
+	started := &service{registration: r, forgotten: make(chan struct{}), done: make(chan struct{})}
+	go func() {
+		defer close(started.done)
+		started.failure = serve(ctx, stop, r, shutdownTimeout, sync.OnceFunc(func() { close(started.forgotten) }))
+	}()
+	return started
+}
+
+// finish waits for the running tasks of the stopping worker and deregisters it.
+func (w *Worker) finish(ctx context.Context, current *service, earlier []*service) error {
+	drainError := finishServices(append(earlier, current))
+	if errors.Is(drainError, errActivitySlotRetired) {
 		// The original callback may still have side effects. Leave the
 		// claim until lease expiry, which fences any replacement attempt.
-		drainError = errors.Join(lost, errActivitySlotRetired)
-		return errors.Join(pollFailure, stopCause, drainError)
+		return drainError
 	}
 	closeContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), workerDeregisterBudget)
 	defer cancel()
-	drainError = errors.Join(lost, registration.Deregister(closeContext))
-	return errors.Join(pollFailure, stopCause, drainError)
+	return errors.Join(drainError, current.registration.Deregister(closeContext))
+}
+
+func finishServices(services []*service) error {
+	var lost, retired error
+	for _, served := range services {
+		<-served.done
+		lost = errors.Join(lost, served.registration.lost.err())
+		if served.registration.activityRetired.Load() {
+			retired = errActivitySlotRetired
+		}
+	}
+	return errors.Join(lost, retired)
+}
+
+// registerAgainDelay is how long a worker waits before it registers again,
+// after the Server has forgotten it so many times in a row: nothing at first,
+// then 1 s and twice as long each time, up to a minute.
+func registerAgainDelay(forgotten int) time.Duration {
+	if forgotten == 0 {
+		return 0
+	}
+	return min(time.Second<<min(forgotten-1, 6), registerAgainMax)
 }
 
 // register repeats a registration that got no answer or a transient refusal
@@ -188,7 +275,12 @@ func (w *Worker) Stop(ctx context.Context) error {
 	}
 }
 
-func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, shutdownTimeout time.Duration) error {
+// serve runs until ctx ends or a poll fails for good. If the Server no longer
+// knows the registration, serve calls forgotten, stops only its polls, and
+// returns when the running tasks have ended.
+func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, shutdownTimeout time.Duration, forgotten func()) error {
+	polls, stopPolls := context.WithCancelCause(ctx)
+	defer stopPolls(ErrWorkerShutdown)
 	r.followToken(stop)
 	r.stopping = ctx
 	taskContext, cancelTasks := context.WithCancelCause(context.WithoutCancel(ctx))
@@ -208,7 +300,7 @@ func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, s
 	}()
 
 	if r.heartbeatEvery > 0 {
-		heartbeatCtx, cancelHeartbeat := context.WithCancel(ctx)
+		heartbeatCtx, cancelHeartbeat := context.WithCancel(polls)
 		heartbeatDone := make(chan struct{})
 		go func() {
 			defer close(heartbeatDone)
@@ -234,14 +326,18 @@ func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, s
 	}
 
 	results := make(chan error, cap(r.workflowSlot)+cap(r.activitySlot)+2)
-	pollers := r.startPollers(ctx, taskContext, abandonActivity, results)
+	pollers := r.startPollers(polls, taskContext, abandonActivity, results)
 	if pollers == 0 {
 		return errors.New("worker has no workflow or activity handlers")
 	}
 
 	var failure error
 	for range pollers {
-		if err := <-results; err != nil {
+		err := <-results
+		if errors.Is(err, errRegistrationUnknown) {
+			stopPolls(err)
+			forgotten()
+		} else if err != nil {
 			failure = errors.Join(failure, err)
 			stop(err)
 		}
@@ -249,7 +345,7 @@ func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, s
 	if refused := refusedTokenCause(ctx); refused != nil {
 		return refused
 	}
-	if failure == nil && ctx.Err() == nil {
+	if failure == nil && ctx.Err() == nil && polls.Err() == nil {
 		return errors.New("worker has no remaining task slots")
 	}
 	return failure
@@ -319,6 +415,10 @@ func (r *Registration) poll(pollContext, taskContext context.Context, gate *toke
 		}
 		if pollContext.Err() != nil {
 			r.lost.add(task.activity, err)
+			if worked && errors.Is(context.Cause(pollContext), errRegistrationUnknown) {
+				r.logger.WarnContext(pollContext, "The Server took no result of a task from before it lost this Go worker",
+					append(append([]any{"worker_id", r.workerID}, task.attrs()...), failureAttrs(err)...)...)
+			}
 			return nil
 		}
 		if errors.Is(err, errWorkflowSlotRetired) || errors.Is(err, errQuerySlotRetired) || errors.Is(err, errUpdateValidationSlotRetired) {
@@ -339,6 +439,9 @@ func (r *Registration) poll(pollContext, taskContext context.Context, gate *toke
 			continue
 		}
 		var request *transport.Error
+		if errors.As(err, &request) && request.Code == "worker_not_registered" {
+			return fmt.Errorf("%w: %w", errRegistrationUnknown, err)
+		}
 		if !errors.As(err, &request) || (request.StatusCode != 0 && request.StatusCode != http.StatusTooManyRequests && request.StatusCode < http.StatusInternalServerError) {
 			return err
 		}
