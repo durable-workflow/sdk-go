@@ -65,7 +65,9 @@ func (selection Selection) CancelLosers() error {
 //
 // If a member is already decided when Select runs, because its signal has
 // arrived or its predicate is true, it wins at once, the first one in the
-// list. Select then starts nothing, and CancelLosers has nothing to cancel.
+// list. Select then starts nothing, and CancelLosers has nothing to cancel. So
+// when the signal has already arrived, the child workflow doesn't start. If it
+// has to run in any case, call it after Select with [CallChildWorkflow].
 //
 // A losing child, or each child of a losing group, keeps running under its
 // parent-close policy. A timer that loses to a child, a group or a

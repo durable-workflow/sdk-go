@@ -53,10 +53,16 @@ func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, v
 		return result, r.fault
 	}
 	if selectionPairAdded(members[0].Kind, members[1].Kind) && !r.admitsSelectionPair(members[0].Kind, members[1].Kind) {
-		// Refused before anything starts, as workflow.Select refuses an
-		// unknown pair. Nothing is recorded.
-		return result, fmt.Errorf("workflow selection of a %s and a %s requires a Server that lists the pair in "+
-			"selection_member_pairs (Native 3.67.0 or later)", members[0].Kind, members[1].Kind)
+		decided, err := r.decidedByCondition(members, view)
+		if err != nil {
+			return result, err
+		}
+		if !decided {
+			// Refused before anything starts, as workflow.Select refuses an
+			// unknown pair. Nothing is recorded.
+			return result, fmt.Errorf("workflow selection of a %s and a %s requires a Server that lists the pair in "+
+				"selection_member_pairs (Native 3.67.0 or later)", members[0].Kind, members[1].Kind)
+		}
 	}
 	base := r.nextSequence()
 	var leaves []selectionLeaf

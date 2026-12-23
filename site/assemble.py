@@ -176,6 +176,9 @@ def render(chrome: dict[str, str], *, title: str, description: str, body: str, b
            canonical: str | None = None) -> str:
     head_extra = (f'  <link rel="canonical" href="{canonical}">\n' if canonical
                   else '  <meta name="robots" content="noindex">\n')
+    if canonical:
+        head_extra += template('share.html').substitute(
+            title=escape(title, quote=True), description=escape(description, quote=True), url=canonical)
     return template('page.html').substitute(
         title=escape(title), description=escape(description, quote=True), head_extra=head_extra,
         body_class=body_class, body=body.strip('\n'), **chrome)
@@ -209,8 +212,8 @@ def landing_page(pages: list[Page], modules: list[Module], go_version: str, chro
         version_number=modules[0].version.removeprefix('v'), sdk_version=modules[0].version,
         go_version=escape(go_version), modules='\n'.join(items))
     return render(chrome, title=SITE_NAME, body=body, body_class='dw-landing', canonical=f'{ORIGIN}/',
-                  description='Build and replay durable workflows in Go with the Durable Workflow '
-                              'client and worker SDK.')
+                  description='Write a process with many steps as ordinary Go code. After a crash or a '
+                              'deploy, it carries on where it stopped.')
 
 
 def not_found_page(chrome: dict[str, str]) -> str:
