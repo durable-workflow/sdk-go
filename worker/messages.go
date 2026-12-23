@@ -59,8 +59,6 @@ type messageLog struct {
 	receipts map[string]*signalReceipt
 	updates  map[string]*workflowUpdate
 	messages []*workflowMessage
-	// shift is how far the current event is read before its recorded place.
-	shift int
 }
 
 func newMessageLog() *messageLog {
@@ -96,7 +94,7 @@ func (log *messageLog) applySignal(event historyEvent, payload signalPayload, st
 		return nil
 	}
 	log.messages = append(log.messages, &workflowMessage{
-		applied: event.Sequence - log.shift, taskID: selectionTaskID(event.TaskID), signal: receipt,
+		applied: event.Sequence, taskID: selectionTaskID(event.TaskID), signal: receipt,
 		kept: !conditionOpen(steps), late: appliedLate(payload, steps),
 	})
 	return nil

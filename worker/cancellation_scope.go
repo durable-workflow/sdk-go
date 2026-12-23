@@ -795,8 +795,7 @@ func (r *workflowReplay) requestScopeDelivery(kind, scope string, sequence int, 
 	if target == nil {
 		return nil
 	}
-	if step != nil && step.resolvedAt != 0 && step.resolvedAt < target.request.event {
-		// The operation finished before the request.
+	if step != nil && step.passed(target.request.event) {
 		return nil
 	}
 	if step != nil && r.cursor == len(r.steps)-1 && r.observing && r.runOpen {

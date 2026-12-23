@@ -149,7 +149,6 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 	for order.more() {
 		i := order.next()
 		event := history[i]
-		log.shift = order.places[event.Sequence]
 		var payload stepEvent
 		if err := json.Unmarshal(event.Payload, &payload); err != nil {
 			return nil, nil, errors.New("invalid workflow history payload")
@@ -160,7 +159,7 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			}
 			event.Recorded = payload.ReusedRecordedAt
 		}
-		if payload.Index > len(steps)+len(heldRequests) && !messageEvent(event.Kind) && awaitsMessage(steps) && order.messageFirst(i) {
+		if event.Kind == "CancellationScopeOpened" && awaitsSignal(steps) && order.signalFirst(i) {
 			continue
 		}
 		if len(heldRequests) != 0 && payload.Index > len(steps) {

@@ -455,15 +455,23 @@ func (r *workflowReplay) cancellationAtWait(step replayStep) error {
 	if step.cancellation != nil {
 		return r.replayCancellation(step.cancellation)
 	}
-	if r.observedRequest != 0 && r.cursor == len(r.steps)-1 && step.resolvedAt >= r.observedRequest {
+	if r.observedRequest != 0 && r.cursor == len(r.steps)-1 && step.resolvedAt != 0 && !step.passed(r.observedRequest) {
 		// The operation ended after the request, so the workflow gets the
 		// cancellation there and not the outcome.
 		return r.yield(nil)
 	}
-	if r.cancellation != nil && (step.resolvedAt == 0 || step.resolvedAt >= r.cancellation.request) {
+	if r.cancellation != nil && !step.passed(r.cancellation.request) {
 		return r.requestCancellation(step.cancellationKind())
 	}
 	return nil
+}
+
+// passed reports whether the workflow has left the step, for a cancellation
+// that was requested at the given place in history. That's so when the step
+// ended before. A condition ends in the workflow's own task, which goes on
+// from it, also when the request arrives during that task.
+func (step replayStep) passed(request int) bool {
+	return step.resolvedAt != 0 && (step.resolvedAt < request || step.condition != nil && !step.condition.fired && step.waitStop == nil)
 }
 
 func (r *workflowReplay) requestCancellation(kind string) error {

@@ -162,7 +162,8 @@ func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, v
 		}
 	}
 	history := block[0].selectionHistory
-	if cancel := r.cancellation; cancel != nil && cancel.delivery == 0 &&
+	decided := condition != nil && history.resolvedAt != 0 && history.winner == condition.member && !r.steps[history.condition-1].condition.fired
+	if cancel := r.cancellation; cancel != nil && cancel.delivery == 0 && !decided &&
 		(history.resolvedAt == 0 || history.resolvedAt >= cancel.request) {
 		return result, r.requestGroupCancellation(base, len(leaves))
 	}

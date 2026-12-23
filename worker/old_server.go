@@ -63,7 +63,7 @@ func (log *messageLog) recordConditionSignal(event historyEvent, payload stepEve
 		return
 	}
 	delete(log.receipts, payload.ConditionSignalID)
-	log.messages = append(log.messages, &workflowMessage{applied: event.Sequence - log.shift - 1, signal: receipt, kept: lost, late: lost})
+	log.messages = append(log.messages, &workflowMessage{applied: event.Sequence - 1, signal: receipt, kept: lost, late: lost})
 }
 
 // continueCondition links a wait to the one it goes on from, if there is one.

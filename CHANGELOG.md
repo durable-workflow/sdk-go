@@ -81,11 +81,14 @@ no repair.
   with "workflow changed the activity type or options", "workflow changed delay" or a similar text.
   Now the step keeps its recorded options, and the new ones apply from the next call on.
 - **A workflow opened a cancellation scope directly after a signal it had waited for.** The log said
-  "cancellation scope opening is outside sequential replay order".
+  "cancellation scope opening is outside sequential replay order". This also happened after a condition
+  that a signal had made true. A run that already stands still behind such a condition doesn't go on;
+  terminate it.
 - **You cancelled a run with `RequestCancellation` that had passed a race** with a condition, a signal
   or a child workflow, or a `Parallel` of conditions. The log said "without cancellation delivery".
   If the cleanup time is over, such a run has closed without its cleanup.
-- **A signal without an argument** reached a workflow that waits for a `Signal[durableworkflow.Unit]`.
+- **Somebody sent a signal without an argument** to a workflow that waits for a
+  `Signal[durableworkflow.Unit]`. The log said "Go signals require exactly one input argument".
 
 Also fixed:
 
