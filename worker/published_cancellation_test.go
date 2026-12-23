@@ -127,16 +127,23 @@ func TestPublishedServerCancelsAroundRaces(t *testing.T) {
 				}
 				var run *client.Handle[string]
 				var requested sync.Once
-				request := func() {
+				request := func() (first bool) {
 					requested.Do(func() {
+						first = true
 						if _, err := run.Cancel(ctx, client.CancelOptions{Reason: "enough"}); err != nil {
 							t.Error(err)
 						}
 					})
+					return first
 				}
 				var registry worker.Registry
 				if err := errors.Join(
 					worker.RegisterWorkflow(&registry, flow, func(ctx workflow.Context, in input) (string, error) {
+						// The next task brings the cancellation before the first step. A run that no
+						// worker has taken yet would close at once.
+						if moment == "before" && request() {
+							panic("the first task ends without a step")
+						}
 						ctx = workflow.WithValue(ctx, countKey{}, &count{})
 						err := race(ctx, in)
 						if err != nil && strings.HasSuffix(name, "in a scope") {
@@ -184,9 +191,6 @@ func TestPublishedServerCancelsAroundRaces(t *testing.T) {
 						}
 						time.Sleep(100 * time.Millisecond)
 					}
-				}
-				if moment == "before" {
-					request()
 				}
 				running := worker.New(&registry, worker.Config{Endpoint: endpoint, Token: token, TaskQueue: queue, WorkerID: queue})
 				workerCtx, stop := context.WithCancel(context.Background())
