@@ -222,9 +222,9 @@ jobs:
         GOFLAGS: -mod=readonly
     services:
       native:
-        # Native 3.74.0 with its default settings. The CLI's development
+        # Native 3.76.0 with its default settings. The CLI's development
         # server, which the other live tests use, advertises less.
-        image: ghcr.io/durable-workflow/server@sha256:ab0ee33d50f426e328b998ba6d1dd33452319bb39a587b95fe8c7087d571742b
+        image: ghcr.io/durable-workflow/server@sha256:4a7932369462bc6dadf3c3abc1775adda274ad9586e6b401c8ffbffaea41c7a3
         env:
           DB_CONNECTION: sqlite
           DW_AUTH_TOKEN: ci-${{ github.run_id }}-${{ github.run_attempt }}
