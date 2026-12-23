@@ -20,6 +20,7 @@ import shutil
 from pathlib import Path
 from string import Template
 
+from asset_versions import version_assets
 from example_excerpt import excerpt, render as render_code
 
 SITE = Path(__file__).resolve().parent
@@ -245,6 +246,7 @@ def assemble(fragments: Path, modules: list[Module], go_version: str, highlight_
     write(output / '404.html', not_found_page(chrome))
     for page in pages:
         write(output / page.url.strip('/') / INDEX, reference_page(page, pages, modules, chrome))
+    version_assets(output)
     build = {
         'site': HOST,
         'go': go_version,
