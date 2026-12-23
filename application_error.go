@@ -5,6 +5,9 @@ import "errors"
 // ApplicationError is a failure with a portable type and retry decision.
 // Details use the SDK payload mapping. Cause is available through Go's
 // errors.Is and errors.As within the process.
+//
+// Any other error that an activity returns is reported with the type
+// GoActivityFailure, and one that a workflow returns with GoWorkflowFailure.
 type ApplicationError struct {
 	Type         string
 	Message      string

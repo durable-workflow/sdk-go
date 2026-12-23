@@ -1,4 +1,3 @@
-// Package workflow provides replay-safe types for workflow and handler code.
 package workflow
 
 import (

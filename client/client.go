@@ -1,4 +1,3 @@
-// Package client provides the control-plane client for Durable Workflow.
 package client
 
 import (
