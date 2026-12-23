@@ -104,3 +104,20 @@ func stopWorkflow(_ durable.Context, stopProcess bool) {
 
 	runtime.Goexit() // want "runtime.Goexit terminates the workflow goroutine"
 }
+
+func dropsSteps(ctx Context) error {
+	durable.Sleep(ctx, time.Second)                                                    // want "nothing reads the error of this step"
+	durable.CallChildWorkflowWithOptions(ctx, "child", durable.ChildWorkflowOptions{}) // want "nothing reads the error of this step"
+	(durable.PrepareTimer(time.Second))                                                // want "a prepared step doesn't run by itself"
+	durable.PrepareSignal[int]("approve")                                              // want "a prepared step doesn't run by itself"
+	durable.PrepareTimer(time.Second).Get(ctx)                                         // want "nothing reads the error of this step"
+	_ = durable.Sleep(ctx, time.Second)
+	_ = durable.PrepareTimer(time.Second)
+	ctx.Now()
+	helperWithError()
+	timer := durable.PrepareTimer(time.Second)
+	_, err := durable.Select(ctx, timer)
+	return err
+}
+
+func helperWithError() error { return nil }

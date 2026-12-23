@@ -20,8 +20,13 @@ type ReadOnlyContext workflowcontext.ReadOnlyContext
 
 func (ctx Context) state() workflowcontext.Context { return workflowcontext.Context(ctx) }
 
-// Now returns the workflow's replayed time. It advances only at durable
-// operations, so every replay of the same history sees the same values.
+// Now returns the workflow's replayed time: when the last durable operation
+// ended, or after AwaitSignal when the signal arrived. It stays the same until
+// the next operation, so every replay of the same history sees the same values.
+//
+// After AwaitCondition returns true, it is still the time before the wait. To
+// know when a signal or update made the condition true, record the time with
+// SideEffect and time.Now.
 func (ctx Context) Now() time.Time { return ctx.state().Now() }
 
 // Logger returns the worker's logger with workflow and task identity.

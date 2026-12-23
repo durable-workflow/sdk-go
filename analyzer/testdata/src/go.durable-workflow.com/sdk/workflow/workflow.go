@@ -30,6 +30,7 @@ type Selection struct{}
 func All[T any](Context, ...*Future[T]) ([]T, error)  { return nil, nil }
 func Select(Context, ...Awaitable) (Selection, error) { return Selection{}, nil }
 func PrepareTimer(time.Duration) *Future[struct{}]    { return nil }
+func PrepareSignal[T any](string) (*Future[T], error) { return nil, nil }
 func Parallel[T any](Context, ...func(Context) (T, error)) ([]T, error) {
 	return nil, nil
 }
