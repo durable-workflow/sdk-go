@@ -68,6 +68,23 @@ func (r *workflowReplay) decidedBySignal(members []workflowcontext.SelectMember,
 	return -1, nil
 }
 
+// decidedByCondition reports whether a condition member already holds. Such a
+// selection starts nothing and records nothing. It needs nothing of the
+// Server, and on replay the next recorded step is the one after it.
+func (r *workflowReplay) decidedByCondition(members []workflowcontext.SelectMember, view workflowcontext.ReadOnlyContext) (bool, error) {
+	for _, member := range members {
+		if member.Kind != "condition" || member.Predicate == nil || len(r.updateHandlers) != 0 || r.claimedUpdate != nil {
+			continue
+		}
+		if err := r.applyDeliveredSignals(view); err != nil {
+			return false, err
+		}
+		holds := r.evaluateCondition(member.Predicate)
+		return holds && r.fault == nil, r.fault
+	}
+	return false, nil
+}
+
 // undeliveredSignals returns the names of the signals that history has
 // received and not yet applied. Native delivers each of them in a workflow
 // task of its own, except the one that the current task claims.

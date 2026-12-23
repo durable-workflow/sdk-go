@@ -6,6 +6,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.23.2] - 2026-12-23
+
+**A race between a timer and a condition no longer blocks the run if the condition is
+already true.**
+
+- **Who is affected:** v1.17.0 to v1.23.1, if a workflow calls `workflow.Select` with
+  `PrepareTimer` and `PrepareCondition`, the condition is already true at that moment, and
+  the workflow takes another step after the race. For example, an approval arrives during
+  the activity before the race.
+- **How to recognize it:** the run stays open. Its workflow tasks fail with "workflow
+  selection of a timer and a condition requires a Server that lists the pair in
+  selection_member_pairs", although your Server is 3.67.0 or later.
+- **What to do:** upgrade the workers. A blocked run goes on by itself within a minute.
+
+### Fixed
+
+- Such a race ends at once, and replay finds its place in the history again. The Server
+  records nothing of it, so replay took the step after the race for a refused one
+  ([.github#942](https://github.com/durable-workflow/.github/issues/942)).
+
 ## [1.23.1] - 2026-12-23
 
 **A race that is already decided when it begins ends at once, and no longer blocks
@@ -30,8 +50,9 @@ the run.**
 - If a signal of `workflow.Select` has arrived before the race begins, it wins at once,
   the first one in the list if there are two. The race starts nothing, as with a condition
   that is already true. That also holds for a signal that the Server hasn't delivered
-  yet, for example after `SignalWithStart`. The worker records which signal won, as a side effect in the run's
-  history. A race that an earlier release started replays as it was recorded
+  yet, for example after `SignalWithStart`. The worker records which signal won,
+  as a side effect in the run's history. A race that an earlier release started replays
+  as it was recorded
   ([.github#942](https://github.com/durable-workflow/.github/issues/942)).
 - A race that follows a decided one with the same members is replayed as its own.
 - `CancelLosers` returns no error if the race was decided when it began and the loser is a
