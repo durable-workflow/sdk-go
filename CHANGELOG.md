@@ -61,15 +61,36 @@ this SDK needs Durable Workflow Server 3.77.0 or later, and the Server at http:/
 
 ### Fixed
 
-- A run that had passed a `Select` with a condition, a signal or a child, or a `Parallel` of
-  conditions, could no longer be cancelled with `RequestCancellation`. Every workflow task failed
-  with "require a workflow without cancellation delivery", and the run closed without its cleanup
-  when its cleanup time was over. It's now cancelled normally, also while it waits there.
+- A run that is cancelled with `RequestCancellation` while it waits in a `Select` or `Parallel` for
+  a condition, a signal or a child workflow now runs its cleanup.
 
 ### Removed
 
 - Replay of histories that the PHP workflow package exported from its own database. The
   worker replays the exports of a Server.
+
+## [1.26.2] - 2026-12-23
+
+**A run that has passed a race can be cancelled again with its cleanup.**
+
+- **Who is affected:** workflows that use `Select` with a condition, a signal or a child workflow,
+  or `Parallel` with only conditions, and that you cancel with `RequestCancellation`. It doesn't
+  matter how long ago the race ended.
+- **How to recognize it:** after the request, every workflow task of the run fails, and the error
+  in the worker's log ends with "without cancellation delivery". The run closes when its cleanup time is over, 10
+  minutes by default, and its cleanup hasn't run.
+- **What to do:** update the workers. A run whose cleanup time isn't over yet goes on by itself. In
+  a run that has closed already, the cleanup stays undone.
+- **What still doesn't work:** cancelling a run **while** it waits in such a race. It closes
+  without its cleanup, as before, and the worker's log now says why. That needs a change in the
+  Server.
+
+### Fixed
+
+- Replay refused every such race in a run with a cancellation request, also one that had ended
+  before the request. It now replays them.
+- A run that is cancelled before it reaches such a race, or a `Parallel` with child workflows, gets
+  the cancellation there.
 
 ## [1.26.1] - 2026-12-23
 
