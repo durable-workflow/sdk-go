@@ -286,6 +286,7 @@ func (run *inProcessRun) replay(workflowType string, startedAt time.Time, frame 
 		updateHandlers: run.registered.UpdateHandlers[workflowType],
 		// What a Native Server advertises.
 		prepared:         &preparedLocalSupport{groups: true, policies: []string{"try_cancel", "wait_cancellation_completed"}},
+		opensInputClock:  run.plan.inputClock,
 		anchorConditions: true, cooperativeCancellation: true, timerSelection: true, externalSignals: true,
 		selectionPairs: inProcessSelectionPairs(), groupPolicies: groupPolicies, targetBuild: true,
 		children:           childCapabilities{explicitID: true, timeoutCleanup: true},

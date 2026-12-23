@@ -279,6 +279,7 @@ type workflowReplay struct {
 	nextParallel        uint64
 	conditionBindings   []interop.ConditionBinding
 	anchorConditions    bool
+	opensInputClock     bool // new condition waits are v2
 	conditionUpdateWait string
 	prefix              []workflowCommand
 	updateHandlers      map[string]registeredHandler[workflow.Context]
@@ -357,6 +358,7 @@ type replayOptions struct {
 	updateHandlers      map[string]registeredHandler[workflow.Context]
 	signalHandlers      map[string]registeredHandler[workflow.Context]
 	anchorConditions    bool
+	opensInputClock     bool // new condition waits are v2
 	conditionUpdateWait string
 	conditionBindings   []interop.ConditionBinding
 	readConditionClock  bool
@@ -460,7 +462,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		behaviorFlags:   options.behaviorFlags,
 		embeddedHistory: options.embeddedHistory,
 		updateHandlers:  options.updateHandlers, claimedUpdate: update,
-		signalHandlers: options.signalHandlers, deliveries: recorded.deliveries, anchorConditions: options.anchorConditions,
+		signalHandlers: options.signalHandlers, deliveries: recorded.deliveries, anchorConditions: options.anchorConditions, opensInputClock: options.opensInputClock,
 		conditionUpdateWait: options.conditionUpdateWait, conditionBindings: options.conditionBindings,
 		cancellation: options.cancellation, cooperativeCancellation: options.cooperativeCancellation,
 		timerSelection: options.timerSelection, selectionPairs: options.selectionPairs, externalSignals: options.externalSignals,

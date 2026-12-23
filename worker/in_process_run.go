@@ -30,6 +30,8 @@ type inProcessPlan struct {
 	children map[string]childFake
 	open     map[string]bool
 	external map[string]*workflow.ExternalSignalError
+	// inputClock opens condition waits that move the clock, see conditionOccurrence.
+	inputClock bool
 }
 
 type childFake func(ctx context.Context, arguments *avroEnvelope) (*avroEnvelope, error)

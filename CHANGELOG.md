@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The worker understands condition waits that a later release will open. After such a wait,
+  `ctx.Now()` shows when the signal or update arrived that made the condition true. The waits
+  of this release still leave the clock at the time before the wait. If you roll back from
+  that later release, go back to this one or a newer one
+  ([.github#957](https://github.com/durable-workflow/.github/issues/957)).
+
 ## [1.25.0] - 2026-12-23
 
 **A worker survives a Server that restarts or was replaced, and a computer that slept.**

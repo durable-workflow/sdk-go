@@ -18,9 +18,27 @@ type conditionBranch struct {
 	Child uint64 `json:"child_position"`
 }
 
-func conditionOccurrence(branch []conditionBranch, ordinal uint64) string {
+// The version in a condition wait's ID says what the workflow clock shows after
+// a signal or an update has made the condition true. With v1 the clock stays at
+// the time before the wait. With v2 it shows when that signal or update arrived,
+// as after AwaitSignal. A recorded wait keeps its version.
+const (
+	keepsClockPrefix = "go:condition:v1:"
+	inputClockPrefix = "go:condition:v2:"
+)
+
+// conditionOccurrence is the ID of a new wait. This release still opens v1
+// waits, so that a worker of the release before can continue the run.
+func (r *workflowReplay) conditionOccurrence(branch []conditionBranch, ordinal uint64) string {
+	if r.opensInputClock {
+		return conditionOccurrence(inputClockPrefix, branch, ordinal)
+	}
+	return conditionOccurrence(keepsClockPrefix, branch, ordinal)
+}
+
+func conditionOccurrence(prefix string, branch []conditionBranch, ordinal uint64) string {
 	var id strings.Builder
-	id.WriteString("go:condition:v1:")
+	id.WriteString(prefix)
 	for _, member := range branch {
 		id.WriteString(strconv.FormatUint(member.Group, 10))
 		id.WriteByte('.')
@@ -38,6 +56,33 @@ type conditionFields struct {
 	Timeout    *int64 `json:"timeout_seconds,omitempty"`
 	Policy     string `json:"deadline_policy,omitempty"`
 	Budget     *int64 `json:"condition_wait_timeout_budget_seconds,omitempty"`
+}
+
+// sameWait reports whether an ID names this wait, in either version.
+func (fields conditionFields) sameWait(occurrence string) bool {
+	place := func(id string) string { return strings.Replace(id, inputClockPrefix, keepsClockPrefix, 1) }
+	return place(fields.Occurrence) == place(occurrence)
+}
+
+// follow takes the version of the same wait's recorded ID.
+func (fields *conditionFields) follow(recorded string) {
+	if fields.sameWait(recorded) {
+		fields.Occurrence = recorded
+	}
+}
+
+// clockAfterInput is the workflow clock after an input that arrived at the
+// given time has made the condition true. The Server's clock is the time that
+// history records for the wait itself, if there is one.
+func (fields conditionFields) clockAfterInput(now, arrived, server time.Time) time.Time {
+	switch {
+	case !server.IsZero():
+		return server
+	case strings.HasPrefix(fields.Occurrence, inputClockPrefix) && arrived.After(now):
+		return arrived
+	default:
+		return now
+	}
 }
 
 func makeCondition(options workflowcontext.Condition, occurrence string) (conditionFields, error) {
@@ -65,7 +110,7 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 	}
 	scope := r.takeScope()
 	ordinal := r.nextCondition
-	fields, err := makeCondition(options, conditionOccurrence(nil, ordinal))
+	fields, err := makeCondition(options, r.conditionOccurrence(nil, ordinal))
 	if predicate == nil {
 		err = errors.New("condition requires a predicate")
 	}
@@ -98,6 +143,9 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 					break
 				}
 			}
+		}
+		if first && recorded != nil {
+			fields.follow(recorded.Occurrence)
 		}
 		if first && recorded != nil && (recorded.Occurrence == fields.Occurrence || recorded.Occurrence == "") {
 			// A replay selects its recorded policy. Negotiation only controls
@@ -181,7 +229,8 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 			if len(step.updates) == 0 {
 				return false, r.conditionMismatch("recorded_command_detail_mismatch", "condition wake has no committed update for this wait", source)
 			}
-			receipt := step.updates[len(step.updates)-1].accepted.sequence
+			accepted := step.updates[len(step.updates)-1].accepted
+			receipt := accepted.sequence
 			if recorded.updateReceipt != 0 && receipt != recorded.updateReceipt {
 				return false, r.conditionMismatch("recorded_command_detail_mismatch", "condition settlement does not match its committed update", source)
 			}
@@ -196,11 +245,7 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 				if !ready {
 					return false, r.conditionMismatch("condition_wait_predicate_mismatch", "committed updates no longer satisfy the recorded condition", source)
 				}
-				clock := recorded.clock
-				if clock.IsZero() {
-					clock = r.now
-				}
-				return true, r.advanceAfterUpdates(clock)
+				return true, r.advanceAfterUpdates(fields.clockAfterInput(r.now, accepted.at, recorded.clock))
 			}
 			if !ready {
 				return false, r.yieldAfterUpdates(nil)
@@ -209,7 +254,7 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 				Type: "resolve_condition_wait", ConditionID: step.id, Satisfied: true,
 				InputReceipt: receipt, source: source,
 			})
-			return true, r.advanceAfterUpdates(r.now)
+			return true, r.advanceAfterUpdates(fields.clockAfterInput(r.now, accepted.at, time.Time{}))
 		}
 		if step.resolved.IsZero() {
 			return false, r.yield(nil)
@@ -240,7 +285,7 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 			r.fault = err
 			return false, err
 		}
-		wakeClock = recorded.clock
+		wakeClock = fields.clockAfterInput(r.now, recorded.signal.at, recorded.clock)
 		fields.Timeout = remainingConditionTime(deadline, recorded.signal.at, options.Timeout)
 		first = false
 	}

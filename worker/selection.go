@@ -33,6 +33,7 @@ type selectionCondition struct {
 	fields    conditionFields
 	predicate func() bool
 	budget    time.Duration
+	wokenAt   time.Time // when the last signal that woke it arrived
 }
 
 func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, view workflowcontext.ReadOnlyContext, source workflowcontext.Source) (workflowcontext.Selection, error) {
@@ -164,6 +165,7 @@ func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, v
 			matches = matches && step.condition != nil
 			if matches {
 				// A replay keeps the recorded deadline policy.
+				condition.fields.follow(step.condition.Occurrence)
 				condition.fields.Policy, condition.fields.Budget = step.condition.Policy, step.condition.Budget
 				if err := r.matchCondition(condition.fields, *step.condition, condition.budget, source); err != nil {
 					return result, err
@@ -217,6 +219,7 @@ func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, v
 	switch {
 	case liveCondition:
 		result.Satisfied = true
+		clock = condition.fields.clockAfterInput(r.now, condition.wokenAt, time.Time{})
 	case history.resolvedAt == 0:
 		// A live signal winner.
 		for _, step := range block {
@@ -299,7 +302,7 @@ func (r *workflowReplay) prepareSelectionCondition(condition *selectionCondition
 		r.fault = errors.New("selections with a condition member require a workflow without update handlers")
 		return false, r.fault
 	}
-	fields, err := makeCondition(member.Condition, conditionOccurrence(nil, r.nextCondition))
+	fields, err := makeCondition(member.Condition, r.conditionOccurrence(nil, r.nextCondition))
 	if err == nil && member.Predicate == nil {
 		err = errors.New("condition requires a predicate")
 	}
@@ -394,6 +397,7 @@ func (r *workflowReplay) selectionConditionWakes(condition *selectionCondition, 
 			// The wake follows another member's win.
 			return span, false, nil
 		}
+		condition.wokenAt = wake.at
 		if err := r.applyConditionSignal(wake, view); err != nil {
 			r.fault = err
 			return span, false, err
@@ -471,10 +475,7 @@ func (r *workflowReplay) selectionWinnerOutcome(result *workflowcontext.Selectio
 		if !winner.condition.fired {
 			// The wake replay evaluated the predicate before the win.
 			result.Satisfied = true
-			if !winner.condition.clock.IsZero() {
-				return winner.condition.clock, nil
-			}
-			return r.now, nil
+			return condition.fields.clockAfterInput(r.now, condition.wokenAt, winner.condition.clock), nil
 		}
 		// A timeout evaluates the predicate at the fired clock.
 		if winner.resolved.Before(r.now) {
