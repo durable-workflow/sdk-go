@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	dw "go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
@@ -58,6 +59,8 @@ type messageLog struct {
 	receipts map[string]*signalReceipt
 	updates  map[string]*workflowUpdate
 	messages []*workflowMessage
+	// shift is how far the current event is read before its recorded place.
+	shift int
 }
 
 func newMessageLog() *messageLog {
@@ -93,7 +96,7 @@ func (log *messageLog) applySignal(event historyEvent, payload signalPayload, st
 		return nil
 	}
 	log.messages = append(log.messages, &workflowMessage{
-		applied: event.Sequence, taskID: selectionTaskID(event.TaskID), signal: receipt,
+		applied: event.Sequence - log.shift, taskID: selectionTaskID(event.TaskID), signal: receipt,
 		kept: !conditionOpen(steps), late: appliedLate(payload, steps),
 	})
 	return nil
@@ -302,6 +305,9 @@ func (receipt *signalReceipt) read(ctx context.Context, reader replayPayloadRead
 // that takes it.
 func (r *workflowReplay) decodeSignal(receipt *signalReceipt, destination any) error {
 	arguments, err := receipt.read(r.taskContext, r.reader)
+	if _, unit := destination.(*dw.Unit); unit && err == nil && len(arguments) == 0 {
+		return nil
+	}
 	if err == nil && len(arguments) != 1 {
 		err = errors.New("Go signals require exactly one input argument")
 	}

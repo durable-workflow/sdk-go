@@ -496,6 +496,39 @@ func (r *workflowReplay) requestGroupCancellation(base, span int) error {
 	return r.yield(nil)
 }
 
+// cancelBeforeWaits asks for a pending cancellation at a race or group with a
+// condition, a signal or a child that hasn't started. One that ended before
+// the request is replayed. The Server can't deliver at one that is open.
+func (r *workflowReplay) cancelBeforeWaits(base, span int) error {
+	if r.cancellation == nil || r.cancellation.delivery != 0 {
+		return nil
+	}
+	if r.cursor == len(r.steps) {
+		return r.requestGroupCancellation(base, span)
+	}
+	if r.steps[r.cursor].cancellation != nil || r.leftBeforeRequest() {
+		return nil
+	}
+	r.fault = errors.New("the Server can't cancel a run while it waits in Select or Parallel for a condition, a signal or a child")
+	return r.fault
+}
+
+// leftBeforeRequest reports whether the race or the group of conditions at
+// the cursor ended before the run's cancellation was requested.
+func (r *workflowReplay) leftBeforeRequest() bool {
+	first := r.steps[r.cursor]
+	before := func(sequence int) bool { return sequence != 0 && sequence < r.cancellation.request }
+	if history := first.selectionHistory; history != nil {
+		return before(history.resolvedAt)
+	}
+	for _, step := range r.steps[r.cursor:] {
+		if group := step.parallelCondition; group.base != 0 && group.base == first.parallelCondition.base && !before(step.resolvedAt) {
+			return false
+		}
+	}
+	return true
+}
+
 // groupCancellation replays a delivery recorded at the group that starts at
 // base, or reports that none was recorded there.
 func (r *workflowReplay) groupCancellation(base, span int, source workflowcontext.Source) (bool, error) {

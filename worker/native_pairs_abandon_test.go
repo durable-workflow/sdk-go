@@ -187,11 +187,15 @@ var abandonCases = []string{"before", "after", "open"}
 // scope's cancellation. after then waits for a finish signal, during which
 // the activity completes. open returns while the activity still runs.
 func abandonScoped(ctx workflow.Context, in abandonInput) (string, error) {
+	return abandonScopedWith(ctx, in, workflow.ActivityCancellationAbandon)
+}
+
+func abandonScopedWith(ctx workflow.Context, in abandonInput, policy workflow.ActivityCancellationPolicy) (string, error) {
 	var got string
 	err := workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
 		var err error
 		got, err = workflow.CallActivityWithOptions(ctx, abandonSlow, in, workflow.ActivityOptions{
-			CancellationPolicy: workflow.ActivityCancellationAbandon, ScheduleToCloseTimeout: time.Minute,
+			CancellationPolicy: policy, ScheduleToCloseTimeout: time.Minute,
 			RetryPolicy: &workflow.ActivityRetryPolicy{MaxAttempts: 1},
 		})
 		return err

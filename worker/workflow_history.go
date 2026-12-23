@@ -144,9 +144,12 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 		if event.Sequence != i+1 {
 			return nil, nil, errors.New("workflow history sequence is incomplete or reordered")
 		}
-		if i < start {
-			continue
-		}
+	}
+	order := newReplayOrder(history, start)
+	for order.more() {
+		i := order.next()
+		event := history[i]
+		log.shift = order.places[event.Sequence]
 		var payload stepEvent
 		if err := json.Unmarshal(event.Payload, &payload); err != nil {
 			return nil, nil, errors.New("invalid workflow history payload")
@@ -156,6 +159,9 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 				return nil, nil, errors.New("reused workflow history has inconsistent redrive provenance")
 			}
 			event.Recorded = payload.ReusedRecordedAt
+		}
+		if payload.Index > len(steps)+len(heldRequests) && !messageEvent(event.Kind) && awaitsMessage(steps) && order.messageFirst(i) {
+			continue
 		}
 		if len(heldRequests) != 0 && payload.Index > len(steps) {
 			steps, heldRequests = append(steps, heldRequests...), nil

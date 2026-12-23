@@ -102,9 +102,6 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 		}
 		return false, r.wrongCondition(wait)
 	}
-	if err := r.matchConditionTimeout(wait, r.steps[r.cursor]); err != nil {
-		return false, err
-	}
 	for r.steps[r.cursor].condition.next != 0 {
 		if err := r.advance(r.now); err != nil {
 			return false, err
@@ -252,14 +249,6 @@ func (r *workflowReplay) matchCondition(wait *conditionWait, step replayStep) er
 		return r.conditionMismatch("condition_wait_key_mismatch", "workflow changed the recorded condition key", wait.source)
 	case wait.fields.Revision != recorded.Revision:
 		return r.conditionMismatch("condition_wait_definition_history_mismatch", "workflow changed the recorded predicate revision", wait.source)
-	}
-	return r.matchConditionTimeout(wait, step)
-}
-
-func (r *workflowReplay) matchConditionTimeout(wait *conditionWait, step replayStep) error {
-	authored, recorded := wait.fields.Timeout, step.condition.Timeout
-	if (authored == nil) != (recorded == nil) || authored != nil && *authored != *recorded {
-		return r.conditionMismatch("condition_wait_timeout_delay_mismatch", "workflow changed the recorded condition timeout", wait.source)
 	}
 	return nil
 }

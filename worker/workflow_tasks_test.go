@@ -597,7 +597,7 @@ func TestRunOneWorkflowReportsHistoryMismatchThroughTheTypedReason(t *testing.T)
 	claim.LastSequence = 3
 	var reports atomic.Int32
 	worker := newWorkflowTaskHTTPWorker(t, func(ctx workflow.Context, _ durableworkflow.Unit) (string, error) {
-		return "", workflow.Sleep(ctx, 2*time.Second)
+		return workflow.SideEffect(ctx, func() (string, error) { return "", nil })
 	}, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case workflowTaskPath + "/poll":
@@ -617,8 +617,8 @@ func TestRunOneWorkflowReportsHistoryMismatchThroughTheTypedReason(t *testing.T)
 			if err != nil || body.workflowFence != claim.workflowFence ||
 				body.Failure.Type != "GoWorkflowTaskFailure" ||
 				body.Failure.Message != "Go workflow command does not match history" ||
-				body.Failure.Reason != "timer_delay_mismatch" ||
-				!strings.Contains(body.Failure.Stack, "timer with 2s delay") {
+				body.Failure.Reason != "recorded_command_mismatch" ||
+				!strings.Contains(body.Failure.Stack, "side effect") {
 				t.Errorf("unexpected workflow failure report %+v, %v", body, err)
 			}
 			_, _ = io.WriteString(w, `{"recorded":true}`)
@@ -629,7 +629,7 @@ func TestRunOneWorkflowReportsHistoryMismatchThroughTheTypedReason(t *testing.T)
 	})
 	worked, err := worker.RunOneWorkflow(t.Context())
 	var mismatch *ShapeMismatch
-	if !worked || reports.Load() != 1 || !errors.As(err, &mismatch) || mismatch.Reason != "timer_delay_mismatch" {
+	if !worked || reports.Load() != 1 || !errors.As(err, &mismatch) || mismatch.Reason != "recorded_command_mismatch" {
 		t.Fatalf("unexpected worker result, worked=%v reports=%d fault=%v", worked, reports.Load(), err)
 	}
 }

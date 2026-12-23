@@ -49,7 +49,6 @@ go get go.durable-workflow.com/sdk@v1.27.0 go.durable-workflow.com/sdk/integrati
     A local activity and a child workflow keep one attempt.
   - `RunWorkflowInProcess` retries in the same way. A fake that fails 100 times in a row ends
     the test with an error that says what to set.
-  - You can change the retry policy in the code while runs are open. Replay no longer compares it.
   - The worker's log says when a failed activity runs again.
 - **A condition is checked by the worker with everything that has arrived.** One workflow task
   brings a step's result and all signals and updates before it. The worker runs their handlers in
@@ -59,6 +58,11 @@ go get go.durable-workflow.com/sdk@v1.27.0 go.durable-workflow.com/sdk/integrati
     condition. `AwaitSignal` still returns a signal that came while the workflow waited for
     something else.
   - A condition that is already true is recorded in history.
+- **You can change the options of a step while runs are open.** Replay compares the type and the order
+  of the steps, their names and arguments, a child's own workflow ID, and a condition's key and
+  revision. It no longer notices two swapped timers, or two swapped calls of the same activity with
+  equal arguments. `AllSettled` in place of `All` is still another step. `ShapeMismatch.Reason` no
+  longer has the value `timer_delay_mismatch`.
 - A worker checks the Server's version once, when it starts. Before, it asked for each
   feature separately, and a workflow could fail in the middle of a run because the Server
   lacked one. A Server built from source, version `0.0.0`, passes the check.
@@ -68,36 +72,32 @@ go get go.durable-workflow.com/sdk@v1.27.0 go.durable-workflow.com/sdk/integrati
 
 ### Fixed
 
-- A run that is cancelled with `RequestCancellation` while it waits in a `Select` or `Parallel` for
-  a condition, a signal or a child workflow now runs its cleanup.
+These faults stopped open runs: every new workflow task failed, and the log showed the error. A run
+that stands still because of one of them goes on once the Server and the worker are updated. It needs
+no repair.
+
+- **You changed an option of a step that is already in the history,** such as a timeout, a task queue,
+  a policy, the duration of a timer or the time limit of a condition. The log said `shape_mismatch`
+  with "workflow changed the activity type or options", "workflow changed delay" or a similar text.
+  Now the step keeps its recorded options, and the new ones apply from the next call on.
+- **A workflow opened a cancellation scope directly after a signal it had waited for.** The log said
+  "cancellation scope opening is outside sequential replay order".
+- **You cancelled a run with `RequestCancellation` that had passed a race** with a condition, a signal
+  or a child workflow, or a `Parallel` of conditions. The log said "without cancellation delivery".
+  If the cleanup time is over, such a run has closed without its cleanup.
+- **A signal without an argument** reached a workflow that waits for a `Signal[durableworkflow.Unit]`.
+
+Also fixed:
+
+- A run that is cancelled while it waits in a `Select` or `Parallel` for a condition, a signal or a
+  child workflow runs its cleanup.
+- A query on a run whose code no longer fits its history answers with the step, the line and what to
+  do, as the worker's log does. With encrypted payloads, it answers without details.
 
 ### Removed
 
 - Replay of histories that the PHP workflow package exported from its own database. The
   worker replays the exports of a Server.
-
-## [1.26.2] - 2026-12-23
-
-**A run that has passed a race can be cancelled again with its cleanup.**
-
-- **Who is affected:** workflows that use `Select` with a condition, a signal or a child workflow,
-  or `Parallel` with only conditions, and that you cancel with `RequestCancellation`. It doesn't
-  matter how long ago the race ended.
-- **How to recognize it:** after the request, every workflow task of the run fails, and the error
-  in the worker's log ends with "without cancellation delivery". The run closes when its cleanup time is over, 10
-  minutes by default, and its cleanup hasn't run.
-- **What to do:** update the workers. A run whose cleanup time isn't over yet goes on by itself. In
-  a run that has closed already, the cleanup stays undone.
-- **What still doesn't work:** cancelling a run **while** it waits in such a race. It closes
-  without its cleanup, as before, and the worker's log now says why. That needs a change in the
-  Server.
-
-### Fixed
-
-- Replay refused every such race in a run with a cancellation request, also one that had ended
-  before the request. It now replays them.
-- A run that is cancelled before it reaches such a race, or a `Parallel` with child workflows, gets
-  the cancellation there.
 
 ## [1.26.1] - 2026-12-23
 

@@ -427,7 +427,4 @@ func TestActivityScheduleMatchesEqualArgumentsInAnyMapOrder(t *testing.T) {
 	if check(encodeHistoryValue(t, []any{map[string]int64{"a": 1, "b": 3}})) == nil {
 		t.Fatal("different arguments matched")
 	}
-	if recorded.matches("example.other", workflowcontext.ActivityOptions{}) {
-		t.Fatal("a different activity matched")
-	}
 }

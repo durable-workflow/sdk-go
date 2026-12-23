@@ -952,3 +952,20 @@ workflows and replays the exports.
 | `native-3.75.0-go-decided-race-conditions-export.json` | `317b276080a2928217319ca0c34209d5e10f5632bac419cb2251011033223675` | The same with a condition against a timer. |
 | `native-3.75.0-go-decided-race-then-step-export.json` | `cc3e8b5ebc1bb91b7f70692ce75953968190c009a637b39997a64d6336cb33d6` | A condition decides one race against a timer, and an activity follows. The Server records nothing of the race. |
 | `native-3.75.0-go-v1.23.0-race-signals-export.json` | `c9b554a6602c4bc6b6b4ea4950fd1909974b54c1d8fc7cd6a6a07e1e96d3874d` | A run by Go v1.23.0, which started the first race although the signal was there. |
+
+## A scope recorded before the message that led to it
+
+These are unmodified history exports of runs on the published Server 3.76.0. A
+signal arrives, and the workflow opens a cancellation scope with a timer directly
+after it. The Server records the scope at once and the signal when the task ends,
+so the scope stands before the signal in the history. Go v1.26.1 began the runs and
+stopped there. The worker with the fix continued them.
+`scope_behind_a_message_test.go` defines the workflow and replays the exports.
+
+| File | SHA-256 | History |
+| --- | --- | --- |
+| `native-3.76.0-scope-before-its-message-signal-export.json` | `691db7736ea5201af64a8341f2f641293d757e51bf0c481181e0e392242741af` | The workflow waits for the signal. |
+| `native-3.76.0-scope-before-its-message-condition-export.json` | `c5dd4eea5fb3ee5e423f1907e59e748de7adc4b15f7ac20d9aa3cd4f0a328d37` | The signal's handler makes a condition true. |
+| `native-3.76.0-scope-before-its-message-race-signal-export.json` | `a2c81f5ac9040c65a89e8198171e507ed9a9716ea570aa263564132dfeb3e5c5` | A race of two signals. |
+| `native-3.76.0-scope-before-its-message-race-condition-export.json` | `a23e676bd3ea3e92a17b62524bcbcf4bebdd84e2708a4acf86cbf87d2d8c9b7b` | A race of a timer and a condition. |
+| `native-3.76.0-scope-before-its-message-group-export.json` | `65655b894f9209a0c493da52967ebed750102fd3514f2e42ac20eb1e2bef3a06` | A group of two conditions. |

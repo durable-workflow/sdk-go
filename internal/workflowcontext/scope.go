@@ -25,8 +25,9 @@ type ScopeRequest struct {
 
 // ScopeRuntime is the replay-owned cancellation scope surface.
 type ScopeRuntime struct {
-	// Open records or replays a scope opening under parent.
-	Open func(parent string, shielded bool, source Source) (string, error)
+	// Open records or replays a scope opening under parent. A replay sets
+	// shielded to what history records.
+	Open func(parent string, shielded *bool, source Source) (string, error)
 	// Request records or replays a scope cancellation request.
 	Request func(scopeID string, request ScopeRequest, source Source) error
 	// Enter names the scope of the operation about to run.
@@ -61,7 +62,7 @@ func OpenScope(ctx Context, shielded bool, source Source) (Context, *Scope, erro
 	}
 	ctx.observe()
 	parent := CurrentScope(ctx.view)
-	id, err := ctx.scopes.Open(ScopeID(ctx), shielded, source)
+	id, err := ctx.scopes.Open(ScopeID(ctx), &shielded, source)
 	if err != nil {
 		return ctx, nil, err
 	}

@@ -519,6 +519,12 @@ func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, policy str
 			parallelPosition: parallelPosition{base: base, size: count, index: index}, kind: kind, nest: nestKey(paths[index][1:]),
 			policy: policy,
 		}
+		if recorded := step.parallelBarrier.policy; (recorded == groupPolicySettle) == (policy == groupPolicySettle) {
+			// Whether a failure cancels the other members is an option, and
+			// the recorded one applies. A group that waits for all its
+			// members is another call with another result.
+			member.policy = recorded
+		}
 		matches := stepLeafKind(step) == leaf && step.parallelBarrier == member
 		local := command.Type == preparedLocalGroupCommand
 		if local {
@@ -528,14 +534,10 @@ func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, policy str
 		switch {
 		case local:
 		case leaf == "activity":
-			matches = matches && step.activity.matches(command.ActivityType, entry.options)
+			matches = matches && step.activity.name == command.ActivityType
 		case leaf == "child":
 			identity := step.child.identity
-			matches = matches && identity.WorkflowType == command.WorkflowType && identity.RequestedID == entry.child.WorkflowID &&
-				childPolicy(identity.ParentClose) == childPolicy(entry.child.ParentClosePolicy) &&
-				childPolicy(identity.Cancellation) == childPolicy(entry.child.CancellationPolicy)
-		default:
-			matches = matches && step.delay == command.DelaySeconds
+			matches = matches && identity.WorkflowType == command.WorkflowType && identity.RequestedID == entry.child.WorkflowID
 		}
 		if !matches {
 			mismatch := shapeMismatch(base+index, "parallel "+leaf, step.kind(), "parallel_"+leaf+"_mismatch",

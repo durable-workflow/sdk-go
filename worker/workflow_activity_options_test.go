@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
-	"strings"
 	"testing"
 	"time"
 
@@ -116,9 +115,7 @@ func TestActivityOptionsOnWireAndReplay(t *testing.T) {
 			changed := options
 			row.change(&changed)
 			got := replay(history, &changed)
-			var mismatch *ShapeMismatch
-			if got.command != nil || !errors.As(got.err, &mismatch) ||
-				mismatch.Reason != "activity_identity_mismatch" || !strings.HasSuffix(mismatch.File, "workflow_activity_options_test.go") {
+			if got.err != nil || got.command == nil || got.command.Type != "complete_workflow" {
 				t.Fatalf("option change = %+v", got)
 			}
 		})

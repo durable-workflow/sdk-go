@@ -139,9 +139,9 @@ func TestNativeWorkerSessionExportsReplay(t *testing.T) {
 	}
 }
 
-// Replay compares each session activity's options with the session Native
-// recorded, and refuses a changed or removed session.
-func TestNativeWorkerSessionExportsRefuseAChangedSession(t *testing.T) {
+// A changed or removed session applies to later activities. A recorded
+// activity keeps the session it was scheduled with.
+func TestNativeWorkerSessionExportsReplayAChangedSession(t *testing.T) {
 	edit := func(change func(*sessionOptions)) sessionChange {
 		return func(session *sessionOptions) *sessionOptions {
 			change(session)
@@ -161,10 +161,8 @@ func TestNativeWorkerSessionExportsRefuseAChangedSession(t *testing.T) {
 	} {
 		t.Run(field, func(t *testing.T) {
 			for _, name := range sessionLiveExports {
-				err := ReplayExport(t.Context(), sessionLiveRegistry(t, change), readSessionExport(t, name))
-				var mismatch *ShapeMismatch
-				if !errors.As(err, &mismatch) || mismatch.Sequence != 1 || mismatch.Reason != "activity_identity_mismatch" {
-					t.Errorf("%s: replay with a changed session returned %v", name, err)
+				if err := ReplayExport(t.Context(), sessionLiveRegistry(t, change), readSessionExport(t, name)); err != nil {
+					t.Errorf("%s: %v", name, err)
 				}
 			}
 		})
@@ -179,49 +177,5 @@ func TestNativeWorkerSessionExportsReplayEqualRequirements(t *testing.T) {
 	}
 	if err := ReplayExport(t.Context(), sessionLiveRegistry(t, same), readSessionExport(t, "several")); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// A history without the recorded routing, as Native wrote before
-// server#1655, still replays. A recorded null or unreadable session refuses
-// an activity authored with one, and null options are Native's defaults.
-func TestWorkerSessionReplayOfHistoryWithoutRecordedRouting(t *testing.T) {
-	edit := func(remove bool, value any) func(map[string]any) {
-		return func(bundle map[string]any) {
-			for _, raw := range bundle["history_events"].([]any) {
-				payload, _ := raw.(map[string]any)["payload"].(map[string]any)
-				activity, _ := payload["activity"].(map[string]any)
-				if activity == nil {
-					continue
-				}
-				if remove {
-					delete(activity, "worker_session")
-				} else {
-					activity["worker_session"] = value
-				}
-			}
-		}
-	}
-	export := readSessionExport(t, "closed")
-	if err := ReplayExport(t.Context(), sessionLiveRegistry(t, nil), editScopeExport(t, export, edit(true, nil))); err != nil {
-		t.Fatalf("history without recorded routing: %v", err)
-	}
-	for name, value := range map[string]any{"null": nil, "unreadable": "documents:closed", "connection": map[string]any{
-		"session_id": "documents:closed", "connection": "redis", "requirements": []string{"fs:documents"},
-		"lease_seconds": 4, "ttl_seconds": 600,
-	}} {
-		err := ReplayExport(t.Context(), sessionLiveRegistry(t, nil), editScopeExport(t, export, edit(false, value)))
-		var mismatch *ShapeMismatch
-		if !errors.As(err, &mismatch) || mismatch.Reason != "activity_identity_mismatch" {
-			t.Errorf("%s recorded routing replayed: %v", name, err)
-		}
-	}
-	defaults := map[string]any{
-		"session_id": "documents:closed", "connection": nil, "queue": nil, "requirements": []string{"fs:documents", "fs:documents"},
-		"lease_seconds": 4, "ttl_seconds": 600, "max_concurrent_activities": nil, "create_if_missing": nil,
-		"allow_reacquire_after_failure": nil,
-	}
-	if err := ReplayExport(t.Context(), sessionLiveRegistry(t, nil), editScopeExport(t, export, edit(false, defaults))); err != nil {
-		t.Fatalf("history with default session options: %v", err)
 	}
 }

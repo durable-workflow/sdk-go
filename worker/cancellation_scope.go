@@ -541,11 +541,15 @@ func (r *workflowReplay) takeScope() string {
 	return scope
 }
 
-func (r *workflowReplay) openScope(parent string, shielded bool, source workflowcontext.Source) (string, error) {
+func (r *workflowReplay) openScope(parent string, authored *bool, source workflowcontext.Source) (string, error) {
 	if err := r.canRun(); err != nil {
 		return "", err
 	}
 	opening := r.cursor < len(r.steps) && r.steps[r.cursor].scopeStep != nil && !r.steps[r.cursor].scopeStep.request
+	if opening && r.steps[r.cursor].scopeStep.scope != nil {
+		*authored = r.steps[r.cursor].scopeStep.scope.shielded
+	}
+	shielded := *authored
 	if shielded {
 		parent = r.scopes.uncancelled(parent, r.cursor)
 	}
@@ -568,9 +572,9 @@ func (r *workflowReplay) openScope(parent string, shielded bool, source workflow
 			return "", r.wrongCommand("cancellation scope", step.kind(), source)
 		}
 		recorded := step.scopeStep.scope
-		if recorded == nil || recorded.parent != parent || recorded.shielded != shielded {
+		if recorded == nil || recorded.parent != parent {
 			r.fault = shapeMismatch(r.cursor+1, "cancellation scope", "cancellation scope", "recorded_command_detail_mismatch",
-				"workflow changed the scope's parent or shielding", source)
+				"workflow changed the scope's parent", source)
 			return "", r.fault
 		}
 		r.advanceReplayCursor()

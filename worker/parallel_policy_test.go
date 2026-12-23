@@ -112,8 +112,9 @@ func parallelPolicyRegistry(t *testing.T, change workflow.ParallelFailurePolicy)
 	return &registry
 }
 
-// Native 3.71.0 exports of groups under each failure policy replay, and
-// replay refuses a changed policy (sdk-go#452).
+// Native 3.71.0 exports of groups under each failure policy replay. The
+// recorded policy applies when the workflow changes what a failure does to
+// the other members. A group that waits for all its members is another call.
 func TestReplayPublishedNativeParallelPolicies(t *testing.T) {
 	for _, name := range []string{"propagate", "cancel", "settle", "settle-futures"} {
 		for _, suffix := range []string{"", "-turns"} {
@@ -129,8 +130,15 @@ func TestReplayPublishedNativeParallelPolicies(t *testing.T) {
 					"propagate": workflow.ParallelCancelRemaining, "cancel": workflow.ParallelPropagate,
 					"settle": workflow.ParallelPropagate, "settle-futures": workflow.ParallelCancelRemaining,
 				}[name]
+				err = ReplayExport(t.Context(), parallelPolicyRegistry(t, changed), export)
+				if !strings.HasPrefix(name, "settle") {
+					if err != nil {
+						t.Fatalf("replay with policy %s: %v", changed, err)
+					}
+					return
+				}
 				var mismatch *ShapeMismatch
-				if err := ReplayExport(t.Context(), parallelPolicyRegistry(t, changed), export); !errors.As(err, &mismatch) ||
+				if !errors.As(err, &mismatch) ||
 					!strings.HasPrefix(mismatch.Reason, "parallel_") {
 					t.Fatalf("replay with policy %s = %v", changed, err)
 				}

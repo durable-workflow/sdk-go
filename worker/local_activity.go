@@ -555,8 +555,8 @@ func (r *workflowReplay) callLocalActivity(name, arguments string, options workf
 	}
 	activity := step.activity
 	if activity.name != name {
-		r.fault = shapeMismatch(r.cursor+1, "local activity", "local activity", "activity_identity_mismatch",
-			"workflow changed the local activity type or retry policy", source)
+		r.fault = shapeMismatch(r.cursor+1, "local activity "+name, "local activity "+activity.name, "activity_identity_mismatch",
+			"workflow changed the local activity type", source)
 		return r.fault
 	}
 	if err := r.checkArguments(activity, "local activity", r.cursor+1, arguments, source); err != nil {

@@ -90,6 +90,12 @@ func (r *workflowReplay) pendingLocal(step replayStep, sequence int, descriptor 
 		// activity's.
 		descriptor.Arguments = &avroEnvelope{Codec: descriptor.Arguments.Codec, Blob: activity.inlineArguments}
 	}
+	if policy := activity.schedule.CancellationPolicy; policy != "" {
+		descriptor.CancellationPolicy = policy
+	}
+	if recorded := activity.schedule.Policy.ActivityRetryPolicy; recorded.MaxAttempts > 0 {
+		descriptor.RetryPolicy = &recorded
+	}
 	return preparedCall{
 		sequence: sequence, descriptor: descriptor, attempt: activity.started + 1, recover: activity.attempt != "",
 	}

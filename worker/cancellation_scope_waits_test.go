@@ -92,14 +92,6 @@ func TestScopedWaitReplayRefusesAChangedWorkflow(t *testing.T) {
 			err := inScope(ctx, func(ctx workflow.Context) error { return workflow.Sleep(ctx, time.Minute) })
 			return scopeWaitAfter(ctx, in.Case, err)
 		}},
-		// The condition wait lost its timeout.
-		"untimed condition": {"condition", func(ctx workflow.Context, in scopeWaitInput) (string, error) {
-			err := inScope(ctx, func(ctx workflow.Context) error {
-				_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "ready", Revision: "v1"}, func() bool { return false })
-				return err
-			})
-			return scopeWaitAfter(ctx, in.Case, err)
-		}},
 		// The inner scope's condition wait moved to the outer scope.
 		"moved wait": {"nested", func(ctx workflow.Context, in scopeWaitInput) (string, error) {
 			err := inScope(ctx, func(ctx workflow.Context) error {
