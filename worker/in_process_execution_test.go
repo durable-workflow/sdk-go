@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -115,10 +116,125 @@ func TestInProcessExecutionReportsAnActivityFakeError(t *testing.T) {
 	if !errors.Is(err, failure) {
 		t.Fatalf("failed fake returned err=%v", err)
 	}
-	activities := stoppedHistory(t, run.History, "StartAccepted", "WorkflowStarted", "TimerScheduled", "TimerFired", "ActivityScheduled", "ActivityStarted").Activities
-	if len(activities) != 1 || activities[0].Status != "running" || string(activities[0].Result) != "null" ||
-		len(activities[0].Attempts) != 1 || activities[0].Attempts[0].Status != "running" {
-		t.Fatalf("failed fake fabricated an activity outcome: %+v", activities)
+	if !strings.Contains(err.Error(), `"test.failing": fixture operation failed`) {
+		t.Fatalf("the error doesn't name the failed fake: %v", err)
+	}
+	if err := worker.ReplayExport(t.Context(), &registry, run.History); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The options of an activity are what a tested workflow is most likely to set,
+// and a workflow's handling of a failure is what a test is most likely about.
+func TestInProcessExecutionRetriesAndHandlesActivityFailures(t *testing.T) {
+	options := workflow.ActivityOptions{
+		TaskQueue:           "payments",
+		StartToCloseTimeout: 30 * time.Second,
+		RetryPolicy: &workflow.ActivityRetryPolicy{
+			MaxAttempts: 3, Backoff: []time.Duration{time.Second, time.Minute},
+			NonRetryableErrorTypes: []string{"CardRefused"},
+		},
+	}
+	charge := dw.Activity[dw.Unit, string]("test.charge")
+	type outcome struct {
+		Result  string
+		Failure string
+		Details string
+		Waited  int64
+	}
+	flow := dw.Workflow[dw.Unit, outcome]("test.handles-failure")
+	for _, test := range []struct {
+		name  string
+		local bool
+		fails []error
+		calls int
+		want  outcome
+	}{
+		{"succeeds at the third attempt", false, []error{errors.New("busy"), errors.New("busy")}, 3, outcome{Result: "charged at 3", Waited: 61}},
+		{"attempts used up", false, []error{errors.New("a"), errors.New("b"), errors.New("c")}, 3, outcome{Failure: "GoActivityFailure: c", Waited: 61}},
+		{"type that isn't retried", false, []error{&dw.ApplicationError{Type: "CardRefused", Message: "no funds", Details: "code 51"}}, 1, outcome{Failure: "CardRefused: no funds", Details: "code 51"}},
+		{"error that isn't retried", false, []error{&dw.ApplicationError{Type: "Closed", Message: "closed", NonRetryable: true}}, 1, outcome{Failure: "Closed: closed"}},
+		{"local, second attempt", true, []error{errors.New("busy")}, 2, outcome{Result: "charged at 2"}},
+		{"local, type that isn't retried", true, []error{&dw.ApplicationError{Type: "CardRefused", Message: "no funds", Details: "code 51"}}, 1, outcome{Failure: "CardRefused: no funds", Details: "code 51"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var registry worker.Registry
+			calls := 0
+			if err := worker.RegisterActivity(&registry, charge, func(ctx context.Context, _ dw.Unit) (string, error) {
+				calls++
+				if calls <= len(test.fails) {
+					return "", test.fails[calls-1]
+				}
+				info, _ := worker.ActivityInfoFromContext(ctx)
+				return "charged at " + strconv.Itoa(info.AttemptNumber), nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := worker.RegisterWorkflow(&registry, flow, func(ctx workflow.Context, _ dw.Unit) (outcome, error) {
+				begin := ctx.Now()
+				var result string
+				var err error
+				if test.local {
+					result, err = workflow.CallLocalActivityWithOptions(ctx, charge, dw.Unit{}, workflow.LocalActivityOptions{RetryPolicy: options.RetryPolicy})
+				} else {
+					result, err = workflow.CallActivityWithOptions(ctx, charge, dw.Unit{}, options)
+				}
+				got := outcome{Result: result, Waited: int64(ctx.Now().Sub(begin) / time.Second)}
+				var failed *dw.ActivityError
+				if errors.As(err, &failed) {
+					got.Failure = failed.Cause.Type + ": " + failed.Cause.Message
+					got.Details, _ = failed.Cause.Details.(string)
+					err = nil
+				}
+				return got, err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			run, err := worker.RunWorkflowInProcess(t.Context(), &registry, flow, dw.Unit{}, time.Unix(0, 0))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if run.Result != test.want || calls != test.calls {
+				t.Fatalf("got %+v after %d calls, want %+v after %d", run.Result, calls, test.want, test.calls)
+			}
+			if err := worker.ReplayExport(t.Context(), &registry, run.History); err != nil {
+				t.Fatal(err)
+			}
+			if calls != test.calls {
+				t.Fatal("the replay ran the fake again")
+			}
+		})
+	}
+}
+
+func TestInProcessExecutionRecordsSideEffectsAndMetadata(t *testing.T) {
+	var registry worker.Registry
+	flow := dw.Workflow[dw.Unit, int]("test.records")
+	runs := 0
+	if err := worker.RegisterWorkflow(&registry, flow, func(ctx workflow.Context, _ dw.Unit) (int, error) {
+		number, err := workflow.SideEffect(ctx, func() (int, error) { runs++; return runs, nil })
+		if err != nil {
+			return 0, err
+		}
+		if err := workflow.UpsertMemo(ctx, map[string]any{"stage": "paid"}); err != nil {
+			return 0, err
+		}
+		if err := workflow.UpsertSearchAttributes(ctx, workflow.SearchAttributeKeyword("stage", "paid")); err != nil {
+			return 0, err
+		}
+		return number, workflow.Sleep(ctx, time.Hour)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	run, err := worker.RunWorkflowInProcess(t.Context(), &registry, flow, dw.Unit{}, time.Unix(0, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Result != 1 || runs != 1 {
+		t.Fatalf("side effect ran %d times and returned %d", runs, run.Result)
+	}
+	if err := worker.ReplayExport(t.Context(), &registry, run.History); err != nil {
+		t.Fatal(err)
 	}
 }
 

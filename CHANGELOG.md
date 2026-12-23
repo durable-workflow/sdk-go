@@ -6,6 +6,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `worker.RunWorkflowInProcess` tests more workflows without a Server
+  ([#550](https://github.com/durable-workflow/sdk-go/issues/550)):
+  - Activities may have deadlines, a retry policy, a task queue, a cancellation
+    policy or a worker session.
+  - If a fake returns an error, it runs again as the retry policy says, and the
+    waiting time passes on the virtual clock. The last error reaches the workflow
+    as a `*durableworkflow.ActivityError`, so a test can check how the workflow
+    handles it. Before, the first error ended the test.
+  - `SideEffect`, `UpsertMemo` and `UpsertSearchAttributes` work.
+- The package pages of `workflow` and `client` begin with an overview.
+
 ## [1.23.2] - 2026-12-23
 
 **A race between a timer and a condition no longer blocks the run if the condition is

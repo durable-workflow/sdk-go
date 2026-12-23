@@ -451,7 +451,7 @@ func TestSessionActivityCommandAndNegotiation(t *testing.T) {
 	}
 }
 
-func TestInProcessRunRefusesSessionActivities(t *testing.T) {
+func TestInProcessRunRunsSessionActivities(t *testing.T) {
 	var registry Registry
 	flow := dw.Workflow[dw.Unit, string]("session.flow")
 	ref := dw.Activity[dw.Unit, string]("session.render")
@@ -463,7 +463,11 @@ func TestInProcessRunRefusesSessionActivities(t *testing.T) {
 	if err := RegisterActivity(&registry, ref, func(context.Context, dw.Unit) (string, error) { return "", nil }); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := RunWorkflowInProcess(t.Context(), &registry, flow, dw.Unit{}, time.Unix(0, 0)); err == nil || !strings.Contains(err.Error(), "activity options") {
-		t.Fatalf("in-process session activity = %v", err)
+	run, err := RunWorkflowInProcess(t.Context(), &registry, flow, dw.Unit{}, time.Unix(0, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ReplayExport(t.Context(), &registry, run.History); err != nil {
+		t.Fatal(err)
 	}
 }
