@@ -53,7 +53,9 @@ func (r *Registration) runWorkerHeartbeats(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
-			if err != nil {
+			if serverLost(err) {
+				r.link.failed(ctx, "Go worker lost the Server; it tries again until the Server answers", err)
+			} else if err != nil {
 				attrs := append([]any{"worker_id", r.workerID}, failureAttrs(err)...)
 				r.logger.WarnContext(ctx, "Go worker heartbeat failed", attrs...)
 			}

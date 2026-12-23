@@ -30,6 +30,12 @@ type forgetfulRuntime struct {
 	staleQueryPolls int
 	polls           int
 	arguments       any
+
+	// forgetAt offers a workflow task, and forgets the worker at the request
+	// for that task that ends so.
+	forgetAt     string
+	offered      bool
+	taskRequests []string
 }
 
 func (runtime *forgetfulRuntime) locked(change func()) {
@@ -51,7 +57,18 @@ func (runtime *forgetfulRuntime) ServeHTTP(w http.ResponseWriter, request *http.
 	}
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
+	_, taskRequest, _ := strings.Cut(path, "/workflow-tasks/task-1/")
 	switch {
+	case taskRequest != "":
+		runtime.taskRequests = append(runtime.taskRequests, taskRequest)
+		if taskRequest == runtime.forgetAt {
+			runtime.known = false
+		}
+		if runtime.known {
+			answer(200, `{"recorded":true}`)
+		} else {
+			answer(409, `{"reason":"worker_not_registered","message":"worker_not_registered"}`) // As Servers since 3.76.0 answer.
+		}
 	case path == "/cluster/info":
 		answer(200, `{"worker_protocol":{"version":"1.20","server_capabilities":{"query_tasks":true,"worker_deregistration_fencing":{"supported":true}}}}`)
 	case path == "/worker/register" && runtime.refuse:
@@ -73,6 +90,20 @@ func (runtime *forgetfulRuntime) ServeHTTP(w http.ResponseWriter, request *http.
 			"task_id": "task-1", "activity_attempt_id": "attempt-1", "attempt_number": 1, "activity_type": "example.echo",
 			"workflow_id": "order-1", "run_id": "run-1", "lease_owner": "owner", "lease_expires_at": time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano),
 			"payload_codec": "avro", "arguments": runtime.arguments,
+		}})
+		answer(200, string(claim))
+	case path == "/worker/workflow-tasks/poll" && runtime.forgetAt != "" && !runtime.offered:
+		runtime.offered = true
+		token := ""
+		if runtime.forgetAt == "history" {
+			token = "more"
+		}
+		claim, _ := json.Marshal(map[string]any{"task": map[string]any{
+			"task_id": "task-1", "task_kind": "workflow", "workflow_task_attempt": 1, "workflow_type": "order",
+			"workflow_id": "order-1", "run_id": "run-1", "lease_owner": "owner", "lease_expires_at": time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano),
+			"payload_codec": "avro", "arguments": runtime.arguments, "next_history_page_token": token,
+			"last_history_sequence": 2, "replay_clock": map[string]any{"schema": "durable-workflow.worker-replay-clock/v1", "source": "run_started_at", "workflow_run_id": "run-1", "started_at": "2026-12-02T12:00:00Z"},
+			"history_events": []any{map[string]any{"sequence": 1, "event_type": "StartAccepted"}, map[string]any{"sequence": 2, "event_type": "WorkflowStarted"}},
 		}})
 		answer(200, string(claim))
 	case strings.HasSuffix(path, "/poll"):
@@ -210,5 +241,51 @@ func TestRegisterAgainDelay(t *testing.T) {
 		if delay := registerAgainDelay(forgotten); delay != time.Duration(seconds)*time.Second {
 			t.Error(forgotten, delay)
 		}
+	}
+}
+
+func TestAWorkerThatIsForgottenDuringAWorkflowTaskDropsTheTask(t *testing.T) {
+	for _, at := range []string{"complete", "fail", "history"} {
+		t.Run(at, func(t *testing.T) {
+			runtime, logs := &forgetfulRuntime{forgetAt: at, arguments: encodeHistoryValue(t, []any{input{}})}, &lockedBuffer{}
+			server := httptest.NewServer(runtime)
+			t.Cleanup(server.Close)
+			var registry Registry
+			flow := durableworkflow.Workflow[input, string]("order")
+			if err := RegisterWorkflow(&registry, flow, func(workflow.Context, input) (string, error) {
+				if at == "fail" {
+					panic("a fault in the workflow's code")
+				}
+				return "done", nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			w := New(&registry, Config{
+				Endpoint: server.URL, Token: "token", WorkerID: "owner", TaskQueue: "queue",
+				ShutdownTimeout: time.Second, Logger: slog.New(slog.NewTextHandler(logs, nil)),
+			})
+			finished := make(chan error, 1)
+			go func() { finished <- w.Run(t.Context()) }()
+			t.Cleanup(func() {
+				if t.Failed() {
+					t.Log(logs.String())
+				}
+			})
+			runtime.await(t, "polls of the new registration", func() bool { return runtime.registrations == 2 && runtime.polls > 3 })
+			if err := w.Stop(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if err := awaitRunEnd(t, finished); err != nil {
+				t.Fatal(err)
+			}
+			if requests := strings.Join(runtime.taskRequests, " "); requests != at {
+				t.Error("requests for the task:", requests)
+			}
+			text := logs.String()
+			if strings.Count(text, "registers again") != 1 || strings.Contains(text, "worker_not_registered") ||
+				strings.Contains(text, "a fault in the workflow's code") != (at == "fail") {
+				t.Error(text)
+			}
+		})
 	}
 }
