@@ -2,6 +2,7 @@
 """Tests for the go.durable-workflow.com assembler and site checks."""
 from __future__ import annotations
 
+from hashlib import sha256
 from html import unescape
 import importlib.util
 from pathlib import Path
@@ -203,6 +204,12 @@ class Portal(unittest.TestCase):
         self.assertEqual(check_site.resolve(self.site, '/sdk/workflow'), (301, '/sdk/workflow/'))
         self.assertEqual(check_site.resolve(self.site, '/sdk/../index.html')[0], 404)
         self.assertEqual(check_site.resolve(self.site, '/layout.css')[0], 200)
+
+    def test_a_page_asks_for_the_stylesheet_by_its_content(self) -> None:
+        self.build()
+        version = sha256((self.site / 'layout.css').read_bytes()).hexdigest()[:10]
+        for page in self.site.rglob('*.html'):
+            self.assertIn(f'href="/layout.css?v={version}"', page.read_text(encoding='utf-8'), page)
 
 
 if __name__ == '__main__':
