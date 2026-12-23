@@ -254,6 +254,9 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 	if err := report.Err(); err != nil {
 		return true, errors.Join(replay.err, err)
 	}
+	if registrationUnknown(replay.err) && !replay.workflowReturnedError {
+		return true, replay.err // The Server would refuse a report too.
+	}
 	if replay.err != nil {
 		var unsupported *unsupportedStagedPatch
 		if errors.As(replay.err, &unsupported) {
@@ -278,7 +281,13 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 			}
 			return true, errors.Join(replay.err, r.completeWorkflowTask(report, path, claim, replay))
 		}
-		return true, errors.Join(replay.err, r.failWorkflowTask(report, path, claim, replay.err))
+		refused := r.failWorkflowTask(report, path, claim, replay.err)
+		if registrationUnknown(refused) {
+			// The worker then only says that it registers again.
+			attrs := append([]any{"worker_id", r.workerID}, (&claimedTask{workflow: claim}).attrs()...)
+			r.logger.ErrorContext(taskParent, "Go worker task failed", append(attrs, failureAttrs(replay.err)...)...)
+		}
+		return true, errors.Join(replay.err, refused)
 	}
 	if replay.command == nil && len(replay.prefix) == 0 {
 		// The workflow reached an unresolved durable wait. Acknowledge that
