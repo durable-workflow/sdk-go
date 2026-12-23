@@ -2,19 +2,19 @@ package worker
 
 import "encoding/json"
 
-type legacyChildResumeEvidence struct {
+type childResumeEvidence struct {
 	bundle     *exportedHistoryBundle
 	wire       []byte
 	signingKey string
 	tasks      map[string]json.RawMessage
 }
 
-type legacyChildResumeIdentity struct {
+type childResumeIdentity struct {
 	CallID string `json:"child_call_id"`
 	RunID  string `json:"child_workflow_run_id"`
 }
 
-func (e *legacyChildResumeEvidence) matches(projection workflowTurnProjection, history []historyEvent, result, nextCommand, resumeTurn int) bool {
+func (e *childResumeEvidence) matches(projection workflowTurnProjection, history []historyEvent, result, nextCommand, resumeTurn int) bool {
 	if result <= 0 || result > len(history) || nextCommand <= result || nextCommand > len(history) {
 		return false
 	}
@@ -34,11 +34,11 @@ func (e *legacyChildResumeEvidence) matches(projection workflowTurnProjection, h
 		e.loadTasks()
 	}
 	var outcome struct {
-		legacyChildResumeIdentity
+		childResumeIdentity
 		Sequence int `json:"sequence"`
 	}
 	var resume struct {
-		legacyChildResumeIdentity
+		childResumeIdentity
 		WaitKind          string          `json:"workflow_wait_kind"`
 		WaitID            string          `json:"open_wait_id"`
 		SourceKind        string          `json:"resume_source_kind"`
@@ -48,14 +48,14 @@ func (e *legacyChildResumeEvidence) matches(projection workflowTurnProjection, h
 		ExplicitChildWake json.RawMessage `json:"child_resume_event_id"`
 	}
 	return json.Unmarshal(event.Payload, &outcome) == nil && json.Unmarshal(e.tasks[taskID], &resume) == nil &&
-		resume.legacyChildResumeIdentity == outcome.legacyChildResumeIdentity &&
+		resume.childResumeIdentity == outcome.childResumeIdentity &&
 		resume.WaitKind == "child" && resume.WaitID == "child:"+outcome.CallID &&
 		resume.SourceKind == "child_workflow_run" && resume.SourceID == outcome.RunID &&
 		resume.Sequence == outcome.Sequence && outcome.Sequence > 0 && resume.EventKind == event.Kind &&
 		len(resume.ExplicitChildWake) == 0
 }
 
-func (e *legacyChildResumeEvidence) loadTasks() {
+func (e *childResumeEvidence) loadTasks() {
 	// Reuse the canonical checksum and signature checks for the entire export
 	// before treating previously unused task fields as replay evidence.
 	err := verifyLegacyReplayEnvelope(e.wire, e.signingKey)

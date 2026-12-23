@@ -23,8 +23,7 @@ import (
 // its current capabilities either tagged with a "digest" member, which the
 // transport strips and keeps for later requests, or replaced by the
 // 71-byte digest string, which the transport puts back before anything
-// decodes the answer. Older Servers ignore the header and answer in full,
-// so decoders always see the complete object.
+// decodes the answer, so decoders always see the complete object.
 //
 // The Server only replaces copies with the digest that request sent, so an
 // answer is resolved against the pair captured when its request was sent,
@@ -114,37 +113,27 @@ func (d *capabilitiesDigest) adopt(current string) {
 // discoveryCapabilities is the part of GET /api/cluster/info the digest
 // handling reads.
 //
-// worker_protocol.answer_capabilities (Native 3.72.0 and later) is the
-// object a digest string names, and answer_capabilities_digest is its
-// digest. worker_protocol.server_capabilities is the full set: the answer
-// capabilities plus every negotiable member that is switched on. A Server
-// before 3.72.0 publishes only the full set.
+// worker_protocol.answer_capabilities is the object a digest string names,
+// and answer_capabilities_digest is its digest.
 type discoveryCapabilities struct {
 	WorkerProtocol struct {
 		AnswerCapabilities       json.RawMessage `json:"answer_capabilities"`
 		AnswerCapabilitiesDigest json.RawMessage `json:"answer_capabilities_digest"`
-		ServerCapabilities       json.RawMessage `json:"server_capabilities"`
 	} `json:"worker_protocol"`
 }
 
 // named is the object a digest string names, in compact JSON, with the
-// digest the Server publishes for it. It is answer_capabilities when
-// discovery has it, with its digest when that is well formed. Otherwise it
-// is server_capabilities, which an older Server's digest names, with no
-// digest. ok is false when discovery has neither object.
+// digest the Server publishes for it when that is well formed. ok is false
+// when discovery doesn't have the object.
 func (discovery discoveryCapabilities) named() (pair capabilitiesPair, ok bool) {
 	protocol := discovery.WorkerProtocol
 	block := protocol.AnswerCapabilities
-	if isJSONObject(block) {
-		var digest string
-		if json.Unmarshal(protocol.AnswerCapabilitiesDigest, &digest) == nil && wellFormedDigest(digest) {
-			pair.digest = digest
-		}
-	} else {
-		block = protocol.ServerCapabilities
-	}
 	if !isJSONObject(block) {
 		return capabilitiesPair{}, false
+	}
+	var digest string
+	if json.Unmarshal(protocol.AnswerCapabilitiesDigest, &digest) == nil && wellFormedDigest(digest) {
+		pair.digest = digest
 	}
 	var compact bytes.Buffer
 	if json.Compact(&compact, block) != nil {
@@ -461,10 +450,8 @@ func (c *HTTP) restoreAnswerCapabilities(ctx context.Context, operation string, 
 
 // readAnswerCapabilities reads the object a digest string names from
 // discovery, a read-only call. That is worker_protocol.answer_capabilities
-// with its answer_capabilities_digest (Native 3.72.0 and later). A Server
-// before 3.72.0 publishes only worker_protocol.server_capabilities, the full
-// set, which is used in its place with no digest. ok is false when neither
-// can be read. It never fails the request being restored: that answer is
+// with its answer_capabilities_digest. ok is false when it
+// can't be read. It never fails the request being restored: that answer is
 // already received.
 func (c *HTTP) readAnswerCapabilities(ctx context.Context) (capabilitiesPair, bool) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), capabilitiesReadTimeout)

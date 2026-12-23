@@ -266,7 +266,6 @@ type workflowReplay struct {
 	observedRequest     int             // the pending request for the run's cancellation
 	cancelledSteps      int             // steps ended by stepAfterDelivery at cancelledStepsAt
 	cancelledStepsAt    int
-	embeddedHistory     bool
 	payloadLimits       workerPayloadLimits
 	reader              replayPayloadReader
 	sideEffectBytes     int
@@ -327,8 +326,6 @@ type replayOptions struct {
 	logger              *slog.Logger
 	watch               *workflowWatch
 	offline             bool
-	closedFailure       bool
-	embeddedHistory     bool
 	signal              *claimedSignal
 	payloadLimits       workerPayloadLimits
 	behaviorFlags       *replayBehaviorFlags
@@ -372,7 +369,6 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 	if options.turnPlan != nil && options.turnPlan.readOnly && len(history) != 0 {
 		switch history[len(history)-1].Kind {
 		case "WorkflowCompleted", "WorkflowFailed", "WorkflowContinuedAsNew", "WorkflowTerminated", "WorkflowTimedOut", "WorkflowCancelled":
-			options.closedFailure = history[len(history)-1].Kind == "WorkflowFailed"
 			commands = history[:len(history)-1]
 		}
 	} else if options.turnPlan != nil && options.turnPlan.current == nil {
@@ -420,9 +416,8 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		yielded: make(chan *workflowCommand), unwind: make(chan struct{}),
 		watch: options.watch, offline: options.offline, observing: options.observeContext,
 		payloadLimits: options.payloadLimits, reader: options.reader,
-		behaviorFlags:   options.behaviorFlags,
-		embeddedHistory: options.embeddedHistory,
-		updateHandlers:  options.updateHandlers, claimedUpdate: update,
+		behaviorFlags:  options.behaviorFlags,
+		updateHandlers: options.updateHandlers, claimedUpdate: update,
 		signalHandlers: options.signalHandlers, deliveries: recorded.deliveries, opensInputClock: options.opensInputClock,
 		conditionUpdateWait: options.conditionUpdateWait, conditionBindings: options.conditionBindings,
 		cancellation: options.cancellation,

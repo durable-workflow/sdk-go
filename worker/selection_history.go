@@ -47,8 +47,7 @@ type selectionMember struct {
 }
 
 // selectionPair reports whether two member kinds form a selection Native
-// admits, and that selection's group kind. It includes the pairs Native
-// 3.67.0 added (see selectionPairAdded).
+// admits, and that selection's group kind.
 func selectionPair(first, second string) (string, bool) {
 	switch first + "+" + second {
 	case "activity+timer", "timer+activity", "child+signal", "signal+child",

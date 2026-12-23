@@ -192,8 +192,8 @@ differently. The audit looked for comparisons of raw blob bytes:
   back to comparing decoded Values, as the export replayer already does for
   results and failure details.
 - The export replayer (`replayer.go`), `replay_payload.go`,
-  `history_canonical_json.go`, `portable_replay_envelope.go` and
-  `embedded_history.go` read exported or embedded histories, which are always
+  `history_canonical_json.go` and `portable_replay_envelope.go` read exported
+  histories, which are always
   binary. Their checksums and signatures cover the export bytes, which the
   normalizer never sees. Result and failure-detail comparisons there already
   fall back to decoded Values.

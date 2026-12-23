@@ -234,7 +234,7 @@ func testActivityBarrierReplay(t *testing.T, useFutures bool) {
 	terminal = historyEvent{Sequence: 9, Kind: "WorkflowFailed", Payload: json.RawMessage("{}")}
 	plan.current, plan.pending = nil, nil
 	plan.projection.Turns[1].HistoryEnd = &terminal.Sequence
-	got := replay(append(closedGroup, terminal), replayOptions{turnPlan: &plan, offline: true, closedFailure: true}, wantCoroutines)
+	got := replay(append(closedGroup, terminal), replayOptions{turnPlan: &plan, offline: true, closingTask: "closing-task"}, wantCoroutines)
 	var cause *dw.ActivityError
 	if !errors.As(got.err, &cause) || cause.FailureID != "right-failed" || calls != 0 || !got.workflowReturnedError {
 		t.Fatalf("run-close cleanup changed the recorded activity failure: %v", got.err)

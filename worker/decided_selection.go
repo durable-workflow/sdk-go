@@ -11,8 +11,7 @@ import (
 // raceSignalKey marks the side effect that records which signal decided a
 // selection when it began (durable-workflow/.github#942). Such a selection
 // starts nothing. Without the record, replay couldn't tell it from the next
-// selection, or from one that a release up to v1.23.0 started although the
-// signal was there. That one replays as it was recorded.
+// selection.
 const raceSignalKey = "durable_workflow.signal_taken"
 
 // raceSignal returns the ID of the signal that a side effect records as the

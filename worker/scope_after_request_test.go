@@ -63,7 +63,7 @@ func TestARefusedScopeIsAskedForOnce(t *testing.T) {
 		checkpoint int
 	}{
 		"the run is not active": {http.StatusConflict, "cancellation_scope_run_not_active", 2, 0},
-		"the checkpoint":        {http.StatusConflict, "cancellation_requested", 2, 1},
+		"the checkpoint":        {http.StatusConflict, "cancellation_scope_run_not_active", 2, 1},
 		"another refusal":       {http.StatusConflict, "cancellation_scope_workflow_claim_mismatch", 1, 0},
 	} {
 		t.Run(name, func(t *testing.T) {

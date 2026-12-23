@@ -198,13 +198,6 @@ func pageToken(raw json.RawMessage) (string, bool) {
 // visibility query with an *Error whose Code is "validation_failed" and
 // StatusCode 422. A response whose entries, count or page token don't hold
 // together returns an *Error with Code "invalid_workflow_list".
-//
-// Native Server 3.56.0 refuses the whole page with an *Error whose Code is
-// "unqualified_build_visibility" and StatusCode 409 when the page would
-// contain a run pinned to a worker build, which happens once a worker
-// registers with worker.Config.BuildID
-// (https://github.com/durable-workflow/server/issues/1791). ListRuns still
-// lists such runs, one workflow at a time.
 func (c *Client) ListWorkflows(ctx context.Context, options ListOptions) (WorkflowPage, error) {
 	const operation = "list workflows"
 	if c == nil || c.http == nil {
@@ -315,9 +308,7 @@ type RunPage struct {
 // ListRuns reads one page of the runs of workflowID, including runs that
 // continued as new, with one request. Pass the page's NextPageToken in
 // RunListOptions.NextPageToken, with the same order, to read the next page,
-// or use Runs to follow every page. Unlike ListWorkflows on Native Server
-// 3.56.0, it lists runs pinned to a worker build and reports the build in
-// BuildID.
+// or use Runs to follow every page.
 //
 // An invalid workflow ID returns an *Error with Code
 // "invalid_execution_identity" without a request, and an unknown workflow

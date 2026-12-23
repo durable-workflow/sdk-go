@@ -28,6 +28,8 @@ this SDK needs Durable Workflow Server 3.77.0 or later, and the Server at http:/
   and `workflow.CancellationScopeActivityAbandonNotSupported`. The worker reported them for
   Servers that it no longer starts with. Remove the code that handles them.
 - `client.Client.SupportsCommandRequestKeys`. Every Server from 3.77.0 on supports request IDs.
+- Replay of histories that the PHP workflow package exported from its own database. The
+  worker replays the exports of a Server.
 
 ## [1.26.0] - 2026-12-23
 

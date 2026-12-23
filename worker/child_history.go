@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"slices"
 
@@ -34,7 +33,6 @@ type childStep struct {
 	resultSequence int
 	failure        *dw.ChildWorkflowError
 	terminalKind   string
-	failureHandled bool
 	requestedStop  *childCancellationEvent
 	resolvedStop   bool
 }
@@ -114,27 +112,6 @@ func (step *replayStep) recordChild(ctx context.Context, event historyEvent, pay
 	}
 	step.resolved, step.resolvedAt = event.Recorded, event.Sequence
 	child.terminalKind = event.Kind
-	return nil
-}
-
-// The embedded engine records when workflow code catches a child's failure.
-// The child resolution already delivers the failure to Go. Preserve the event
-// position and check that the handling record refers to that same resolution.
-func (step *replayStep) recordEmbeddedChildFailureHandled(event historyEvent, failureID string) error {
-	child := step.child
-	var marker struct {
-		SourceKind      string `json:"source_kind"`
-		SourceID        string `json:"source_id"`
-		PropagationKind string `json:"propagation_kind"`
-		Handled         bool   `json:"handled"`
-	}
-	if child == nil || child.terminalKind != "ChildRunFailed" || child.failure == nil || child.failureHandled ||
-		json.Unmarshal(event.Payload, &marker) != nil || !marker.Handled ||
-		marker.SourceKind != "child_workflow_run" || marker.PropagationKind != "child" ||
-		marker.SourceID != child.failure.RunID || failureID != child.failure.FailureID {
-		return errors.New("embedded handled failure differs from its recorded child failure")
-	}
-	child.failureHandled = true
 	return nil
 }
 

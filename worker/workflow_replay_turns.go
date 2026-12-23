@@ -17,7 +17,7 @@ type replayTurnPlan struct {
 	readOnly              bool
 	conditionUpdateWait   string
 	conditionUpdateSource string
-	legacyChildResumes    *legacyChildResumeEvidence
+	childResumes          *childResumeEvidence
 }
 
 type childCancellationWake struct {
@@ -218,15 +218,15 @@ func (plan replayTurnPlan) bind(history []historyEvent, steps []replayStep, deli
 			waiting = true
 			break
 		}
-		if !recorded && step.child != nil && plan.legacyChildResumes != nil &&
+		if !recorded && step.child != nil && plan.childResumes != nil &&
 			updateTurn == turnIndex && turnIndex < lastTurn && len(grouped[turnIndex+1]) == 0 {
-			// Older Native exports retained the completing resume task even when
-			// the plain child result was not in the explicit application list.
+			// The Server doesn't list a plain child result among the input
+			// applications. The export's completed resume task proves its turn.
 			nextCommand := history[len(history)-1].Sequence
 			if i+1 < len(steps) {
 				nextCommand = steps[i+1].openedAt
 			}
-			if plan.legacyChildResumes.matches(projection, history, sequence, nextCommand, turnIndex+1) {
+			if plan.childResumes.matches(projection, history, sequence, nextCommand, turnIndex+1) {
 				resume, recorded = turnIndex+1, true
 			}
 		}

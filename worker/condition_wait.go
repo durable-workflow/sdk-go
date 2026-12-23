@@ -259,15 +259,8 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 			deadline = recorded.deadline
 		}
 		if recorded.fired {
-			clock := step.resolved
-			if recorded.embeddedTimedOut && recorded.keepTimeoutClock {
-				clock = r.now
-			}
-			if err := r.advance(clock); err != nil {
+			if err := r.advance(step.resolved); err != nil {
 				return false, err
-			}
-			if recorded.embeddedTimedOut {
-				return false, nil
 			}
 			satisfied := r.evaluateCondition(predicate)
 			return satisfied, r.fault

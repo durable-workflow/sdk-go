@@ -276,14 +276,6 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 	if len(bundle.Events) < 2 || bundle.Workflow.Last != len(bundle.Events) {
 		return errors.New("workflow history export is incomplete")
 	}
-	embedded := !tracked && bundle.Workflow.SourceRuntime == "embedded"
-	if embedded {
-		for i := range bundle.Events {
-			if err := readEmbeddedAvro(&bundle.Events[i]); err != nil {
-				return fmt.Errorf("embedded history event %d (%s): %w", bundle.Events[i].Sequence, bundle.Events[i].Type, err)
-			}
-		}
-	}
 	if bundle.Events[len(bundle.Events)-1].Sequence != bundle.Workflow.Last {
 		return errors.New("workflow history export is missing its recorded outcome")
 	}
@@ -398,9 +390,9 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 		}
 		if !portable && bundle.Workflow.SourceRuntime == "standalone_server" &&
 			len(bundle.Tasks) != 0 && recordedCancellation == nil {
-			turns.legacyChildResumes = &legacyChildResumeEvidence{bundle: bundle, wire: export}
+			turns.childResumes = &childResumeEvidence{bundle: bundle, wire: export}
 			if len(options) == 1 {
-				turns.legacyChildResumes.signingKey = options[0].SigningKey
+				turns.childResumes.signingKey = options[0].SigningKey
 			}
 		}
 	}
@@ -421,7 +413,7 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 	}
 	var conditionBindings []interop.ConditionBinding
 	var runID string
-	if portable || embedded {
+	if portable {
 		runID = bundle.Workflow.RunID
 	}
 	if len(options) == 1 {
@@ -432,7 +424,7 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 		}
 	}
 	replayed, _ := runWorkflowReplay(execution, history, startedAt, input, handler, replayOptions{
-		offline: true, closedFailure: recordedFailure != nil, embeddedHistory: embedded && !portable, behaviorFlags: flags,
+		offline: true, behaviorFlags: flags,
 		updateHandlers: declaration.UpdateHandlers[bundle.Workflow.Type],
 		signalHandlers: declaration.SignalHandlers[bundle.Workflow.Type],
 		reader:         reader, turnPlan: turns, conditionBindings: conditionBindings, readConditionClock: true,

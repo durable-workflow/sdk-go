@@ -144,17 +144,7 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 	var buffered []bufferedSignal
 	var conditionGroup *conditionGroupHistory
 	var groupInputRequired bool
-	var embeddedUpdateAdmissions map[string]int
 	closeCleanup := runCloseCleanupStart(history, options.closingTask)
-	barrierCleanup := closeCleanup
-	if options.closedFailure {
-		// Older failed exports can lack a terminal task identity.
-		legacyCleanup := len(history)
-		for legacyCleanup > start && history[legacyCleanup-1].Kind == "ActivityCancelled" {
-			legacyCleanup--
-		}
-		barrierCleanup = min(barrierCleanup, legacyCleanup)
-	}
 	flagPositions := make(map[int]struct{})
 	if flags := options.behaviorFlags; flags != nil {
 		for _, activation := range flags.activations {
@@ -316,12 +306,6 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 		case "UpdateAccepted", "UpdateApplied", "UpdateCompleted", "UpdateRejected":
 			// The update projection handles outcomes independently of authored
 			// workflow commands.
-			if options.embeddedHistory && event.Kind == "UpdateAccepted" {
-				if embeddedUpdateAdmissions == nil {
-					embeddedUpdateAdmissions = make(map[string]int)
-				}
-				embeddedUpdateAdmissions[payload.UpdateID] = event.Sequence
-			}
 			continue
 		case "ExternalSignalDelivered", "ExternalSignalFailed":
 			if len(steps) == 0 {
@@ -451,9 +435,6 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			if err != nil {
 				return nil, nil, err
 			}
-			if options.embeddedHistory && step.condition != nil {
-				step.condition.keepTimeoutClock = payload.ConditionInputOrder == "durable_receipt_order"
-			}
 			if step.patch != nil {
 				step.numericVersion = hasNumericVersionFields(event.Payload)
 			}
@@ -518,7 +499,7 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			}
 			fallthrough
 		case "ActivityCancellationAcknowledged":
-			if i >= barrierCleanup && payload.CancellationReason == "run_closed" {
+			if i >= closeCleanup && payload.CancellationReason == "run_closed" {
 				if abandoned, err := recordAbandonedCloseCleanup(event, payload, steps); abandoned {
 					if err != nil {
 						return nil, nil, err
@@ -634,26 +615,6 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			if err := steps[payload.Index-1].recordChild(ctx, event, payload, options.reader); err != nil {
 				return nil, nil, err
 			}
-		case "FailureHandled":
-			if !options.embeddedHistory {
-				return nil, nil, fmt.Errorf("workflow history event %q is unsupported by sequential replay", event.Kind)
-			}
-			if len(steps) == 0 || payload.Index != len(steps) {
-				return nil, nil, errors.New("embedded handled failure has no matching child command")
-			}
-			if err := steps[len(steps)-1].recordEmbeddedChildFailureHandled(event, payload.FailureID); err != nil {
-				return nil, nil, err
-			}
-		case "ConditionWaitTimedOut":
-			if !options.embeddedHistory {
-				return nil, nil, fmt.Errorf("workflow history event %q is unsupported by sequential replay", event.Kind)
-			}
-			if len(steps) == 0 || payload.Index != len(steps) {
-				return nil, nil, errors.New("embedded condition timeout has no matching wait sequence")
-			}
-			if err := steps[len(steps)-1].recordEmbeddedConditionTimeout(event, payload); err != nil {
-				return nil, nil, err
-			}
 		case "SignalReceived", "MessageCursorAdvanced", "SignalApplied", "ConditionWaitSatisfied":
 			if cursor, err := streamCursorEvent(event, payload); cursor {
 				// A completion moved a message stream cursor.
@@ -761,14 +722,6 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			if step.condition != nil {
 				if event.Kind == "ConditionWaitSatisfied" && payload.Index != at {
 					return nil, nil, errors.New("condition satisfaction has no matching wait sequence")
-				}
-				if options.embeddedHistory && event.Kind == "ConditionWaitSatisfied" &&
-					payload.InputReceiptSequence == 0 && payload.ConditionSignalID == "" && payload.SignalName == "" {
-					receipt, err := embeddedConditionUpdateReceipt(history[:i], embeddedUpdateAdmissions)
-					if err != nil {
-						return nil, nil, err
-					}
-					payload.InputReceiptSequence = receipt
 				}
 				if err := step.recordConditionSignal(ctx, event, payload, conditionSignals, options.reader); err != nil {
 					return nil, nil, err

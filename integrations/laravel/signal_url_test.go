@@ -3,6 +3,7 @@ package dwlaravel
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -64,6 +65,10 @@ func TestSignalURLConfirmationAndExactSubmission(t *testing.T) {
 	var calls atomic.Int32
 	var requestID atomic.Pointer[string]
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/cluster/info" {
+			_, _ = io.WriteString(w, `{"capabilities":{"command_request_keys":true}}`)
+			return
+		}
 		if r.Method != http.MethodPost || r.URL.Path != "/api/workflows/order-42/runs/selected-run/signal/order.approve" {
 			t.Error("the confirmation addressed an unexpected run or operation")
 			http.NotFound(w, r)
