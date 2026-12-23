@@ -19,15 +19,15 @@ func TestARefusedCompletionIsReportedOnlyWhileTheTaskIsOurs(t *testing.T) {
 		reason   string
 		reported bool
 	}{
-		"an invalid command":                      {422, "invalid_command", true},
-		"a conflict about the command":            {409, "cancellation_delivery_required", true},
-		"an expired lease":                        {409, "lease_expired", false},
-		"another attempt":                         {409, "workflow_task_attempt_mismatch", false},
-		"a closed run":                            {409, "run_closed", false},
-		"a lost registration":                     {409, "worker_registration_superseded", false},
-		"another registration's lease":            {409, "lease_credential_mismatch", false},
-		"an unknown task":                         {404, "task_not_found", false},
-		"refused credentials":                     {401, "unauthenticated", false},
+		"an invalid command":           {422, "invalid_command", true},
+		"a conflict about the command": {409, "cancellation_delivery_required", true},
+		"an expired lease":             {409, "lease_expired", false},
+		"another attempt":              {409, "workflow_task_attempt_mismatch", false},
+		"a closed run":                 {409, "run_closed", false},
+		"a lost registration":          {409, "worker_registration_superseded", false},
+		"another registration's lease": {409, "lease_credential_mismatch", false},
+		"an unknown task":              {404, "task_not_found", false},
+		"refused credentials":          {401, "unauthenticated", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
