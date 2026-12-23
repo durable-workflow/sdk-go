@@ -186,6 +186,11 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 				continue
 			}
 			underRequest := event.CommandID == cancellation.cause.RequestID
+			if underRequest && cancellation.delivery != 0 && event.Sequence > cancellation.delivery && !cancellation.covers(payload.Index) &&
+				(event.Kind == "TimerCancelled" || event.Kind == "ActivityCancelled") {
+				// The cleanup stopped this step. The Server names the request on it all the same.
+				event.CommandID, underRequest = "", false
+			}
 			if event.Kind == "TimerCancelled" && payload.TimerKind == "" && underRequest && cancellation.Kind == "parallel" {
 				if err := cancellation.checkGroupTimer(event, payload, steps, groupTimers); err != nil {
 					return nil, nil, err
@@ -361,15 +366,7 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 					}
 				}
 			}
-			if len(steps) != 0 {
-				previous := &steps[len(steps)-1]
-				// A cancelled wait can be followed by durable cleanup work.
-				// Keep the wait open until then to validate a coalesced signal.
-				if previous.cancellation != nil && previous.resolved.IsZero() &&
-					previous.parallelBarrier.base == 0 && previous.selectionHistory == nil {
-					previous.resolved, previous.resolvedAt = previous.cancellation.at, previous.cancellation.delivery
-				}
-			}
+			closeCancelledWait(steps)
 			group, selectionSchedule := nextSelection(steps, selected)
 			if payload.Index != len(steps)+1 || !selectionSchedule ||
 				(selected.base == 0 && conditionMember.base == 0 && !acceptsNextSchedule(steps, member)) {
@@ -669,7 +666,7 @@ func recordedStep(ctx context.Context, event historyEvent, payload stepEvent, re
 	}
 	protected := reader.codec.Protector != nil
 	if protected {
-		if err := checkProtectedActivityMode(event, payload); err != nil {
+		if err := reader.checkProtectedActivityMode(event, payload); err != nil {
 			return replayStep{}, err
 		}
 	}
@@ -714,7 +711,7 @@ func (step *replayStep) record(ctx context.Context, event historyEvent, payload 
 		return errors.New("activity lifecycle event differs from its schedule")
 	}
 	if reader.codec.Protector != nil {
-		if err := checkProtectedActivityMode(event, payload); err != nil {
+		if err := reader.checkProtectedActivityMode(event, payload); err != nil {
 			return err
 		}
 	}
@@ -773,7 +770,13 @@ func (step *replayStep) record(ctx context.Context, event historyEvent, payload 
 	return nil
 }
 
-func checkProtectedActivityMode(event historyEvent, payload stepEvent) error {
+// checkProtectedActivityMode refuses a recorded local activity, which a
+// protected worker never runs. With AllowPlainRead, it can come from before
+// protection was turned on.
+func (reader replayPayloadReader) checkProtectedActivityMode(event historyEvent, payload stepEvent) error {
+	if reader.codec.AllowPlainRead {
+		return nil
+	}
 	if payload.LocalActivity || (payload.ExecutionMode != "" && payload.ExecutionMode != "remote") {
 		return &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence,
 			cause: &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported, Message: "protected replay requires an ordinary remote activity"}}
@@ -819,7 +822,7 @@ func recordedApplicationFailure(event historyEvent, payload stepEvent, operation
 	}
 	var details any
 	if raw := payload.Exception.Details; len(raw) != 0 && !bytes.Equal(raw, []byte("null")) {
-		if reader.codec.Protector != nil {
+		if reader.codec.Protector != nil && !reader.codec.AllowPlainRead {
 			return nil, &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence, cause: unsupportedFailureDetails()}
 		}
 		var envelope avroEnvelope
@@ -848,7 +851,7 @@ func reusedActivityStep(ctx context.Context, event historyEvent, payload stepEve
 		return replayStep{}, errors.New("reused activity is outside sequential replay order")
 	}
 	if reader.codec.Protector != nil {
-		if err := checkProtectedActivityMode(event, payload); err != nil {
+		if err := reader.checkProtectedActivityMode(event, payload); err != nil {
 			return replayStep{}, err
 		}
 	}

@@ -10,10 +10,11 @@ import (
 const protectedQueryCapability = "protected_query_tasks_v1"
 
 type protectedQuery struct {
-	Contract          protectedCommandContract `json:"contract"`
-	RequireBuildMatch *bool                    `json:"require_build_match"`
-	Build             *string                  `json:"build"`
-	Fingerprint       *string                  `json:"fingerprint"`
+	// Contract is nil for a run that started before a worker registered.
+	Contract          *protectedCommandContract `json:"contract"`
+	RequireBuildMatch *bool                     `json:"require_build_match"`
+	Build             *string                   `json:"build"`
+	Fingerprint       *string                   `json:"fingerprint"`
 }
 
 func goQueryContract(name string) protectedCommandContract {
@@ -37,7 +38,7 @@ func (r *Registration) bindProtectedQuery(ctx context.Context, task *queryClaim,
 	// Go registrations have no build ID, so they can only match an unset build.
 	if spec.RequireBuildMatch == nil || (*spec.RequireBuildMatch && spec.Build != nil) ||
 		(spec.Fingerprint != nil && r.workflowFingerprints[task.Workflow] != *spec.Fingerprint) ||
-		!spec.Contract.matches(goQueryContract(task.Name)) {
+		(spec.Contract != nil && !spec.Contract.matches(goQueryContract(task.Name))) {
 		return nil, newQueryFailure("query_rejected", "Protected query has an incompatible contract", nil)
 	}
 	arguments, err := r.protectedValidationArgument(ctx, payload.QueryInput, task.Codec, task.QueryArguments)

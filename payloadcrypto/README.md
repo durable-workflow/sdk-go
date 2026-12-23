@@ -35,7 +35,9 @@ migration, set `AllowPlainRead` on the payload codec.
 To protect live payloads, set `PayloadCodec` on both `client.Config` and
 `worker.Config` with the namespace spelling registered on the
 Server. Use a keyring with an active writer and retain the read keys needed by
-existing runs. A zero codec keeps ordinary Avro.
+existing runs. Before you turn protection on for a queue with open runs, set
+`AllowPlainRead`, or they stop at their first recorded payload. A zero codec
+keeps ordinary Avro.
 
 Prepare keyed signals with `client.PrepareSignal` and protected updates with
 `client.PrepareUpdate`. Save the preparation before submitting so you can
@@ -43,9 +45,10 @@ retry the same request with its original ciphertext. Use `Offload` before the
 first submission when the namespace has external payload storage and you want
 to retain a reference.
 
-A workflow with protection can't run local activities, signal other workflows
-or call Nexus operations. It fails at such a call, and the error names the
-step. The reason that a workflow gives to `CancellationScope.Cancel` isn't sent,
+A workflow with protection can't run local activities, signal other workflows,
+call Nexus operations or use workflow and message streams. The run ends at such
+a call, and the error names the step. The workflow can't handle that error, so
+compensation for its earlier steps doesn't run. The reason that a workflow gives to `CancellationScope.Cancel` isn't sent,
 and the worker logs that once. The reason of a client's `Handle.Cancel` isn't
 encrypted, because operators see it in Waterline and `dw`.
 

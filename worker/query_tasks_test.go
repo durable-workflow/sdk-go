@@ -183,8 +183,9 @@ func TestQueryReadsWorkflowContextAtItsHistoryCut(t *testing.T) {
 		claim := *task
 		requireBuildMatch := true
 		fingerprint := "revision:v1:observation"
+		contract := goQueryContract(query.Name())
 		claim.Protected = &protectedQuery{
-			Contract: goQueryContract(query.Name()), RequireBuildMatch: &requireBuildMatch, Fingerprint: &fingerprint,
+			Contract: &contract, RequireBuildMatch: &requireBuildMatch, Fingerprint: &fingerprint,
 		}
 		var envelope avroEnvelope
 		if err := json.Unmarshal(claim.QueryArguments, &envelope); err != nil {
@@ -209,6 +210,14 @@ func TestQueryReadsWorkflowContextAtItsHistoryCut(t *testing.T) {
 		}
 
 		claim.QueryArguments = wire
+		// The run started before a worker registered.
+		claim.Protected.Contract = nil
+		frame, fault, abandoned = protectedWorker.executeQuery(ctx, &claim)
+		if fault != nil || abandoned {
+			t.Fatalf("protected query without a recorded contract failed: %v, abandoned=%t", fault, abandoned)
+		}
+		checkObservation(t, frame, wake, "resumed")
+
 		fingerprint = "revision:v1:different"
 		_, fault, abandoned = protectedWorker.executeQuery(ctx, &claim)
 		if fault == nil || fault.Reason != "query_rejected" || abandoned {

@@ -76,6 +76,8 @@ func TestPublishedServerWithPayloadProtection(t *testing.T) {
 		"local":  "Payload protection doesn't cover local activities, so this workflow can't run one while protection is on.",
 		"signal": "Payload protection doesn't cover signals to other workflows, so this workflow can't send one while protection is on.",
 		"nexus":  "Payload protection doesn't cover Nexus operations, so this workflow can't start one while protection is on.",
+		"stream": "Payload protection doesn't cover workflow streams, so this workflow can't write to one while protection is on.",
+		"inbox":  "Payload protection doesn't cover message streams, so this workflow can't read from one while protection is on.",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -117,6 +119,10 @@ func TestPublishedServerWithPayloadProtection(t *testing.T) {
 						err = workflow.SignalExternalWorkflow(ctx, "order-42", "", dw.Signal[input]("release"), in)
 					case "nexus":
 						_, err = workflow.CallServiceOperation(ctx, dw.ServiceOperation[input, string]("pay", "invoices", "create"), in, workflow.ServiceOperationOptions{})
+					case "stream":
+						err = workflow.CloseStream(ctx, "progress", time.Hour)
+					case "inbox":
+						_, err = workflow.ReceiveMessages(ctx, dw.MessageStream[input]("notes"), 1)
 					}
 					_ = err
 					return "went on", nil
@@ -248,5 +254,194 @@ func TestPublishedServerCleanupSignalsAndCallsNexus(t *testing.T) {
 	}
 	if err := worker.ReplayExport(ctx, register(), history); err != nil {
 		t.Fatalf("the replay failed: %v", err)
+	}
+}
+
+// TestPublishedServerTurnsProtectionOn starts a run without protection and
+// finishes it on a worker with protection. The first part uses every step
+// that a protected workflow can't.
+func TestPublishedServerTurnsProtectionOn(t *testing.T) {
+	endpoint, token := os.Getenv("DW_TEST_SERVER_URL"), os.Getenv("DW_TEST_SERVER_TOKEN")
+	if endpoint == "" {
+		t.Skip("set DW_TEST_SERVER_URL and DW_TEST_SERVER_TOKEN to run against a published Server image")
+	}
+	type input struct {
+		Text string `json:"text"`
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	queue := "turned-on-" + strings.ToLower(rand.Text())
+	flow, proceed := dw.Workflow[input, string](queue), dw.Signal[input]("proceed")
+	echo, refuse := dw.Activity[input, string]("echo"), dw.Activity[input, string]("refuse")
+	var registry worker.Registry
+	if err := errors.Join(
+		worker.RegisterWorkflow(&registry, flow, func(ctx workflow.Context, in input) (string, error) {
+			local, err := workflow.CallLocalActivity(ctx, echo, in)
+			if err != nil {
+				return "", err
+			}
+			_, failed := workflow.CallActivity(ctx, refuse, in)
+			signalled := workflow.SignalExternalWorkflow(ctx, "nobody", "", proceed, in)
+			_, called := workflow.CallServiceOperation(ctx, dw.ServiceOperation[input, string]("missing", "invoices", "create"), in, workflow.ServiceOperationOptions{})
+			if failed == nil || signalled == nil || called == nil {
+				return "", errors.New("a step that fails has succeeded")
+			}
+			if err := workflow.CloseStream(ctx, "progress", time.Hour); err != nil {
+				return "", err
+			}
+			stopped := workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, scope *workflow.CancellationScope) error {
+				if err := scope.Cancel(ctx, workflow.ScopeCancelOptions{Reason: "too slow"}); err != nil {
+					return err
+				}
+				return workflow.Sleep(ctx, time.Hour)
+			})
+			var cancelled *workflow.CancellationError
+			if !errors.As(stopped, &cancelled) {
+				return "", stopped
+			}
+			got, err := workflow.AwaitSignal(ctx, proceed)
+			if err != nil {
+				return "", err
+			}
+			last, err := workflow.CallActivity(ctx, echo, got)
+			return local + ", " + cancelled.Reason + ", " + last, err
+		}),
+		worker.RegisterActivity(&registry, echo, func(_ context.Context, in input) (string, error) { return in.Text, nil }),
+		worker.RegisterActivity(&registry, refuse, func(context.Context, input) (string, error) {
+			return "", &dw.ApplicationError{Type: "Refused", Message: "no stock", NonRetryable: true, Details: map[string]any{"left": int64(0)}}
+		}),
+	); err != nil {
+		t.Fatal(err)
+	}
+	run := func(codec payload.Codec, logged *lockedBuffer) (*client.Client, func()) {
+		sdk, err := client.New(client.Config{Endpoint: endpoint, Token: token, Namespace: "default", PayloadCodec: codec})
+		if err != nil {
+			t.Fatal(err)
+		}
+		running := worker.New(&registry, worker.Config{Endpoint: endpoint, Token: token, Namespace: "default", TaskQueue: queue, WorkerID: queue + "-" + rand.Text(),
+			LocalActivities: true, PayloadCodec: codec, Logger: slog.New(slog.NewTextHandler(logged, nil))})
+		workerCtx, stop := context.WithCancel(context.Background())
+		stopped := make(chan struct{})
+		go func() { defer close(stopped); _ = running.Run(workerCtx) }()
+		return sdk, func() { stop(); <-stopped }
+	}
+	var logged lockedBuffer
+	plain, stop := run(payload.Codec{}, &logged)
+	started, err := client.Start(ctx, plain, flow, client.StartOptions{WorkflowID: queue, TaskQueue: queue}, input{Text: "first"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for waiting := false; !waiting; time.Sleep(100 * time.Millisecond) {
+		if ctx.Err() != nil {
+			t.Fatalf("the run never waited for the signal\n%s", logged.String())
+		}
+		for event, failed := range started.HistoryEvents(ctx, client.HistoryOptions{}) {
+			if failed != nil {
+				t.Fatalf("%v\n%s", failed, logged.String())
+			}
+			waiting = waiting || event.EventType == "SignalWaitOpened"
+		}
+	}
+	stop()
+	protected, stop := run(payload.Codec{Protector: frameProtector{}, AllowPlainRead: true}, &logged)
+	defer stop()
+	handle, err := client.SelectWorkflow[string](ctx, protected, started.WorkflowID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := client.PrepareSignal(handle, proceed, input{Text: "second"}, "s-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prepared.Submit(ctx, protected); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := handle.Result(ctx); err != nil || result != "first, too slow, second" {
+		t.Fatalf("the run ended with %q, %v\n%s", result, err, logged.String())
+	}
+}
+
+// TestPublishedServerReturnsProtectedAnswers reads a query, two updates and
+// the workflow's result.
+func TestPublishedServerReturnsProtectedAnswers(t *testing.T) {
+	endpoint, token := os.Getenv("DW_TEST_SERVER_URL"), os.Getenv("DW_TEST_SERVER_TOKEN")
+	if endpoint == "" {
+		t.Skip("set DW_TEST_SERVER_URL and DW_TEST_SERVER_TOKEN to run against a published Server image")
+	}
+	type input struct {
+		Text string `json:"text"`
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	queue := "answers-" + strings.ToLower(rand.Text())
+	flow := dw.Workflow[input, string](queue)
+	look, change := dw.Query[input, string]("look"), dw.Update[input, string]("change")
+	type stateKey struct{}
+	var registry worker.Registry
+	if err := errors.Join(
+		worker.RegisterWorkflow(&registry, flow, func(ctx workflow.Context, in input) (string, error) {
+			state := in.Text
+			ctx = workflow.WithValue(ctx, stateKey{}, &state)
+			_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "done", Revision: "v1"}, func() bool { return strings.HasSuffix(state, "c") })
+			return state, err
+		}),
+		worker.RegisterQuery(&registry, flow, look, func(ctx workflow.ReadOnlyContext, in input) (string, error) {
+			return *ctx.Value(stateKey{}).(*string) + in.Text, nil
+		}),
+		worker.RegisterUpdate(&registry, flow, change, func(ctx workflow.Context, in input) (string, error) {
+			state := ctx.Value(stateKey{}).(*string)
+			*state += in.Text
+			return *state, nil
+		}),
+	); err != nil {
+		t.Fatal(err)
+	}
+	codec := payload.Codec{Protector: frameProtector{}}
+	sdk, err := client.New(client.Config{Endpoint: endpoint, Token: token, Namespace: "default", PayloadCodec: codec})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := client.Start(ctx, sdk, flow, client.StartOptions{WorkflowID: queue, TaskQueue: queue}, input{Text: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logged lockedBuffer
+	running := worker.New(&registry, worker.Config{Endpoint: endpoint, Token: token, Namespace: "default", TaskQueue: queue, WorkerID: queue,
+		PayloadCodec: codec, Logger: slog.New(slog.NewTextHandler(&logged, nil))})
+	workerCtx, stop := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); _ = running.Run(workerCtx) }()
+	defer func() { stop(); <-stopped }()
+	for waiting := false; !waiting; time.Sleep(100 * time.Millisecond) {
+		for event, failed := range run.HistoryEvents(ctx, client.HistoryOptions{}) {
+			if failed != nil {
+				t.Fatalf("%v\n%s", failed, logged.String())
+			}
+			waiting = waiting || event.EventType == "ConditionWaitOpened"
+		}
+	}
+	update := func(text string) *client.UpdateHandle[string] {
+		prepared, err := client.PrepareUpdate(run, change, input{Text: text}, client.UpdateOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		handle, err := prepared.Submit(ctx, sdk)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, logged.String())
+		}
+		return handle
+	}
+	if got, err := update("b").Result(ctx); err != nil || got != "ab" {
+		t.Fatalf("the update answered %q, %v\n%s", got, err, logged.String())
+	}
+	if got, err := client.Query(ctx, run, look, input{Text: "?"}); err != nil || got != "ab?" {
+		t.Fatalf("the query answered %q, %v\n%s", got, err, logged.String())
+	}
+	last := update("c")
+	if got, err := run.Result(ctx); err != nil || got != "abc" {
+		t.Fatalf("the run ended with %q, %v\n%s", got, err, logged.String())
+	}
+	if got, err := last.Result(ctx); err != nil || got != "abc" {
+		t.Fatalf("the later read answered %q, %v\n%s", got, err, logged.String())
 	}
 }

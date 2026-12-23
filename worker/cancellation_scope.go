@@ -379,6 +379,7 @@ func collectScopeEvent(event historyEvent, scopes *scopeHistory, steps, held *[]
 			*held = append(*held, step)
 			return true, nil
 		}
+		closeCancelledWait(*steps)
 		if !acceptsNextSchedule(*steps, parallelBarrierMember{}) {
 			return true, errors.New("cancellation scope opening is outside sequential replay order")
 		}

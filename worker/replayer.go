@@ -481,7 +481,7 @@ func readExportFailure(terminal exportedHistoryEvent, output exportedPayload, re
 	}
 	details := event.Exception.Details
 	if details != nil {
-		if reader.codec.Protector != nil {
+		if reader.codec.Protector != nil && !reader.codec.AllowPlainRead {
 			return nil, unsupportedFailureDetails()
 		}
 		if details.Codec != "avro" {

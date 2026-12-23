@@ -85,9 +85,15 @@ longer has the route of `RequestCancellation`.
   example to give up on a slow step, signal another workflow and call a Nexus operation. Until now
   these three returned an error in a cleanup. Continue-as-new is the exception: it closes the run
   as cancelled and starts no new one.
-- **With a payload `Protector`, a workflow that runs a local activity, signals another workflow or
-  calls a Nexus operation now fails at once.** The error names the step and says that payload
-  protection doesn't cover it. Until now the worker tried the workflow task again without end.
+- **With a payload `Protector`, a workflow that runs a local activity, signals another workflow, calls
+  a Nexus operation, or uses a workflow or message stream now fails at once.** The error names the
+  step and says that payload protection doesn't cover it. Until now the worker tried the workflow
+  task again without end. The workflow can't handle the error, so compensation for its earlier steps
+  doesn't run.
+- With `AllowPlainRead`, a run that did such a step before you turned protection on goes on. The same
+  is true for a recorded failure with details. Until now, both stopped the run.
+- When the Server refuses a worker because its SDK is too old, the error now says which release it
+  asks for.
 - With a payload `Protector`, the reason that a workflow gives to `CancellationScope.Cancel` stays in
   the worker, because it would be readable on the Server. The `*workflow.CancellationError` then has
   no reason, and the worker logs that once. The reason of a client's `Handle.Cancel` is still sent
@@ -121,6 +127,9 @@ Also fixed:
   throw it away: the workflow got the cancellation there, and nothing in the history said that the
   activity had run. Now the workflow gets the outcome, and the cancellation goes to its next call.
   A local activity that stops because its context is cancelled still counts as cancelled.
+- With a payload `Protector`, a query of a run that started before any worker had registered was
+  always refused with `query_rejected`. It is answered now.
+- `worker.ReplayExport` refused the history of a cancelled run whose cleanup used a race.
 - A query on a run whose code no longer fits its history answers with the step, the line and what to
   do, as the worker's log does. With encrypted payloads, it answers without details.
 - When a workflow returns an error, the worker logs "Go workflow ended with an error" as a warning. It

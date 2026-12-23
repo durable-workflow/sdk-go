@@ -61,9 +61,8 @@ func (r *workflowReplay) emitStream(directive workflowcontext.StreamDirective, s
 			"side_effect_result_missing", "workflow emitted to a stream beyond its recorded history", source)
 		return r.fault
 	}
-	if r.reader.codec.Protector != nil {
-		r.fault = &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported, Message: "workflow streams do not support payload protection"}
-		return r.fault
+	if err := r.refuseUncovered("workflow streams", "write to"); err != nil {
+		return err
 	}
 	if r.streamIdentity == "" {
 		r.fault = errStreamIdentityMissing

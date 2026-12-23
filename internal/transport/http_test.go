@@ -144,3 +144,15 @@ func TestRequestKeepsTheRefusalReasonWhenRetryHintIsInvalid(t *testing.T) {
 		})
 	}
 }
+
+func TestARefusedSDKNamesTheReleaseToUpgradeTo(t *testing.T) {
+	body := `{"reason":"worker_sdk_too_old","minimum_sdk_version":"1.27.0","message":"Go SDK 1.26.2 can't complete tasks on this Server. Upgrade to 1.27.0 or later."}`
+	sdk := &HTTP{endpoint: "https://fixture.invalid", http: &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusConflict, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}}
+	err := sdk.Request(t.Context(), "register worker", http.MethodPost, "/fixture", "", "", nil, nil)
+	want := "register worker at https://fixture.invalid: HTTP 409 (worker_sdk_too_old): Go SDK 1.26.2 can't complete tasks on this Server. Upgrade to 1.27.0 or later."
+	if err == nil || err.Error() != want {
+		t.Fatalf("the error says %v", err)
+	}
+}

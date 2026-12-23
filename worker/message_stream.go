@@ -205,9 +205,10 @@ func (r *workflowReplay) receiveMessages(stream string, maxItems int, check func
 	if !messageStreamNamePattern.MatchString(stream) || maxItems < 1 || maxItems > workflow.MaxMessageBatch {
 		return nil, errors.New("message stream receive requires a valid stream name and a batch of 1 to 100")
 	}
-	if !r.offline && r.reader.codec.Protector != nil {
-		r.fault = errors.New("message_streams_unavailable: a worker with a payload Protector can't receive message streams, because their payloads are not protected")
-		return nil, r.fault
+	if !r.offline && r.cursor == len(r.steps) {
+		if err := r.refuseUncovered("message streams", "read from"); err != nil {
+			return nil, err
+		}
 	}
 	scope := r.operationScope
 	take := func() error {

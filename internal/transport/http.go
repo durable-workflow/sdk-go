@@ -162,7 +162,8 @@ type Error struct {
 	StatusCode int
 	// RetryAfterSeconds carries the Server's minimum retry delay when supplied.
 	RetryAfterSeconds int
-	// Detail says why a request got no answer, such as a refused connection.
+	// Detail says why a request got no answer, such as a refused connection,
+	// or which SDK release the Server asks for.
 	Detail    string
 	retryable *bool
 	cause     error
@@ -474,6 +475,7 @@ func (c *HTTP) decodeResponse(operation, method, path string, status int, reply 
 			Code              string          `json:"code"`
 			RetryAfterSeconds json.RawMessage `json:"retry_after_seconds"`
 			Retryable         json.RawMessage `json:"retryable"`
+			Message           json.RawMessage `json:"message"`
 		}
 		failure.Code = "request_refused"
 		if err := json.Unmarshal(body, &refusal); err == nil {
@@ -487,6 +489,10 @@ func (c *HTTP) decodeResponse(operation, method, path string, status int, reply 
 				failure.Code = refusal.Reason
 			case refusal.Code != "":
 				failure.Code = refusal.Code
+			}
+			if failure.Code == "worker_sdk_too_old" {
+				// The Server names the release to upgrade to.
+				_ = json.Unmarshal(refusal.Message, &failure.Detail)
 			}
 			if receiver, ok := output.(interface{ DecodeRefusal(int, []byte) }); ok {
 				receiver.DecodeRefusal(status, body)
