@@ -15,6 +15,13 @@ of this release doesn't start with an older Server and says which version it fou
 this SDK needs Durable Workflow Server 3.77.0 or later, and the Server at http://localhost:8080 is 3.76.0
 ```
 
+With the Laravel integration, update both modules in one step. Its version 0.14.0 doesn't compile
+with this release:
+
+```sh
+go get go.durable-workflow.com/sdk@v1.27.0 go.durable-workflow.com/sdk/integrations/laravel@v0.15.0
+```
+
 **Names that are gone:**
 
 | Name | Instead |
