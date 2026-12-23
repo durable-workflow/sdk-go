@@ -24,12 +24,8 @@ type localInput struct {
 
 // localServer serves one workflow claim and records the worker's requests.
 type localServer struct {
-	t           *testing.T
-	claim       workflowClaim
-	unsupported bool
-	// dropsStreams answers as a Server before server#1870, which does not
-	// advertise workflow_stream_directives.
-	dropsStreams bool
+	t     *testing.T
+	claim workflowClaim
 	// turns negotiates worker protocol 1.24, as the published image does.
 	turns        bool
 	refuseRenew  atomic.Bool

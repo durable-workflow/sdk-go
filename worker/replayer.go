@@ -254,10 +254,10 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 	if err != nil {
 		return err
 	}
-	return replayDecodedExport(ctx, registry, export, options, bundle, portable, reader, nil)
+	return replayDecodedExport(ctx, registry, options, bundle, portable, reader, nil)
 }
 
-func replayDecodedExport(ctx context.Context, registry *Registry, export []byte, options []ReplayOptions, bundle *exportedHistoryBundle, portable bool, reader replayPayloadReader, continuation *recordedContinuation) error {
+func replayDecodedExport(ctx context.Context, registry *Registry, options []ReplayOptions, bundle *exportedHistoryBundle, portable bool, reader replayPayloadReader, continuation *recordedContinuation) error {
 	var err error
 	tracked := bundle.Version == 3 || (portable && (bundle.Turns != nil || bundle.Inputs != nil))
 	var turns workflowTurnProjection
