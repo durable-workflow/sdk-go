@@ -315,11 +315,8 @@ server_started=0
 flag_fixture="$fixture_dir/behavior-flags"
 mkdir "$out/.flag-fixtures"
 cp "$source_dir/behavior_flags.py" "$out/.flag-fixtures/"
-flag_corpus="$corpus/families/go/v0.18.0/sqlite/behavior-flags"
 for state in "${flag_cases[@]}"; do
-    cp "$flag_fixture/$state.checkpoint.json" "$out/.flag-fixtures/"
-    curl --fail --silent --show-error --retry 2 --max-time 25 \
-        "$flag_corpus/behavior-flags@$state.json" --output "$out/.flag-fixtures/$state.history.json"
+    cp "$flag_fixture/$state".{checkpoint,history}.json "$out/.flag-fixtures/"
 done
 (cd "$out/.flag-fixtures" && sha256sum --check "$flag_fixture/SHA256SUMS")
 mkdir -p "$out/cases/behavior-flags/"{predecessor,candidate}
@@ -365,7 +362,7 @@ jq -n --arg server "$server_image" --arg server_version "$server_version" --arg 
       offline_replay:"passed", live_restart:"passed", reordered_results_after_restart:"passed",
       corpus:({revision:$corpus_revision, predecessor_set:$retained[0]}
         + if $set_manifest == "" then {} else {set_manifest_sha256:$set_manifest} end),
-      behavior_flags:{server_image:$server, corpus_revision:$corpus_revision,
+      behavior_flags:{server_image:$server,
         states:["ordinary","known","unknown"], live_restart:"passed", offline_replay:"passed",
         unknown_flag_release:"passed"}}' --args \
     "${families[@]}" "${extended_families[@]}" "${future_families[@]}" "${selection_families[@]}" \
