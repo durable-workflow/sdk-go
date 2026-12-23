@@ -6,6 +6,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Update the Server to 3.77.0 first, then the workers.** A worker of this release doesn't
+start with an older Server and says which version it found:
+
+```text
+this SDK needs Durable Workflow Server 3.77.0 or later, and the Server at http://localhost:8080 is 3.76.0
+```
+
+### Changed
+
+- A worker checks the Server's version once, when it starts. Before, it asked for each
+  feature separately, and a workflow could fail in the middle of a run because the Server
+  lacked one. A Server built from source, version `0.0.0`, passes the check.
+- The client no longer asks the Server for its features before `StartNamed` with
+  `TimeoutCleanup`, `SignalWithRequestID`, `SignalWithStart`, `AppendMessage`,
+  `WorkflowVersionUsage` and an update's `Result`. Each of them saves a request.
+
+### Removed
+
+- `workflow.ServiceOperationsUnavailableError`, `workflow.CancellationScopePolicyNotSupported`
+  and `workflow.CancellationScopeActivityAbandonNotSupported`. The worker reported them for
+  Servers that it no longer starts with. Remove the code that handles them.
+- `client.Client.SupportsCommandRequestKeys`. Every Server from 3.77.0 on supports request IDs.
+
 ## [1.26.0] - 2026-12-23
 
 **The release to roll back to when a later one moves the clock to a signal.** It changes

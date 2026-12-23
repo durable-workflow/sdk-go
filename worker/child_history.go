@@ -146,22 +146,10 @@ func (r *workflowReplay) callChildWorkflow(name, arguments string, options workf
 	if err := r.scopeMember(scope, "child_workflow"); err != nil {
 		return err
 	}
-	if err := r.scopePolicy(scope, "child", options.CancellationPolicy); err != nil {
-		return err
-	}
 	if err := r.beforeSchedule("child", scope, source); err != nil {
 		return err
 	}
 	if r.cursor == len(r.steps) {
-		// Native needs a cooperative claim for these policies.
-		if (childPolicy(options.CancellationPolicy) != "abandon" || options.ParentClosePolicy == "request_cancellation") &&
-			!r.cooperativeCancellation && !r.offline {
-			r.fault = errors.New("child workflow cancellation policy requires a negotiated cooperative worker")
-			return r.fault
-		}
-		if err := r.checkChildOptions(options); err != nil {
-			return err
-		}
 		command := childWorkflowCommand(name, arguments, options, source)
 		command.Sequence, command.scopeCommand = r.nextSequence(), memberScope(scope)
 		return r.yield(&command)

@@ -82,13 +82,8 @@ func TestSignalPreservesSelectedRunAndTypedInput(t *testing.T) {
 
 func TestSignalWithRequestIDVerifiesAdmissionAndRetainedReceipt(t *testing.T) {
 	const requestID = "approval-2026-42"
-	var probes, signals atomic.Int32
+	var signals atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && r.URL.Path == "/api/cluster/info" {
-			probes.Add(1)
-			_, _ = w.Write([]byte(`{"capabilities":{"command_request_keys":true}}`))
-			return
-		}
 		if r.Method != http.MethodPost || r.URL.Path != "/api/workflows/order-42/runs/selected-run/signal/order.approve" {
 			t.Errorf("unexpected keyed signal request %s %s", r.Method, r.URL.Path)
 		}
@@ -134,20 +129,14 @@ func TestSignalWithRequestIDVerifiesAdmissionAndRetainedReceipt(t *testing.T) {
 			}
 		})
 	}
-	if probes.Load() != 4 || signals.Load() != 4 {
-		t.Fatalf("got %d probes and %d submissions", probes.Load(), signals.Load())
+	if signals.Load() != 4 {
+		t.Fatalf("got %d submissions", signals.Load())
 	}
 }
 
-func TestSignalWithRequestIDRefusesInvalidKeysAndUnsupportedServerBeforeSubmission(t *testing.T) {
+func TestSignalWithRequestIDRefusesInvalidKeys(t *testing.T) {
 	var calls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
-		if r.Method != http.MethodGet || r.URL.Path != "/api/cluster/info" {
-			t.Errorf("unexpected submission %s %s", r.Method, r.URL.Path)
-		}
-		_, _ = w.Write([]byte(`{"capabilities":{}}`))
-	}))
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls.Add(1) }))
 	defer server.Close()
 	sdk, err := New(Config{Endpoint: server.URL})
 	if err != nil {
@@ -160,9 +149,7 @@ func TestSignalWithRequestIDRefusesInvalidKeysAndUnsupportedServerBeforeSubmissi
 			t.Errorf("accepted invalid key %q", key)
 		}
 	}
-	_, err = SignalWithRequestID(t.Context(), handle, ref, dw.Unit{}, "valid-approval")
-	var refusal *Error
-	if !errors.As(err, &refusal) || refusal.Code != "command_request_keys_unavailable" || calls.Load() != 1 {
-		t.Fatalf("unsupported Server resulted in %d requests and error %v", calls.Load(), err)
+	if calls.Load() != 0 {
+		t.Fatalf("invalid keys sent %d requests", calls.Load())
 	}
 }

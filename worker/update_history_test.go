@@ -327,11 +327,6 @@ func TestRunOneWorkflowReportsOneFencedUpdateOutcome(t *testing.T) {
 	registration.updates = map[string]map[string]registeredHandler[workflow.Context]{claim.Type: {
 		"record": bindHandler(RegistrationSite{}, func(_ workflow.Context, got input) (input, error) { return got, nil }),
 	}}
-	if worked, err := registration.RunOneWorkflow(t.Context()); !worked || err == nil ||
-		err.Error() != "workflow update delivery requires Server negotiation" || reports.Load() != 0 || refusals.Load() != 1 {
-		t.Fatalf("unnegotiated update worked=%t reports=%d refusals=%d err=%v", worked, reports.Load(), refusals.Load(), err)
-	}
-	registration.serveUpdates = true
 	if worked, err := registration.RunOneWorkflow(t.Context()); !worked || err != nil || reports.Load() != 1 {
 		t.Fatalf("update claim worked=%t reports=%d err=%v", worked, reports.Load(), err)
 	}

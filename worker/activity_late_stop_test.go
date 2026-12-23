@@ -68,7 +68,6 @@ func TestARefusedOutcomeAcknowledgesTheCancellationThatItMissed(t *testing.T) {
 			}))
 			recorder := &metricRecorder{}
 			registration.metrics = recorder
-			registration.observeActivity = true
 			registration.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()

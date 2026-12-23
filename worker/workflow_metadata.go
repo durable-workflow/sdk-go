@@ -42,21 +42,6 @@ func (step *metadataStep) kind() string {
 	return "search attribute upsert"
 }
 
-// metadataCapabilities records which upserts this worker negotiated.
-type metadataCapabilities struct {
-	memo       bool
-	attributes bool
-}
-
-// supportedDescriptor reads a capability that the Server advertises as an
-// object with "supported": true. false, null and other shapes are off.
-func supportedDescriptor(raw json.RawMessage) bool {
-	var descriptor struct {
-		Supported bool `json:"supported"`
-	}
-	return json.Unmarshal(raw, &descriptor) == nil && descriptor.Supported
-}
-
 func recordedMetadata(event historyEvent, decode avro.DecodeOptions) (replayStep, error) {
 	if event.Recorded.IsZero() {
 		return replayStep{}, errors.New("metadata upsert history has no recording time")
@@ -150,14 +135,6 @@ func (r *workflowReplay) recordMetadata(upsert workflowcontext.MetadataUpsert, m
 		}
 		r.fault = shapeMismatch(r.cursor+1, "metadata upsert", "recorded completion", reason,
 			"workflow authored a memo or search attribute upsert beyond its recorded history", source)
-		return r.fault
-	}
-	if memo && !r.metadata.memo {
-		r.fault = errors.New("workflow memo upserts require a Server that advertises workflow_memo_updates")
-		return r.fault
-	}
-	if !memo && !r.metadata.attributes {
-		r.fault = errors.New("workflow search attribute upserts require a Server that advertises typed_search_attributes")
 		return r.fault
 	}
 	command := workflowCommand{Type: searchAttributeUpsertCommand, source: source}

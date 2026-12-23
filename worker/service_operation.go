@@ -260,10 +260,6 @@ func (r *workflowReplay) callServiceOperation(operation workflowcontext.ServiceO
 			// Native refuses the command during cancellation cleanup.
 			return none, errors.New("service operations are unavailable while the workflow cleans up after cancellation")
 		}
-		if !r.serviceOperations && !r.offline {
-			r.fault = &workflow.ServiceOperationsUnavailableError{}
-			return none, r.fault
-		}
 		return none, r.yield(&workflowCommand{
 			Type: serviceOperationCommand, TaskQueue: operation.Queue, source: source,
 			serviceOperationFields: &serviceOperationFields{
@@ -313,9 +309,8 @@ func emptyStructPointer(destination any) bool {
 
 // bindServiceCall binds a call to the turn that reads its outcome: the first
 // turn that starts at or after the event that resolved the call, which is
-// the next turn for an outcome recorded with the command. Native 3.65.0 and
-// later record that outcome as the turn's input for a worker that negotiates
-// command_outcome_turn_inputs. Older histories have no input, so the turn
+// the next turn for an outcome recorded with the command. The Server
+// records that outcome as the turn's input. Older histories have no input, so the turn
 // is inferred, and a recorded input must name the same turn.
 func (projection workflowTurnProjection) bindServiceCall(step *replayStep, applications map[int]int, turnIndex, updateTurn, lastTurn int) (int, error) {
 	resume := -1

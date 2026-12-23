@@ -183,8 +183,8 @@ func isCommandOutcomeEvent(kind string) bool {
 }
 
 // acceptsCommandOutcomeInput reports whether event can be the recorded input
-// of the turn at turnIndex. For a worker that negotiates
-// command_outcome_turn_inputs, Native records a service call's or external
+// of the turn at turnIndex. The Server
+// records a service call's or external
 // signal's outcome as the input of the turn it resumes, only when the outcome
 // lies after the previous turn's start and no later than this turn's start
 // (Server #1906). That is the first turn starting at or after the outcome,

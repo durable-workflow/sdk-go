@@ -44,17 +44,15 @@ func (selection Selection) CancelLosers() error {
 //
 // Select takes two futures, in either order, from these pairs:
 //
-//   - an activity and a timer (Native 3.49.0 or later);
+//   - an activity and a timer;
 //   - a child workflow and a signal;
 //   - two signals with different names;
 //   - a child workflow or a child group and a condition;
 //   - a child group and a signal;
-//   - a child workflow or a child group and a timer, and a timer and a
-//     condition, when the Server lists the pair in
-//     selection_member_pairs (Native 3.67.0 or later).
+//   - a child workflow or a child group and a timer;
+//   - a timer and a condition.
 //
-// Other combinations return an error before any operation starts, and so
-// does a pair the Server doesn't list. Later releases accept more members
+// Other combinations return an error before any operation starts. Later releases accept more members
 // without changing this signature.
 //
 // PrepareCondition makes a condition member and PrepareChildGroup a child
@@ -143,7 +141,6 @@ func selectablePair(first, second preparedOperation) bool {
 		[2]operationKind{childOperation, signalOperation}, [2]operationKind{signalOperation, childOperation},
 		[2]operationKind{childOperation, conditionOperation}, [2]operationKind{conditionOperation, childOperation},
 		[2]operationKind{groupOperation, conditionOperation}, [2]operationKind{conditionOperation, groupOperation},
-		// Native 3.67.0 pairs; the worker checks selection_member_pairs.
 		[2]operationKind{childOperation, timerOperation}, [2]operationKind{timerOperation, childOperation},
 		[2]operationKind{groupOperation, timerOperation}, [2]operationKind{timerOperation, groupOperation},
 		[2]operationKind{timerOperation, conditionOperation}, [2]operationKind{conditionOperation, timerOperation}:

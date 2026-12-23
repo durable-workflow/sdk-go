@@ -215,7 +215,7 @@ func TestClaimedUpdateInsideAGroupSeesEarlierGroupUpdates(t *testing.T) {
 					t.Fatal(err)
 				}
 				result, abandoned := runWorkflowReplay(t.Context(), history, bundle.Workflow.StartedAt, input, handler, replayOptions{
-					reader: reader, runID: bundle.Workflow.RunID, updateID: claims[1], timerSelection: true,
+					reader: reader, runID: bundle.Workflow.RunID, updateID: claims[1],
 					updateHandlers: declaration.UpdateHandlers[bundle.Workflow.Type],
 				})
 				if abandoned || result.err != nil || result.command == nil || result.command.Type != "complete_update" ||
@@ -351,7 +351,7 @@ func TestParallelConditionGroupsStillRefuseUpdateHandlers(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, abandoned := runWorkflowReplay(t.Context(), history, time.Now(), input, wf, replayOptions{
-		anchorConditions: true, updateHandlers: map[string]registeredHandler[workflow.Context]{"bump": update},
+		updateHandlers: map[string]registeredHandler[workflow.Context]{"bump": update},
 	})
 	if abandoned || result.err == nil || !strings.Contains(result.err.Error(), "parallel condition groups require a workflow without update handlers") {
 		t.Fatalf("condition group with update handlers = %v, %+v", result.err, result)

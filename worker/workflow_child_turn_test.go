@@ -177,7 +177,7 @@ func addLegacyChildTask(t *testing.T, bundle, completion map[string]any, mode st
 	}
 }
 
-func TestClaimWithPlainChildInputDoesNotRequireStagedPatches(t *testing.T) {
+func TestClaimWithPlainChildInput(t *testing.T) {
 	claim := newWorkflowClaimFixture(t)
 	start := claim.Clock.Start
 	outcome := childTurnHistoryEvent(t, "ChildRunCompleted", 5, 1, start.Add(time.Second))
@@ -210,13 +210,9 @@ func TestClaimWithPlainChildInputDoesNotRequireStagedPatches(t *testing.T) {
 	}, func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("unexpected request %s", r.URL.Path)
 		w.WriteHeader(http.StatusNotFound)
-	}, workflowTurnsProtocol)
+	})
 	var logs capturedRecords
 	worker.logger = slog.New(captureHandler{store: &logs})
-	if result, _ := worker.replayClaim(t.Context(), "/api/worker/workflow-tasks/task-1", &claim, nil); result.err == nil || called {
-		t.Fatalf("unacknowledged child inputs reached workflow code: %v", result.err)
-	}
-	worker.childTurnInputs = true
 	replayed, abandoned := worker.replayClaim(t.Context(), "/api/worker/workflow-tasks/task-1", &claim, nil)
 	if abandoned || !called || replayed.err != nil || replayed.command == nil ||
 		replayed.command.Type != "complete_workflow" || replayed.command.Result == nil ||

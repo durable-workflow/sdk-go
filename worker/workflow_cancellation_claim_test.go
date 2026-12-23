@@ -203,8 +203,7 @@ func TestWorkflowCancellationUsesCanonicalDeliveryOnTheClaim(t *testing.T) {
 					t.Errorf("unexpected cancellation workflow request %s", r.URL.Path)
 					w.WriteHeader(http.StatusNotFound)
 				}
-			}, workflowTurnsProtocol)
-			worker.workflowCancellation = true
+			})
 			worked, err := worker.RunOneWorkflow(t.Context())
 			if !worked {
 				t.Fatal("worker did not process the cancellation claim")

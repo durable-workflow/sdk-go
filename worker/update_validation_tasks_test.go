@@ -189,7 +189,7 @@ func TestRunOneUpdateValidationUsesFrozenStateAndFencesVerdict(t *testing.T) {
 				}
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != http.MethodPost || r.Header.Get(protocolHeader) != protocolVersion {
+				if r.Method != http.MethodPost || r.Header.Get(protocolHeader) != workflowTurnsProtocol {
 					t.Error("validation request used the wrong worker protocol")
 				}
 				if r.URL.Path == updateValidationPath+"/poll" {
@@ -289,7 +289,6 @@ func TestUpdateValidationReplaysPlainHistoryUnderAnUnneededTurnProjection(t *tes
 	}
 	registration := Registration{
 		updates: declaration.UpdateHandlers, workflows: declaration.WorkflowHandlers, validators: declaration.UpdateValidators,
-		turnHistory: true, flagReader: true, childTurnInputs: true,
 	}
 	end := base.LastSequence
 	for _, test := range []struct {

@@ -223,7 +223,7 @@ func TestRunOneWorkflowReadsTurnAndInputOnlyPages(t *testing.T) {
 					t.Errorf("unexpected workflow request %s", r.URL.Path)
 					w.WriteHeader(http.StatusNotFound)
 				}
-			}, workflowTurnsProtocol)
+			})
 			worked, err := worker.RunOneWorkflow(t.Context())
 			if test.bad == "" {
 				if !worked || err != nil || calls.Load() != 1 || completes.Load() != 1 || failures.Load() != 0 {
@@ -679,15 +679,11 @@ func writeWorkflowClaimFixture(w http.ResponseWriter, claim workflowClaim) {
 	}{Task: claim})
 }
 
-func newWorkflowTaskHTTPWorker[Out any](t *testing.T, callback func(workflow.Context, durableworkflow.Unit) (Out, error), serve http.HandlerFunc, negotiated ...string) *Registration {
+func newWorkflowTaskHTTPWorker[Out any](t *testing.T, callback func(workflow.Context, durableworkflow.Unit) (Out, error), serve http.HandlerFunc) *Registration {
 	t.Helper()
-	version := protocolVersion
-	if len(negotiated) == 1 {
-		version = negotiated[0]
-	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		expected := version
-		if r.URL.Path == workflowFixturePath+"/deliver-cancellation" {
+		expected := workflowTurnsProtocol
+		if r.URL.Path == workflowFixturePath+"/deliver-cancellation" || !strings.HasPrefix(r.URL.Path, workflowTaskPath) {
 			expected = protocolVersion
 		}
 		if r.Method != http.MethodPost || r.Header.Get(protocolHeader) != expected {
@@ -702,7 +698,6 @@ func newWorkflowTaskHTTPWorker[Out any](t *testing.T, callback func(workflow.Con
 	}
 	return &Registration{
 		http: client, workerID: "owner", taskQueue: "queue", token: fixtureFence,
-		turnHistory:  version == workflowTurnsProtocol,
 		activitySlot: make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1), activityPoll: make(chan struct{}, 1), workflowPoll: make(chan struct{}, 1), querySlot: make(chan struct{}, 1),
 		logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
 		workflows: map[string]registeredHandler[workflow.Context]{"fixture.workflow": bindHandler(RegistrationSite{}, callback)},

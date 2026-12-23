@@ -22,27 +22,6 @@ import (
 	"go.durable-workflow.com/sdk/workflow"
 )
 
-func TestPreparedLocalOfferNeedsLocalActivitiesAndTheServer(t *testing.T) {
-	if preparedLocalOffer(false, true, true, nil) != nil || preparedLocalOffer(true, false, true, nil) != nil {
-		t.Fatal("prepared local activities offered without eligibility or advertisement")
-	}
-	offer := preparedLocalOffer(true, true, true, []string{"wait_cancellation_completed", "abandon", "try_cancel", "try_cancel"})
-	if offer == nil || !offer.groups || !slices.Equal(offer.policies, []string{"wait_cancellation_completed", "try_cancel"}) {
-		t.Fatalf("offer = %+v", offer)
-	}
-	if offer := preparedLocalOffer(true, true, false, nil); offer == nil || offer.groups || len(offer.policies) != 0 {
-		t.Fatalf("offer without groups or policies = %+v", offer)
-	}
-}
-
-// preparedScopeCapability lists local activities as scope members, as
-// Native 3.62.0 does.
-func preparedScopeCapability() *cancellationScopeCapability {
-	capability := scopeCapability()
-	capability.MemberKinds = append(capability.MemberKinds, localActivityKind)
-	return capability
-}
-
 // unusedLocalRunner stands in for a live claim's inline runner.
 type unusedLocalRunner struct {
 	t    *testing.T
@@ -70,16 +49,12 @@ func mustAvro(t *testing.T, value any) []byte {
 	return encoded
 }
 
-func preparedReplayOptions(t *testing.T, support *preparedLocalSupport) replayOptions {
-	return replayOptions{
-		cooperativeCancellation: true, cancellationScopes: preparedScopeCapability(), scopeDelivery: true,
-		prepared: support, local: &unusedLocalRunner{t: t},
-	}
+func preparedReplayOptions(t *testing.T) replayOptions {
+	return replayOptions{local: &unusedLocalRunner{t: t}}
 }
 
 func TestScopedLocalActivityAsksTheClaimToPrepareIt(t *testing.T) {
 	history := append(scopeTestStart(), scopeOpened(t, 3, 1, "scope-1", rootScope, false))
-	support := &preparedLocalSupport{groups: true, policies: []string{"try_cancel", "wait_cancellation_completed"}}
 	call := func(policy workflow.ActivityCancellationPolicy) func(ctx workflow.Context, _ *workflow.CancellationScope) error {
 		return func(ctx workflow.Context, _ *workflow.CancellationScope) error {
 			_, err := workflow.CallLocalActivityWithOptions(ctx, localRef, localInput{Order: "42"}, workflow.LocalActivityOptions{
@@ -89,7 +64,7 @@ func TestScopedLocalActivityAsksTheClaimToPrepareIt(t *testing.T) {
 			return err
 		}
 	}
-	result := runScopeWorkflow(t, history, preparedReplayOptions(t, support), call(workflow.ActivityCancellationWaitForStop))
+	result := runScopeWorkflow(t, history, preparedReplayOptions(t), call(workflow.ActivityCancellationWaitForStop))
 	intent := result.preparedIntent
 	if result.err != nil || intent == nil || len(intent.checkpoint) != 0 || len(intent.calls) != 1 {
 		t.Fatalf("replay = %+v, %v", result, result.err)
@@ -117,16 +92,6 @@ func TestScopedLocalActivityAsksTheClaimToPrepareIt(t *testing.T) {
 			t.Errorf("descriptor has key %q: %s", key, wire)
 		}
 	}
-
-	unlisted := runScopeWorkflow(t, history, preparedReplayOptions(t, &preparedLocalSupport{}), call(workflow.ActivityCancellationWaitForStop))
-	var refused *workflow.CancellationScopeError
-	if !errors.As(unlisted.err, &refused) || refused.Reason != workflow.CancellationScopePolicyNotSupported {
-		t.Fatalf("unlisted policy = %v", unlisted.err)
-	}
-	without := runScopeWorkflow(t, history, preparedReplayOptions(t, nil), call(""))
-	if !errors.As(without.err, &refused) || refused.Reason != workflow.CancellationScopeMemberNotSupported {
-		t.Fatalf("without prepared local activities = %v", without.err)
-	}
 }
 
 func TestPreparedLocalActivityCannotFollowAnInlineLocalActivity(t *testing.T) {
@@ -143,7 +108,7 @@ func TestPreparedLocalActivityCannotFollowAnInlineLocalActivity(t *testing.T) {
 			return err
 		})
 	})
-	options := preparedReplayOptions(t, &preparedLocalSupport{})
+	options := preparedReplayOptions(t)
 	options.runID = "run-1"
 	result, _ := runWorkflowReplay(t.Context(), scopeTestStart(), time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC), input, handler, options)
 	if result.err == nil || !strings.Contains(result.err.Error(), "cannot follow a local activity outside every scope") {
@@ -169,7 +134,7 @@ func TestParallelLocalActivitiesAskTheClaimToAdmitTheGroup(t *testing.T) {
 	}
 	handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ dw.Unit) (string, error) { return body(ctx) })
 	start := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
-	options := preparedReplayOptions(t, &preparedLocalSupport{groups: true})
+	options := preparedReplayOptions(t)
 	result, _ := runWorkflowReplay(t.Context(), scopeTestStart(), start, input, handler, options)
 	intent := result.preparedIntent
 	if result.err != nil || intent == nil || intent.groupStart != 1 || len(intent.group) != 2 || len(intent.calls) != 0 {
@@ -180,12 +145,6 @@ func TestParallelLocalActivitiesAskTheClaimToAdmitTheGroup(t *testing.T) {
 		local.Base != 1 || local.Size != 2 || *local.Index != 0 ||
 		remote.Type != "schedule_activity" || remote.Sequence != 2 || remote.Base != 1 || *remote.Index != 1 {
 		t.Fatalf("group commands = %+v", intent.group)
-	}
-
-	options = preparedReplayOptions(t, &preparedLocalSupport{})
-	refused, _ := runWorkflowReplay(t.Context(), scopeTestStart(), start, input, handler, options)
-	if refused.err == nil || !strings.Contains(refused.err.Error(), "local activities cannot run inside parallel workflow branches") {
-		t.Fatalf("without groups = %+v, %v", refused, refused.err)
 	}
 }
 
@@ -320,9 +279,8 @@ func runPreparedAttempts(t *testing.T, server *preparedServer, activity func(con
 	}
 	r := &Registration{
 		http: client, workerID: "owner", taskQueue: "queue", token: fixtureFence,
-		logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
-		activities:    map[string]registeredHandler[context.Context]{"fixture.local": bindHandler(RegistrationSite{}, activity)},
-		preparedLocal: &preparedLocalSupport{groups: true, policies: []string{"try_cancel", "wait_cancellation_completed"}},
+		logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+		activities: map[string]registeredHandler[context.Context]{"fixture.local": bindHandler(RegistrationSite{}, activity)},
 	}
 	claim := newWorkflowClaimFixture(t)
 	ctx, lease, cancel := newWorkflowLease(t.Context(), claim.LeaseExpires)

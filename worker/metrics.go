@@ -54,7 +54,7 @@ func (r *Registration) recordTask(ctx context.Context, kind string, start time.T
 }
 
 func (r *Registration) recordReadyAge(ctx context.Context, kind string, raw json.RawMessage) {
-	if r.metrics == nil || !r.readyAge || len(raw) == 0 || string(raw) == "null" {
+	if r.metrics == nil || len(raw) == 0 || string(raw) == "null" {
 		return
 	}
 	age, err := strconv.ParseUint(string(raw), 10, 64)

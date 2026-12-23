@@ -189,12 +189,8 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 			return false, err
 		}
 		if r.cursor == len(r.steps) {
-			if first && r.anchorConditions && fields.Timeout != nil {
+			if first && !r.offline && fields.Timeout != nil {
 				fields.Policy, fields.Budget = "occurrence", fields.Timeout
-			}
-			if fields.Policy == "occurrence" && !r.anchorConditions && !r.offline {
-				r.fault = errors.New("condition reopen requires the Server's occurrence deadline support")
-				return false, r.fault
 			}
 			return false, r.yield(&workflowCommand{
 				Type: "open_condition_wait", Sequence: r.nextSequence(), conditionFields: fields, source: source,

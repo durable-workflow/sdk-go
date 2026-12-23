@@ -277,20 +277,13 @@ func (run *inProcessRun) execute(workflowType, arguments string, budget *int) (n
 // replay runs one workflow task.
 func (run *inProcessRun) replay(workflowType string, startedAt time.Time, frame []byte, claim *claimedSignal) (replayResult, error) {
 	options := replayOptions{
-		local:          &inProcessLocal{ctx: run.ctx, registered: run.registered, fakeErrors: run.fakeErrors, offset: run.nextSequence()},
-		identity:       workflowcontext.Identity{WorkflowID: run.workflowID, RunID: run.runID},
-		runID:          run.runID,
-		metadata:       metadataCapabilities{memo: true, attributes: true},
-		signal:         claim,
-		signalHandlers: run.registered.SignalHandlers[workflowType],
-		updateHandlers: run.registered.UpdateHandlers[workflowType],
-		// What a Native Server advertises.
-		prepared:         &preparedLocalSupport{groups: true, policies: []string{"try_cancel", "wait_cancellation_completed"}},
-		opensInputClock:  run.plan.inputClock,
-		anchorConditions: true, cooperativeCancellation: true, timerSelection: true, externalSignals: true,
-		selectionPairs: inProcessSelectionPairs(), groupPolicies: groupPolicies, targetBuild: true,
-		children:           childCapabilities{explicitID: true, timeoutCleanup: true},
-		cancellationScopes: inProcessScopes(), scopeDelivery: true,
+		local:           &inProcessLocal{ctx: run.ctx, registered: run.registered, fakeErrors: run.fakeErrors, offset: run.nextSequence()},
+		identity:        workflowcontext.Identity{WorkflowID: run.workflowID, RunID: run.runID},
+		runID:           run.runID,
+		signal:          claim,
+		signalHandlers:  run.registered.SignalHandlers[workflowType],
+		updateHandlers:  run.registered.UpdateHandlers[workflowType],
+		opensInputClock: run.plan.inputClock,
 	}
 	if run.cancelled {
 		cancellation, err := readCancellationHistory(run.events, run.runID)

@@ -1,13 +1,9 @@
 package worker
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"os"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -139,71 +135,6 @@ func TestTimeoutCleanupCauseIsRead(t *testing.T) {
 			err := ReplayExport(t.Context(), timeoutCleanupRegistry(t, nil), edit(t, test.change))
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("replay = %v, want %q", err, test.want)
-			}
-		})
-	}
-}
-
-// A cooperative workflow worker declares timeout_cleanup version 1 when the
-// Server advertises it, as the PHP, Python and Rust SDKs do.
-func TestWorkerDeclaresTimeoutCleanup(t *testing.T) {
-	for name, test := range map[string]struct {
-		advertised  any
-		cooperative bool
-		want        bool
-	}{
-		"advertised":      {map[string]any{"supported": true, "version": 1}, true, true},
-		"another version": {map[string]any{"supported": true, "version": 2}, true, false},
-		"not advertised":  {nil, true, false},
-		"not cooperative": {map[string]any{"supported": true, "version": 1}, false, false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/api/cluster/info":
-					capabilities := map[string]any{"worker_deregistration_fencing": map[string]bool{"supported": true},
-						"cooperative_cancellation": test.cooperative, "workflow_cancellation_turn_release": test.cooperative}
-					if test.advertised != nil {
-						capabilities[timeoutCleanupCapability] = test.advertised
-					}
-					_ = json.NewEncoder(w).Encode(map[string]any{"worker_protocol": map[string]any{
-						"version": protocolVersion, "server_capabilities": capabilities,
-					}})
-				case "/api/worker/register":
-					var request struct {
-						Capabilities []string                         `json:"capabilities"`
-						Manifest     map[string]capabilityDeclaration `json:"capability_manifest"`
-					}
-					if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-						t.Error(err)
-					}
-					entry, declared := request.Manifest[timeoutCleanupCapability]
-					if slices.Contains(request.Capabilities, timeoutCleanupCapability) != test.want || declared != test.want ||
-						(declared && entry != (capabilityDeclaration{Supported: true, MinimumProtocolVersion: "1.20", Version: 1})) {
-						t.Errorf("registration offered %v with manifest entry %+v", request.Capabilities, entry)
-					}
-					receipt := workerReceipt()
-					receipt["protocol_version"] = protocolVersion
-					receipt["capabilities"] = request.Capabilities
-					receipt["server_capabilities"] = map[string]bool{"cooperative_cancellation": test.cooperative,
-						"workflow_cancellation_turn_release": test.cooperative}
-					w.WriteHeader(http.StatusCreated)
-					_ = json.NewEncoder(w).Encode(receipt)
-				default:
-					t.Errorf("unexpected request %s", r.URL.Path)
-					w.WriteHeader(http.StatusNotFound)
-				}
-			}))
-			defer server.Close()
-			var registry Registry
-			if err := RegisterWorkflow(&registry, durableworkflow.Workflow[durableworkflow.Unit, durableworkflow.Unit]("test.workflow"),
-				func(workflow.Context, durableworkflow.Unit) (durableworkflow.Unit, error) {
-					return durableworkflow.Unit{}, nil
-				}); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := Register(context.Background(), &registry, Config{Endpoint: server.URL, WorkerID: "fixture-worker", TaskQueue: "queue"}); err != nil {
-				t.Fatal(err)
 			}
 		})
 	}

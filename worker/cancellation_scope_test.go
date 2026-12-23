@@ -12,45 +12,6 @@ import (
 	"go.durable-workflow.com/sdk/workflow"
 )
 
-func scopeCapability() *cancellationScopeCapability {
-	return &cancellationScopeCapability{
-		Supported: true, Version: 1, MinimumProtocol: protocolVersion, WorkerCapability: "cooperative_cancellation",
-		RequestCommand: scopeRequestCommand, Routes: []string{"open", "checkpoint", "prepare", "deliver"},
-		MemberKinds:      []string{"activity", "timer", "child_workflow"},
-		ActivityPolicies: []string{"try_cancel", "wait_cancellation_completed"},
-		ChildPolicies:    []string{"try_cancel", "wait_cancellation_completed", "abandon"},
-	}
-}
-
-func TestCancellationScopeCapabilityNeedsVersionOneAndCooperativeWorker(t *testing.T) {
-	if cancellationScopes(true, scopeCapability()) == nil {
-		t.Fatal("version 1 capability was not kept")
-	}
-	if cancellationScopes(false, scopeCapability()) != nil {
-		t.Fatal("capability kept without cooperative workflow cancellation")
-	}
-	for name, change := range map[string]func(*cancellationScopeCapability){
-		"unsupported":     func(c *cancellationScopeCapability) { c.Supported = false },
-		"version 2":       func(c *cancellationScopeCapability) { c.Version = 2 },
-		"protocol":        func(c *cancellationScopeCapability) { c.MinimumProtocol = "1.21" },
-		"worker":          func(c *cancellationScopeCapability) { c.WorkerCapability = "" },
-		"command":         func(c *cancellationScopeCapability) { c.RequestCommand = "cancel_scope" },
-		"missing route":   func(c *cancellationScopeCapability) { c.Routes = []string{"open", "prepare", "deliver"} },
-		"absent (3.57.0)": nil,
-	} {
-		t.Run(name, func(t *testing.T) {
-			var capability *cancellationScopeCapability
-			if change != nil {
-				capability = scopeCapability()
-				change(capability)
-			}
-			if cancellationScopes(true, capability) != nil {
-				t.Fatal("unusable capability was kept")
-			}
-		})
-	}
-}
-
 var (
 	scopeTestActivity = dw.Activity[scopeTestInput, string]("scope.echo")
 	scopeTestChild    = dw.Workflow[scopeTestInput, string]("scope.child")
@@ -94,17 +55,8 @@ func runScopeWorkflow(t *testing.T, history []historyEvent, options replayOption
 	return result
 }
 
-func TestCancellationScopeOpeningNeedsTheServerCapability(t *testing.T) {
-	result := runScopeWorkflow(t, scopeTestStart(), replayOptions{cooperativeCancellation: true},
-		func(workflow.Context, *workflow.CancellationScope) error { return nil })
-	var refused *workflow.CancellationScopeError
-	if !errors.As(result.err, &refused) || refused.Reason != workflow.CancellationScopeNotSupported || result.scopeIntent != nil {
-		t.Fatalf("result = %+v, err = %v", result, result.err)
-	}
-}
-
 func TestCancellationScopeOpeningAsksTheClaimToOpen(t *testing.T) {
-	result := runScopeWorkflow(t, scopeTestStart(), replayOptions{cooperativeCancellation: true, cancellationScopes: scopeCapability()},
+	result := runScopeWorkflow(t, scopeTestStart(), replayOptions{},
 		func(workflow.Context, *workflow.CancellationScope) error { return nil })
 	intent := result.scopeIntent
 	if result.err != nil || result.command != nil || intent == nil || intent.route != "open" || intent.sequence != 1 ||
@@ -115,7 +67,7 @@ func TestCancellationScopeOpeningAsksTheClaimToOpen(t *testing.T) {
 
 func TestCancellationScopeMembersCarryTheScopeID(t *testing.T) {
 	history := append(scopeTestStart(), scopeOpened(t, 3, 1, "scope-1", rootScope, false))
-	result := runScopeWorkflow(t, history, replayOptions{cooperativeCancellation: true, cancellationScopes: scopeCapability()},
+	result := runScopeWorkflow(t, history, replayOptions{},
 		func(ctx workflow.Context, scope *workflow.CancellationScope) error {
 			if scope.ID() != "scope-1" || scope.Shielded() || workflow.CurrentCancellationScope(ctx).ID() != "scope-1" {
 				t.Errorf("scope = %q", scope.ID())
@@ -139,34 +91,13 @@ func TestCancellationScopeRefusesUnsupportedMembers(t *testing.T) {
 		body   func(workflow.Context) error
 		reason string
 	}{
-		"signal wait": {func(ctx workflow.Context) error {
-			_, err := workflow.AwaitSignal(ctx, scopeTestSignal)
-			return err
-		}, workflow.CancellationScopeMemberNotSupported},
-		"condition wait": {func(ctx workflow.Context) error {
-			_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "ready", Revision: "v1"}, func() bool { return false })
-			return err
-		}, workflow.CancellationScopeMemberNotSupported},
 		"parallel": {func(ctx workflow.Context) error {
 			_, err := workflow.All(ctx, workflow.PrepareTimer(time.Second))
 			return err
 		}, workflow.CancellationScopeMemberNotSupported},
-		"abandoned activity": {func(ctx workflow.Context) error {
-			_, err := workflow.CallActivityWithOptions(ctx, scopeTestActivity, scopeTestInput{},
-				workflow.ActivityOptions{CancellationPolicy: workflow.ActivityCancellationAbandon, ScheduleToCloseTimeout: time.Minute})
-			return err
-		}, workflow.CancellationScopeActivityAbandonNotSupported},
-		"unlisted child policy": {func(ctx workflow.Context) error {
-			_, err := workflow.CallChildWorkflowWithOptions(ctx, scopeTestChild, scopeTestInput{},
-				workflow.ChildWorkflowOptions{CancellationPolicy: workflow.ChildCancellationWaitForCompletion})
-			return err
-		}, workflow.CancellationScopePolicyNotSupported},
 	} {
 		t.Run(name, func(t *testing.T) {
-			capability := scopeCapability()
-			// A Server that lists fewer child policies.
-			capability.ChildPolicies = []string{"try_cancel"}
-			result := runScopeWorkflow(t, history, replayOptions{cooperativeCancellation: true, cancellationScopes: capability},
+			result := runScopeWorkflow(t, history, replayOptions{},
 				func(ctx workflow.Context, _ *workflow.CancellationScope) error { return test.body(ctx) })
 			var refused *workflow.CancellationScopeError
 			if !errors.As(result.err, &refused) || refused.Reason != test.reason || result.workflowReturnedError {
@@ -178,7 +109,7 @@ func TestCancellationScopeRefusesUnsupportedMembers(t *testing.T) {
 
 func TestCancellationScopeBodyCancelEndsTheTurnWithTheRequest(t *testing.T) {
 	history := append(scopeTestStart(), scopeOpened(t, 3, 1, "scope-1", rootScope, false))
-	result := runScopeWorkflow(t, history, replayOptions{cooperativeCancellation: true, cancellationScopes: scopeCapability()},
+	result := runScopeWorkflow(t, history, replayOptions{},
 		func(ctx workflow.Context, scope *workflow.CancellationScope) error {
 			if err := scope.Cancel(ctx, workflow.ScopeCancelOptions{Reason: "done", CleanupTimeout: 5 * time.Second}); err != nil {
 				return err
@@ -202,7 +133,7 @@ func TestCancellationScopeCancelValidatesItsOptions(t *testing.T) {
 		"long reason":        {Reason: strings.Repeat("x", 1001)},
 	} {
 		t.Run(name, func(t *testing.T) {
-			result := runScopeWorkflow(t, history, replayOptions{cooperativeCancellation: true, cancellationScopes: scopeCapability()},
+			result := runScopeWorkflow(t, history, replayOptions{},
 				func(ctx workflow.Context, scope *workflow.CancellationScope) error { return scope.Cancel(ctx, options) })
 			var refused *workflow.CancellationScopeError
 			if !errors.As(result.err, &refused) || refused.Reason != workflow.CancellationScopeInvalidRequest || len(result.prefix) != 0 {
@@ -223,7 +154,7 @@ func TestCancellationScopeReplayRefusesAChangedScope(t *testing.T) {
 			func(workflow.Context, *workflow.CancellationScope) error { return nil })
 	})
 	result, _ := runWorkflowReplay(t.Context(), history, time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC), input, handler,
-		replayOptions{runID: "run-1", cooperativeCancellation: true, cancellationScopes: scopeCapability()})
+		replayOptions{runID: "run-1"})
 	if result.err == nil || !strings.Contains(result.err.Error(), "shielding") {
 		t.Fatalf("result = %+v, err = %v", result, result.err)
 	}

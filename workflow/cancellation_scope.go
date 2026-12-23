@@ -10,28 +10,18 @@ import (
 
 // Reasons a CancellationScopeError reports.
 const (
-	// CancellationScopeNotSupported: the Server does not advertise
-	// cancellation_scopes version 1, or the worker did not negotiate
-	// cooperative cancellation.
+	// CancellationScopeNotSupported: a replayed history doesn't record the
+	// scope.
 	CancellationScopeNotSupported = "cancellation_scope_execution_not_supported"
 	// CancellationScopeMemberNotSupported: the operation cannot join a
 	// cancellation scope. Parallel groups and selections run outside
-	// scopes, and signal and condition waits too unless the Server lists
-	// them as scope members (Native 3.63.0 and later).
+	// scopes.
 	CancellationScopeMemberNotSupported = "cancellation_scope_member_not_supported"
-	// CancellationScopeActivityAbandonNotSupported: an activity in a scope
-	// can use ActivityCancellationAbandon only when the Server lists abandon
-	// for scoped activities (Native 3.67.0 and later).
-	CancellationScopeActivityAbandonNotSupported = "cancellation_scope_activity_abandon_not_supported"
-	// CancellationScopePolicyNotSupported: the Server does not list the
-	// activity or child cancellation policy for scoped operations.
-	CancellationScopePolicyNotSupported = "cancellation_scope_policy_not_supported"
 	// CancellationScopeInvalidRequest: the scope cancellation options are
 	// out of range.
 	CancellationScopeInvalidRequest = "invalid_scope_cancellation_request"
 	// CancellationScopeRunNotActive: the run's own cancellation was
-	// delivered, so no new scope can open. Native releases before 3.75.0
-	// refuse a new scope as soon as the cancellation is requested. Scopes
+	// delivered, so no new scope can open. Scopes
 	// opened earlier keep running.
 	CancellationScopeRunNotActive = "cancellation_scope_run_not_active"
 )
@@ -142,11 +132,6 @@ func (scope *CancellationScope) Cancel(ctx Context, options ScopeCancelOptions) 
 // child of this one, and cancelling a scope reaches its unshielded
 // descendants. WithCancellationScope returns the body's error.
 //
-// The Server must advertise cancellation_scopes version 1 (a Native release
-// after 3.57.0) to a worker that negotiated cooperative cancellation. Otherwise
-// the workflow task fails with reason CancellationScopeNotSupported, and the
-// body doesn't run.
-//
 // Inside a scope, Parallel, All and Select fail the workflow task. Use the
 // context from outside the scope for them.
 //
@@ -156,11 +141,8 @@ func (scope *CancellationScope) Cancel(ctx Context, options ScopeCancelOptions) 
 // the run. A workflow that starts more than 1,000 steps in a cancelled scope
 // without any other progress fails its task.
 //
-// An activity in a scope can use ActivityCancellationAbandon when the Server
-// lists abandon in its scoped activity cancellation policies (Native 3.67.0
-// and later); otherwise the workflow task fails with reason
-// CancellationScopeActivityAbandonNotSupported. The scope's cancellation
-// does not stop such an activity: it keeps running until its
+// An activity in a scope can use ActivityCancellationAbandon. The scope's
+// cancellation does not stop such an activity: it keeps running until its
 // schedule-to-close timeout, and its outcome is recorded. Awaiting it
 // returns its outcome when the activity finished before the cancellation
 // was delivered at that wait, and the scope's *CancellationError
@@ -168,9 +150,7 @@ func (scope *CancellationScope) Cancel(ctx Context, options ScopeCancelOptions) 
 // returned. If the run completes while the activity still runs, the Server
 // cancels it with the run's other open work.
 //
-// Signal and condition waits join the scope when the Server lists
-// signal_wait and condition_wait as scope members (Native 3.63.0 and
-// later). This covers AwaitSignal, AwaitCondition, and the Get of a
+// Signal and condition waits join the scope. This covers AwaitSignal, AwaitCondition, and the Get of a
 // prepared signal or condition. A condition's timeout timer belongs to its
 // wait. When the scope is cancelled, the Server cancels an open wait and
 // its pending timeout together, and the wait returns the scope's
@@ -184,18 +164,14 @@ func (scope *CancellationScope) Cancel(ctx Context, options ScopeCancelOptions) 
 // its name, as when no wait is open. A scoped condition wait is
 // resolved by signals, its timeout or the scope's cancellation, not by an
 // update handler: the Server does not settle a scoped condition wait from
-// an update. With an older Server, the workflow task fails when a wait would
-// open in a scope, with reason
-// CancellationScopeMemberNotSupported. A condition that already holds, or
-// a signal already delivered, opens no wait and needs no support.
+// an update. A condition that already holds, or
+// a signal already delivered, opens no wait.
 //
 // A run cancellation reaches the operations of unshielded scopes the same
 // way, through the scope's delivery. The body sees a *CancellationError at
 // its wait, and the run's own cancellation reaches the next wait outside
 // the scope. A scope opened between the request and that delivery takes the
-// run's cancellation at its first wait, unless it is shielded (Native 3.75.0
-// and later). Once the run's cancellation is delivered, or requested with an
-// older Server, no new scope opens: WithCancellationScope returns a
+// run's cancellation at its first wait, unless it is shielded. Once the run's cancellation is delivered, no new scope opens: WithCancellationScope returns a
 // *CancellationScopeError with reason CancellationScopeRunNotActive. A scope
 // belongs to one run: ContinueAsNew starts the next run with none.
 func WithCancellationScope(ctx Context, options CancellationScopeOptions, body func(Context, *CancellationScope) error) error {

@@ -78,7 +78,7 @@ func (r *Registration) runOneUpdateValidation(pollContext, taskParent context.Co
 		Task *updateValidationClaim `json:"task"`
 	}
 	start := time.Now()
-	err := r.pollTransport().Request(pollContext, "poll update validation", http.MethodPost, updateValidationPath+"/poll", protocolHeader, r.observationProtocol(), request, &response)
+	err := r.pollTransport().Request(pollContext, "poll update validation", http.MethodPost, updateValidationPath+"/poll", protocolHeader, workflowTurnsProtocol, request, &response)
 	r.validationPollRequest.answered(err)
 	r.recordPoll(pollContext, "update_validation", start, response.Task != nil, err)
 	if err != nil || response.Task == nil {
@@ -244,7 +244,7 @@ func (r *Registration) reportUpdateValidation(ctx context.Context, task *updateV
 		action = "reject"
 	}
 	path := updateValidationPath + "/" + url.PathEscape(task.ID) + "/" + action
-	if err := r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, r.observationProtocol(), request, &receipt); err != nil {
+	if err := r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, workflowTurnsProtocol, request, &receipt); err != nil {
 		return err
 	}
 	expectedUpdateID := task.UpdateID

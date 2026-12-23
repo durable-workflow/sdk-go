@@ -217,8 +217,7 @@ func TestQueryReadsWorkflowContextAtItsHistoryCut(t *testing.T) {
 		// #334: Native projects turns onto queries for any flag reader once
 		// the run has a turn row. Workflow tasks replay this history without
 		// a turn plan, so the query must too, and not refuse it.
-		reader := Registration{queries: decl.QueryHandlers, workflows: decl.WorkflowHandlers,
-			turnHistory: true, flagReader: true, childTurnInputs: true}
+		reader := Registration{queries: decl.QueryHandlers, workflows: decl.WorkflowHandlers}
 		end := 3
 		for _, terminal := range []string{"", "WorkflowCompleted"} {
 			claim := *task
@@ -271,7 +270,7 @@ func TestQueryUsesTheBehaviorFlagsOfItsSnapshotTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	worker := Registration{queries: decl.QueryHandlers, workflows: decl.WorkflowHandlers, flagReader: true}
+	worker := Registration{queries: decl.QueryHandlers, workflows: decl.WorkflowHandlers}
 	arguments, err := json.Marshal(avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, []any{durableworkflow.Unit{}})})
 	if err != nil {
 		t.Fatal(err)
@@ -458,14 +457,9 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 
 			wantComplete := tc.reason == "" && tc.name != "wrong owner" || tc.name == "server limit"
 			wantFail := tc.reason != ""
-			flagReader := tc.name == "negotiated flag reader"
-			version := protocolVersion
-			if flagReader {
-				version = workflowTurnsProtocol
-			}
 			var complete, failed atomic.Bool
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-				if request.Method != http.MethodPost || request.Header.Get(protocolHeader) != version {
+				if request.Method != http.MethodPost || request.Header.Get(protocolHeader) != workflowTurnsProtocol {
 					t.Error("query request did not use the worker protocol")
 				}
 				switch request.URL.Path {
@@ -549,9 +543,8 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 			recorder := &metricRecorder{}
 			registration = Registration{
 				http: client, workerID: "owner", taskQueue: "queue", querySlot: make(chan struct{}, 1),
-				flagReader: flagReader,
-				metrics:    recorder,
-				queries:    map[string]map[string]registeredHandler[workflow.ReadOnlyContext]{base.Type: {queryName: handler}},
+				metrics: recorder,
+				queries: map[string]map[string]registeredHandler[workflow.ReadOnlyContext]{base.Type: {queryName: handler}},
 				workflows: map[string]registeredHandler[workflow.Context]{base.Type: bindHandler(RegistrationSite{},
 					func(workflow.Context, durableworkflow.Unit) (durableworkflow.Unit, error) {
 						return durableworkflow.Unit{}, nil

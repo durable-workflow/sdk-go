@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
-	"slices"
 	"time"
 
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
@@ -93,7 +92,7 @@ func (r *workflowReplay) startParallelBranch(parent workflowcontext.Context, cal
 			return r.decodeActivityResult(result.activity, destination)
 		}
 		var localActivity func(string, string, workflowcontext.ActivityOptions, any, workflowcontext.Source) error
-		if r.preparedGroups() || r.offline {
+		if r.local != nil || r.offline {
 			// Native admits a group's local members with its other members.
 			localActivity = func(name, arguments string, options workflowcontext.ActivityOptions, destination any, source workflowcontext.Source) error {
 				if err := beginWait(); err != nil {
@@ -120,13 +119,6 @@ func (r *workflowReplay) startParallelBranch(parent workflowcontext.Context, cal
 			if options.CancellationPolicy != "" {
 				invalid = errors.New("parallel child workflows do not support explicit cancellation policies")
 				return invalid
-			}
-			if options.ParentClosePolicy == "request_cancellation" && !r.cooperativeCancellation && !r.offline {
-				r.fault = errors.New("child workflow cancellation policy requires a negotiated cooperative worker")
-				return r.fault
-			}
-			if err := r.checkChildOptions(options); err != nil {
-				return err
 			}
 			command := childWorkflowCommand(name, arguments, options, source)
 			branch.events <- parallelBranchEvent{wait: &command, child: options}
@@ -529,10 +521,6 @@ func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, policy str
 		if err := r.requestGroupCancellation(base, count); err != nil {
 			return nil, err
 		}
-		if policy != "" && !r.offline && !slices.Contains(r.groupPolicies, policy) {
-			r.fault = fmt.Errorf("parallel_group_policy_unavailable: this worker didn't register the %s parallel group policy, which the Server must advertise in parallel_group_policies", policy)
-			return nil, r.fault
-		}
 		if len(r.prefix)+count > parallelBatchLimit {
 			r.fault = errors.New("workflow parallel barrier exceeds the command batch limit")
 			return nil, r.fault
@@ -618,8 +606,8 @@ func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, policy str
 			if r.claimedUpdate != nil {
 				return nil, r.yield(nil)
 			}
-			if r.prepared == nil || r.local == nil {
-				r.fault = errors.New("a recorded Parallel local activity has no outcome, and this worker did not negotiate prepared_local_activities")
+			if r.local == nil {
+				r.fault = errors.New("a recorded Parallel local activity has no outcome, and this worker does not run local activities")
 				return nil, r.fault
 			}
 			r.preparedIntent = &preparedIntent{calls: pending}

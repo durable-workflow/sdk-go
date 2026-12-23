@@ -58,10 +58,7 @@ type LocalActivityOptions struct {
 // as CallActivity does.
 //
 // Inside a cancellation scope other than the root, or inside a Parallel
-// branch, a local activity takes Native's prepared path. The worker must
-// have negotiated cooperative cancellation, and the Server must advertise
-// prepared_local_activities, with prepared_local_activity_groups for
-// Parallel (Native 3.61.0 and later). The Server then admits each attempt
+// branch, a local activity takes Native's prepared path. The Server then admits each attempt
 // before its callback runs and records each outcome as it happens: a
 // retry ends the workflow task, and the next task runs the next attempt
 // after its backoff. A worker lost during an attempt leaves it to the next
@@ -69,8 +66,7 @@ type LocalActivityOptions struct {
 // The Server enforces the timeouts. A failure keeps its type, message and
 // retry decision, but not ApplicationError.Details. Cancelling the scope
 // stops the callback by cancelling its context, under the call's
-// CancellationPolicy. Without the prepared path, a local activity in a
-// scope or in Parallel fails the workflow task. Local activities can't run in a selection.
+// CancellationPolicy. Local activities can't run in a selection.
 func CallLocalActivity[In, Out any](ctx Context, ref durableworkflow.ActivityRef[In, Out], input In) (Out, error) {
 	defer workflowcontext.Pause(ctx.state())()
 	return callLocalActivity(ctx, ref, input, LocalActivityOptions{}, workflowcontext.Caller())

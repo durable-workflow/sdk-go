@@ -25,7 +25,7 @@ func (r *Registration) availableTaskSlots() workerTaskSlots {
 	if len(r.activities) > 0 {
 		slots.ActivityAvailable = max(0, cap(r.activitySlot)-int(r.activityBusy.Load()))
 	}
-	if r.sendQuerySlots {
+	if len(r.queries) > 0 {
 		available := 0
 		if !r.queryBusy.Load() {
 			available = cap(r.querySlot)

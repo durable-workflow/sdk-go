@@ -201,7 +201,7 @@ func TestExternalSignalCommand(t *testing.T) {
 		})
 	}
 	t.Run("advertised", func(t *testing.T) {
-		result, _ := runWorkflowReplay(t.Context(), history, start, input, send("order-42", "", " release "), replayOptions{externalSignals: true})
+		result, _ := runWorkflowReplay(t.Context(), history, start, input, send("order-42", "", " release "), replayOptions{})
 		if result.err != nil || result.command == nil {
 			t.Fatalf("result = %+v", result)
 		}
@@ -227,14 +227,8 @@ func TestExternalSignalCommand(t *testing.T) {
 		}
 	})
 	t.Run("run", func(t *testing.T) {
-		result, _ := runWorkflowReplay(t.Context(), history, start, input, send("order-42", "run-7", "release"), replayOptions{externalSignals: true})
+		result, _ := runWorkflowReplay(t.Context(), history, start, input, send("order-42", "run-7", "release"), replayOptions{})
 		if result.err != nil || result.command == nil || result.command.TargetRunID != "run-7" {
-			t.Fatalf("result = %+v", result)
-		}
-	})
-	t.Run("not advertised", func(t *testing.T) {
-		result, _ := runWorkflowReplay(t.Context(), history, start, input, send("order-42", "", "release"), replayOptions{})
-		if result.err == nil || !strings.Contains(result.err.Error(), "signal_external_workflow") {
 			t.Fatalf("result = %+v", result)
 		}
 	})
@@ -247,7 +241,7 @@ func TestExternalSignalCommand(t *testing.T) {
 		"long signal":    {"order-42", "", strings.Repeat("s", 192)},
 	} {
 		t.Run(name, func(t *testing.T) {
-			result, _ := runWorkflowReplay(t.Context(), history, start, input, send(call[0], call[1], call[2]), replayOptions{externalSignals: true})
+			result, _ := runWorkflowReplay(t.Context(), history, start, input, send(call[0], call[1], call[2]), replayOptions{})
 			if !result.workflowReturnedError || result.err == nil || !strings.Contains(result.err.Error(), "external signal") {
 				t.Fatalf("invalid call produced %+v", result)
 			}
@@ -264,23 +258,5 @@ func TestExternalSignalRefusesPayloadProtection(t *testing.T) {
 	var refusal *avro.Error
 	if !errors.As(err, &refusal) || refusal.Code != avro.CodePayloadEnvelopeUnsupported {
 		t.Fatalf("protected external signal = %v", err)
-	}
-}
-
-func TestExternalSignalCapability(t *testing.T) {
-	for raw, want := range map[string]bool{
-		`{"signal_external_workflow":true,"supported_workflow_task_commands":["signal_external_workflow"]}`:               true,
-		`{"signal_external_workflow":{"supported":true},"supported_workflow_task_commands":["signal_external_workflow"]}`: true,
-		`{"signal_external_workflow":true,"supported_workflow_task_commands":["start_timer"]}`:                            false,
-		`{"signal_external_workflow":false,"supported_workflow_task_commands":["signal_external_workflow"]}`:              false,
-		`{"supported_workflow_task_commands":["signal_external_workflow"]}`:                                               false,
-	} {
-		var capabilities workerSelectionCapabilities
-		if err := json.Unmarshal([]byte(raw), &capabilities); err != nil {
-			t.Fatal(err)
-		}
-		if got := capabilities.supportsExternalSignals(); got != want {
-			t.Errorf("%s: %v, want %v", raw, got, want)
-		}
 	}
 }

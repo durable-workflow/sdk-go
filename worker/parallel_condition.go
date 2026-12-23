@@ -54,10 +54,6 @@ func (r *workflowReplay) scheduleParallelCondition(wait *parallelConditionWait) 
 		r.fault = errors.New("parallel condition waits exceed the command batch limit")
 		return r.fault
 	}
-	if wait.fields.Policy == "occurrence" && !r.anchorConditions && !r.offline {
-		r.fault = errors.New("condition reopen requires the Server's occurrence deadline support")
-		return r.fault
-	}
 	r.prefix = append(r.prefix, workflowCommand{
 		Type: "open_condition_wait", Sequence: r.nextSequence(),
 		conditionFields: wait.fields, parallelGroup: wait.member.wire(), source: wait.source,
@@ -74,7 +70,7 @@ func (r *workflowReplay) parallelConditions(parent workflowcontext.ReadOnlyConte
 	for index, wait := range waits {
 		wait.member = parallelConditionMember{base: base, size: len(waits), index: index}
 		if fresh {
-			if r.anchorConditions && wait.fields.Timeout != nil {
+			if !r.offline && wait.fields.Timeout != nil {
 				wait.fields.Policy, wait.fields.Budget = "occurrence", wait.fields.Timeout
 			}
 			if err := r.scheduleParallelCondition(wait); err != nil {

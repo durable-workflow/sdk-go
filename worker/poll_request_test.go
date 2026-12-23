@@ -84,7 +84,7 @@ func TestAPollEndsSoonAfterTheServersWait(t *testing.T) {
 				answer := httptest.NewRecorder()
 				switch {
 				case r.URL.Path == "/api/cluster/info":
-					_, _ = io.WriteString(answer, `{"worker_protocol":{"version":"1.20","server_capabilities":{"query_tasks":true,"worker_deregistration_fencing":{"supported":true}}}}`)
+					_, _ = io.WriteString(answer, clusterInfo)
 				case r.URL.Path == "/api/worker/register":
 					_ = json.NewEncoder(answer).Encode(workerReceipt())
 				default:

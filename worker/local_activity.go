@@ -188,9 +188,8 @@ type localOutcome struct {
 }
 
 // renew renews the workflow task's lease. A refused renewal, or a
-// cancellation request the claim did not carry, ends the claim. Native takes a
-// task's heartbeat only with protocol 1.20, also when the worker negotiated
-// 1.24 for turn history.
+// cancellation request the claim did not carry, ends the claim. The
+// Server takes a task's heartbeat only with protocol 1.20.
 func (local *localActivities) renew() error {
 	if err := local.ctx.Err(); err != nil {
 		return errLocalClaimLost
@@ -502,9 +501,6 @@ func (r *workflowReplay) callLocalActivity(name, arguments string, options workf
 	}
 	scope := r.takeScope()
 	if err := r.scopeMember(scope, localActivityKind); err != nil {
-		return err
-	}
-	if err := r.localPolicy(scope, options.CancellationPolicy); err != nil {
 		return err
 	}
 	if err := r.beforeSchedule(localActivityKind, scope, source); err != nil {

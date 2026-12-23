@@ -236,12 +236,6 @@ func TestScopedWaitReplayRefusesChangedHistory(t *testing.T) {
 	}
 }
 
-func scopeWaitCapability() *cancellationScopeCapability {
-	capability := scopeCapability()
-	capability.MemberKinds = append(capability.MemberKinds, signalWaitMember, conditionWaitMember)
-	return capability
-}
-
 func TestCancellationScopeWaitsJoinTheScope(t *testing.T) {
 	history := append(scopeTestStart(), scopeOpened(t, 3, 1, "scope-1", rootScope, false))
 	for name, test := range map[string]struct {
@@ -275,7 +269,7 @@ func TestCancellationScopeWaitsJoinTheScope(t *testing.T) {
 		}, "open_signal_wait"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			result := runScopeWorkflow(t, history, replayOptions{cooperativeCancellation: true, cancellationScopes: scopeWaitCapability()},
+			result := runScopeWorkflow(t, history, replayOptions{},
 				func(ctx workflow.Context, _ *workflow.CancellationScope) error { return test.body(ctx) })
 			if result.err != nil || result.command == nil || result.command.Type != test.command ||
 				result.command.Sequence != 2 || result.command.MemberScope != "scope-1" {
@@ -291,7 +285,7 @@ func TestCancellationScopeWaitsJoinTheScope(t *testing.T) {
 
 func TestCancellationScopeConditionThatHoldsNeedsNoMember(t *testing.T) {
 	history := append(scopeTestStart(), scopeOpened(t, 3, 1, "scope-1", rootScope, false))
-	result := runScopeWorkflow(t, history, replayOptions{cooperativeCancellation: true, cancellationScopes: scopeCapability()},
+	result := runScopeWorkflow(t, history, replayOptions{},
 		func(ctx workflow.Context, _ *workflow.CancellationScope) error {
 			ready, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "ready", Revision: "v1"}, func() bool { return true })
 			if err != nil || !ready {

@@ -3,6 +3,7 @@ package worker
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -13,19 +14,14 @@ import (
 	"go.durable-workflow.com/sdk/workflow"
 )
 
-func TestRegisterNegotiatesStagedPatchIDs(t *testing.T) {
+func TestRegisterOffersSupportedPatchIDs(t *testing.T) {
 	for _, tc := range []struct {
-		name        string
-		ids         []string
-		discovered  bool
-		acknowledge bool
-		want        bool
+		name string
+		ids  []string
 	}{
-		{name: "explicit declarations", ids: []string{"checkout.total"}, discovered: true, acknowledge: true, want: true},
-		{name: "empty declaration", ids: []string{}, discovered: true, acknowledge: true, want: true},
-		{name: "no acknowledgement", ids: []string{"checkout.total"}, discovered: true},
-		{name: "legacy server", ids: []string{"checkout.total"}},
-		{name: "unsolicited acknowledgement", discovered: true, acknowledge: true},
+		{name: "explicit declarations", ids: []string{"checkout.total"}},
+		{name: "empty declaration", ids: []string{}},
+		{name: "no declaration"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var registry Registry
@@ -35,21 +31,16 @@ func TestRegisterNegotiatesStagedPatchIDs(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			capability := capabilityDeclaration{Supported: true, MinimumProtocolVersion: workflowTurnsProtocol}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/cluster/info":
-					capabilities := map[string]any{workflowTurnsCapability: capability, "worker_deregistration_fencing": map[string]bool{"supported": true}}
-					if tc.discovered {
-						capabilities[stagedPatchesCapability] = capability
-					}
-					_ = json.NewEncoder(w).Encode(map[string]any{"worker_protocol": map[string]any{"version": workflowTurnsProtocol, "server_capabilities": capabilities}})
+					_, _ = io.WriteString(w, clusterInfo)
 				case "/api/worker/register":
 					var offer struct {
 						Capabilities map[string]capabilityDeclaration `json:"capability_manifest"`
 						IDs          *[]string                        `json:"supported_patch_ids"`
 					}
-					shouldOffer := tc.discovered && tc.ids != nil
+					shouldOffer := tc.ids != nil
 					if err := json.NewDecoder(r.Body).Decode(&offer); err != nil ||
 						offer.Capabilities[stagedPatchesCapability].Supported != shouldOffer ||
 						(offer.IDs != nil) != shouldOffer {
@@ -59,12 +50,6 @@ func TestRegisterNegotiatesStagedPatchIDs(t *testing.T) {
 						t.Errorf("offered patch IDs %v, want %v", *offer.IDs, tc.ids)
 					}
 					response := workerReceipt()
-					response["protocol_version"] = workflowTurnsProtocol
-					reply := map[string]any{workflowTurnsCapability: capability}
-					if tc.acknowledge {
-						reply[stagedPatchesCapability] = capability
-					}
-					response["server_capabilities"] = reply
 					w.WriteHeader(http.StatusCreated)
 					_ = json.NewEncoder(w).Encode(response)
 				default:
@@ -76,8 +61,8 @@ func TestRegisterNegotiatesStagedPatchIDs(t *testing.T) {
 			reg, err := Register(t.Context(), &registry, Config{
 				Endpoint: server.URL, WorkerID: "fixture-worker", TaskQueue: "queue", SupportedPatchIDs: tc.ids,
 			})
-			if err != nil || reg.stagedPatches != tc.want {
-				t.Fatalf("staged patch negotiation = %v, want %v", err, tc.want)
+			if err != nil || reg.stagedPatches != (tc.ids != nil) {
+				t.Fatalf("staged patches = %+v, %v", reg, err)
 			}
 		})
 	}
@@ -150,7 +135,7 @@ func TestRunOneWorkflowUsesTheFrozenPatchStateOfTheResumingTurn(t *testing.T) {
 					t.Errorf("unexpected route %s", r.URL.Path)
 					w.WriteHeader(http.StatusNotFound)
 				}
-			}, workflowTurnsProtocol)
+			})
 			worker.stagedPatches = true
 			worker.patchIDs = map[string]struct{}{"earlier": {}, "new": {}}
 			if worked, err := worker.RunOneWorkflow(t.Context()); !worked || err != nil {
@@ -234,7 +219,7 @@ func TestRunOneWorkflowReleasesUnsupportedRecordedStagedPatch(t *testing.T) {
 			t.Errorf("unexpected route %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
 		}
-	}, workflowTurnsProtocol)
+	})
 	worker.token = fixtureRegistration
 	worker.stagedPatches = true
 	worker.patchIDs = map[string]struct{}{}

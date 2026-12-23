@@ -46,10 +46,8 @@ type StartOptions struct {
 	// the workflow returns, or at the hard timeout. It must be whole seconds
 	// from one second to 86400 seconds and shorter than each timeout that is
 	// set, and the Server needs an execution or run timeout to reserve it
-	// from. The Server must advertise timeout_cleanup, and it refuses the
-	// start with timeout_cleanup_not_supported unless a live worker on the
-	// task queue declares it. Go workers that negotiate cooperative workflow
-	// cancellation declare it.
+	// from. The Server refuses the start with timeout_cleanup_not_supported
+	// unless a live worker that runs workflows polls the task queue.
 	TimeoutCleanup time.Duration
 	// Memo is recorded with the run and returned by describe and list
 	// calls, but is not indexed. Values are JSON-encoded. The Server takes
@@ -230,9 +228,6 @@ func start[Out any](ctx context.Context, c *Client, name string, options StartOp
 	if err != nil {
 		return nil, err
 	}
-	if err := c.checkTimeoutCleanup(ctx, "start workflow", fields); err != nil {
-		return nil, err
-	}
 	input, err := c.encodeArguments(payload.WorkflowInput, arguments)
 	if err != nil {
 		return nil, err
@@ -402,28 +397,4 @@ func (c *Client) fetchExternalPayload(ctx context.Context, reference transport.E
 	}
 	data, err := c.http.FetchExternalPayload(ctx, discovery.WorkerProtocol.ServerCapabilities.ExternalPayload, reference)
 	return data, clientError(err)
-}
-
-// checkTimeoutCleanup refuses a timeout cleanup allowance with
-// timeout_cleanup_unavailable unless GET /api/cluster/info advertises
-// timeout_cleanup version 1.
-func (c *Client) checkTimeoutCleanup(ctx context.Context, operation string, fields startFields) error {
-	if fields.TimeoutCleanup == 0 {
-		return nil
-	}
-	var discovery struct {
-		Capabilities struct {
-			TimeoutCleanup struct {
-				Supported bool `json:"supported"`
-				Version   int  `json:"version"`
-			} `json:"timeout_cleanup"`
-		} `json:"capabilities"`
-	}
-	if err := c.request(ctx, "discover timeout cleanup", http.MethodGet, "/api/cluster/info", nil, &discovery); err != nil {
-		return err
-	}
-	if advertised := discovery.Capabilities.TimeoutCleanup; !advertised.Supported || advertised.Version != 1 {
-		return &Error{Operation: operation, Endpoint: c.http.Endpoint(), Code: "timeout_cleanup_unavailable"}
-	}
-	return nil
 }

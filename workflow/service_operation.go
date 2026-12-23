@@ -174,17 +174,6 @@ func (err *ServiceOperationError) Error() string {
 	return text
 }
 
-// ServiceOperationsUnavailableError reports that the connected Server does
-// not run service operations from workflow code: it does not list
-// start_service_operation in its supported workflow-task commands. The
-// worker sends nothing and fails the workflow task, so the run continues
-// once a capable Server takes it.
-type ServiceOperationsUnavailableError struct{}
-
-func (*ServiceOperationsUnavailableError) Error() string {
-	return "service_operations_unavailable: the Server does not advertise the start_service_operation workflow command"
-}
-
 // reservedServiceMetadata are the call metadata keys the Server stamps.
 var reservedServiceMetadata = []string{
 	"caller_sdk_language", "caller_workflow_instance_id", "caller_workflow_run_id", "workflow_sequence",
@@ -210,9 +199,7 @@ var reservedServiceMetadata = []string{
 // closes. The Server accepts such a request only for a start_workflow
 // operation whose cancellation_policy allows cancel and propagates it.
 //
-// It needs a Server that lists start_service_operation in its supported
-// workflow-task commands, such as Native 3.64.0. Otherwise it returns a
-// *ServiceOperationsUnavailableError before sending anything. Payload
+// Payload
 // protection doesn't cover it: the request crosses namespaces as plain
 // Avro, so a worker with a payload protector refuses the command. It can't
 // be called inside a cancellation scope, from a parallel branch or a Select,

@@ -17,132 +17,9 @@ import (
 	"go.durable-workflow.com/sdk/internal/transport"
 	"go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/worker/internal/registrationtest/alpha"
-	"go.durable-workflow.com/sdk/workflow"
 )
 
 const fixtureFence = "00112233445566778899aabbccddeeff"
-
-func TestWorkflowTurnProtocolRequiresRegistrationAcknowledgement(t *testing.T) {
-	for _, test := range []struct {
-		name                       string
-		discovery, acknowledgement bool
-		selected                   string
-		childDiscovery, childAck   bool
-		flagDiscovery, flagAck     bool
-		outcomeDiscovery           bool
-		registrationMismatch       bool
-	}{
-		{name: "confirmed", discovery: true, acknowledgement: true, selected: workflowTurnsProtocol},
-		{name: "unconfirmed", discovery: true, selected: protocolVersion},
-		{name: "unsolicited acknowledgement", acknowledgement: true, selected: protocolVersion},
-		{name: "child inputs confirmed", discovery: true, acknowledgement: true, selected: workflowTurnsProtocol, childDiscovery: true, childAck: true},
-		{name: "child inputs unconfirmed", discovery: true, acknowledgement: true, selected: workflowTurnsProtocol, childDiscovery: true},
-		{name: "child inputs unsolicited", discovery: true, acknowledgement: true, selected: workflowTurnsProtocol, childAck: true},
-		{name: "child inputs need workflow turns", selected: protocolVersion, childDiscovery: true, childAck: true},
-		{name: "flag reader confirmed", discovery: true, acknowledgement: true, selected: workflowTurnsProtocol, flagDiscovery: true, flagAck: true},
-		{name: "flag reader unconfirmed", discovery: true, acknowledgement: true, flagDiscovery: true, registrationMismatch: true},
-		{name: "flag reader needs turn acknowledgement", discovery: true, flagDiscovery: true, flagAck: true, registrationMismatch: true},
-		{name: "flag reader unsolicited", discovery: true, acknowledgement: true, selected: workflowTurnsProtocol, flagAck: true},
-		{name: "flag reader cannot negotiate without turns", selected: protocolVersion, flagDiscovery: true, flagAck: true},
-		{name: "command outcome inputs offered", discovery: true, acknowledgement: true, selected: workflowTurnsProtocol, outcomeDiscovery: true},
-		{name: "command outcome inputs need workflow turns", selected: protocolVersion, outcomeDiscovery: true},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			var registry Registry
-			if err := RegisterWorkflow(&registry, durableworkflow.Workflow[durableworkflow.Unit, durableworkflow.Unit]("fixture.workflow"),
-				func(workflow.Context, durableworkflow.Unit) (durableworkflow.Unit, error) {
-					return durableworkflow.Unit{}, nil
-				}); err != nil {
-				t.Fatal(err)
-			}
-			var deregistered atomic.Int32
-			capability := capabilityDeclaration{Supported: true, MinimumProtocolVersion: workflowTurnsProtocol}
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/api/cluster/info":
-					capabilities := map[string]any{"worker_deregistration_fencing": map[string]bool{"supported": true}}
-					if test.discovery {
-						capabilities[workflowTurnsCapability] = capability
-					}
-					if test.childDiscovery {
-						capabilities[childTurnInputCapability] = capability
-					}
-					if test.flagDiscovery {
-						capabilities[flagReaderCapability] = capability
-					}
-					if test.outcomeDiscovery {
-						capabilities[outcomeInputCapability] = capability
-					}
-					_ = json.NewEncoder(w).Encode(map[string]any{"worker_protocol": map[string]any{"version": protocolVersion, "server_capabilities": capabilities}})
-				case "/api/worker/register":
-					var offer struct {
-						Manifest map[string]capabilityDeclaration `json:"capability_manifest"`
-					}
-					if err := json.NewDecoder(r.Body).Decode(&offer); err != nil || r.Header.Get(protocolHeader) != protocolVersion ||
-						offer.Manifest[workflowTurnsCapability].supportsWorkflowTurns() != test.discovery ||
-						offer.Manifest[childTurnInputCapability].supportsWorkflowTurns() != (test.discovery && test.childDiscovery) ||
-						offer.Manifest[flagReaderCapability].supportsWorkflowTurns() != (test.discovery && test.flagDiscovery) ||
-						offer.Manifest[outcomeInputCapability].supportsWorkflowTurns() != (test.discovery && test.outcomeDiscovery) {
-						t.Errorf("incorrect turn capability offer: %+v, %v", offer, err)
-					}
-					receipt := workerReceipt()
-					reply := make(map[string]any)
-					if test.acknowledgement {
-						receipt["protocol_version"] = workflowTurnsProtocol
-						reply[workflowTurnsCapability] = capability
-					}
-					if test.childAck {
-						reply[childTurnInputCapability] = capability
-					}
-					if test.flagAck {
-						reply[flagReaderCapability] = capability
-					}
-					receipt["server_capabilities"] = reply
-					w.WriteHeader(http.StatusCreated)
-					_ = json.NewEncoder(w).Encode(receipt)
-				case "/api/worker/registrations/fixture-worker/deregister":
-					var fence struct {
-						Token string `json:"registration_token"`
-					}
-					if err := json.NewDecoder(r.Body).Decode(&fence); err != nil || fence.Token != fixtureFence {
-						t.Error("mismatch cleanup did not prove the registration")
-					}
-					deregistered.Add(1)
-					_ = json.NewEncoder(w).Encode(map[string]any{
-						"outcome": "deregistered", "worker_id": "fixture-worker", "registration_token": fixtureFence,
-						"recovered_workflow_task_count": 0,
-					})
-				default:
-					t.Errorf("unexpected worker route %s", r.URL.Path)
-					w.WriteHeader(http.StatusNotFound)
-				}
-			}))
-			defer server.Close()
-			registration, err := Register(t.Context(), &registry, Config{
-				Endpoint: server.URL, WorkerID: "fixture-worker", TaskQueue: "queue",
-			})
-			if test.registrationMismatch {
-				expectTransportCode(t, err, "sdk_behavior_flags_reader_registration_mismatch", 0)
-				if registration != nil || deregistered.Load() != 1 {
-					t.Fatal("unacknowledged reader registration remained active")
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if want := test.discovery && test.acknowledgement && test.flagDiscovery && test.flagAck; registration.flagReader != want || deregistered.Load() != 0 {
-				t.Fatalf("flag reader acknowledgement = %v, want %v", registration.flagReader, want)
-			}
-			if got := registration.workflowProtocol(); got != test.selected {
-				t.Fatalf("registration selected protocol %s, want %s", got, test.selected)
-			}
-			if want := test.discovery && test.acknowledgement && test.childDiscovery && test.childAck; registration.childTurnInputs != want {
-				t.Fatalf("child input acknowledgement = %v, want %v", registration.childTurnInputs, want)
-			}
-		})
-	}
-}
 
 func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 	t.Parallel()
@@ -158,9 +35,9 @@ func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/cluster/info":
-			_, _ = io.WriteString(w, `{"limits":{"max_payload_bytes":2048,"max_workflow_task_completion_bytes":8192},"worker_protocol":{
+			_, _ = io.WriteString(w, `{"version":"`+minimumServerVersion+`","limits":{"max_payload_bytes":2048,"max_workflow_task_completion_bytes":8192},"worker_protocol":{
 				"version":"1.23",
-				"server_capabilities":{"query_tasks":true,"worker_deregistration_fencing":{"supported":true},"unrelated":{"version":1},
+				"server_capabilities":{"query_tasks":true,"unrelated":{"version":1},
 					"cooperative_cancellation":true,"activity_cancellation_acknowledgement":true}
 			}}`)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/worker/register":
@@ -169,7 +46,6 @@ func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 				Runtime    string                           `json:"runtime"`
 				Queue      string                           `json:"task_queue"`
 				Names      []string                         `json:"supported_activity_types"`
-				Features   []string                         `json:"capabilities"`
 				WorkSlots  *int                             `json:"max_concurrent_workflow_tasks"`
 				ActSlots   *int                             `json:"max_concurrent_activity_tasks"`
 				Affinities map[string]capabilityDeclaration `json:"capability_manifest"`
@@ -185,14 +61,8 @@ func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 			if !slices.Equal(declaration.Workflows, []string{"billing.invoice", "billing.invoice.legacy"}) {
 				t.Errorf("unexpected workflow types: %v", declaration.Workflows)
 			}
-			if !slices.Equal(declaration.Features, []string{"query_tasks", "activity_failure_cause_chain_reader"}) {
-				t.Errorf("unexpected worker capabilities %v", declaration.Features)
-			}
 			if declaration.WorkSlots == nil || *declaration.WorkSlots != 10 || declaration.ActSlots == nil || *declaration.ActSlots != 10 {
 				t.Error("registration did not declare the default ten slots for each supported task family")
-			}
-			if slices.Contains(declaration.Features, "cooperative_cancellation") {
-				t.Error("mixed registration advertised cancellation before workflow-side support")
 			}
 			for _, name := range declaration.Workflows {
 				commands := declaration.Commands[name]
@@ -264,179 +134,6 @@ func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 	}
 }
 
-func TestActivityOnlyWorkerNegotiatesCooperativeCancellation(t *testing.T) {
-	for _, acknowledge := range []bool{true, false} {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.Path {
-			case "/api/cluster/info":
-				_ = json.NewEncoder(w).Encode(map[string]any{"worker_protocol": map[string]any{
-					"version": "1.20", "server_capabilities": map[string]any{
-						"worker_deregistration_fencing":         map[string]bool{"supported": true},
-						"cooperative_cancellation":              true,
-						"activity_cancellation_acknowledgement": acknowledge,
-					},
-				}})
-			case "/api/worker/register":
-				var request struct {
-					Capabilities []string `json:"capabilities"`
-				}
-				if err := json.NewDecoder(r.Body).Decode(&request); err != nil ||
-					slices.Contains(request.Capabilities, "cooperative_cancellation") != acknowledge {
-					t.Error("activity worker ignored the discovered acknowledgement capability")
-				}
-				w.WriteHeader(http.StatusCreated)
-				_ = json.NewEncoder(w).Encode(workerReceipt())
-			default:
-				t.Errorf("unexpected request %s", r.URL.Path)
-				w.WriteHeader(http.StatusNotFound)
-			}
-		}))
-		t.Cleanup(server.Close)
-		var registry Registry
-		if err := RegisterActivity(&registry, durableworkflow.Activity[input, string]("billing.charge"), alpha.Run); err != nil {
-			t.Fatal(err)
-		}
-		registration, err := Register(t.Context(), &registry, Config{
-			Endpoint: server.URL, WorkerID: "fixture-worker", TaskQueue: "queue",
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if registration.observeActivity != acknowledge {
-			t.Fatalf("activity registration acknowledgement availability = %t, want %t", registration.observeActivity, acknowledge)
-		}
-	}
-}
-
-func TestWorkflowRegistrationNegotiatesCooperativeCancellation(t *testing.T) {
-	for _, test := range []struct {
-		name         string
-		mixed        bool
-		discovery    workerCancellationCapabilities
-		receipt      workerCancellationCapabilities
-		omitEcho     bool
-		offer        bool
-		wantMismatch bool
-	}{
-		{
-			name:      "workflow only",
-			discovery: workerCancellationCapabilities{CooperativeCancellation: true, WorkflowCancellationTurnRelease: true},
-			receipt:   workerCancellationCapabilities{CooperativeCancellation: true, WorkflowCancellationTurnRelease: true},
-			offer:     true,
-		},
-		{
-			name: "mixed with both capabilities", mixed: true,
-			discovery: workerCancellationCapabilities{CooperativeCancellation: true, CancellationAcknowledgement: true, WorkflowCancellationTurnRelease: true},
-			receipt:   workerCancellationCapabilities{CooperativeCancellation: true, CancellationAcknowledgement: true, WorkflowCancellationTurnRelease: true},
-			offer:     true,
-		},
-		{
-			name: "mixed without activity stop receipts", mixed: true,
-			discovery: workerCancellationCapabilities{CooperativeCancellation: true, WorkflowCancellationTurnRelease: true},
-		},
-		{
-			name: "older runtime", mixed: true,
-			discovery: workerCancellationCapabilities{CooperativeCancellation: true, CancellationAcknowledgement: true},
-		},
-		{
-			name:      "receipt drops the release capability",
-			discovery: workerCancellationCapabilities{CooperativeCancellation: true, WorkflowCancellationTurnRelease: true},
-			receipt:   workerCancellationCapabilities{CooperativeCancellation: true},
-			offer:     true, wantMismatch: true,
-		},
-		{
-			name:      "receipt drops the worker offer",
-			discovery: workerCancellationCapabilities{CooperativeCancellation: true, WorkflowCancellationTurnRelease: true},
-			receipt:   workerCancellationCapabilities{CooperativeCancellation: true, WorkflowCancellationTurnRelease: true},
-			offer:     true, omitEcho: true, wantMismatch: true,
-		},
-		{
-			name: "mixed receipt drops activity stop receipts", mixed: true,
-			discovery: workerCancellationCapabilities{CooperativeCancellation: true, CancellationAcknowledgement: true, WorkflowCancellationTurnRelease: true},
-			receipt:   workerCancellationCapabilities{CooperativeCancellation: true, WorkflowCancellationTurnRelease: true},
-			offer:     true, wantMismatch: true,
-		},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			var deregistered atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/api/cluster/info":
-					capabilities := struct {
-						workerCancellationCapabilities
-						FencedDeregistration map[string]bool `json:"worker_deregistration_fencing"`
-					}{test.discovery, map[string]bool{"supported": true}}
-					_ = json.NewEncoder(w).Encode(map[string]any{"worker_protocol": map[string]any{
-						"version": protocolVersion, "server_capabilities": capabilities,
-					}})
-				case "/api/worker/register":
-					var request struct {
-						Capabilities []string `json:"capabilities"`
-					}
-					if err := json.NewDecoder(r.Body).Decode(&request); err != nil ||
-						slices.Contains(request.Capabilities, "cooperative_cancellation") != test.offer {
-						t.Error("registration offered the wrong cooperative capability")
-					}
-					receipt := workerReceipt()
-					receipt["protocol_version"] = protocolVersion
-					receipt["server_capabilities"] = test.receipt
-					if !test.omitEcho {
-						receipt["capabilities"] = request.Capabilities
-					}
-					w.WriteHeader(http.StatusCreated)
-					_ = json.NewEncoder(w).Encode(receipt)
-				case "/api/worker/registrations/fixture-worker/deregister":
-					var body struct {
-						Token string `json:"registration_token"`
-					}
-					if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Token != fixtureFence {
-						t.Error("registration cleanup did not use the confirmed fence")
-					}
-					deregistered.Add(1)
-					_ = json.NewEncoder(w).Encode(map[string]any{
-						"outcome": "deregistered", "worker_id": "fixture-worker", "registration_token": fixtureFence,
-						"recovered_workflow_task_count": 0,
-					})
-				default:
-					t.Errorf("unexpected request %s", r.URL.Path)
-					w.WriteHeader(http.StatusNotFound)
-				}
-			}))
-			defer server.Close()
-			var registry Registry
-			if err := RegisterWorkflow(&registry, durableworkflow.Workflow[durableworkflow.Unit, durableworkflow.Unit]("test.workflow"),
-				func(workflow.Context, durableworkflow.Unit) (durableworkflow.Unit, error) {
-					return durableworkflow.Unit{}, nil
-				}); err != nil {
-				t.Fatal(err)
-			}
-			if test.mixed {
-				if err := RegisterActivity(&registry, durableworkflow.Activity[input, string]("billing.charge"), alpha.Run); err != nil {
-					t.Fatal(err)
-				}
-			}
-			registered := false
-			registration, err := Register(t.Context(), &registry, Config{
-				Endpoint: server.URL, WorkerID: "fixture-worker", TaskQueue: "queue",
-				OnRegistered: func(HandlerTypes) { registered = true },
-			})
-			if test.wantMismatch {
-				expectTransportCode(t, err, "workflow_cancellation_registration_mismatch", 0)
-				if registered || registration != nil || deregistered.Load() != 1 {
-					t.Fatal("incompatible registration was not retired before the callback")
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !registered || registration.workflowCancellation != test.offer || registration.observeActivity != (test.offer && test.mixed) {
-				t.Fatal("worker cancellation behavior differs from the confirmed registration")
-			}
-		})
-	}
-}
-
 func TestRegistryFailurePreventsWorkerDiscovery(t *testing.T) {
 	t.Parallel()
 
@@ -455,16 +152,6 @@ func TestRegistryFailurePreventsWorkerDiscovery(t *testing.T) {
 	if !errors.Is(err, want) || requests.Load() != 0 {
 		t.Fatalf("invalid worker registry made %d requests and returned %v", requests.Load(), err)
 	}
-}
-
-func serveProtocolDiscovery(w http.ResponseWriter, version string, fencing bool) {
-	protocol := map[string]any{
-		"server_capabilities": map[string]any{"worker_deregistration_fencing": map[string]bool{"supported": fencing}},
-	}
-	if version != "" {
-		protocol["version"] = version
-	}
-	_ = json.NewEncoder(w).Encode(map[string]any{"worker_protocol": protocol})
 }
 
 func workerReceipt() map[string]any {
@@ -490,7 +177,7 @@ func TestRegistrationAppliesPollTimeoutToAllTaskFamilies(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/cluster/info":
-					_, _ = io.WriteString(w, `{"worker_protocol":{"version":"1.20","server_capabilities":{"query_tasks":true,"worker_deregistration_fencing":{"supported":true}}}}`)
+					_, _ = io.WriteString(w, clusterInfo)
 				case "/api/worker/register":
 					accepted.Store(true)
 					_ = json.NewEncoder(w).Encode(workerReceipt())
@@ -551,7 +238,7 @@ func TestRegistrationCallbackPanicDeregistersTheIncarnation(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/cluster/info":
-			serveProtocolDiscovery(w, "1.20", true)
+			_, _ = io.WriteString(w, clusterInfo)
 		case "/api/worker/register":
 			_ = json.NewEncoder(w).Encode(workerReceipt())
 		case "/api/worker/registrations/fixture-worker/deregister":
@@ -599,53 +286,6 @@ func expectTransportCode(t *testing.T, err error, code string, status int) {
 	}
 }
 
-func TestWorkerNegotiatesAgainstTheAdvertisedVersion(t *testing.T) {
-	for _, tc := range []struct {
-		version string
-		fenced  bool
-		code    string
-	}{
-		{"1.20", true, ""},
-		{"1.21", true, ""},
-		{"1.23", true, ""},
-		{"1.19", true, "unsupported_protocol_version"},
-		{"2.0", true, "unsupported_protocol_version"},
-		{"1.x", true, "unsupported_protocol_version"},
-		{"", true, "unsupported_protocol_version"},
-		{"1.20", false, "worker_deregistration_fencing_unavailable"},
-	} {
-		t.Run(tc.version+"/"+tc.code, func(t *testing.T) {
-			var registrations atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/api/cluster/info" {
-					serveProtocolDiscovery(w, tc.version, tc.fenced)
-					return
-				}
-				registrations.Add(1)
-				if r.URL.Path != "/api/worker/register" || r.Header.Get(protocolHeader) != "1.20" {
-					t.Error("worker changed the requested protocol or register path")
-				}
-				w.WriteHeader(http.StatusCreated)
-				_ = json.NewEncoder(w).Encode(workerReceipt())
-			}))
-			defer server.Close()
-			got, err := Register(t.Context(), &Registry{}, Config{
-				Endpoint: server.URL, WorkerID: "fixture-worker", TaskQueue: "queue",
-			})
-			if tc.code == "" {
-				if err != nil || got.WorkerID() != "fixture-worker" || registrations.Load() != 1 {
-					t.Fatalf("registration = %v, count %d", err, registrations.Load())
-				}
-				return
-			}
-			expectTransportCode(t, err, tc.code, 0)
-			if got != nil || registrations.Load() != 0 {
-				t.Fatal("an unsupported discovery response reached the registration route")
-			}
-		})
-	}
-}
-
 func TestWorkerRejectsMismatchedRegistrationReceipts(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -665,7 +305,7 @@ func TestWorkerRejectsMismatchedRegistrationReceipts(t *testing.T) {
 			receipt[tc.field] = tc.value
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/api/cluster/info" {
-					serveProtocolDiscovery(w, "1.20", true)
+					_, _ = io.WriteString(w, clusterInfo)
 					return
 				}
 				_ = json.NewEncoder(w).Encode(receipt)
@@ -696,7 +336,7 @@ func TestProtectedRegistrationRequiresTheExactNamespace(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/cluster/info":
-					serveProtocolDiscovery(w, "1.20", true)
+					_, _ = io.WriteString(w, clusterInfo)
 				case "/api/worker/register":
 					receipt := workerReceipt()
 					receipt["namespace"] = "Default"
@@ -779,26 +419,10 @@ func TestDeregisterRejectsMismatchedReceiptsAndPreservesRefusals(t *testing.T) {
 	}
 }
 
-func TestQueryRegistrationRequiresTheAdvertisedCapability(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-		if request.URL.Path != "/api/cluster/info" {
-			t.Error("worker attempted registration without the query capability")
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		serveProtocolDiscovery(w, "1.20", true)
-	}))
-	defer server.Close()
-	var registry Registry
-	registerInvoiceWorkflow(t, &registry)
-	_, err := Register(t.Context(), &registry, Config{Endpoint: server.URL, WorkerID: "owner", TaskQueue: "queue"})
-	expectTransportCode(t, err, "query_tasks_unavailable", 0)
-}
-
 func TestRegisterPreservesTheServerRefusal(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/cluster/info" {
-			serveProtocolDiscovery(w, "1.20", true)
+			_, _ = io.WriteString(w, clusterInfo)
 			return
 		}
 		w.WriteHeader(http.StatusConflict)

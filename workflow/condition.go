@@ -26,9 +26,7 @@ type ConditionOptions struct {
 // Predicate must be deterministic and read only workflow state.
 // Native history shows a false wake as ConditionWaitSatisfied followed by a
 // physical reopen of the same logical occurrence.
-// Inside a cancellation scope the wait and its timeout join the scope, which
-// needs a Server that lists condition_wait as a scope member (Native 3.63.0
-// and later). The scope's cancellation returns a *CancellationError. Update
+// Inside a cancellation scope the wait and its timeout join the scope. The scope's cancellation returns a *CancellationError. Update
 // handlers don't settle a scoped wait. See WithCancellationScope.
 func AwaitCondition(ctx Context, options ConditionOptions, predicate func() bool) (bool, error) {
 	return workflowcontext.AwaitCondition(ctx.state(), workflowcontext.Condition(options), predicate, workflowcontext.Caller())

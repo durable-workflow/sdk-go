@@ -81,10 +81,7 @@ func TestSelectUsesRecordedWinnerAndCancelsExactLoser(t *testing.T) {
 				return result
 			}
 			initial := turnFixtureHistory("StartAccepted", "WorkflowStarted")
-			if refused := replay(initial, replayOptions{}); refused.err == nil || len(refused.prefix) != 0 {
-				t.Fatalf("selection authored against a server without the capability: %+v", refused)
-			}
-			options := replayOptions{timerSelection: true}
+			options := replayOptions{}
 			opened := replay(initial, options)
 			if opened.err != nil || opened.command != nil || len(opened.prefix) != 2 || finished {
 				t.Fatalf("selection did not submit both members together: %+v", opened)
@@ -181,7 +178,7 @@ func TestSelectUsesRecordedWinnerAndCancelsExactLoser(t *testing.T) {
 			}
 			wake := add("SelectionResolved", marker, nil)
 			for _, plan := range []*replayTurnPlan{nil, selectionTurnPlan(wake.Sequence, 0)} {
-				result := replay(history, replayOptions{timerSelection: true, turnPlan: plan})
+				result := replay(history, replayOptions{turnPlan: plan})
 				if result.err != nil || !finished || len(result.prefix) != 1 || result.command == nil ||
 					result.command.Type != "complete_workflow" || result.command.Result.Blob != encodeHistoryValue(t, winner) {
 					t.Fatalf("selection did not resume its %s winner: %+v", winner, result)
@@ -278,7 +275,7 @@ func TestSelectUsesRecordedWinnerAndCancelsExactLoser(t *testing.T) {
 				history[index].Recorded = terminal.Recorded
 			}
 			for _, plan := range []*replayTurnPlan{nil, selectionTurnPlan(len(history), 0)} {
-				result := replay(history, replayOptions{timerSelection: true, turnPlan: plan})
+				result := replay(history, replayOptions{turnPlan: plan})
 				if result.err != nil || !finished || len(result.prefix) != 0 || result.command == nil ||
 					result.command.Type != "complete_workflow" || result.command.Result.Blob != encodeHistoryValue(t, winner) ||
 					!result.observation.Now().Equal(terminal.Recorded) {

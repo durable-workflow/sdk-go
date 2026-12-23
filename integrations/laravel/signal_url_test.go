@@ -61,15 +61,9 @@ func signalRequest(t *testing.T, app *laravel.App, method, link, body string, st
 
 func TestSignalURLConfirmationAndExactSubmission(t *testing.T) {
 	const exactAmount int64 = 9007199254740993
-	var supported atomic.Bool
-	supported.Store(true)
 	var calls atomic.Int32
 	var requestID atomic.Pointer[string]
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && r.URL.Path == "/api/cluster/info" {
-			_ = json.NewEncoder(w).Encode(map[string]any{"capabilities": map[string]bool{"command_request_keys": supported.Load()}})
-			return
-		}
 		if r.Method != http.MethodPost || r.URL.Path != "/api/workflows/order-42/runs/selected-run/signal/order.approve" {
 			t.Error("the confirmation addressed an unexpected run or operation")
 			http.NotFound(w, r)
@@ -131,8 +125,6 @@ func TestSignalURLConfirmationAndExactSubmission(t *testing.T) {
 	signalRequest(t, app, http.MethodPost, link, strings.Repeat("x", maxSignalBody+1), http.StatusRequestEntityTooLarge)
 	signalRequest(t, app, http.MethodPost, link, "", http.StatusOK)
 	signalRequest(t, app, http.MethodPost, link, "", http.StatusOK)
-	supported.Store(false)
-	signalRequest(t, app, http.MethodPost, link, "", http.StatusNotImplemented)
 	if calls.Load() != 2 {
 		t.Fatalf("got %d signal calls, want the two keyed submissions", calls.Load())
 	}
@@ -143,9 +135,6 @@ func TestSignalURLConfirmationAndExactSubmission(t *testing.T) {
 		t.Error("minting accepted an input above the JSON budget")
 	}
 	appWithoutRoutes := signalApplication(t, server.URL, "", false)
-	if ok, err := SignalURLsSupported(appWithoutRoutes.Context(t.Context())); err != nil || ok {
-		t.Fatalf("disabled confirmation routes: supported = %v, error = %v", ok, err)
-	}
 	signalRequest(t, appWithoutRoutes, http.MethodGet, link, "", http.StatusNotFound)
 }
 

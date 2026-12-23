@@ -3,8 +3,6 @@ package worker
 import (
 	"context"
 	"encoding/json"
-	"strconv"
-	"strings"
 
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/payload"
@@ -61,9 +59,6 @@ func (r *Registration) prepareWorkflowCommands(commands []workflowCommand) error
 
 func (r *Registration) offloadsWorkflowResult(kind string, result *avroEnvelope) bool {
 	storage := r.payloadStorage.Storage
-	// Native 3.57.0 admits a reference to an unprotected result only on
-	// complete_workflow. Native 3.58.0 (server#1805) also admits one on
-	// complete_update and record_side_effect.
 	if r.payloadCodec.Protector == nil && !r.storesUnprotectedResult(kind) {
 		return false
 	}
@@ -75,40 +70,7 @@ func (r *Registration) offloadsWorkflowResult(kind string, result *avroEnvelope)
 // storesUnprotectedResult reports whether the Server stores an unprotected
 // result of this command kind by reference.
 func (r *Registration) storesUnprotectedResult(kind string) bool {
-	switch kind {
-	case "complete_workflow":
-		return true
-	case "complete_update", "record_side_effect":
-		return r.resultReferences
-	default:
-		return false
-	}
-}
-
-// unprotectedResultReferences is the first Native release that stores an
-// unprotected update or side-effect result by reference (server#1805).
-var unprotectedResultReferences = [3]int{3, 58, 0}
-
-// serverAtLeast reports whether a Server release version, as GET
-// /api/cluster/info reports it, is at least the given release. A pre-release
-// of that release, an unparsable version and an empty one are older.
-func serverAtLeast(version string, release [3]int) bool {
-	version, _, _ = strings.Cut(version, "+")
-	core, prerelease, _ := strings.Cut(version, "-")
-	parts := strings.Split(core, ".")
-	if len(parts) != 3 {
-		return false
-	}
-	for i, part := range parts {
-		n, err := strconv.Atoi(part)
-		if err != nil || n < 0 || strconv.Itoa(n) != part {
-			return false
-		}
-		if n != release[i] {
-			return n > release[i]
-		}
-	}
-	return prerelease == ""
+	return kind == "complete_workflow" || kind == "complete_update" || kind == "record_side_effect"
 }
 
 // offloadsResults reports whether results may be stored by reference.

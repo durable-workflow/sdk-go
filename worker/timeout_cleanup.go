@@ -19,16 +19,6 @@ const (
 	timeoutCleanupStartedEvent = "WorkflowTimeoutCleanupStarted"
 )
 
-// timeoutCleanupAdvertised reads the Server's timeout_cleanup descriptor,
-// {"supported": true, "version": 1}.
-func timeoutCleanupAdvertised(raw json.RawMessage) bool {
-	var descriptor struct {
-		Supported bool `json:"supported"`
-		Version   int  `json:"version"`
-	}
-	return json.Unmarshal(raw, &descriptor) == nil && descriptor.Supported && descriptor.Version == timeoutCleanupVersion
-}
-
 // checkTimeoutCleanupStart confirms that a timeout-cleanup request follows
 // its WorkflowTimeoutCleanupStarted event under the same command, and that
 // the event starts no other request.

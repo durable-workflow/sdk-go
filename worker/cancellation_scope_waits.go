@@ -14,8 +14,7 @@ import (
 	"unicode/utf16"
 )
 
-// Native 3.63.0 lets signal and condition waits join a cancellation scope
-// (Server #1808). A scope's delivery cancels each open wait with
+// Signal and condition waits can join a cancellation scope. A scope's delivery cancels each open wait with
 // SignalWaitCancelled or ConditionWaitCancelled and fences its timeout.
 const (
 	signalWaitCancelledEvent    = "SignalWaitCancelled"
@@ -379,18 +378,6 @@ func (r *workflowReplay) recordsWait(member string) bool {
 	return step.condition != nil
 }
 
-// scopedWaitsRecorded reports whether history records a scoped signal or
-// condition wait, or a scope delivery at one.
-func scopedWaitsRecorded(steps []replayStep) bool {
-	for _, step := range steps {
-		if step.scope != "" && (step.signal != nil || step.condition != nil) ||
-			step.scopeDelivery != nil && (step.scopeKind == "signal" || step.scopeKind == "condition") {
-			return true
-		}
-	}
-	return false
-}
-
 // checkTimeoutScope refuses a condition wait's timeout scheduled in another
 // cancellation scope than its wait. Native schedules it in the wait's scope.
 func checkTimeoutScope(event historyEvent, step replayStep) error {
@@ -414,10 +401,10 @@ func checkTimeoutScope(event historyEvent, step replayStep) error {
 // keptSignal reports a scoped signal wait whose scope's cancellation was
 // delivered at the wait after a signal was received for it. The signal is
 // the wait's outcome (the fence's receipt says cancelled: false), but the
-// wait raised the cancellation at the delivery. Native 3.63.1 and later
-// apply the signal to that same wait on its own task, so it stays the
+// wait raised the cancellation at the delivery. The Server
+// applies the signal to that same wait on its own task, so it stays the
 // cancelled wait's: no later AwaitSignal of its name or handler takes it,
-// and Native keeps a later wait of its name open for the next signal.
+// and the Server keeps a later wait of its name open for the next signal.
 func (step replayStep) keptSignal() bool {
 	return step.signal != nil && step.scopeDelivery != nil && step.waitStop == nil && !step.signal.received.IsZero()
 }

@@ -51,8 +51,8 @@ func TestWorkflowTraceNegotiatesTheOrdinaryClaim(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 				switch request.URL.Path {
 				case "/api/cluster/info":
-					fmt.Fprintf(w, `{"worker_protocol":{"version":"1.20","server_capabilities":{
-						"worker_deregistration_fencing":{"supported":true},"observability_context":%s}}}`, test.profile)
+					fmt.Fprintf(w, `{"version":"3.77.0","worker_protocol":{"version":"1.20","server_capabilities":{
+						"observability_context":%s}}}`, test.profile)
 				case "/api/worker/register":
 					fmt.Fprintf(w, `{"registered":true,"worker_id":"owner","task_queue":"queue","namespace":"default","runtime":"go","registration_token":%q}`, fixtureFence)
 				case workflowTaskPath + "/poll":

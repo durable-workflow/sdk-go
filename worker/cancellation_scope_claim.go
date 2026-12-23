@@ -29,7 +29,7 @@ type scopeReceipt struct {
 	Reason    string `json:"reason"`
 	Refresh   string `json:"history_refresh_page_token"`
 	// Waits are the deliver route's receipts for the scope's signal and
-	// condition waits (Native 3.63.0).
+	// condition waits.
 	Waits []scopeWaitReceipt `json:"wait_cancellations"`
 }
 

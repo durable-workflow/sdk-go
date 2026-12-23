@@ -56,6 +56,8 @@ func TestActivityRenewalExtendsTheLeaseWithoutMovingTheAttemptDeadline(t *testin
 				t.Error("expected completion after the original lease expired")
 			}
 			_, _ = io.WriteString(w, `{"task_id":"task-1","activity_attempt_id":"attempt-1","recorded":true,"outcome":"completed"}`)
+		case "/api/worker/activity-tasks/task-1/status":
+			continueActivity(w, "task-1", "attempt-1")
 		default:
 			t.Errorf("unexpected activity request %s", request.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -63,7 +65,6 @@ func TestActivityRenewalExtendsTheLeaseWithoutMovingTheAttemptDeadline(t *testin
 	}))
 	defer server.Close()
 	registration := activityTestRegistration(t, server, handler)
-	registration.renewActivity = true
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	worked, err := registration.RunOneActivity(ctx)
@@ -88,6 +89,8 @@ func TestRefusedActivityRenewalStopsTheCallbackWithoutAnOutcome(t *testing.T) {
 		case "/api/worker/activity-tasks/task-1/renew-lease":
 			w.WriteHeader(http.StatusConflict)
 			_, _ = io.WriteString(w, `{"reason":"stale_attempt"}`)
+		case "/api/worker/activity-tasks/task-1/status":
+			continueActivity(w, "task-1", "attempt-1")
 		default:
 			t.Errorf("unexpected activity request %s", request.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -95,7 +98,6 @@ func TestRefusedActivityRenewalStopsTheCallbackWithoutAnOutcome(t *testing.T) {
 	}))
 	defer server.Close()
 	registration := activityTestRegistration(t, server, handler)
-	registration.renewActivity = true
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	worked, err := registration.RunOneActivity(ctx)

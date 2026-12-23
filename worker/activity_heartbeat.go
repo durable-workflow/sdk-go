@@ -25,8 +25,8 @@ type ActivityProgress struct {
 	Details json.RawMessage `json:"details,omitempty"`
 }
 
-// ErrActivityHeartbeatUnavailable indicates that the supplied context carries
-// no heartbeat sender for a Server advertising activity lease renewal.
+// ErrActivityHeartbeatUnavailable indicates that the supplied context isn't
+// an activity's.
 var ErrActivityHeartbeatUnavailable = errors.New("activity heartbeat unavailable")
 
 // ErrActivityHeartbeatTooLarge indicates that an encoded heartbeat would
@@ -59,8 +59,8 @@ type activityHeartbeatRequest struct {
 // Pass the context from an activity callback or a context derived from it.
 // It waits for the Server's response. A heartbeat can refresh the task lease
 // and heartbeat timeout while the attempt's execution deadline stays fixed.
-// The encoded request is limited to the advertised payload size, or 2 MiB
-// if the Server did not advertise one.
+// The encoded request is limited to the Server's payload size, or 2 MiB
+// if the Server doesn't name one.
 func RecordActivityHeartbeat(ctx context.Context, progress ActivityProgress) error {
 	heartbeats, ok := ctx.Value(activityHeartbeatKey{}).(activityHeartbeats)
 	if !ok {
@@ -164,10 +164,8 @@ func (r *Registration) sendActivityHeartbeat(ctx context.Context, claim *activit
 }
 
 func (r *Registration) heartbeatStop(ctx context.Context, claim *activityClaim, prior time.Time, cancelled bool, reason string) activityStop {
-	if r.observeActivity {
-		if stop := r.observeActivityBefore(ctx, claim, prior); stop.cause != nil {
-			return stop
-		}
+	if stop := r.observeActivityBefore(ctx, claim, prior); stop.cause != nil {
+		return stop
 	}
 	if cancelled {
 		return activityStop{cause: ErrActivityCancelled}

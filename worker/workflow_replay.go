@@ -278,7 +278,6 @@ type workflowReplay struct {
 	nextCondition       uint64
 	nextParallel        uint64
 	conditionBindings   []interop.ConditionBinding
-	anchorConditions    bool
 	opensInputClock     bool // new condition waits are v2
 	conditionUpdateWait string
 	prefix              []workflowCommand
@@ -300,50 +299,28 @@ type workflowReplay struct {
 	cancellationIntent  *cancellationBoundary
 	cancelSelections    []*selectionHistory
 
-	cooperativeCancellation bool
-	timerSelection          bool
-	selectionPairs          selectionPairs
-	externalSignals         bool
-	serviceOperations       bool
-
-	scopes             *scopeHistory
-	cancellationScopes *cancellationScopeCapability
-	scopeDelivery      bool
-	scopeIntent        *scopeIntent
-	operationScope     string
-	handlerRequests    map[int]bool
-	updateRequests     []workflowCommand
-	scheduleOrigin     *workflowcontext.ScheduleOrigin
+	scopes          *scopeHistory
+	runOpen         bool
+	scopeIntent     *scopeIntent
+	operationScope  string
+	handlerRequests map[int]bool
+	updateRequests  []workflowCommand
+	scheduleOrigin  *workflowcontext.ScheduleOrigin
 	// local runs local activities at the frontier. It is nil when the worker
 	// did not opt in, and in offline and observing replays.
 	local localRunner
 	// prepared is the claim's prepared local support, or nil, and
 	// preparedIntent the prepared local work the claim must do next.
-	prepared       *preparedLocalSupport
 	preparedIntent *preparedIntent
 	// streamIdentity is the claim's durable command identity, from which
 	// stream items derive idempotency keys. streamOrdinal counts the run's
 	// stream directives in this replay.
-	streamIdentity   string
-	streamOrdinal    int
-	streamDirectives bool
-	// metadata records which memo and search attribute upserts the worker
-	// negotiated with the Server.
-	metadata metadataCapabilities
-	// targetBuild is set when the registration may send a continue-as-new
-	// target build.
-	targetBuild bool
-	// inbox holds the run's inbound message streams, and messageStreams
-	// records whether the worker negotiated them.
-	inbox          *streamInbox
-	messageStreams bool
+	streamIdentity string
+	streamOrdinal  int
+	// inbox holds the run's inbound message streams.
+	inbox *streamInbox
 	// historyBudget is the live workflow task's history budget reading.
 	historyBudget *historyBudgetRecord
-	// children records the child workflow options the Server advertises.
-	children childCapabilities
-	// groupPolicies lists the parallel group failure policies the worker
-	// registered.
-	groupPolicies []string
 }
 
 type replayOptions struct {
@@ -357,7 +334,6 @@ type replayOptions struct {
 	behaviorFlags       *replayBehaviorFlags
 	updateHandlers      map[string]registeredHandler[workflow.Context]
 	signalHandlers      map[string]registeredHandler[workflow.Context]
-	anchorConditions    bool
 	opensInputClock     bool // new condition waits are v2
 	conditionUpdateWait string
 	conditionBindings   []interop.ConditionBinding
@@ -372,30 +348,15 @@ type replayOptions struct {
 	observeContext      bool
 	closingTask         string
 
-	cooperativeCancellation bool
-	timerSelection          bool
-	selectionPairs          selectionPairs
-	externalSignals         bool
-	serviceOperations       bool
-
-	// cancellationScopes is the Server's scope capability, and scopeDelivery
-	// lets a live claim prepare and deliver scope cancellations.
-	cancellationScopes *cancellationScopeCapability
-	scopeDelivery      bool
-	scopeHistory       *scopeHistory
-	local              localRunner
-	prepared           *preparedLocalSupport
-	streamIdentity     string
-	streamDirectives   bool
-	metadata           metadataCapabilities
-	targetBuild        bool
-	historyBudget      *historyBudgetRecord
-	children           childCapabilities
-	groupPolicies      []string
+	// runOpen is set for a query or an update validation of a run that
+	// isn't closed.
+	runOpen        bool
+	scopeHistory   *scopeHistory
+	local          localRunner
+	streamIdentity string
+	historyBudget  *historyBudgetRecord
 	// identity is the run's workflow and run ID that workflow code reads.
 	identity workflowcontext.Identity
-	// messageStreams records whether the worker negotiated message streams.
-	messageStreams bool
 }
 
 func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch) (replayResult, bool) {
@@ -462,18 +423,14 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		behaviorFlags:   options.behaviorFlags,
 		embeddedHistory: options.embeddedHistory,
 		updateHandlers:  options.updateHandlers, claimedUpdate: update,
-		signalHandlers: options.signalHandlers, deliveries: recorded.deliveries, anchorConditions: options.anchorConditions, opensInputClock: options.opensInputClock,
+		signalHandlers: options.signalHandlers, deliveries: recorded.deliveries, opensInputClock: options.opensInputClock,
 		conditionUpdateWait: options.conditionUpdateWait, conditionBindings: options.conditionBindings,
-		cancellation: options.cancellation, cooperativeCancellation: options.cooperativeCancellation,
-		timerSelection: options.timerSelection, selectionPairs: options.selectionPairs, externalSignals: options.externalSignals,
-		serviceOperations: options.serviceOperations,
-		scopes:            recorded.scopes, cancellationScopes: options.cancellationScopes, scopeDelivery: options.scopeDelivery,
-		local: options.local, prepared: options.prepared, streamIdentity: options.streamIdentity, streamDirectives: options.streamDirectives,
+		cancellation: options.cancellation,
+		scopes:       recorded.scopes, runOpen: options.runOpen,
+		local: options.local, streamIdentity: options.streamIdentity,
 		awaitsDelivery: undeliveredSignals(commands, options.signal),
-		identity:       options.identity, metadata: options.metadata, targetBuild: options.targetBuild,
-		historyBudget: options.historyBudget,
-		children:      options.children,
-		groupPolicies: options.groupPolicies,
+		identity:       options.identity,
+		historyBudget:  options.historyBudget,
 	}
 	if r.observing && r.cancellation != nil && r.cancellation.delivery == 0 {
 		// The workflow doesn't know of the request before its delivery, and
@@ -483,7 +440,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 	if origin, ok := scheduleOrigin(commands); ok {
 		r.scheduleOrigin = &origin
 	}
-	r.inbox, r.messageStreams = seedStreamInbox(ctx, options.reader, commands), options.messageStreams
+	r.inbox = seedStreamInbox(ctx, options.reader, commands)
 	for _, step := range steps {
 		if step.selection.index == 0 && step.selectionHistory != nil && step.selectionHistory.cancelledAt != 0 {
 			r.cancelSelections = append(r.cancelSelections, step.selectionHistory)
@@ -707,17 +664,10 @@ func (r *workflowReplay) callActivity(name, arguments string, options workflowco
 	if err := r.scopeMember(scope, "activity"); err != nil {
 		return err
 	}
-	if err := r.scopePolicy(scope, "activity", options.CancellationPolicy); err != nil {
-		return err
-	}
 	if err := r.beforeSchedule("activity", scope, source); err != nil {
 		return err
 	}
 	if r.cursor == len(r.steps) {
-		if options.CancellationPolicy != "" && !r.cooperativeCancellation && !r.offline {
-			r.fault = errors.New("activity cancellation policy requires a negotiated cooperative worker")
-			return r.fault
-		}
 		command := activityCommand(name, arguments, options, source)
 		command.Sequence = r.nextSequence()
 		command.scopeCommand = memberScope(scope)
@@ -841,10 +791,6 @@ func (r *workflowReplay) continueAsNewWith(arguments string, options workflowcon
 	}
 	if r.cursor != len(r.steps) {
 		return r.wrongCommand("continue_as_new", r.steps[r.cursor].kind(), source)
-	}
-	if options.TargetBuild != "" && !r.offline && !r.observing && !r.targetBuild {
-		r.fault = errors.New("a continue-as-new target build requires a registration that the Server acknowledged with continue_as_new_target_build")
-		return r.fault
 	}
 	return r.yield(&workflowCommand{
 		Type: "continue_as_new", Sequence: r.nextSequence(),

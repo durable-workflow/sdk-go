@@ -68,12 +68,11 @@ type avroEnvelope struct {
 // RunOneActivity polls for one activity and records its result. It returns
 // false when the poll is empty.
 //
-// When the registration negotiated provisional delivery
-// (activity_delivery_release_v1), the Server reserves the activity for this
-// worker and the callback runs only after the worker admits it. If ctx ends
-// before the reply arrives, the worker releases the delivery and returns an
-// error wrapping ErrActivityDeliveryAbandoned, and the activity goes back to
-// its queue without an attempt or a retry.
+// The Server reserves the activity for this worker, and the callback runs only
+// after the worker admits it. If ctx ends before the reply arrives, the worker
+// releases the delivery and returns an error wrapping
+// ErrActivityDeliveryAbandoned, and the activity goes back to its queue without
+// an attempt or a retry.
 //
 // While the Server can't be reached, RunOneActivity sends the result again
 // until the activity's lease ends. If ctx ends, it gives up within 5 seconds.
@@ -111,7 +110,7 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 		headers = append(headers, transport.Header{Name: tracewire.PollHeader, Value: tracewire.PollValue})
 	}
 	if r.avroJSONArguments {
-		// The token proves the registration that negotiated Avro JSON
+		// The token names the registration that asked for Avro JSON
 		// arguments; the transport converts them back to binary.
 		poll.RegistrationToken = r.token
 	}
@@ -140,14 +139,12 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	if claim.TaskID == "" || claim.AttemptID == "" || claim.LeaseOwner != r.workerID || claim.LeaseExpires.IsZero() {
 		return true, &transport.Error{Operation: "poll activity", Endpoint: r.http.Endpoint(), Code: "invalid_activity_claim"}
 	}
-	var resume *activityHeartbeatResume
-	if r.heartbeatResume {
-		// An inconsistent checkpoint refuses the attempt before its callback
-		// runs, as in the PHP, Python and Rust SDKs. Its lease expires and
-		// the Server offers it again.
-		if resume, err = claim.heartbeatResume(r.http.Namespace(), r.taskQueue); err != nil {
-			return true, &transport.Error{Operation: "poll activity", Endpoint: r.http.Endpoint(), Code: "invalid_activity_heartbeat_resume"}
-		}
+	// An inconsistent checkpoint refuses the attempt before its callback
+	// runs, as in the PHP, Python and Rust SDKs. Its lease expires and the
+	// Server offers it again.
+	resume, err := claim.heartbeatResume(r.http.Namespace(), r.taskQueue)
+	if err != nil {
+		return true, &transport.Error{Operation: "poll activity", Endpoint: r.http.Endpoint(), Code: "invalid_activity_heartbeat_resume"}
 	}
 	if claim.AdmissionRequired {
 		// A provisional delivery runs only after admission. A stopping
@@ -175,7 +172,7 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	}()
 
 	handler, registered := r.activities[claim.Type]
-	executionContext, endExecution := claim.executionContext(taskContext, r.renewActivity)
+	executionContext, endExecution := claim.executionContext(taskContext)
 	defer endExecution()
 	activityContext, cancelActivity := context.WithCancelCause(executionContext)
 	defer cancelActivity(nil)
@@ -209,26 +206,17 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 		if resume != nil {
 			activityContext = context.WithValue(activityContext, activityHeartbeatResumeKey{}, resume)
 		}
-		var heartbeats chan activityHeartbeatRequest
-		if r.renewActivity {
-			heartbeats = make(chan activityHeartbeatRequest)
-			activityContext = context.WithValue(activityContext, activityHeartbeatKey{}, activityHeartbeats{
-				activity: activityContext, fence: claim.fence(), requests: heartbeats,
-				maxBytes: r.payloadLimits.payload(), protected: r.payloadCodec.Protector != nil,
-			})
-		}
-		var stopObservation func() activityLifetime
-		if r.observeActivity || r.renewActivity {
-			stopObservation = r.watchActivity(activityContext, claim, cancelActivity, heartbeats)
-		}
+		heartbeats := make(chan activityHeartbeatRequest)
+		activityContext = context.WithValue(activityContext, activityHeartbeatKey{}, activityHeartbeats{
+			activity: activityContext, fence: claim.fence(), requests: heartbeats,
+			maxBytes: r.payloadLimits.payload(), protected: r.payloadCodec.Protector != nil,
+		})
+		stopObservation := r.watchActivity(activityContext, claim, cancelActivity, heartbeats)
 		var stopped bool
 		result, failed, stopped = waitForActivityCallback(activityContext, handler, claim, r.payloadReader(), abandon, r.interceptors, r.activityAttemptInfo(claim))
-		var observed activityStop
-		if stopObservation != nil {
-			watch := stopObservation()
-			leaseExpires = watch.leaseExpires
-			observed = watch.stop
-		}
+		watch := stopObservation()
+		leaseExpires = watch.leaseExpires
+		observed := watch.stop
 		if !stopped {
 			retired = true
 			r.activityRetired.Store(true)

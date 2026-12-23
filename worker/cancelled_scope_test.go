@@ -53,7 +53,7 @@ func replayCancelledScope(t *testing.T, after func(workflow.Context, error) erro
 	}
 	options := fixture.options
 	options.offline = false
-	options.cooperativeCancellation, options.cancellation, options.cancellationScopes = true, cancellation, scopeCapability()
+	options.cancellation = cancellation
 	result, abandoned := runWorkflowReplay(t.Context(), fixture.history, fixture.start, fixture.input, fixture.handler, options)
 	if abandoned {
 		t.Fatal("the replay was abandoned")
@@ -156,7 +156,7 @@ func TestLoopInACancelledScopeFailsTheTask(t *testing.T) {
 // handle it, so a saga doesn't compensate for it.
 func TestRefusedStepFailsTheTask(t *testing.T) {
 	result := runScopeWorkflow(t, append(scopeTestStart(), scopeOpened(t, 3, 1, "scope-1", rootScope, false)),
-		replayOptions{cooperativeCancellation: true, cancellationScopes: scopeCapability()},
+		replayOptions{},
 		func(ctx workflow.Context, _ *workflow.CancellationScope) error {
 			if _, err := workflow.CallLocalActivity(ctx, scopeTestActivity, scopeTestInput{}); err == nil {
 				t.Error("the local activity ran")
@@ -164,8 +164,7 @@ func TestRefusedStepFailsTheTask(t *testing.T) {
 			_, err := workflow.CallActivity(ctx, scopeTestActivity, scopeTestInput{})
 			return err
 		})
-	var refused *workflow.CancellationScopeError
-	if !errors.As(result.err, &refused) || result.workflowReturnedError || result.command != nil {
+	if result.err == nil || !strings.HasPrefix(result.err.Error(), "local_activities_not_enabled") || result.workflowReturnedError || result.command != nil {
 		t.Fatalf("result = %+v, err = %v", result, result.err)
 	}
 }

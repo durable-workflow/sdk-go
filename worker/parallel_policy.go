@@ -1,9 +1,7 @@
 package worker
 
 import (
-	"encoding/json"
 	"errors"
-	"slices"
 )
 
 const (
@@ -15,27 +13,6 @@ const (
 	// that a cancel_remaining group cancelled at its first failure.
 	groupCancellationSchema = "durable-workflow.parallel-group-cancellation/v1"
 )
-
-// advertisedGroupPolicies reads the Server's parallel_group_policies
-// descriptor and returns the version 1 policies it lists, in canonical
-// order.
-func advertisedGroupPolicies(raw json.RawMessage) []string {
-	var descriptor struct {
-		Supported bool     `json:"supported"`
-		Version   int      `json:"version"`
-		Policies  []string `json:"policies"`
-	}
-	if json.Unmarshal(raw, &descriptor) != nil || !descriptor.Supported || descriptor.Version != groupPoliciesVersion {
-		return nil
-	}
-	var policies []string
-	for _, policy := range groupPolicies {
-		if slices.Contains(descriptor.Policies, policy) {
-			policies = append(policies, policy)
-		}
-	}
-	return policies
-}
 
 // groupCancellationCause is the parallel_group_cancellation field of a
 // sibling cancelled by a cancel_remaining group.

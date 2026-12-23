@@ -171,10 +171,6 @@ func TestStartOptionsAreCheckedBeforeAnyRequest(t *testing.T) {
 func TestSignalWithStartSendsTheStartOptions(t *testing.T) {
 	var raw map[string]json.RawMessage
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet {
-			_, _ = io.WriteString(w, `{"capabilities":{"signal_with_start":true}}`)
-			return
-		}
 		raw = nil
 		if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
 			t.Error(err)
@@ -232,22 +228,12 @@ func TestSignalWithStartSendsTheStartOptions(t *testing.T) {
 	}
 }
 
-// TimeoutCleanup is sent as timeout_cleanup_seconds only where the Server
-// advertises timeout_cleanup, and the Server's refusal keeps its reason
+// TimeoutCleanup is sent as timeout_cleanup_seconds, and the Server's refusal keeps its reason
 // (sdk-go#449).
 func TestStartReservesTimeoutCleanup(t *testing.T) {
-	var advertised atomic.Bool
 	var started []map[string]json.RawMessage
 	refuse := atomic.Bool{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && r.URL.Path == "/api/cluster/info" {
-			capabilities := map[string]any{}
-			if advertised.Load() {
-				capabilities["timeout_cleanup"] = map[string]any{"supported": true, "version": 1}
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"capabilities": capabilities})
-			return
-		}
 		var fields map[string]json.RawMessage
 		if err := json.NewDecoder(r.Body).Decode(&fields); err != nil {
 			t.Error(err)
@@ -268,10 +254,6 @@ func TestStartReservesTimeoutCleanup(t *testing.T) {
 	}
 	options := StartOptions{WorkflowID: "order-42", TaskQueue: "orders", RunTimeout: time.Hour, TimeoutCleanup: 5 * time.Minute}
 	var refusal *Error
-	if _, err := c.StartNamed(t.Context(), "orders.process", options); !errors.As(err, &refusal) || refusal.Code != "timeout_cleanup_unavailable" || len(started) != 0 {
-		t.Fatalf("start without the capability = %v after %d starts", err, len(started))
-	}
-	advertised.Store(true)
 	if _, err := c.StartNamed(t.Context(), "orders.process", options); err != nil {
 		t.Fatal(err)
 	}

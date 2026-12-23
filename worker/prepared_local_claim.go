@@ -120,8 +120,8 @@ type preparedReturn struct {
 func (r *Registration) runPrepared(ctx context.Context, path string, claim *workflowClaim, history workflowHistoryPage,
 	intent *preparedIntent, local *localActivities,
 ) (workflowHistoryPage, error) {
-	if local == nil || r.preparedLocal == nil {
-		return workflowHistoryPage{}, errors.New("prepared local activities need a worker that negotiated prepared_local_activities")
+	if local == nil {
+		return workflowHistoryPage{}, errors.New("a local activity needs a worker with LocalActivities")
 	}
 	switch {
 	case len(intent.checkpoint) != 0:

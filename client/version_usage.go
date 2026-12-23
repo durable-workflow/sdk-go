@@ -2,7 +2,6 @@ package client
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"math"
 	"net/http"
@@ -143,11 +142,7 @@ func (r versionUsageRunResponse) run(minimum int) (VersionUsageRun, bool) {
 // unknown run doesn't mean the run is safe to drop, so keep a branch while
 // any run is legacy or unknown.
 //
-// It needs a Server that advertises the workflow_version_usage capability,
-// such as Native 3.12.0 or later, and an operator or admin token. Without
-// the capability it returns an *Error with Code
-// "workflow_version_usage_unavailable" after one discovery request. Options
-// are checked before any request. A response that doesn't match the query
+// It needs an operator or admin token. Options are checked before any request. A response that doesn't match the query
 // or whose counts, order or page token don't hold together returns an
 // *Error with Code "invalid_version_usage".
 func (c *Client) WorkflowVersionUsage(ctx context.Context, options VersionUsageOptions) (VersionUsagePage, error) {
@@ -173,17 +168,6 @@ func (c *Client) WorkflowVersionUsage(ctx context.Context, options VersionUsageO
 	}
 	if options.PageSize < 0 || options.PageSize > 200 || !utf8.ValidString(options.NextPageToken) {
 		return VersionUsagePage{}, errors.New("version usage page size must be 0 to 200, with a UTF-8 page token")
-	}
-	var discovery struct {
-		Capabilities struct {
-			VersionUsage json.RawMessage `json:"workflow_version_usage"`
-		} `json:"capabilities"`
-	}
-	if err := c.request(ctx, "discover workflow version usage", http.MethodGet, "/api/cluster/info", nil, &discovery); err != nil {
-		return VersionUsagePage{}, err
-	}
-	if string(discovery.Capabilities.VersionUsage) != "true" {
-		return VersionUsagePage{}, &Error{Operation: operation, Endpoint: c.http.Endpoint(), Code: "workflow_version_usage_unavailable"}
 	}
 	limit := options.PageSize
 	if limit == 0 {

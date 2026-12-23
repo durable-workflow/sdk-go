@@ -13,11 +13,6 @@ import (
 // durable identity to derive idempotency keys from.
 var errStreamIdentityMissing = errors.New("workflow_stream_command_identity_missing: workflow stream authoring requires a server-provided workflow_command_id or task_id")
 
-// errStreamDirectivesUnavailable refuses a stream emit on a Server that
-// does not advertise workflow_stream_directives. Native releases before
-// server#1870 accepted the directive and dropped it.
-var errStreamDirectivesUnavailable = errors.New("workflow_stream_directives_unavailable: the Server does not apply workflow stream directives; upgrade it to a release that advertises workflow_stream_directives")
-
 // workflowStreamDirective is the workflow_stream member of a
 // record_side_effect command (Server workflow-streams contract, version 1).
 type workflowStreamDirective struct {
@@ -68,10 +63,6 @@ func (r *workflowReplay) emitStream(directive workflowcontext.StreamDirective, s
 	}
 	if r.reader.codec.Protector != nil {
 		r.fault = &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported, Message: "workflow streams do not support payload protection"}
-		return r.fault
-	}
-	if !r.streamDirectives {
-		r.fault = errStreamDirectivesUnavailable
 		return r.fault
 	}
 	if r.streamIdentity == "" {

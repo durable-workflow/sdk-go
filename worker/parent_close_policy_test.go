@@ -82,24 +82,22 @@ func TestParentClosePolicyCommand(t *testing.T) {
 	history := []historyEvent{{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"}}
 	start := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
 	for _, test := range []struct {
-		policy      workflow.ParentClosePolicy
-		cooperative bool
-		want        string
-		refused     string
+		policy  workflow.ParentClosePolicy
+		want    string
+		refused string
 	}{
 		{policy: "", want: ""},
 		{policy: workflow.ParentCloseAbandon, want: "abandon"},
 		{policy: workflow.ParentCloseRequestCancel, want: "request_cancel"},
 		{policy: workflow.ParentCloseTerminate, want: "terminate"},
-		{policy: workflow.ParentCloseRequestCancellation, cooperative: true, want: "request_cancellation"},
-		{policy: workflow.ParentCloseRequestCancellation, refused: "negotiated cooperative worker"},
+		{policy: workflow.ParentCloseRequestCancellation, want: "request_cancellation"},
 		{policy: "close", refused: "invalid child workflow parent-close policy"},
 	} {
-		t.Run(string(test.policy)+map[bool]string{true: "/cooperative"}[test.cooperative], func(t *testing.T) {
+		t.Run(string(test.policy), func(t *testing.T) {
 			handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, order parentCloseOrder) (string, error) {
 				return workflow.CallChildWorkflowWithOptions(ctx, parentCloseWaiter, order, workflow.ChildWorkflowOptions{ParentClosePolicy: test.policy})
 			})
-			result, _ := runWorkflowReplay(t.Context(), history, start, input, handler, replayOptions{cooperativeCancellation: test.cooperative})
+			result, _ := runWorkflowReplay(t.Context(), history, start, input, handler, replayOptions{})
 			if test.refused != "" {
 				if result.err == nil || !strings.Contains(result.err.Error(), test.refused) {
 					t.Fatalf("result = %+v, want refusal %q", result, test.refused)

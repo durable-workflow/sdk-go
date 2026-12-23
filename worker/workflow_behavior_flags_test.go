@@ -303,8 +303,7 @@ func TestRunOneWorkflowReleasesUnsupportedEffectiveFlag(t *testing.T) {
 					t.Errorf("unexpected route %s", r.URL.Path)
 					w.WriteHeader(http.StatusNotFound)
 				}
-			}, workflowTurnsProtocol)
-			worker.flagReader = true
+			})
 			worker.token = fixtureFence
 			worked, err := worker.RunOneWorkflow(t.Context())
 			if !worked || len(reported) != 1 {

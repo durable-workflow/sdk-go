@@ -50,9 +50,6 @@ const (
 // bytes in all. UpsertMemo returns an error for a call beyond these limits,
 // and the Server refuses the workflow task's completion when the merged memo
 // exceeds them. Memo entries are not sealed by a payload protector.
-//
-// The worker needs a Server that advertises workflow_memo_updates. On one
-// that doesn't, the workflow task fails before anything is recorded.
 func UpsertMemo(ctx Context, entries map[string]any) error {
 	defer workflowcontext.Pause(ctx.state())()
 	if len(entries) == 0 {
@@ -217,9 +214,7 @@ func avroSize(value avro.Value) (int, error) {
 // constructors record an error for a longer value that UpsertSearchAttributes
 // returns. A run holds at most 100 attributes and 65,536 bytes of them, and
 // the Server refuses values that its registered attribute types or its
-// configured byte limits don't accept. The worker needs a Server that advertises
-// typed_search_attributes. On one that doesn't, the workflow task fails
-// before anything is recorded.
+// configured byte limits don't accept.
 func UpsertSearchAttributes(ctx Context, updates ...SearchAttributeUpdate) error {
 	defer workflowcontext.Pause(ctx.state())()
 	if len(updates) == 0 {

@@ -53,12 +53,11 @@ func (r *Registration) replayObservation(ctx context.Context, task *workflowObse
 		return workflow.ReadOnlyContext{}, err, false
 	}
 	// The workflow's next step in an open run is one that its own task still
-	// has to take, so the replay needs what the Server supports. In a closed
-	// run, a scope that history doesn't record was refused.
-	scopes := r.cancellationScopes
+	// has to take. In a closed run there is none.
+	runOpen := true
 	switch tail.Kind {
 	case "WorkflowCompleted", "WorkflowFailed", "WorkflowContinuedAsNew", "WorkflowTerminated", "WorkflowTimedOut", "WorkflowCancelled":
-		scopes = nil
+		runOpen = false
 		if turns == nil {
 			prefix = prefix[:len(prefix)-1]
 		}
@@ -76,7 +75,7 @@ func (r *Registration) replayObservation(ctx context.Context, task *workflowObse
 		signalHandlers: r.signals[task.Workflow],
 		reader:         reader, turnPlan: turns, behaviorFlags: flags,
 		observeContext: true, cancellation: cancellation,
-		selectionPairs: r.selectionPairs, cancellationScopes: scopes,
+		runOpen:     runOpen,
 		closingTask: workflowClosingTask(tail.Kind, tail.TaskID),
 	})
 	if replay.workflowReturnedError {
@@ -93,11 +92,11 @@ func (r *Registration) replayObservation(ctx context.Context, task *workflowObse
 // or staged patches. Like claimReplayOptions, use a turn plan only when the
 // history needs one (#334).
 func (r *Registration) observationTurnPlan(task *workflowObservation, prefix []historyEvent) (*replayTurnPlan, *replayBehaviorFlags, error) {
-	flagSnapshot := r.flagReader && slices.ContainsFunc(prefix, func(event historyEvent) bool {
+	flagSnapshot := slices.ContainsFunc(prefix, func(event historyEvent) bool {
 		return event.Kind == sdkBehaviorFlagActivation
 	})
-	childInputs := r.childTurnInputs && task.workflowTurnProjection.hasChildInputs(prefix, nil)
-	parallelInputs := r.turnHistory && hasParallelWaits(prefix)
+	childInputs := task.workflowTurnProjection.hasChildInputs(prefix, nil)
+	parallelInputs := hasParallelWaits(prefix)
 	needsTurnPlan := r.stagedPatches || childInputs || flagSnapshot || parallelInputs
 	if !needsTurnPlan || (task.Turns == nil && task.Inputs == nil && !flagSnapshot) {
 		return nil, nil, nil

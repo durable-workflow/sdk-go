@@ -19,13 +19,6 @@ const queryTaskPath = "/api/worker/query-tasks"
 // registration doesn't count any more.
 const staleQueryPollDelay = time.Second
 
-func (r *Registration) observationProtocol() string {
-	if r.flagReader {
-		return workflowTurnsProtocol
-	}
-	return protocolVersion
-}
-
 var errQuerySlotRetired = errors.New("query execution slot is retired")
 var errQueryResultTooLarge = errors.New("query result exceeds payload limit")
 
@@ -94,7 +87,7 @@ func (r *Registration) runOneQuery(pollContext, taskParent context.Context, clai
 		Status string      `json:"poll_status"`
 	}
 	pollStart := time.Now()
-	err = r.pollTransport().Request(pollContext, "poll query", http.MethodPost, queryTaskPath+"/poll", protocolHeader, r.observationProtocol(), request, &response)
+	err = r.pollTransport().Request(pollContext, "poll query", http.MethodPost, queryTaskPath+"/poll", protocolHeader, workflowTurnsProtocol, request, &response)
 	r.queryPollRequest.answered(err)
 	r.recordPoll(pollContext, "query", pollStart, response.Task != nil, err)
 	if err != nil {
@@ -308,7 +301,7 @@ func (r *Registration) sendQueryReport(ctx context.Context, task *queryClaim, ac
 	var receipt queryReportReceipt
 	send := func() error {
 		receipt = queryReportReceipt{}
-		return r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, r.observationProtocol(), request, &receipt)
+		return r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, workflowTurnsProtocol, request, &receipt)
 	}
 	err := send()
 	retried := task.Protected != nil && r.protectedQueries && (outcome == "completed" || outcome == "failed") &&

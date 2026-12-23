@@ -14,16 +14,6 @@ import (
 // to carry the last heartbeat of earlier attempts in each retry's claim.
 const heartbeatResumeCapability = "activity_heartbeat_resume"
 
-// heartbeatResumeAdvertised reads the Server's descriptor,
-// {"supported": true, "version": 1}.
-func heartbeatResumeAdvertised(raw json.RawMessage) bool {
-	var descriptor struct {
-		Supported bool `json:"supported"`
-		Version   int  `json:"version"`
-	}
-	return json.Unmarshal(raw, &descriptor) == nil && descriptor.Supported && descriptor.Version == 1
-}
-
 // ActivityHeartbeatCheckpoint is the last heartbeat with details that the
 // Server recorded for an earlier attempt of the current activity.
 type ActivityHeartbeatCheckpoint struct {
@@ -35,9 +25,8 @@ type ActivityHeartbeatCheckpoint struct {
 }
 
 // ErrActivityHeartbeatResumeUnavailable reports that the current attempt
-// carries no heartbeat checkpoint information: the Server doesn't advertise
-// activity_heartbeat_resume, the worker runs the activity locally, or the
-// context isn't an activity's. It differs from an attempt with no
+// carries no heartbeat checkpoint information: the worker runs the activity
+// locally, or the context isn't an activity's. It differs from an attempt with no
 // checkpoint, for which LastActivityHeartbeat returns nil.
 var ErrActivityHeartbeatResumeUnavailable = errors.New("activity heartbeat resume is unavailable for this attempt")
 
@@ -51,9 +40,7 @@ type activityHeartbeatResume struct {
 // earlier attempt of the current activity recorded, so a retry can resume
 // from it. It returns nil on a first attempt and on a retry whose earlier
 // attempts recorded no details. Pass the context from an activity callback
-// or a context derived from it. The worker declares
-// activity_heartbeat_resume where the Server advertises it, as the PHP,
-// Python and Rust workers do.
+// or a context derived from it.
 func LastActivityHeartbeat(ctx context.Context) (*ActivityHeartbeatCheckpoint, error) {
 	resume, ok := ctx.Value(activityHeartbeatResumeKey{}).(*activityHeartbeatResume)
 	if !ok {

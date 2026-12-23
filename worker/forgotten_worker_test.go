@@ -70,7 +70,7 @@ func (runtime *forgetfulRuntime) ServeHTTP(w http.ResponseWriter, request *http.
 			answer(409, `{"reason":"worker_not_registered","message":"worker_not_registered"}`) // As Servers since 3.76.0 answer.
 		}
 	case path == "/cluster/info":
-		answer(200, `{"worker_protocol":{"version":"1.20","server_capabilities":{"query_tasks":true,"worker_deregistration_fencing":{"supported":true}}}}`)
+		answer(200, clusterInfo)
 	case path == "/worker/register" && runtime.refuse:
 		answer(422, `{"reason":"invalid_registration","message":"refused"}`)
 	case path == "/worker/register":
@@ -109,6 +109,8 @@ func (runtime *forgetfulRuntime) ServeHTTP(w http.ResponseWriter, request *http.
 	case strings.HasSuffix(path, "/poll"):
 		runtime.polls++
 		answer(200, `{"task":null}`)
+	case strings.HasSuffix(path, "/status"):
+		continueActivity(w, "task-1", "attempt-1")
 	case strings.Contains(path, "/activity-tasks/"):
 		runtime.completions++
 		answer(404, `{"reason":"task_not_found","message":"Activity task not found."}`)

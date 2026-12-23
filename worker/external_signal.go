@@ -98,10 +98,6 @@ func (r *workflowReplay) signalExternal(signal workflowcontext.ExternalSignal, s
 		return workflowcontext.ExternalSignalOutcome{}, errors.New("external signals are unavailable while the workflow cleans up after cancellation")
 	}
 	if r.cursor == len(r.steps) {
-		if !r.externalSignals && !r.offline {
-			r.fault = errors.New("external signals require a Server that advertises signal_external_workflow")
-			return workflowcontext.ExternalSignalOutcome{}, r.fault
-		}
 		return workflowcontext.ExternalSignalOutcome{}, r.yield(&workflowCommand{
 			Type: externalSignalCommand, TargetWorkflowID: signal.WorkflowID, TargetRunID: signal.RunID,
 			SignalName: signal.SignalName, Arguments: &avroEnvelope{Codec: "avro", Blob: signal.Arguments}, source: source,
@@ -137,7 +133,7 @@ func (r *workflowReplay) signalExternal(signal workflowcontext.ExternalSignal, s
 
 // bindExternalSignal binds an external signal to the turn that reads its
 // outcome: the one after the turn whose completion recorded it. As for a
-// service call, a recorded outcome input (Native 3.65.0 and later) must name
+// service call, a recorded outcome input must name
 // that turn, and a history without one infers it.
 func (projection workflowTurnProjection) bindExternalSignal(step *replayStep, applications map[int]int, turnIndex, lastTurn int) (int, error) {
 	resume := projection.commandTurn(step.resolvedAt) + 1

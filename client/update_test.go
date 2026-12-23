@@ -47,8 +47,6 @@ func TestSelectedRunUpdateReadsTheOutcomeWithoutResubmitting(t *testing.T) {
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = io.WriteString(w, `{"workflow_id":"fixture.invoice","run_id":"run-1","requested_run_id":"run-1",
 				"update_id":"update-1","update_name":"approve","update_status":"accepted"}`)
-		case "GET /api/cluster/info":
-			_, _ = io.WriteString(w, `{"capabilities":{"update_outcome_reads":true}}`)
 		case "GET /api/workflows/fixture.invoice/updates/update-1":
 			if reads.Add(1) == 1 {
 				w.WriteHeader(http.StatusAccepted)
@@ -223,9 +221,6 @@ func TestUpdateFailedOutcomeKeepsItsIdentity(t *testing.T) {
 	var posts atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		switch request.Method + " " + request.URL.Path {
-		case "GET /api/cluster/info":
-			_, _ = io.WriteString(w, `{"capabilities":{"update_outcome_reads":true}}`)
-			return
 		case "POST /api/workflows/fixture.invoice/runs/run-1/update/approve":
 			if posts.Add(1) == 1 {
 				w.WriteHeader(http.StatusAccepted)
@@ -277,27 +272,25 @@ func TestUpdateFailedOutcomeKeepsItsIdentity(t *testing.T) {
 func TestUpdateResultRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
-		capable   bool
 		status    int
 		reply     string
 		want      string
 		wantReads int32
 	}{
-		{name: "outcome unavailable", want: "update_outcome_reads_unavailable"},
-		{name: "update not found", capable: true, status: http.StatusNotFound, reply: `{"reason":"update_not_found"}`,
+		{name: "update not found", status: http.StatusNotFound, reply: `{"reason":"update_not_found"}`,
 			want: "update_not_found", wantReads: 1},
-		{name: "other update", capable: true, status: http.StatusOK,
+		{name: "other update", status: http.StatusOK,
 			reply: `{"workflow_id":"fixture.invoice","update_id":"update-other","run_id":"run-1","update_status":"accepted"}`,
 			want:  "invalid_update_receipt", wantReads: 1},
-		{name: "other failed update", capable: true, status: http.StatusUnprocessableEntity,
+		{name: "other failed update", status: http.StatusUnprocessableEntity,
 			reply: `{"workflow_id":"fixture.invoice","update_id":"update-other","run_id":"run-1","update_status":"failed","failure_id":"failure-1","failure_message":"fixture"}`,
 			want:  "invalid_update_receipt", wantReads: 1},
-		{name: "validation refusal", capable: true, status: http.StatusUnprocessableEntity, reply: `{"reason":"invalid_update_request"}`,
+		{name: "validation refusal", status: http.StatusUnprocessableEntity, reply: `{"reason":"invalid_update_request"}`,
 			want: "invalid_update_request", wantReads: 1},
-		{name: "rejected update", capable: true, status: http.StatusUnprocessableEntity,
+		{name: "rejected update", status: http.StatusUnprocessableEntity,
 			reply: `{"workflow_id":"fixture.invoice","update_id":"update-1","run_id":"run-1","update_status":"rejected","reason":"update_validator_rejected","rejection_reason":"update_validator_rejected","message":null,"validation_errors":{}}`,
 			want:  "update_validator_rejected", wantReads: 1},
-		{name: "other rejected update", capable: true, status: http.StatusUnprocessableEntity,
+		{name: "other rejected update", status: http.StatusUnprocessableEntity,
 			reply: `{"workflow_id":"fixture.invoice","update_id":"update-other","run_id":"run-1","update_status":"rejected","reason":"update_validator_rejected"}`,
 			want:  "invalid_update_receipt", wantReads: 1},
 	} {
@@ -305,12 +298,6 @@ func TestUpdateResultRefusals(t *testing.T) {
 			var reads atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 				switch request.URL.Path {
-				case "/api/cluster/info":
-					if tc.capable {
-						_, _ = io.WriteString(w, `{"capabilities":{"update_outcome_reads":true}}`)
-					} else {
-						_, _ = io.WriteString(w, `{"capabilities":{}}`)
-					}
 				case "/api/workflows/fixture.invoice/updates/update-1":
 					reads.Add(1)
 					w.WriteHeader(tc.status)
@@ -338,10 +325,6 @@ func TestUpdateResultRefusals(t *testing.T) {
 func TestUpdateResultKeepsTheContextDeadline(t *testing.T) {
 	var reads atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-		if request.URL.Path == "/api/cluster/info" {
-			_, _ = io.WriteString(w, `{"capabilities":{"update_outcome_reads":true}}`)
-			return
-		}
 		reads.Add(1)
 		<-request.Context().Done()
 	}))

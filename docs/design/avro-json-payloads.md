@@ -129,14 +129,11 @@ answer the same request gets with the option off.
 
 ## Workflow-task responses
 
-A worker lists one responses flag at registration, and only when it is opted
-in, has workflows and has no payload protector:
-
-- `avro_json_workflow_task_responses_v2` when discovery advertises it under
-  `worker_protocol.server_capabilities` as exactly
-  `{"supported": true, "version": 2}` (Native 3.57.0 and later);
-- otherwise `avro_json_workflow_task_responses_v1` when that is advertised as
-  `{"supported": true, "version": 1}` (Native 3.55.0 to 3.56.0).
+A worker lists `avro_json_workflow_task_responses_v2` at registration when it is
+opted in, has workflows and has no payload protector, and when discovery
+advertises the flag under `worker_protocol.server_capabilities` as exactly
+`{"supported": true, "version": 2}`. A Server advertises it when its operator
+has turned Avro JSON on.
 
 It keeps the registration token for this only when the reply's
 `server_capabilities` advertise the descriptor of the flag it offered, with the
@@ -146,38 +143,22 @@ It then sends the token on the workflow, query and update-validation polls,
 continuation completions and continuation history. Go sends no
 `accept_history_encoding`, so it never receives `history_events_compressed`.
 A worker with activities that offers provisional activity delivery
-(`activity_delivery_release_v1`) also offers `avro_json_activity_arguments_v2`,
-or `_v1` when only version 1 is advertised. It keeps it only when the reply
+(`activity_delivery_release_v1`) also offers `avro_json_activity_arguments_v2`
+when discovery advertises it. It keeps it only when the reply
 confirms both the delivery descriptor and the arguments descriptor with the
 offered version, and then sends the token on activity polls. The projection
-has always written each map in the stored binary's order, so either version
-converts back to the stored frame.
+writes each map in the stored binary's order, so it converts back to the stored
+frame.
 
-### Map order and the v1 fallback (server#1794)
+### Map order
 
-Native 3.53.0 to 3.56.0 stored every Avro JSON input map in UTF-8 key order,
-while binary input kept the writer's order. A worker that writes maps in
-insertion order could then read its own side-effect or local-activity result
-back in another order on replay, so the PHP and Python SDKs list only `_v2`.
-The `_v2` descriptor promises the stored order both ways.
+The `_v2` descriptor promises the stored order of a map both ways
+(server#1794). Every map the Go SDK writes is an `avro.Value`, which holds its
+entries in UTF-8 key order, and Go code reads maps as unordered Go maps and
+structs.
 
-The Go worker keeps `_v1` as the fallback for a Server that advertises only
-version 1:
-
-- Every map the Go SDK writes is an `avro.Value`, which holds its entries in
-  UTF-8 key order. The old ingress sort leaves those frames unchanged, so a
-  side effect, local activity, activity result or signal written by Go is
-  stored with the same bytes in either encoding, and Go code reads maps as
-  unordered Go maps and structs.
-- The projection never sorted: 3.55.0 and 3.56.0 already wrote members in the
-  stored entry order. With the normalizer keeping member order, a `_v1` answer
-  gives the worker exactly the frames a binary answer gives, including maps
-  that a PHP or Python writer stored in another order.
-
-So a Go worker sees the same bytes with Avro JSON responses on a `_v1` Server
-as with the option off, and the fallback costs nothing. Go has no strict
-JSON-only mode, so the `409 avro_json_strict_unavailable` path does not
-apply.
+Go has no strict JSON-only mode, so the `409 avro_json_strict_unavailable` path
+does not apply.
 
 Retries keep the first order: workflow-task completion digests and stream
 message identities compare stored bytes from server#1794 on. The Go SDK

@@ -67,8 +67,7 @@ func (err *ExternalSignalError) Error() string {
 // of its runs; otherwise the signal goes to its current run. The target
 // receives an ordinary signal, as if a client had sent it.
 //
-// It needs a Server that advertises the signal_external_workflow command,
-// such as Native 3.56.0. Payload protection doesn't cover it: Native admits
+// Payload protection doesn't cover it: Native admits
 // external signal arguments as plain Avro, so a worker with a payload
 // protector refuses the command. It can't be called from a parallel branch,
 // a signal or update handler, or a condition predicate.

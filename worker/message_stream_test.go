@@ -4,9 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"reflect"
 	"slices"
@@ -16,7 +13,6 @@ import (
 
 	dw "go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
-	"go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/workflow"
 )
 
@@ -181,7 +177,7 @@ func TestReplayReportsMessageStreamCursorsAndWaits(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			history, start := exportedStreamHistory(t, export, test.through)
-			result, _ := runWorkflowReplay(t.Context(), history, start, input, handler, replayOptions{messageStreams: true})
+			result, _ := runWorkflowReplay(t.Context(), history, start, input, handler, replayOptions{})
 			if result.err != nil {
 				t.Fatal(result.err)
 			}
@@ -194,13 +190,6 @@ func TestReplayReportsMessageStreamCursorsAndWaits(t *testing.T) {
 			}
 		})
 	}
-	t.Run("not negotiated", func(t *testing.T) {
-		history, start := exportedStreamHistory(t, export, 2)
-		result, _ := runWorkflowReplay(t.Context(), history, start, input, handler, replayOptions{})
-		if result.err == nil || !strings.Contains(result.err.Error(), "message_streams_unavailable") || result.command != nil {
-			t.Fatalf("result = %+v", result)
-		}
-	})
 }
 
 func streamArgument(t *testing.T, fields map[string]any) avro.Value {
@@ -288,58 +277,6 @@ func TestClosingStreamCursorsAreDropped(t *testing.T) {
 	open := kinds("WorkflowStarted", "SignalWaitOpened", "MessageCursorAdvanced")
 	if got := withoutParentCloseRecords(open, identity); !slices.Equal(got, open) {
 		t.Fatalf("open run = %v", got)
-	}
-}
-
-// A workflow worker offers message_streams where the Server advertises
-// them, and not with a payload Protector.
-func TestWorkflowWorkerRegistersMessageStreams(t *testing.T) {
-	for name, test := range map[string]struct {
-		advertised string
-		protected  bool
-		want       bool
-	}{
-		"advertised":     {advertised: `{"supported":true,"version":1}`, want: true},
-		"protected":      {advertised: `{"supported":true,"version":1}`, protected: true},
-		"not advertised": {advertised: `null`},
-	} {
-		t.Run(name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/api/cluster/info":
-					_, _ = io.WriteString(w, `{"worker_protocol":{"version":"1.20","server_capabilities":{
-						"worker_deregistration_fencing":{"supported":true},"protected_signal_validation_v1":true,
-						"update_validation_tasks":true,"message_streams":`+test.advertised+`}}}`)
-				case "/api/worker/register":
-					var request struct {
-						Capabilities []string `json:"capabilities"`
-					}
-					if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-						t.Error(err)
-					}
-					if slices.Contains(request.Capabilities, messageStreamsCapability) != test.want {
-						t.Errorf("registration offered %v", request.Capabilities)
-					}
-					w.WriteHeader(http.StatusCreated)
-					_ = json.NewEncoder(w).Encode(workerReceipt())
-				default:
-					t.Errorf("unexpected request %s", r.URL.Path)
-					w.WriteHeader(http.StatusNotFound)
-				}
-			}))
-			defer server.Close()
-			config := Config{Endpoint: server.URL, WorkerID: "fixture-worker", TaskQueue: "queue", Namespace: "default"}
-			if test.protected {
-				config.PayloadCodec = payload.Codec{Protector: avroJSONProtector{}}
-			}
-			registration, err := Register(t.Context(), messageStreamRegistry(t, "fixture.flow", 10), config)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if registration.messageStreams != test.want {
-				t.Fatalf("message streams = %v", registration.messageStreams)
-			}
-		})
 	}
 }
 

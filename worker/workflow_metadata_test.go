@@ -1,15 +1,10 @@
 package worker
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"os"
-	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -221,7 +216,7 @@ func TestMetadataUpsertsJoinTheCompletionAtTheFrontier(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, _ := runWorkflowReplay(t.Context(), history, start, input, metadataHandler(t),
-		replayOptions{metadata: metadataCapabilities{memo: true, attributes: true}})
+		replayOptions{})
 	if result.err != nil || result.command == nil || result.command.Type != "start_timer" || result.command.Sequence != 3 ||
 		len(result.prefix) != 2 {
 		t.Fatalf("frontier = %+v, %v", result, result.err)
@@ -249,96 +244,9 @@ func TestMetadataUpsertsJoinTheCompletionAtTheFrontier(t *testing.T) {
 		t.Fatalf("memo entries = %v, %v", memo, err)
 	}
 
-	for name, test := range map[string]struct {
-		capabilities metadataCapabilities
-		want         string
-	}{
-		"memo":              {metadataCapabilities{attributes: true}, "workflow_memo_updates"},
-		"search attributes": {metadataCapabilities{memo: true}, "typed_search_attributes"},
-	} {
-		t.Run("without "+name, func(t *testing.T) {
-			refused, _ := runWorkflowReplay(t.Context(), history, start, input, metadataHandler(t), replayOptions{metadata: test.capabilities})
-			if refused.err == nil || !strings.Contains(refused.err.Error(), test.want) || refused.command != nil {
-				t.Fatalf("unnegotiated upsert = %+v, %v", refused.command, refused.err)
-			}
-		})
-	}
 	offline, _ := runWorkflowReplay(t.Context(), history, start, input, metadataHandler(t), replayOptions{offline: true})
 	var mismatch *ShapeMismatch
 	if !errors.As(offline.err, &mismatch) || mismatch.Reason != "memo_update_mismatch" {
 		t.Fatalf("offline upsert beyond history = %v", offline.err)
-	}
-}
-
-// A worker advertises memo_upserts and typed_search_attributes only where
-// the Server advertises the commands, and only when it runs workflows.
-func TestWorkerAdvertisesTheMetadataUpsertsTheServerOffers(t *testing.T) {
-	for name, test := range map[string]struct {
-		memo, attributes any
-		activityOnly     bool
-		want             []string
-	}{
-		"both":          {map[string]any{"supported": true}, map[string]any{"supported": true}, false, []string{memoUpsertsCapability, typedAttributesCapability}},
-		"memo off":      {false, map[string]any{"supported": true}, false, []string{typedAttributesCapability}},
-		"neither":       {nil, nil, false, nil},
-		"activity only": {map[string]any{"supported": true}, map[string]any{"supported": true}, true, nil},
-		"unsupported":   {map[string]any{"supported": false}, map[string]any{"supported": false}, false, nil},
-	} {
-		t.Run(name, func(t *testing.T) {
-			var registry Registry
-			if test.activityOnly {
-				if err := RegisterActivity(&registry, durableworkflow.Activity[durableworkflow.Unit, durableworkflow.Unit]("fixture.activity"),
-					func(context.Context, durableworkflow.Unit) (durableworkflow.Unit, error) {
-						return durableworkflow.Unit{}, nil
-					}); err != nil {
-					t.Fatal(err)
-				}
-			} else if err := RegisterWorkflow(&registry, durableworkflow.Workflow[durableworkflow.Unit, durableworkflow.Unit]("fixture.workflow"),
-				func(workflow.Context, durableworkflow.Unit) (durableworkflow.Unit, error) {
-					return durableworkflow.Unit{}, nil
-				}); err != nil {
-				t.Fatal(err)
-			}
-			var offered []string
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/api/cluster/info":
-					capabilities := map[string]any{"worker_deregistration_fencing": map[string]bool{"supported": true}}
-					if test.memo != nil {
-						capabilities["workflow_memo_updates"] = test.memo
-					}
-					if test.attributes != nil {
-						capabilities["typed_search_attributes"] = test.attributes
-					}
-					_ = json.NewEncoder(w).Encode(map[string]any{"worker_protocol": map[string]any{"version": protocolVersion, "server_capabilities": capabilities}})
-				case "/api/worker/register":
-					var offer struct {
-						Capabilities []string `json:"capabilities"`
-					}
-					if err := json.NewDecoder(r.Body).Decode(&offer); err != nil {
-						t.Error(err)
-					}
-					for _, capability := range offer.Capabilities {
-						if capability == memoUpsertsCapability || capability == typedAttributesCapability {
-							offered = append(offered, capability)
-						}
-					}
-					w.WriteHeader(http.StatusCreated)
-					_ = json.NewEncoder(w).Encode(workerReceipt())
-				default:
-					t.Errorf("unexpected worker route %s", r.URL.Path)
-					w.WriteHeader(http.StatusNotFound)
-				}
-			}))
-			defer server.Close()
-			registration, err := Register(t.Context(), &registry, Config{Endpoint: server.URL, WorkerID: "fixture-worker", TaskQueue: "queue"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !slices.Equal(offered, test.want) ||
-				registration.metadata != (metadataCapabilities{memo: slices.Contains(test.want, memoUpsertsCapability), attributes: slices.Contains(test.want, typedAttributesCapability)}) {
-				t.Fatalf("offered %v with %+v, want %v", offered, registration.metadata, test.want)
-			}
-		})
 	}
 }

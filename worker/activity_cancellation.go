@@ -139,7 +139,7 @@ func activityStopCause(reason string) error {
 // cancellation until it knows that the activity has stopped.
 func (r *Registration) stopBehindRefusal(ctx context.Context, claim *activityClaim, reported error) activityStop {
 	var refused *transport.Error
-	if !r.observeActivity || !errors.As(reported, &refused) || refused.StatusCode != http.StatusConflict || refused.Code != "stale_attempt" {
+	if !errors.As(reported, &refused) || refused.StatusCode != http.StatusConflict || refused.Code != "stale_attempt" {
 		return activityStop{}
 	}
 	return r.observeActivityOnce(context.WithoutCancel(ctx), claim)

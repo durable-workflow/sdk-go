@@ -241,8 +241,6 @@ func TestCommandOutcomeTurnInputClaimsMatchInference(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			path := outcomeInputExport(name)
 			fixture := loadClaimFixture(t, path, outcomeInputRegistry(t, name))
-			fixture.options.serviceOperations = true
-			fixture.options.externalSignals = true
 			bundle, _, err := decodeReplayExport(readOutcomeInputExport(t, name), nil)
 			if err != nil {
 				t.Fatal(err)

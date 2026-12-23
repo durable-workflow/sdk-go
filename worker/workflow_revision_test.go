@@ -80,7 +80,7 @@ func registerWithRevisionFixture(t *testing.T, registry *Registry, fingerprints 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
 		case "/api/cluster/info":
-			_, _ = io.WriteString(w, `{"worker_protocol":{"version":"1.20","server_capabilities":{"worker_deregistration_fencing":{"supported":true}}}}`)
+			_, _ = io.WriteString(w, clusterInfo)
 		case "/api/worker/register":
 			var body struct {
 				Fingerprints map[string]string `json:"workflow_definition_fingerprints"`

@@ -265,7 +265,7 @@ func TestCompiledConditionLiveReplayKeepsOccurrenceAndRemainingBudget(t *testing
 	replay := func(history []historyEvent, handler registeredHandler[workflow.Context], claim *claimedSignal) replayResult {
 		t.Helper()
 		result, abandoned := runWorkflowReplay(t.Context(), history, start, arg, handler, replayOptions{
-			anchorConditions: true, signal: claim, offline: claim == nil,
+			signal:         claim,
 			logger:         slog.New(captureHandler{store: &logs}),
 			signalHandlers: map[string]registeredHandler[workflow.Context]{"adjust": registeredSignal},
 		})

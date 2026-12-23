@@ -153,7 +153,7 @@ func TestActivityInterceptorsWrapTheCallback(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				switch req.URL.Path {
 				case "/api/cluster/info":
-					_, _ = io.WriteString(w, `{"worker_protocol":{"version":"1.20","server_capabilities":{"worker_deregistration_fencing":{"supported":true}}}}`)
+					_, _ = io.WriteString(w, clusterInfo)
 				case "/api/worker/register":
 					_, _ = io.WriteString(w, `{"registered":true,"worker_id":"owner","task_queue":"queue","namespace":"default","runtime":"go","registration_token":"`+fixtureFence+`"}`)
 				case "/api/worker/activity-tasks/poll":
@@ -167,6 +167,8 @@ func TestActivityInterceptorsWrapTheCallback(t *testing.T) {
 					reported = action + " " + string(body)
 					outcome := map[string]string{"complete": "completed", "fail": "failed"}[action]
 					_, _ = io.WriteString(w, `{"task_id":"task-1","activity_attempt_id":"attempt-1","outcome":"`+outcome+`","recorded":true}`)
+				case "/api/worker/activity-tasks/task-1/status":
+					continueActivity(w, "task-1", "attempt-1")
 				default:
 					t.Errorf("unexpected activity request %s", req.URL.Path)
 					w.WriteHeader(http.StatusNotFound)
@@ -223,7 +225,7 @@ func TestWorkflowTaskInterceptorFailureRecordsNothing(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 				switch request.URL.Path {
 				case "/api/cluster/info":
-					_, _ = io.WriteString(w, `{"worker_protocol":{"version":"1.20","server_capabilities":{"worker_deregistration_fencing":{"supported":true}}}}`)
+					_, _ = io.WriteString(w, clusterInfo)
 				case "/api/worker/register":
 					_, _ = io.WriteString(w, `{"registered":true,"worker_id":"owner","task_queue":"queue","namespace":"default","runtime":"go","registration_token":"`+fixtureFence+`"}`)
 				case workflowTaskPath + "/poll":

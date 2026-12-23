@@ -188,26 +188,3 @@ func with(base, extra map[string]any) map[string]any {
 	maps.Copy(fields, extra)
 	return fields
 }
-
-// What a Server offers to a worker.
-func inProcessSelectionPairs() selectionPairs {
-	pairs := selectionPairs{}
-	for _, first := range selectionMemberKinds {
-		for _, second := range selectionMemberKinds {
-			if _, known := selectionPair(first, second); known {
-				pairs[first+"+"+second] = true
-			}
-		}
-	}
-	return pairs
-}
-
-func inProcessScopes() *cancellationScopeCapability {
-	return &cancellationScopeCapability{
-		Supported: true, Version: 1, MinimumProtocol: protocolVersion, WorkerCapability: "cooperative_cancellation",
-		RequestCommand: scopeRequestCommand, Routes: []string{"open", "checkpoint", "prepare", "deliver"},
-		MemberKinds:      []string{"activity", "timer", "child_workflow", localActivityKind, signalWaitMember, conditionWaitMember},
-		ActivityPolicies: []string{"try_cancel", "wait_cancellation_completed", "abandon"},
-		ChildPolicies:    []string{"try_cancel", "wait_cancellation_completed", "abandon"},
-	}
-}

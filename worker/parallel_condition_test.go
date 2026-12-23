@@ -70,7 +70,7 @@ func TestParallelConditionFalseWakePreservesEachSibling(t *testing.T) {
 				calls = 0
 				evaluations = nil
 				options := replayOptions{
-					offline: completed, signal: claim, anchorConditions: true,
+					offline: completed, signal: claim,
 					signalHandlers: map[string]registeredHandler[workflow.Context]{"adjust": signal},
 				}
 				if tracked {

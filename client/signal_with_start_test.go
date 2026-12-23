@@ -37,14 +37,10 @@ type swsRequest struct {
 	ClosedRunPolicy string          `json:"closed_run_policy"`
 }
 
-func swsServer(t *testing.T, capability bool, respond func(swsRequest) (int, map[string]any)) (*Client, *atomic.Int32) {
+func swsServer(t *testing.T, respond func(swsRequest) (int, map[string]any)) (*Client, *atomic.Int32) {
 	t.Helper()
 	var posts atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && r.URL.Path == "/api/cluster/info" {
-			_ = json.NewEncoder(w).Encode(map[string]any{"capabilities": map[string]bool{"signal_with_start": capability}})
-			return
-		}
 		if r.Method != http.MethodPost || r.URL.Path != "/api/workflows/order-42/signal-with-start/note" ||
 			r.Header.Get("X-Durable-Workflow-Control-Plane-Version") != "2" {
 			t.Errorf("unexpected signal-with-start request %s %s", r.Method, r.URL.Path)
@@ -88,7 +84,7 @@ func decodeOne[T any](t *testing.T, envelope payloadEnvelope) T {
 
 func TestSignalWithStartSendsBothInputsAndThePolicies(t *testing.T) {
 	var seen swsRequest
-	c, _ := swsServer(t, true, func(body swsRequest) (int, map[string]any) {
+	c, _ := swsServer(t, func(body swsRequest) (int, map[string]any) {
 		seen = body
 		receipt := swsReceipt(body, StartOutcomeStartedNew)
 		receipt["closed_run_id"] = "closed-run"
@@ -120,7 +116,7 @@ func TestSignalWithStartSendsBothInputsAndThePolicies(t *testing.T) {
 }
 
 func TestSignalWithStartKeepsACallerKeyAndReportsARetainedReceipt(t *testing.T) {
-	c, _ := swsServer(t, true, func(body swsRequest) (int, map[string]any) {
+	c, _ := swsServer(t, func(body swsRequest) (int, map[string]any) {
 		if body.RequestID != "inbox-key" || body.DuplicatePolicy != "fail" || body.ClosedRunPolicy != "reject" {
 			t.Errorf("request = %+v", body)
 		}
@@ -141,16 +137,8 @@ func TestSignalWithStartKeepsACallerKeyAndReportsARetainedReceipt(t *testing.T) 
 
 func TestSignalWithStartRefusals(t *testing.T) {
 	options := SignalWithStartOptions{StartOptions: StartOptions{WorkflowID: "order-42", TaskQueue: "orders"}}
-	t.Run("capability", func(t *testing.T) {
-		c, posts := swsServer(t, false, nil)
-		_, _, err := SignalWithStart(t.Context(), c, swsWorkflow, options, swsOrder{}, swsSignal, swsNote{})
-		var refusal *Error
-		if !errors.As(err, &refusal) || refusal.Code != "signal_with_start_unavailable" || posts.Load() != 0 {
-			t.Fatalf("error = %v after %d posts", err, posts.Load())
-		}
-	})
 	t.Run("server", func(t *testing.T) {
-		c, _ := swsServer(t, true, func(swsRequest) (int, map[string]any) {
+		c, _ := swsServer(t, func(swsRequest) (int, map[string]any) {
 			return http.StatusConflict, map[string]any{"reason": "run_not_active", "message": "closed"}
 		})
 		_, _, err := SignalWithStart(t.Context(), c, swsWorkflow, options, swsOrder{}, swsSignal, swsNote{})
@@ -171,7 +159,7 @@ func TestSignalWithStartRefusals(t *testing.T) {
 		"unknown outcome": func(r map[string]any) { r["start_outcome"] = "reused" },
 	} {
 		t.Run("receipt "+name, func(t *testing.T) {
-			c, _ := swsServer(t, true, func(body swsRequest) (int, map[string]any) {
+			c, _ := swsServer(t, func(body swsRequest) (int, map[string]any) {
 				receipt := swsReceipt(body, StartOutcomeReturnedExistingActive)
 				change(receipt)
 				return http.StatusOK, receipt
@@ -186,7 +174,7 @@ func TestSignalWithStartRefusals(t *testing.T) {
 }
 
 func TestSignalWithStartValidatesBeforeAnyRequest(t *testing.T) {
-	c, posts := swsServer(t, true, nil)
+	c, posts := swsServer(t, nil)
 	valid := SignalWithStartOptions{StartOptions: StartOptions{WorkflowID: "order-42", TaskQueue: "orders"}}
 	for name, options := range map[string]SignalWithStartOptions{
 		"workflow ID":   {StartOptions: StartOptions{WorkflowID: "order/42", TaskQueue: "orders"}},

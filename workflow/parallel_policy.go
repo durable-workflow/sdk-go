@@ -30,10 +30,7 @@ const (
 type ParallelOptions struct {
 	// FailurePolicy is ParallelPropagate or ParallelCancelRemaining. Empty
 	// keeps the default, which returns the first failure without recording
-	// a policy. An explicit policy needs a worker that registered it, which
-	// Go workers do where the Server advertises parallel_group_policies;
-	// otherwise the workflow task fails with
-	// parallel_group_policy_unavailable before anything is sent. A nested
+	// a policy. A nested
 	// Parallel call takes the outermost group's policy and can't name its
 	// own, and groups of condition waits take none.
 	FailurePolicy ParallelFailurePolicy

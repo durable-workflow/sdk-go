@@ -31,7 +31,7 @@ func TestManagedWorkerReportsIdleAndOccupiedSlots(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
 		case "/api/cluster/info":
-			_, _ = io.WriteString(w, `{"worker_protocol":{"version":"1.20","server_capabilities":{"worker_deregistration_fencing":{"supported":true}}}}`)
+			_, _ = io.WriteString(w, clusterInfo)
 		case "/api/worker/register":
 			_, _ = io.WriteString(w, `{"registered":true,"worker_id":"owner","task_queue":"queue","namespace":"default","runtime":"go","heartbeat_interval_seconds":1,"registration_token":"`+fixtureFence+`"}`)
 		case "/api/worker/workflow-tasks/poll":
@@ -77,6 +77,8 @@ func TestManagedWorkerReportsIdleAndOccupiedSlots(t *testing.T) {
 		case "/api/worker/registrations/owner/deregister":
 			deregistered.Store(true)
 			_, _ = io.WriteString(w, `{"worker_id":"owner","outcome":"deregistered","registration_token":"`+fixtureFence+`","recovered_workflow_task_count":0}`)
+		case "/api/worker/activity-tasks/task-1/status":
+			continueActivity(w, "task-1", "attempt-1")
 		default:
 			t.Errorf("unexpected worker request %s", request.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -151,94 +153,70 @@ func TestManagedWorkerReportsIdleAndOccupiedSlots(t *testing.T) {
 	}
 }
 
-func TestQuerySlotReportingRequiresDiscoveryAndRegistration(t *testing.T) {
-	for _, test := range []struct {
-		name      string
-		discovery bool
-		receipt   bool
-	}{
-		{name: "older server", receipt: true},
-		{name: "unconfirmed offer", discovery: true},
-		{name: "confirmed", discovery: true, receipt: true},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			reports := make(chan workerTaskSlots, 1)
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-				switch request.URL.Path {
-				case "/api/cluster/info":
-					_ = json.NewEncoder(w).Encode(map[string]any{"worker_protocol": map[string]any{
-						"version": protocolVersion, "server_capabilities": map[string]any{
-							"query_tasks": true, "query_task_slot_reporting": test.discovery,
-							"worker_deregistration_fencing": map[string]bool{"supported": true},
-						},
-					}})
-				case "/api/worker/register":
-					var payload struct {
-						QuerySlots *int `json:"max_concurrent_query_tasks"`
-					}
-					if err := json.NewDecoder(request.Body).Decode(&payload); err != nil {
-						t.Error(err)
-					} else if (payload.QuerySlots != nil) != test.discovery ||
-						(payload.QuerySlots != nil && *payload.QuerySlots != 1) {
-						t.Errorf("query slot offer = %v with discovery %t", payload.QuerySlots, test.discovery)
-					}
-					receipt := workerReceipt()
-					receipt["server_capabilities"] = map[string]bool{"query_task_slot_reporting": test.receipt}
-					_ = json.NewEncoder(w).Encode(receipt)
-				case workerHeartbeatPath:
-					var report struct {
-						Slots workerTaskSlots `json:"task_slots"`
-					}
-					if err := json.NewDecoder(request.Body).Decode(&report); err != nil {
-						t.Error(err)
-					}
-					reports <- report.Slots
-					_, _ = io.WriteString(w, `{"worker_id":"fixture-worker","acknowledged":true}`)
-				default:
-					t.Errorf("unexpected worker request %s", request.URL.Path)
-					w.WriteHeader(http.StatusNotFound)
-				}
-			}))
-			defer server.Close()
-			var registry Registry
-			ref := dw.Workflow[dw.Unit, dw.Unit]("fixture.workflow")
-			if err := RegisterWorkflow(&registry, ref, func(workflow.Context, dw.Unit) (dw.Unit, error) {
-				return dw.Unit{}, nil
-			}); err != nil {
-				t.Fatal(err)
+func TestQuerySlotsAreReported(t *testing.T) {
+	reports := make(chan workerTaskSlots, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/api/cluster/info":
+			_, _ = io.WriteString(w, clusterInfo)
+		case "/api/worker/register":
+			var payload struct {
+				QuerySlots *int `json:"max_concurrent_query_tasks"`
 			}
-			if err := RegisterQuery(&registry, ref, dw.Query[dw.Unit, string]("state"), func(workflow.ReadOnlyContext, dw.Unit) (string, error) {
-				return "idle", nil
-			}); err != nil {
-				t.Fatal(err)
+			if err := json.NewDecoder(request.Body).Decode(&payload); err != nil {
+				t.Error(err)
+			} else if payload.QuerySlots == nil || *payload.QuerySlots != 1 {
+				t.Errorf("query slot offer = %v", payload.QuerySlots)
 			}
-			registration, err := Register(t.Context(), &registry, Config{
-				Endpoint: server.URL, TaskQueue: "queue", WorkerID: "fixture-worker",
-			})
-			if err != nil {
-				t.Fatal(err)
+			_ = json.NewEncoder(w).Encode(workerReceipt())
+		case workerHeartbeatPath:
+			var report struct {
+				Slots workerTaskSlots `json:"task_slots"`
 			}
-			expect := func(want int) {
-				t.Helper()
-				if err := registration.reportWorkerSlots(t.Context()); err != nil {
-					t.Fatal(err)
-				}
-				got := (<-reports).QueryAvailable
-				if test.discovery && test.receipt {
-					if got == nil || *got != want {
-						t.Fatalf("query availability = %v, want %d", got, want)
-					}
-				} else if got != nil {
-					t.Fatal("heartbeat reported an unconfirmed query slot")
-				}
+			if err := json.NewDecoder(request.Body).Decode(&report); err != nil {
+				t.Error(err)
 			}
-			registration.querySlot <- struct{}{}
-			expect(1)
-			registration.queryBusy.Store(true)
-			expect(0)
-			<-registration.querySlot
-			registration.queryBusy.Store(false)
-			expect(1)
-		})
+			reports <- report.Slots
+			_, _ = io.WriteString(w, `{"worker_id":"fixture-worker","acknowledged":true}`)
+		default:
+			t.Errorf("unexpected worker request %s", request.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	var registry Registry
+	ref := dw.Workflow[dw.Unit, dw.Unit]("fixture.workflow")
+	if err := RegisterWorkflow(&registry, ref, func(workflow.Context, dw.Unit) (dw.Unit, error) {
+		return dw.Unit{}, nil
+	}); err != nil {
+		t.Fatal(err)
 	}
+	if err := RegisterQuery(&registry, ref, dw.Query[dw.Unit, string]("state"), func(workflow.ReadOnlyContext, dw.Unit) (string, error) {
+		return "idle", nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	registration, err := Register(t.Context(), &registry, Config{
+		Endpoint: server.URL, TaskQueue: "queue", WorkerID: "fixture-worker",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect := func(want int) {
+		t.Helper()
+		if err := registration.reportWorkerSlots(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		got := (<-reports).QueryAvailable
+		if got == nil || *got != want {
+			t.Fatalf("query availability = %v, want %d", got, want)
+		}
+	}
+	registration.querySlot <- struct{}{}
+	expect(1)
+	registration.queryBusy.Store(true)
+	expect(0)
+	<-registration.querySlot
+	registration.queryBusy.Store(false)
+	expect(1)
 }

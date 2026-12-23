@@ -25,10 +25,7 @@ type ChildWorkflowOptions struct {
 	ParentClosePolicy ParentClosePolicy
 	// WorkflowID names the child instead of a Server-assigned ID: 1 to 128
 	// ASCII letters, digits or ._:-, and not "." or "..". The Server
-	// records it as the child's requested ID, and replay checks it. The
-	// Server must advertise child_workflow_explicit_id; otherwise the
-	// workflow task fails with child_workflow_explicit_id_unavailable
-	// before the command is sent. An ID that another workflow in the
+	// records it as the child's requested ID, and replay checks it. An ID that another workflow in the
 	// namespace holds is refused with child_workflow_id_unavailable.
 	WorkflowID string
 	// TaskQueue runs the child on another task queue, 1 to 191 bytes. An
@@ -45,11 +42,9 @@ type ChildWorkflowOptions struct {
 	// TimeoutCleanup reserves cleanup time before the child's hard timeout,
 	// as client.StartOptions.TimeoutCleanup does for a start. It needs
 	// ExecutionTimeout or RunTimeout, must be whole seconds from one second
-	// to 86400 seconds and shorter than each timeout that is set, and needs
-	// a Server that advertises timeout_cleanup; otherwise the workflow task
-	// fails with timeout_cleanup_unavailable before the command is sent.
-	// The Server refuses it unless a live worker on the child's task queue
-	// declares timeout cleanup.
+	// to 86400 seconds and shorter than each timeout that is set. The Server
+	// refuses it unless a live worker that runs workflows polls the child's
+	// task queue.
 	TimeoutCleanup time.Duration
 }
 
@@ -135,8 +130,7 @@ const (
 	ParentCloseRequestCancel ParentClosePolicy = "request_cancel"
 	// ParentCloseRequestCancellation asks the child to cancel cooperatively,
 	// under the parent's cancellation lineage and cleanup deadline. The
-	// child's waits return a *CancellationError so it can clean up. It needs
-	// a worker that negotiated cooperative cancellation.
+	// child's waits return a *CancellationError so it can clean up.
 	ParentCloseRequestCancellation ParentClosePolicy = "request_cancellation"
 	// ParentCloseTerminate terminates the child at once.
 	ParentCloseTerminate ParentClosePolicy = "terminate"

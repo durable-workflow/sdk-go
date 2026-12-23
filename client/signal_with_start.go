@@ -90,8 +90,7 @@ const (
 // Signal, the run can't close in between, and a refusal starts and signals
 // nothing. The handle selects the run that received the signal.
 //
-// It needs a Server that advertises the signal_with_start capability, such
-// as Native 3.56.0. Refusals are *Error values whose Code names the cause,
+// Refusals are *Error values whose Code names the cause,
 // for example instance_already_started under OpenRunFail, run_not_active
 // for a closed run under ClosedRunReject, workflow_type_conflict,
 // task_queue_conflict or unknown_signal.
@@ -120,9 +119,6 @@ func SignalWithStart[In, Out, SignalIn any](ctx context.Context, c *Client, ref 
 	}
 	fields, err := options.fields()
 	if err != nil {
-		return nil, SignalWithStartReceipt{}, err
-	}
-	if err := c.checkTimeoutCleanup(ctx, operation, fields); err != nil {
 		return nil, SignalWithStartReceipt{}, err
 	}
 	switch options.OpenRunPolicy {
@@ -164,17 +160,6 @@ func SignalWithStart[In, Out, SignalIn any](ctx context.Context, c *Client, ref 
 	signalArguments, err := c.encodeArguments(payload.SignalInput, []any{signalInput})
 	if err != nil {
 		return nil, SignalWithStartReceipt{}, err
-	}
-	var discovery struct {
-		Capabilities struct {
-			SignalWithStart bool `json:"signal_with_start"`
-		} `json:"capabilities"`
-	}
-	if err := c.request(ctx, "discover signal with start", http.MethodGet, "/api/cluster/info", nil, &discovery); err != nil {
-		return nil, SignalWithStartReceipt{}, err
-	}
-	if !discovery.Capabilities.SignalWithStart {
-		return nil, SignalWithStartReceipt{}, &Error{Operation: operation, Endpoint: c.http.Endpoint(), Code: "signal_with_start_unavailable"}
 	}
 	body := struct {
 		WorkflowType    string              `json:"workflow_type"`

@@ -20,9 +20,7 @@ import (
 //
 // Version 2 of the responses descriptor (server#1794) promises each map in
 // its stored order both ways: the Server stores an Avro JSON map in member
-// order and projects it in entry order. A Server that lists only version 1 is
-// Native 3.56.0 or older, which stored Avro JSON input maps in UTF-8 key
-// order.
+// order and projects it in entry order.
 const (
 	AvroJSONSignalInput            = "avro_json_signal_input_v1"
 	AvroJSONSelectedRunSignalInput = "avro_json_selected_run_signal_input_v1"
@@ -31,16 +29,11 @@ const (
 	AvroJSONMessageStreamInput     = "avro_json_message_stream_input_v1"
 	AvroJSONActivityWorkerInput    = "avro_json_activity_worker_input_v1"
 	AvroJSONWorkflowWorkerInput    = "avro_json_workflow_worker_input_v1"
-	AvroJSONWorkflowTaskResponses  = "avro_json_workflow_task_responses_v1"
 	// AvroJSONWorkflowTaskResponsesV2 is advertised with {"supported": true,
 	// "version": 2}.
 	AvroJSONWorkflowTaskResponsesV2 = "avro_json_workflow_task_responses_v2"
-	// AvroJSONActivityArguments and AvroJSONActivityArgumentsV2 request Avro
-	// JSON arguments on provisional activity polls, advertised with versions
-	// 1 and 2 in the same places as the responses descriptors. Both name the
-	// same projection, which has always written maps in stored order;
-	// version 2 records that promise.
-	AvroJSONActivityArguments   = "avro_json_activity_arguments_v1"
+	// AvroJSONActivityArgumentsV2 requests Avro JSON arguments on provisional
+	// activity polls. It is advertised in the same places, with version 2.
 	AvroJSONActivityArgumentsV2 = "avro_json_activity_arguments_v2"
 )
 

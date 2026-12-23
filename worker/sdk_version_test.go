@@ -65,10 +65,8 @@ func TestRegistrationSendsSDKVersionAndBuildID(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/cluster/info":
-					_ = json.NewEncoder(w).Encode(map[string]any{"worker_protocol": map[string]any{
-						"version": "1.20", "server_capabilities": map[string]any{
-							"worker_deregistration_fencing": map[string]bool{"supported": true},
-						},
+					_ = json.NewEncoder(w).Encode(map[string]any{"version": minimumServerVersion, "worker_protocol": map[string]any{
+						"version": "1.20", "server_capabilities": map[string]any{},
 					}})
 				case "/api/worker/register":
 					body, _ := io.ReadAll(r.Body)

@@ -3,7 +3,6 @@ package worker
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"time"
 
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
@@ -52,18 +51,6 @@ func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, v
 	if !admitted || selectionKeyOf(members[0]) == selectionKeyOf(members[1]) {
 		r.fault = errors.New("workflow selection has an unsupported member pair")
 		return result, r.fault
-	}
-	if selectionPairAdded(members[0].Kind, members[1].Kind) && !r.admitsSelectionPair(members[0].Kind, members[1].Kind) {
-		decided, err := r.decidedByCondition(members, view)
-		if err != nil {
-			return result, err
-		}
-		if !decided {
-			// Refused before anything starts, as workflow.Select refuses an
-			// unknown pair. Nothing is recorded.
-			return result, fmt.Errorf("workflow selection of a %s and a %s requires a Server that lists the pair in "+
-				"selection_member_pairs (Native 3.67.0 or later)", members[0].Kind, members[1].Kind)
-		}
 	}
 	base := r.nextSequence()
 	var leaves []selectionLeaf
@@ -263,36 +250,6 @@ func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, v
 	return result, nil
 }
 
-// admitsSelectionPair reports whether a selection pair that Native 3.67.0
-// added may run. Replay takes the selection recorded at the cursor: where
-// history records none, the Server refused it when the run executed. A new
-// selection needs the pair in the Server's selection_member_pairs. Offline,
-// without the list, it is admitted only when history records such a pair.
-func (r *workflowReplay) admitsSelectionPair(first, second string) bool {
-	if r.cursor < len(r.steps) {
-		return r.steps[r.cursor].selectionHistory != nil
-	}
-	if r.selectionPairs == nil && r.offline {
-		return addedSelectionPairRecorded(r.steps)
-	}
-	return r.selectionPairs.lists(first, second)
-}
-
-// addedSelectionPairRecorded reports whether history records a selection of
-// a pair that Native 3.67.0 added.
-func addedSelectionPairRecorded(steps []replayStep) bool {
-	for _, step := range steps {
-		if step.selectionHistory == nil || step.selection.index != 0 || step.selection.reopen {
-			continue
-		}
-		if block, complete := selectionSteps(steps, step.selection.base); complete &&
-			selectionPairAdded(block[0].selection.kind, block[len(block)-1].selection.kind) {
-			return true
-		}
-	}
-	return false
-}
-
 // prepareSelectionCondition builds a condition member's wait. It reports
 // true when the predicate already holds, before any member starts.
 func (r *workflowReplay) prepareSelectionCondition(condition *selectionCondition, member workflowcontext.SelectMember, view workflowcontext.ReadOnlyContext, base int, source workflowcontext.Source) (bool, error) {
@@ -311,7 +268,7 @@ func (r *workflowReplay) prepareSelectionCondition(condition *selectionCondition
 		return false, err
 	}
 	r.nextCondition++
-	if r.anchorConditions && fields.Timeout != nil {
+	if !r.offline && fields.Timeout != nil {
 		fields.Policy, fields.Budget = "occurrence", fields.Timeout
 	}
 	condition.fields = fields
@@ -341,12 +298,8 @@ func (r *workflowReplay) scheduleSelection(leaves []selectionLeaf, delays []int6
 	for _, leaf := range leaves {
 		explicitPolicy = explicitPolicy || leaf.Activity.CancellationPolicy != "" || leaf.Child.CancellationPolicy != ""
 	}
-	if !r.timerSelection || len(r.prefix)+len(leaves) > parallelBatchLimit || explicitPolicy {
-		r.fault = errors.New("workflow selection is unavailable for this server, command batch, or cancellation policy")
-		return r.fault
-	}
-	if condition != nil && condition.fields.Policy == "occurrence" && !r.anchorConditions {
-		r.fault = errors.New("condition reopen requires the Server's occurrence deadline support")
+	if len(r.prefix)+len(leaves) > parallelBatchLimit || explicitPolicy {
+		r.fault = errors.New("workflow selection has too many members, or one with a cancellation policy")
 		return r.fault
 	}
 	for index, leaf := range leaves {
@@ -357,13 +310,6 @@ func (r *workflowReplay) scheduleSelection(leaves []selectionLeaf, delays []int6
 		case "timer":
 			command = workflowCommand{Type: "start_timer", DelaySeconds: delays[index], source: source}
 		case "child":
-			if leaf.Child.ParentClosePolicy == "request_cancellation" && !r.cooperativeCancellation {
-				r.fault = errors.New("child workflow cancellation policy requires a negotiated cooperative worker")
-				return r.fault
-			}
-			if err := r.checkChildOptions(leaf.Child); err != nil {
-				return err
-			}
 			command = childWorkflowCommand(leaf.Name, leaf.Arguments, leaf.Child, source)
 		case "signal":
 			command = workflowCommand{Type: "open_signal_wait", SignalName: leaf.Name, source: source}
@@ -549,7 +495,7 @@ func (r *workflowReplay) cancelSelectionLoser(group *selectionHistory, loser rep
 	if r.offline && r.cursor == len(r.steps) {
 		return r.yield(nil)
 	}
-	if r.offline || r.cursor < len(r.steps) || !r.timerSelection || len(r.prefix) >= parallelBatchLimit {
+	if r.offline || r.cursor < len(r.steps) || len(r.prefix) >= parallelBatchLimit {
 		r.fault = errors.New("workflow selection cancellation has no matching recorded command or live capability")
 		return r.fault
 	}

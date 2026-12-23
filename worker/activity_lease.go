@@ -18,13 +18,10 @@ type activityLifetime struct {
 	leaseExpires time.Time
 }
 
-func (claim *activityClaim) executionContext(ctx context.Context, renewableLease bool) (context.Context, context.CancelFunc) {
+func (claim *activityClaim) executionContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	deadline, kind := claim.Deadlines.StartToClose, durableworkflow.TimeoutStartToClose
 	if schedule := claim.Deadlines.ScheduleToClose; !schedule.IsZero() && (deadline.IsZero() || schedule.Before(deadline)) {
 		deadline, kind = schedule, durableworkflow.TimeoutScheduleToClose
-	}
-	if !renewableLease && (deadline.IsZero() || claim.LeaseExpires.Before(deadline)) {
-		return context.WithDeadlineCause(ctx, claim.LeaseExpires, ErrActivityWorkerLost)
 	}
 	if !deadline.IsZero() {
 		return context.WithDeadlineCause(ctx, deadline, &ActivityTimeoutError{Kind: kind})
@@ -50,24 +47,16 @@ func (r *Registration) watchActivity(ctx context.Context, claim *activityClaim, 
 
 func (r *Registration) watchActivityUntilStop(ctx context.Context, claim *activityClaim, heartbeats <-chan activityHeartbeatRequest) activityLifetime {
 	lifetime := activityLifetime{leaseExpires: claim.LeaseExpires}
-	var observations, renewals <-chan time.Time
-	if r.observeActivity {
-		ticker := time.NewTicker(activityObservationInterval)
-		defer ticker.Stop()
-		observations = ticker.C
-		lifetime.stop = r.observeActivityBefore(ctx, claim, lifetime.leaseExpires)
-	}
-	var renewal *time.Timer
-	if r.renewActivity {
-		renewal = time.NewTimer(time.Until(lifetime.leaseExpires) / 2)
-		defer renewal.Stop()
-		renewals = renewal.C
-	}
+	observations := time.NewTicker(activityObservationInterval)
+	defer observations.Stop()
+	lifetime.stop = r.observeActivityBefore(ctx, claim, lifetime.leaseExpires)
+	renewal := time.NewTimer(time.Until(lifetime.leaseExpires) / 2)
+	defer renewal.Stop()
 	for ctx.Err() == nil && lifetime.stop.cause == nil {
 		select {
 		case <-ctx.Done():
 			return lifetime
-		case <-observations:
+		case <-observations.C:
 			lifetime.stop = r.observeActivityBefore(ctx, claim, lifetime.leaseExpires)
 		case heartbeat := <-heartbeats:
 			expires, stop, err := r.sendActivityHeartbeat(ctx, claim, lifetime.leaseExpires, heartbeat)
@@ -80,7 +69,7 @@ func (r *Registration) watchActivityUntilStop(ctx context.Context, claim *activi
 				renewal.Reset(max(time.Until(expires)/2, time.Millisecond))
 			}
 			heartbeat.result <- err
-		case <-renewals:
+		case <-renewal.C:
 			remaining := time.Until(lifetime.leaseExpires)
 			if remaining <= 0 {
 				lifetime.stop = activityStop{cause: ErrActivityWorkerLost}
@@ -127,10 +116,8 @@ func (r *Registration) extendActivityLease(ctx context.Context, claim *activityC
 		var refused *transport.Error
 		if ctx.Err() == nil && errors.As(err, &refused) && refused.StatusCode >= 400 &&
 			refused.StatusCode < 500 && refused.StatusCode != http.StatusTooManyRequests && !r.ridesOut(refused) {
-			if r.observeActivity {
-				if stop := r.observeActivityOnce(ctx, claim); stop.cause != nil {
-					return time.Time{}, stop
-				}
+			if stop := r.observeActivityOnce(ctx, claim); stop.cause != nil {
+				return time.Time{}, stop
 			}
 			return time.Time{}, activityStop{cause: errors.Join(activityStopCause(refused.Code), err)}
 		}

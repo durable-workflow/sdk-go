@@ -14,7 +14,7 @@ import (
 type activityLoggerKey struct{}
 
 // ActivityLogger returns the worker's logger with the activity identity and
-// any negotiated trace identifiers from its run origin.
+// any trace identifiers from its run origin.
 // Outside an activity callback it returns the process default logger.
 func ActivityLogger(ctx context.Context) *slog.Logger {
 	if logger, ok := ctx.Value(activityLoggerKey{}).(*slog.Logger); ok {

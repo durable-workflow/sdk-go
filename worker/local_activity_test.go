@@ -55,18 +55,7 @@ func (server *localServer) ServeHTTP(w http.ResponseWriter, request *http.Reques
 	}
 	switch request.URL.Path {
 	case "/api/cluster/info":
-		capabilities := `"worker_deregistration_fencing":{"supported":true}`
-		if !server.unsupported {
-			capabilities += `,"local_activities":{"supported":true,"command_type":"record_local_activity"}`
-		}
-		top := `{"workflow_stream_directives":true}`
-		if server.dropsStreams {
-			top = `{"workflow_streams":true}`
-		}
-		if server.turns {
-			capabilities += `,` + localTurnsCapability
-		}
-		_, _ = io.WriteString(w, `{"capabilities":`+top+`,"worker_protocol":{"version":"1.20","server_capabilities":{`+capabilities+`}}}`)
+		_, _ = io.WriteString(w, clusterInfo)
 	case "/api/worker/register":
 		server.mu.Lock()
 		server.registration = decode()
@@ -326,15 +315,6 @@ func TestLocalActivityNeedsTheWorkerOptIn(t *testing.T) {
 	}
 	if capabilities, _ := json.Marshal(server.registration["capabilities"]); strings.Contains(string(capabilities), `"local_activities"`) {
 		t.Errorf("registration capabilities = %s", capabilities)
-	}
-}
-
-func TestLocalActivityOptInNeedsTheServerCapability(t *testing.T) {
-	_, err := runLocalWorkflow(t, &localServer{unsupported: true}, true, func(workflow.Context) (string, error) {
-		return "", nil
-	}, nil)
-	if err == nil || !strings.Contains(err.Error(), "local_activities_unavailable") {
-		t.Fatalf("registration error = %v", err)
 	}
 }
 
