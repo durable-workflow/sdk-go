@@ -10,8 +10,9 @@ Start a Server for the example. Staged patches need its setting
 
 ```sh
 docker run -d --name dw-go-full-workflow -p 127.0.0.1:8080:8080 \
-  -e DW_AUTH_TOKEN=dev-token -e DW_WORKFLOW_TURN_ENROLLMENT=true durableworkflow/server:3
-until curl -sf http://localhost:8080/api/ready > /dev/null; do sleep 1; done
+  -e DW_AUTH_TOKEN=dev-token -e DW_WORKFLOW_TURN_ENROLLMENT=true durableworkflow/server:3 &&
+until curl -sf http://localhost:8080/api/ready >/dev/null; do sleep 1; done &&
+echo "The Server is ready."
 ```
 
 With Go 1.26 or later, get the SDK's repository and run the example.
