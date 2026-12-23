@@ -246,7 +246,10 @@ func (local *localActivities) waitRenewing(delay time.Duration) error {
 	case <-local.ctx.Done():
 		return errLocalClaimLost
 	}
-	return local.renew()
+	if err := local.renew(); err != nil || !local.requested {
+		return err
+	}
+	return errLocalClaimLost // a new claim delivers the cancellation
 }
 
 // prepareAttempt admits the next attempt of call.

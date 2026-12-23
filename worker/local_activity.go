@@ -45,6 +45,10 @@ var localLeaseRenewal = time.Second
 // task, which runs the activity again.
 var errLocalClaimLost = errors.New("the workflow task claim ended while a local activity ran")
 
+// errLocalCancelled says that the run's cancellation arrived before a local
+// activity had an outcome. A new claim delivers the cancellation there.
+var errLocalCancelled = errors.New("the run was cancelled before the local activity ended")
+
 var errLocalAttemptClosed = errors.New("local activity attempt is closed")
 
 // localActivityFields are the record_local_activity members no other
@@ -179,6 +183,8 @@ type localActivities struct {
 	lease        *workflowLease
 	claim        *workflowClaim
 	path         string
+	// requested says that the run's cancellation arrived during this claim.
+	requested bool
 }
 
 type localOutcome struct {
@@ -187,9 +193,8 @@ type localOutcome struct {
 	failure *dw.ActivityError
 }
 
-// renew renews the workflow task's lease. A refused renewal, or a
-// cancellation request the claim did not carry, ends the claim. The
-// Server takes a task's heartbeat only with protocol 1.20.
+// renew renews the workflow task's lease. A refused renewal ends the claim. A
+// cancellation request that the claim did not carry is noted. The Server takes a task's heartbeat only with protocol 1.20.
 func (local *localActivities) renew() error {
 	if err := local.ctx.Err(); err != nil {
 		return errLocalClaimLost
@@ -207,8 +212,7 @@ func (local *localActivities) renew() error {
 	}
 	if requested := len(response.Cancellation) != 0 && string(response.Cancellation) != "null"; requested &&
 		(len(local.claim.Cancellation) == 0 || string(local.claim.Cancellation) == "null") {
-		// The cancellation reaches the run through a new claim.
-		return errLocalClaimLost
+		local.requested = true
 	}
 	local.lease.extend(response.LeaseExpires)
 	local.claim.LeaseExpires = response.LeaseExpires
@@ -285,6 +289,9 @@ func (local *localActivities) run(name, arguments string, options workflowcontex
 		if err := local.renew(); err != nil {
 			return localOutcome{}, err
 		}
+		if local.requested {
+			return localOutcome{}, errLocalCancelled
+		}
 		attemptStart := time.Now()
 		beats := &localHeartbeats{
 			active: true, started: attemptStart, last: attemptStart,
@@ -305,6 +312,10 @@ func (local *localActivities) run(name, arguments string, options workflowcontex
 			result, failed, timeoutKind, err = local.attempt(handler, name, envelope, options, number, attemptID, beats, total)
 			if err != nil {
 				return localOutcome{}, err
+			}
+			if local.requested && (errors.Is(failed, context.Canceled) || errors.Is(failed, ErrActivityCancelled)) {
+				// It stopped because it was told to. Any other outcome is kept.
+				return localOutcome{}, errLocalCancelled
 			}
 		}
 		heartbeats, overflow := beats.close()
@@ -441,6 +452,9 @@ func (local *localActivities) attempt(handler registeredHandler[context.Context]
 				cancel(err)
 				return nil, nil, "", err
 			}
+			if local.requested {
+				cancel(ErrActivityCancelled)
+			}
 		case <-local.ctx.Done():
 			stopTimer(timer)
 			return nil, nil, "", errLocalClaimLost
@@ -485,7 +499,7 @@ func (local *localActivities) wait(backoff time.Duration, total time.Time) error
 			timer.Stop()
 			return errLocalClaimLost
 		}
-		if err := local.renew(); err != nil {
+		if err := local.renew(); err != nil || local.requested {
 			return err
 		}
 	}
@@ -531,6 +545,11 @@ func (r *workflowReplay) callLocalActivity(name, arguments string, options workf
 		}
 		defer r.watch.pause()()
 		outcome, err := r.local.run(name, arguments, options, len(r.prefix))
+		if errors.Is(err, errLocalCancelled) && len(r.prefix) != 0 {
+			// What the workflow did before is recorded first, so that the
+			// outcomes of earlier local activities aren't lost.
+			return r.yield(nil)
+		}
 		if err != nil {
 			r.fault = err
 			return r.fault

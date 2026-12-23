@@ -469,10 +469,17 @@ func (r *workflowReplay) cancellationAtWait(step replayStep) error {
 
 // passed reports whether the workflow has left the step, for a cancellation
 // that was requested at the given place in history. That's so when the step
-// ended before. A condition ends in the workflow's own task, which goes on
-// from it, also when the request arrives during that task.
+// ended before. A condition and a local activity end in the workflow's own
+// task, which goes on from there, also when the request arrives during that
+// task.
 func (step replayStep) passed(request int) bool {
-	return step.resolvedAt != 0 && (step.resolvedAt < request || step.condition != nil && !step.condition.fired && step.waitStop == nil)
+	if step.resolvedAt == 0 || step.resolvedAt < request {
+		return step.resolvedAt != 0
+	}
+	if step.activity != nil {
+		return step.activity.local && (step.activity.resultSequence != 0 || step.activity.failure != nil)
+	}
+	return step.condition != nil && !step.condition.fired && step.waitStop == nil
 }
 
 func (r *workflowReplay) requestCancellation(kind string) error {

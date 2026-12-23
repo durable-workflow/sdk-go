@@ -342,7 +342,7 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 			options.local = local
 		}
 		result, abandoned := runWorkflowReplay(ctx, history.Events, clock.Start, input, handler, options)
-		if errors.Is(result.err, errLocalClaimLost) {
+		if errors.Is(result.err, errLocalClaimLost) || errors.Is(result.err, errLocalCancelled) {
 			// The Server's repair reclaims the task; report nothing.
 			result.skipReport = true
 		}
