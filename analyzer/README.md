@@ -1,11 +1,11 @@
 # Go workflow vet analyzer
 
-Build `workflowcheck` from this module, then run it from the module that
-contains your workflows. Choose packages with SDK workflow or handler code.
+Install `workflowcheck`, then run it from the module that contains your
+workflows. Choose packages with SDK workflow or handler code.
 
 ```sh
-go build -o "$PWD/workflowcheck" ./cmd/workflowcheck
-go vet -vettool=/path/to/workflowcheck ./workflows/...
+go install go.durable-workflow.com/sdk/analyzer/cmd/workflowcheck@latest
+go vet -vettool="$(go env GOPATH)/bin/workflowcheck" ./workflows/...
 ```
 
 The analyzer finds functions and literals whose first parameter is an SDK

@@ -6,13 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Analyzer
+## [1.26.0] - 2026-12-23
 
-- `workflowcheck` reports a step whose error nothing reads, as in
-  `workflow.Sleep(ctx, time.Hour)` on a line of its own. The workflow goes on if that step
-  fails, and completes. It also reports a prepared step that nothing awaits, because such a
-  step never runs. Assign the results to `_` if that is on purpose
-  ([.github#959](https://github.com/durable-workflow/.github/issues/959)).
+**The release to roll back to when a later one moves the clock to a signal.** It changes
+nothing else for your workflows.
 
 ### Changed
 
@@ -21,6 +18,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of this release still leave the clock at the time before the wait. If you roll back from
   that later release, go back to this one or a newer one
   ([.github#957](https://github.com/durable-workflow/.github/issues/957)).
+- `ctx.Now()` says in its documentation what it shows after `workflow.AwaitCondition`, and
+  how to record the current time.
+
+## [analyzer 0.3.0] - 2026-12-23
+
+These entries ship in `go.durable-workflow.com/sdk/analyzer` v0.3.0, tagged
+`analyzer/v0.3.0`.
+
+### Added
+
+- `workflowcheck` reports a step whose error nothing reads, as in
+  `workflow.Sleep(ctx, time.Hour)` on a line of its own. The workflow goes on if that step
+  fails, and completes. It also reports a prepared step that nothing awaits, because such a
+  step never runs. Assign the results to `_` if that is on purpose
+  ([.github#959](https://github.com/durable-workflow/.github/issues/959)).
 
 ## [1.25.0] - 2026-12-23
 
@@ -3582,7 +3594,68 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.21.3...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.26.0...HEAD
+[1.26.0]: https://github.com/durable-workflow/sdk-go/compare/v1.25.0...v1.26.0
+[analyzer 0.3.0]: https://github.com/durable-workflow/sdk-go/compare/analyzer/v0.2.0...analyzer/v0.3.0
+[1.25.0]: https://github.com/durable-workflow/sdk-go/compare/v1.24.0...v1.25.0
+[workflowtest 1.19.22]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.19.21...workflowtest/v1.19.22
+[1.24.0]: https://github.com/durable-workflow/sdk-go/compare/v1.23.2...v1.24.0
+[1.23.2]: https://github.com/durable-workflow/sdk-go/compare/v1.23.1...v1.23.2
+[1.23.1]: https://github.com/durable-workflow/sdk-go/compare/v1.23.0...v1.23.1
+[workflowtest 1.19.21]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.19.20...workflowtest/v1.19.21
+[1.23.0]: https://github.com/durable-workflow/sdk-go/compare/v1.22.1...v1.23.0
+[workflowtest 1.19.20]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.19.19...workflowtest/v1.19.20
+[1.22.1]: https://github.com/durable-workflow/sdk-go/compare/v1.22.0...v1.22.1
+[1.22.0]: https://github.com/durable-workflow/sdk-go/compare/v1.21.6...v1.22.0
+[1.21.6]: https://github.com/durable-workflow/sdk-go/compare/v1.21.5...v1.21.6
+[workflowtest 1.19.19]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.19.18...workflowtest/v1.19.19
+[1.21.5]: https://github.com/durable-workflow/sdk-go/compare/v1.21.4...v1.21.5
+[workflowtest 1.19.18]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.19.17...workflowtest/v1.19.18
+[1.21.4]: https://github.com/durable-workflow/sdk-go/compare/v1.21.3...v1.21.4
+[workflowtest 1.19.17]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.19.16...workflowtest/v1.19.17
+[workflowtest 1.19.16]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.19.15...workflowtest/v1.19.16
+[workflowtest 1.19.15]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.19.14...workflowtest/v1.19.15
+[workflowtest 1.19.14]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.19.13...workflowtest/v1.19.14
+[workflowtest 1.19.13]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.19.12...workflowtest/v1.19.13
+[workflowtest 1.19.12]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.19.11...workflowtest/v1.19.12
+[workflowtest 1.19.11]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.19.10...workflowtest/v1.19.11
+[workflowtest 1.19.10]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.19.9...workflowtest/v1.19.10
+[workflowtest 1.19.9]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.19.8...workflowtest/v1.19.9
+[workflowtest 1.19.8]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.19.7...workflowtest/v1.19.8
+[workflowtest 1.19.7]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.19.6...workflowtest/v1.19.7
+[workflowtest 1.19.6]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.19.5...workflowtest/v1.19.6
+[workflowtest 1.19.5]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.19.4...workflowtest/v1.19.5
+[workflowtest 1.19.4]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.19.3...workflowtest/v1.19.4
+[workflowtest 1.19.3]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.19.2...workflowtest/v1.19.3
+[workflowtest 1.19.2]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.19.1...workflowtest/v1.19.2
+[workflowtest 1.19.1]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.19.0...workflowtest/v1.19.1
+[workflowtest 1.19.0]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.18.4...workflowtest/v1.19.0
+[workflowtest 1.18.4]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.18.3...workflowtest/v1.18.4
+[workflowtest 1.18.3]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.18.2...workflowtest/v1.18.3
+[workflowtest 1.18.2]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.18.1...workflowtest/v1.18.2
+[workflowtest 1.18.1]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.18.0...workflowtest/v1.18.1
+[workflowtest 1.18.0]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.17.3...workflowtest/v1.18.0
+[workflowtest 1.17.3]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.17.2...workflowtest/v1.17.3
+[workflowtest 1.17.2]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.17.1...workflowtest/v1.17.2
+[workflowtest 1.17.1]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.17.0...workflowtest/v1.17.1
+[workflowtest 1.17.0]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.16.0...workflowtest/v1.17.0
+[workflowtest 1.16.0]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.15.0...workflowtest/v1.16.0
+[workflowtest 1.15.0]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.14.0...workflowtest/v1.15.0
+[workflowtest 1.14.0]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.13.0...workflowtest/v1.14.0
+[workflowtest 1.13.0]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.12.0...workflowtest/v1.13.0
+[otel 0.4.0]: https://github.com/durable-workflow/sdk-go/compare/otel/v0.3.0...otel/v0.4.0
+[workflowtest 1.12.0]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.11.0...workflowtest/v1.12.0
+[workflowtest 1.11.0]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.10.0...workflowtest/v1.11.0
+[workflowtest 1.10.0]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.9.0...workflowtest/v1.10.0
+[workflowtest 1.9.0]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.8.0...workflowtest/v1.9.0
+[workflowtest 1.8.0]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.7.0...workflowtest/v1.8.0
+[workflowtest 1.7.0]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.6.0...workflowtest/v1.7.0
+[workflowtest 1.6.0]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.5.0...workflowtest/v1.6.0
+[workflowtest 1.5.0]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.4.0...workflowtest/v1.5.0
+[workflowtest 1.4.0]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.3.0...workflowtest/v1.4.0
+[workflowtest 1.3.0]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.2.0...workflowtest/v1.3.0
+[workflowtest 1.2.0]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.1.0...workflowtest/v1.2.0
+[workflowtest 1.1.0]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.0.0...workflowtest/v1.1.0
 [1.21.3]: https://github.com/durable-workflow/sdk-go/compare/v1.21.2...v1.21.3
 [1.21.2]: https://github.com/durable-workflow/sdk-go/compare/v1.21.1...v1.21.2
 [1.21.1]: https://github.com/durable-workflow/sdk-go/compare/v1.21.0...v1.21.1
