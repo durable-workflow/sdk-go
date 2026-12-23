@@ -99,7 +99,7 @@ For each behavior flag state, each reader restores an independent copy of the
 [original checkpoint inputs](../../../testdata/replay-regressions/behavior-flags)
 on Native 3.46.0, then starts after the Server restarts. The harness checks the
 retained task, recorded prefix, turn sequence, terminal payload, and timer
-delays. Both readers use the same [completed exports](https://github.com/durable-workflow/.github/pull/608)
+delays. Both readers use the same completed exports from that directory
 for network-isolated replay. The unknown flag must release its original task
 before any workflow callback runs. A compatible fixture reader then completes
 the same run on the next attempt. The fixture uses histories with existing flags.
