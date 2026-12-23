@@ -23,15 +23,7 @@ import (
 // appliedLate reports whether such a Server applied the signal while no
 // condition was open. Its SignalApplied has the signal's value.
 func appliedLate(payload signalPayload, steps []replayStep) bool {
-	if len(payload.Value) == 0 {
-		return false
-	}
-	for index := len(steps) - 1; index >= 0; index-- {
-		if steps[index].condition != nil && steps[index].resolved.IsZero() && !steps[index].lostSelection() {
-			return false
-		}
-	}
-	return true
+	return len(payload.Value) != 0 && !conditionOpen(steps)
 }
 
 // updateApplied is the place in history from which the workflow sees an
@@ -51,17 +43,11 @@ func updateApplied(event historyEvent, steps []replayStep) int {
 
 // runLateSignals runs the handlers of the signals that were applied late.
 func (r *workflowReplay) runLateSignals() error {
-	arrived := r.arrived
-	r.arrived = nil
-	for index, message := range arrived {
-		_, handled := r.signalHandlers[message.signal.SignalName]
-		if !message.late || !message.buffered || !handled {
-			r.arrived = append(r.arrived, message)
+	for _, message := range r.arrived {
+		if !message.late || message.handled {
 			continue
 		}
-		message.buffered = false
 		if err := r.runSignalHandler(message); err != nil {
-			r.arrived = append(r.arrived, arrived[index+1:]...)
 			r.fault = err
 			return err
 		}
@@ -77,7 +63,7 @@ func (log *messageLog) recordConditionSignal(event historyEvent, payload stepEve
 		return
 	}
 	delete(log.receipts, payload.ConditionSignalID)
-	log.messages = append(log.messages, &workflowMessage{applied: event.Sequence - 1, signal: receipt, late: lost})
+	log.messages = append(log.messages, &workflowMessage{applied: event.Sequence - 1, signal: receipt, kept: lost, late: lost})
 }
 
 // continueCondition links a wait to the one it goes on from, if there is one.
@@ -96,6 +82,7 @@ func continueCondition(steps []replayStep, step *replayStep, selected selectionM
 			return false, errors.New("reopened condition does not match the wait it goes on from")
 		}
 		previous.condition.next = len(steps) + 1
+		step.scope = previous.scope
 		step.selection, step.selectionHistory, step.parallelCondition = selected, previous.selectionHistory, group
 		if step.selectionHistory != nil {
 			step.selection.reopen = true

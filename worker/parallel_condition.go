@@ -19,7 +19,7 @@ func (group parallelGroup) condition() (parallelConditionMember, error) {
 // parallelConditions waits until each condition of a group has ended. The
 // conditions that were already true aren't among them.
 func (r *workflowReplay) parallelConditions(waits []*conditionWait, source workflowcontext.Source) error {
-	if err := r.runLateSignals(); err != nil {
+	if err := r.beginCondition(); err != nil {
 		return err
 	}
 	base := r.nextSequence()

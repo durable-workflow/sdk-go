@@ -224,7 +224,7 @@ func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, v
 func (r *workflowReplay) decidedByCondition(condition *selectionCondition, base int) (bool, error) {
 	condition.ordinal = r.nextCondition
 	r.nextCondition++
-	if err := r.runLateSignals(); err != nil {
+	if err := r.beginCondition(); err != nil {
 		return false, err
 	}
 	if r.recordsCondition(condition.conditionWait) {

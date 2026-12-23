@@ -473,3 +473,43 @@ func TestPublishedServerCancellationBehindATrueCondition(t *testing.T) {
 		t.Errorf("the condition left no record: %v", run.kinds())
 	}
 }
+
+// Signals that arrive while the workflow waits for something else run their
+// handler, and the next AwaitSignal still returns them. A condition takes them.
+func TestPublishedServerKeepsSignalsForAwaitSignal(t *testing.T) {
+	t.Parallel()
+	run := newMessageRun(t, func(ctx workflow.Context) (string, error) {
+		if err := workflow.Sleep(ctx, 2*time.Second); err != nil {
+			return "", err
+		}
+		var awaited []string
+		for range 3 {
+			signal, err := workflow.AwaitSignal(ctx, messageTell)
+			if err != nil {
+				return "", err
+			}
+			awaited = append(awaited, signal.Text)
+		}
+		if err := workflow.Sleep(ctx, 2*time.Second); err != nil {
+			return "", err
+		}
+		if _, err := awaitMessages(ctx, 3, 0); err != nil {
+			return "", err
+		}
+		last, err := workflow.AwaitSignal(ctx, messageTell)
+		return messageStepIn(ctx, fmt.Sprint(awaited, messagesOf(ctx).got, last.Text, err))
+	})
+	run.waitFor("TimerScheduled", 1)
+	run.tell("a")
+	run.waitFor("SignalApplied", 1)
+	run.stop()
+	run.tell("b")
+	run.work(run.endpoint)
+	run.waitFor("SignalWaitOpened", 1)
+	run.tell("c")
+	run.waitFor("TimerScheduled", 2)
+	run.tell("d")
+	run.waitFor("SignalWaitOpened", 2)
+	run.tell("e")
+	run.ends("[a b c] [a b d]e<nil>")
+}

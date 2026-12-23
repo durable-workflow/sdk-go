@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"go.durable-workflow.com/sdk/avro"
@@ -42,8 +43,11 @@ type workflowMessage struct {
 	taskID  string
 	signal  *signalReceipt
 	update  *workflowUpdate
-	// buffered marks a signal that the next AwaitSignal for its name returns.
-	buffered bool
+	// kept marks a signal that came while no condition was open. An
+	// AwaitSignal can still return it.
+	kept bool
+	// handled marks a signal whose handler ran.
+	handled bool
 	// late marks a signal that a Server before 3.77.0 applied while no
 	// condition was open (see old_server.go).
 	late bool
@@ -90,9 +94,15 @@ func (log *messageLog) applySignal(event historyEvent, payload signalPayload, st
 	}
 	log.messages = append(log.messages, &workflowMessage{
 		applied: event.Sequence, taskID: selectionTaskID(event.TaskID), signal: receipt,
-		late: appliedLate(payload, steps),
+		kept: !conditionOpen(steps), late: appliedLate(payload, steps),
 	})
 	return nil
+}
+
+func conditionOpen(steps []replayStep) bool {
+	return slices.ContainsFunc(steps, func(step replayStep) bool {
+		return step.condition != nil && step.resolved.IsZero() && !step.lostSelection()
+	})
 }
 
 func signalWait(steps []replayStep, id string) *replayStep {
@@ -149,8 +159,8 @@ func (log *messageLog) undelivered() map[string]bool {
 }
 
 // runMessages shows the workflow the signals and updates that history applied
-// before the next recorded step, in their order: it runs their handlers, or
-// keeps a signal without one for AwaitSignal. If no step follows, that's
+// before the next recorded step, in their order: it runs their handlers and
+// keeps signals for AwaitSignal. If no step follows, that's
 // everything applied so far. span is the number of steps that the workflow is
 // about to leave, and a before other than zero stops earlier.
 func (r *workflowReplay) runMessages(span, before int) error {
@@ -195,23 +205,16 @@ func (r *workflowReplay) stepAfter(span int) int {
 
 func (r *workflowReplay) runMessage(message *workflowMessage) error {
 	if message.update != nil {
+		return r.runUpdate(message.update)
+	}
+	if !message.late {
 		if err := r.runLateSignals(); err != nil {
 			return err
 		}
-		return r.runUpdate(message.update)
+		if err := r.runSignalHandler(message); err != nil || message.handled && !message.kept {
+			return err
+		}
 	}
-	if message.late {
-		message.buffered = true
-		r.arrived = append(r.arrived, message)
-		return nil
-	}
-	if err := r.runLateSignals(); err != nil {
-		return err
-	}
-	if _, handled := r.signalHandlers[message.signal.SignalName]; handled {
-		return r.runSignalHandler(message)
-	}
-	message.buffered = true
 	r.arrived = append(r.arrived, message)
 	return nil
 }
@@ -253,12 +256,21 @@ func (r *workflowReplay) runUpdate(update *workflowUpdate) error {
 	return nil
 }
 
+// beginCondition gives the signals that arrived to the condition that the
+// workflow has reached. No later AwaitSignal returns the ones with a handler.
+func (r *workflowReplay) beginCondition() error {
+	if err := r.runLateSignals(); err != nil {
+		return err
+	}
+	r.arrived = slices.DeleteFunc(r.arrived, func(message *workflowMessage) bool { return message.handled })
+	return nil
+}
+
 // takeSignal returns the earliest signal for name that arrived and that
 // nothing took, or nil.
 func (r *workflowReplay) takeSignal(name string) *signalReceipt {
 	for index, message := range r.arrived {
-		if message.buffered && message.signal.SignalName == name {
-			message.buffered = false
+		if message.signal.SignalName == name {
 			r.arrived = append(r.arrived[:index:index], r.arrived[index+1:]...)
 			return message.signal
 		}
@@ -268,7 +280,7 @@ func (r *workflowReplay) takeSignal(name string) *signalReceipt {
 
 func (r *workflowReplay) peekSignal(name string) *signalReceipt {
 	for _, message := range r.arrived {
-		if message.buffered && message.signal.SignalName == name {
+		if message.signal.SignalName == name {
 			return message.signal
 		}
 	}
@@ -306,8 +318,13 @@ func (r *workflowReplay) decodeSignal(receipt *signalReceipt, destination any) e
 	return nil
 }
 
+// runSignalHandler runs the signal's handler, if the workflow has one.
 func (r *workflowReplay) runSignalHandler(message *workflowMessage) error {
-	handler := r.signalHandlers[message.signal.SignalName]
+	handler, registered := r.signalHandlers[message.signal.SignalName]
+	if !registered {
+		return nil
+	}
+	message.handled = true
 	live := !r.offline && r.taskID != "" && message.taskID == r.taskID
 	arguments, err := message.signal.read(r.taskContext, r.reader)
 	var frame []byte

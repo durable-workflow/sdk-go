@@ -82,7 +82,7 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 	}
 	wait.ordinal = r.nextCondition
 	r.nextCondition++
-	if err := r.runLateSignals(); err != nil {
+	if err := r.beginCondition(); err != nil {
 		return false, err
 	}
 	if !r.recordsCondition(wait) {
