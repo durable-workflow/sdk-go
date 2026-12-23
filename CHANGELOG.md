@@ -18,6 +18,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A worker whose registration the Server doesn't accept any more asks for queries once a
   second. It used to ask again at once.
 
+## [workflowtest 1.19.22] - 2026-12-23
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.22,
+tagged `workflowtest/v1.19.22`.
+
+### Changed
+
+- `StartDevServer` runs CLI 2.41.0 with Native Server 3.75.1 (was CLI 2.40.0 with
+  Native 3.75.0).
+- `workflowtest` requires Go SDK v1.24.0 (was v1.23.0).
+
 ## [1.24.0] - 2026-12-23
 
 **`worker.RunWorkflowInProcess` tests every ordinary workflow without a Server.** Until
