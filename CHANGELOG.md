@@ -81,6 +81,17 @@ longer has the route of `RequestCancellation`.
 - The client no longer asks the Server for its features before `StartNamed` with
   `TimeoutCleanup`, `SignalWithRequestID`, `SignalWithStart`, `AppendMessage`,
   `WorkflowVersionUsage` and an update's `Result`. Each of them saves a request.
+- **The cleanup of a cancelled run can use every step.** It can also open a cancellation scope, for
+  example to give up on a slow step, signal another workflow and call a Nexus operation. Until now
+  these three returned an error in a cleanup. Continue-as-new is the exception: it closes the run
+  as cancelled and starts no new one.
+- **With a payload `Protector`, a workflow that runs a local activity, signals another workflow or
+  calls a Nexus operation now fails at once.** The error names the step and says that payload
+  protection doesn't cover it. Until now the worker tried the workflow task again without end.
+- With a payload `Protector`, the reason that a workflow gives to `CancellationScope.Cancel` stays in
+  the worker, because it would be readable on the Server. The `*workflow.CancellationError` then has
+  no reason, and the worker logs that once. The reason of a client's `Handle.Cancel` is still sent
+  and isn't encrypted: operators see it in Waterline and `dw`.
 
 ### Fixed
 

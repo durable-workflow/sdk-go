@@ -20,9 +20,9 @@ const (
 	// CancellationScopeInvalidRequest: the scope cancellation options are
 	// out of range.
 	CancellationScopeInvalidRequest = "invalid_scope_cancellation_request"
-	// CancellationScopeRunNotActive: the run's own cancellation was
-	// delivered, so no new scope can open. Scopes
-	// opened earlier keep running.
+	// CancellationScopeRunNotActive: the time of the run's cleanup is over,
+	// so no new scope can open. Servers before 3.77.0 refused every new scope
+	// once the run's cancellation was delivered.
 	CancellationScopeRunNotActive = "cancellation_scope_run_not_active"
 )
 
@@ -80,7 +80,8 @@ func (scope *CancellationScope) Shielded() bool {
 // ScopeCancelOptions describes a scope cancellation request.
 type ScopeCancelOptions struct {
 	// Reason is recorded with the request and returned in the
-	// *CancellationError. It is at most 1000 characters.
+	// *CancellationError. It is at most 1000 characters. A worker with a
+	// payload protector leaves it out, because it would be readable.
 	Reason string
 	// CleanupTimeout bounds the scope's cleanup, in whole seconds from 1s
 	// to 1h. Zero uses the Server default of 30 seconds. The run's own
@@ -168,8 +169,9 @@ func (scope *CancellationScope) Cancel(ctx Context, options ScopeCancelOptions) 
 // way, through the scope's delivery. The body sees a *CancellationError at
 // its wait, and the run's own cancellation reaches the next wait outside
 // the scope. A scope opened between the request and that delivery takes the
-// run's cancellation at its first wait, unless it is shielded. Once the run's cancellation is delivered, no new scope opens: WithCancellationScope returns a
-// *CancellationScopeError with reason CancellationScopeRunNotActive. A scope
+// run's cancellation at its first wait, unless it is shielded. A scope that
+// the run's cleanup opens after the delivery isn't cancelled by it, but the
+// cleanup can cancel it, for example to give up on a slow step. A scope
 // belongs to one run: ContinueAsNew starts the next run with none.
 func WithCancellationScope(ctx Context, options CancellationScopeOptions, body func(Context, *CancellationScope) error) error {
 	if body == nil {

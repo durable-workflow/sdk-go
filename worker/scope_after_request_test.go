@@ -36,6 +36,7 @@ func TestAScopeAfterTheRunsCancellationRequest(t *testing.T) {
 		asks    bool
 	}{
 		"before the delivery":        {enabled(pendingCancellation(0, 0)), true},
+		"in the cleanup":             {enabled(pendingCancellation(3, 0)), true},
 		"refused by the Server":      {enabled(pendingCancellation(0, 1)), false},
 		"refused at an earlier step": {enabled(pendingCancellation(0, 7)), true},
 		"on replay without a Server": {replayOptions{cancellation: pendingCancellation(0, 0), offline: true}, false},
@@ -99,14 +100,14 @@ func TestARefusedScopeIsAskedForOnce(t *testing.T) {
 	}
 }
 
-func TestNoScopeIsAskedForAfterTheDelivery(t *testing.T) {
+// Servers before 3.77.0 refused a scope in a cleanup. The step that the
+// workflow took instead is in history.
+func TestAScopeThatWasRefusedStaysRefusedOnReplay(t *testing.T) {
 	t.Parallel()
-	for delivery, asks := range map[int]bool{0: true, 3: false} {
-		r := workflowReplay{
-			cancellation: pendingCancellation(delivery, 0),
-		}
-		if r.canOpenPendingCancellation() != asks {
-			t.Fatalf("delivery %d: asks = %v", delivery, !asks)
+	for _, delivery := range []int{0, 3} {
+		r := workflowReplay{cancellation: pendingCancellation(delivery, 0), steps: make([]replayStep, 1)}
+		if r.canOpenAfterRequest() {
+			t.Fatalf("delivery %d: the worker asks for a scope before a recorded step", delivery)
 		}
 	}
 }

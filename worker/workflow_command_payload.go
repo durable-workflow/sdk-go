@@ -34,6 +34,14 @@ func (r *Registration) prepareWorkflowCommands(commands []workflowCommand) error
 			// namespace's protected payloads.
 			return &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported, Message: "service operations do not support payload protection"}
 		}
+		if command.Type == scopeRequestCommand && command.Reason != nil {
+			// The reason comes from workflow code and would be readable.
+			command.Reason = nil
+			r.reasonLeftOut.Do(func() {
+				r.logger.Warn("Go worker sent a scope cancellation without its reason, because payload protection doesn't cover the text",
+					"worker_id", r.workerID)
+			})
+		}
 		arguments, result := workflowCommandBoundaries(command.Type)
 		if (command.Arguments != nil && arguments == "") || (command.Result != nil && result == "") ||
 			(command.Exception != nil && command.Exception.Details != nil) {

@@ -43,6 +43,12 @@ retry the same request with its original ciphertext. Use `Offload` before the
 first submission when the namespace has external payload storage and you want
 to retain a reference.
 
+A workflow with protection can't run local activities, signal other workflows
+or call Nexus operations. It fails at such a call, and the error names the
+step. The reason that a workflow gives to `CancellationScope.Cancel` isn't sent,
+and the worker logs that once. The reason of a client's `Handle.Cancel` isn't
+encrypted, because operators see it in Waterline and `dw`.
+
 Protected activity heartbeats and protected failure reports do not accept
 details. Workflow and command identifiers, search fields, memo, labels, and
 error text remain metadata. Strict FIPS-only mode refuses XChaCha20-Poly1305

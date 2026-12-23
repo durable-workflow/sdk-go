@@ -556,13 +556,12 @@ func (r *workflowReplay) openScope(parent string, authored *bool, source workflo
 	if err := r.stepAfterDelivery(parent); err != nil {
 		return "", err
 	}
-	if r.observing && r.cursor == len(r.steps) && r.runOpen &&
-		(r.cancellation == nil || r.cancellation.delivery == 0) {
+	if r.observing && r.cursor == len(r.steps) && r.runOpen {
 		// A query or update validation stops at the frontier. A refusal here
 		// would send the workflow down a path that its own task doesn't take.
 		return "", r.yield(nil)
 	}
-	if !opening && r.cancellation != nil && !r.canOpenPendingCancellation() {
+	if !opening && r.cancellation != nil && !r.canOpenAfterRequest() {
 		return "", scopeRefusal(workflow.CancellationScopeRunNotActive,
 			"the run's cancellation was requested, so no new cancellation scope can open")
 	}
@@ -596,12 +595,12 @@ func (r *workflowReplay) openScope(parent string, authored *bool, source workflo
 	return "", r.yield(nil)
 }
 
-// canOpenPendingCancellation reports whether the claim should ask the Server
-// for a new scope although the run's cancellation was requested. The
-// Server opens one until the cancellation is delivered. A
-// recorded step at this position shows that the scope was refused before.
-func (r *workflowReplay) canOpenPendingCancellation() bool {
-	return r.cancellation.delivery == 0 && r.cursor == len(r.steps) && !r.offline &&
+// canOpenAfterRequest reports whether the claim should ask the Server for a
+// new scope although the run's cancellation was requested. The cleanup may
+// open one as well. A recorded step at this position shows that the scope was
+// refused before, as Servers before 3.77.0 did after the delivery.
+func (r *workflowReplay) canOpenAfterRequest() bool {
+	return r.cursor == len(r.steps) && !r.offline &&
 		r.cancellation.scopeRefused != r.nextSequence() && r.checkpointBlocker() == nil
 }
 

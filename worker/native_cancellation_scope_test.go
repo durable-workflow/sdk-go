@@ -125,7 +125,7 @@ func scopeLiveScoped(ctx workflow.Context, in scopeLiveInput) (string, error) {
 		if !errors.As(err, &cancelled) || cancelled.ScopeID != "" {
 			return "", fmt.Errorf("run: root wait returned %v", err)
 		}
-		// A new scope cannot open after the run's cancellation.
+		// The Server of this recorded run refused a scope in the cleanup.
 		refused := workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{Shielded: true}, func(workflow.Context, *workflow.CancellationScope) error { return nil })
 		var notActive *workflow.CancellationScopeError
 		if !errors.As(refused, &notActive) || notActive.Reason != workflow.CancellationScopeRunNotActive {

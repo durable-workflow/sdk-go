@@ -199,11 +199,10 @@ var reservedServiceMetadata = []string{
 // closes. The Server accepts such a request only for a start_workflow
 // operation whose cancellation_policy allows cancel and propagates it.
 //
-// Payload
-// protection doesn't cover it: the request crosses namespaces as plain
-// Avro, so a worker with a payload protector refuses the command. It can't
-// be called inside a cancellation scope, from a parallel branch or a Select,
-// from a signal or update handler, or from a condition predicate.
+// Payload protection doesn't cover it, because the request can cross
+// namespaces. With a payload protector, the run fails at the call. It can't be
+// called inside a cancellation scope, from a parallel branch or a Select, from
+// a signal or update handler, or from a condition predicate.
 func CallServiceOperation[In, Out any](ctx Context, ref durableworkflow.ServiceOperationRef[In, Out], input In, options ServiceOperationOptions) (ServiceOperationResult[Out], error) {
 	defer workflowcontext.Pause(ctx.state())()
 	operation, err := serviceOperation(ref, input, options)

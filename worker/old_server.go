@@ -19,6 +19,14 @@ import (
 //   - An update was applied when it was answered, and its handler's scope
 //     cancellations stand before that.
 //   - A condition didn't move the workflow's clock.
+//   - A cleanup couldn't open a scope, signal another workflow or call a Nexus
+//     operation. The worker refused the step, and the workflow went on.
+
+// refusedInOldCleanup reports whether the cleanup asked for a step that the
+// worker refused with such a Server. The step that it took instead is recorded.
+func (r *workflowReplay) refusedInOldCleanup(same func(replayStep) bool) bool {
+	return r.cancellationApplied && r.cursor < len(r.steps) && !same(r.steps[r.cursor])
+}
 
 // appliedLate reports whether such a Server applied the signal while no
 // condition was open. Its SignalApplied has the signal's value.

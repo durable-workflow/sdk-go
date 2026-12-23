@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -263,6 +264,7 @@ type Registration struct {
 	metrics         metrics.Recorder
 	payloadLimits   workerPayloadLimits
 	payloadCodec    payload.Codec
+	reasonLeftOut   sync.Once
 	namespace       string
 	externalPayload transport.ExternalPayloadTransport
 	payloadStorage  transport.ExternalPayloadNamespace
