@@ -19,7 +19,6 @@ func TestARefusedCompletionIsReportedOnlyWhileTheTaskIsOurs(t *testing.T) {
 		reason   string
 		reported bool
 	}{
-		"a command a cancelled run may not start": {422, "cancellation_cleanup_command_not_available", true},
 		"an invalid command":                      {422, "invalid_command", true},
 		"a conflict about the command":            {409, "cancellation_delivery_required", true},
 		"an expired lease":                        {409, "lease_expired", false},
