@@ -161,11 +161,8 @@ func (scope *CancellationScope) Cancel(ctx Context, options ScopeCancelOptions) 
 // *CancellationError, and the signal does not reach a later AwaitSignal
 // of its name, which waits for the next signal. A signal that
 // arrives after the cancellation is buffered for the next AwaitSignal of
-// its name, as when no wait is open. A scoped condition wait is
-// resolved by signals, its timeout or the scope's cancellation, not by an
-// update handler: the Server does not settle a scoped condition wait from
-// an update. A condition that already holds, or
-// a signal already delivered, opens no wait.
+// its name, as when no wait is open. A signal that has already
+// arrived opens no wait.
 //
 // A run cancellation reaches the operations of unshielded scopes the same
 // way, through the scope's delivery. The body sees a *CancellationError at

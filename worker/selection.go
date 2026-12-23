@@ -100,11 +100,6 @@ func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, v
 			delays[index] = delay
 		}
 	}
-	if waits && r.cancellation != nil {
-		// Native delivers cancellation to activity/timer selections only.
-		r.fault = errors.New("child, signal and condition selections require a workflow without cancellation delivery")
-		return result, r.fault
-	}
 	if waits {
 		winner, err := r.decidedBySignal(members, source)
 		if err != nil || winner >= 0 {

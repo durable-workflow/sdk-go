@@ -308,27 +308,28 @@ func (cancel *cancellationReplay) bindGroup(steps []replayStep, groupTimers map[
 			openedAt: cancel.delivery, resolvedAt: cancel.delivery, resolved: cancel.at,
 		}), nil
 	}
-	end := cancel.Operation + cancel.Span - 1
-	if len(steps) != end {
+	first := cancel.Operation - 1
+	if first >= len(steps) || first+groupSpan(steps, first, cancel.Span) != len(steps) {
 		return nil, errors.New("workflow cancellation does not follow the recorded command order")
 	}
-	members := steps[cancel.Operation-1 : end]
-	first := members[0]
-	group := first.selectionHistory
+	members := steps[first:]
+	group := members[0].selectionHistory
 	allResolved := true
 	for index := range members {
 		step := &members[index]
 		member := step.parallelBarrier
 		inGroup := member.base == cancel.Operation && member.size == cancel.Span && member.index == index
 		if group != nil {
-			inGroup = cancel.Span == selectionSize && step.selectionHistory == group &&
-				step.selection.base == cancel.Operation && step.selection.index == index
+			inGroup = step.selectionHistory == group && step.selection.base == cancel.Operation && step.selection.size == cancel.Span
+		} else if condition := step.parallelCondition; condition.base != 0 {
+			inGroup = condition.base == cancel.Operation && condition.size == cancel.Span
 		}
 		if !inGroup || step.cancellation != nil {
 			return nil, errors.New("workflow cancellation delivery does not match its pending group")
 		}
 		before := step.resolvedAt != 0 && step.resolvedAt < cancel.request
-		allResolved = allResolved && before
+		// A wait that Server 3.76.0 opened again goes on in a later step.
+		allResolved = allResolved && (before || step.condition != nil && step.condition.next != 0)
 		if before && step.activity != nil && step.activity.failure != nil {
 			return nil, errors.New("workflow cancellation was delivered to a group that had already failed")
 		}
@@ -345,6 +346,7 @@ func (cancel *cancellationReplay) bindGroup(steps []replayStep, groupTimers map[
 			if err := step.validateChildCancellation(); err != nil {
 				return nil, err
 			}
+		case step.condition != nil || step.signal != nil:
 		case !groupTimers[cancel.Operation+index]:
 			return nil, errors.New("workflow cancellation did not settle its recorded group timer")
 		}
@@ -356,6 +358,18 @@ func (cancel *cancellationReplay) bindGroup(steps []replayStep, groupTimers map[
 		members[index].cancellation = cancel
 	}
 	return steps, nil
+}
+
+// groupSpan is the number of steps of the group that starts at the index
+// first, with the waits that Server 3.76.0 opened again.
+func groupSpan(steps []replayStep, first, size int) int {
+	switch {
+	case steps[first].selectionHistory != nil && first+size <= len(steps):
+		return selectionSpan(steps, first)
+	case steps[first].parallelCondition.base != 0:
+		return conditionGroupEnd(steps, first) - first
+	}
+	return size
 }
 
 // settledBeforeGroup reports whether the last recorded operation finished
@@ -498,9 +512,9 @@ func (r *workflowReplay) groupCancellation(base, span int, source workflowcontex
 		r.fault = mismatch
 		return true, mismatch
 	}
-	steps := span
-	if r.steps[r.cursor].cancelledBeforeSchedule {
-		steps = 1
+	steps := 1
+	if !r.steps[r.cursor].cancelledBeforeSchedule {
+		steps = groupSpan(r.steps, r.cursor, span)
 	}
 	if err := r.advanceBy(steps, cancel.at); err != nil {
 		return true, err

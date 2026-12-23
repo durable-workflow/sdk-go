@@ -38,7 +38,7 @@ func (r *workflowReplay) decidedBySignal(members []workflowcontext.SelectMember,
 			continue
 		}
 		receipt := r.peekSignal(member.Name)
-		if receipt == nil && !r.undelivered[member.Name] {
+		if receipt == nil && (!r.undelivered[member.Name] || r.cancellation != nil && r.cancellation.delivery == 0) {
 			continue
 		}
 		if r.observing || r.offline {

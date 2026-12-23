@@ -128,10 +128,10 @@ func TestParallelChildrenReplayAsOneBarrier(t *testing.T) {
 	if !errors.As(early.err, &cause) || cause.FailureID != "right-failed" || !early.workflowReturnedError {
 		t.Fatalf("failed member = %+v: %v", early, early.err)
 	}
-	// Native refuses cancellation delivery at a group that holds a child.
+	// The Server decides whether it delivers a cancellation at the group.
 	cancelled, _ := runWorkflowReplay(t.Context(), scheduled, start, input, handler,
 		replayOptions{cancellation: &cancellationReplay{request: 7, cause: &workflow.CancellationError{RequestID: "cancel-1"}}})
-	if !errors.Is(cancelled.err, errChildGroupCancellation) {
+	if want := (cancellationBoundary{Operation: 1, Kind: "parallel", Span: 2}); cancelled.cancellationIntent == nil || *cancelled.cancellationIntent != want {
 		t.Fatalf("cancellation at a child group = %v", cancelled.err)
 	}
 }

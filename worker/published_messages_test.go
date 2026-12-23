@@ -474,6 +474,38 @@ func TestPublishedServerCancellationBehindATrueCondition(t *testing.T) {
 	}
 }
 
+// A run that has left its races and groups is cancelled like any other.
+func TestPublishedServerCancellationAfterRaces(t *testing.T) {
+	t.Parallel()
+	run := newMessageRun(t, func(ctx workflow.Context) (string, error) {
+		if _, err := messageRace(ctx, 1); err != nil {
+			return "", err
+		}
+		if _, err := workflow.Parallel(ctx,
+			func(ctx workflow.Context) (bool, error) { return awaitMessages(ctx, 1, 0) },
+			func(ctx workflow.Context) (bool, error) { return awaitMessages(ctx, 2, 0) }); err != nil {
+			return "", err
+		}
+		err := workflow.Sleep(ctx, 2*time.Hour)
+		if _, failed := messageStepIn(ctx, "cleanup"); failed != nil {
+			return "", failed
+		}
+		return "", err
+	})
+	run.waitFor("ConditionWaitOpened", 1)
+	run.tell("a")
+	run.waitFor("ConditionWaitOpened", 2)
+	run.tell("b")
+	run.waitFor("TimerScheduled", 2)
+	if _, err := run.handle.RequestCancellation(run.ctx, client.CancellationOptions{Reason: "enough"}); err != nil {
+		t.Fatal(err)
+	}
+	run.waitFor("WorkflowCancelled", 1)
+	if !slices.Contains(run.kinds(), "ActivityCompleted") {
+		t.Errorf("the run closed without its cleanup: %v", run.kinds())
+	}
+}
+
 // Signals that arrive while the workflow waits for something else run their
 // handler, and the next AwaitSignal still returns them. A condition takes them.
 func TestPublishedServerKeepsSignalsForAwaitSignal(t *testing.T) {

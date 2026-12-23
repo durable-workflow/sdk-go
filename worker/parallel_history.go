@@ -172,6 +172,9 @@ func acceptsNextSchedule(steps []replayStep, member parallelBarrierMember) bool 
 		return beginning
 	}
 	previous := steps[len(steps)-1]
+	if previous.cancellation != nil && previous.parallelCondition.base != 0 {
+		return beginning
+	}
 	if previous.cancellation != nil && (previous.selectionHistory != nil || previous.parallelBarrier.base != 0) {
 		// A cancellation delivered at the group settled it.
 		return beginning && (previous.selectionHistory == nil || previous.selection.index == previous.selection.size-1) &&

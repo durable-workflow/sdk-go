@@ -372,11 +372,6 @@ func (r *workflowReplay) decodeChildResult(child *childStep, destination any) er
 	return nil
 }
 
-// errChildGroupCancellation refuses cancellation delivery at a group that
-// holds a child workflow, which Native refuses as
-// cancellation_delivery_boundary_not_available.
-var errChildGroupCancellation = errors.New("cancellation can't be delivered while a parallel group with a child workflow waits")
-
 func (branch parallelBranch) join(result parallelBranchResult) error {
 	branch.resume <- result
 	event := <-branch.events
@@ -442,11 +437,6 @@ func (r *workflowReplay) parallel(parent workflowcontext.Context, callbacks []fu
 		r.fault = errors.New("parallel condition groups take no failure policy")
 		return r.fault
 	}
-	if len(conditions) != 0 && r.cancellation != nil {
-		// Native delivers cancellation to activity and timer groups only.
-		r.fault = errors.New("parallel condition groups require a workflow without cancellation delivery")
-		return r.fault
-	}
 	if len(conditions) != 0 {
 		if err := r.parallelConditions(conditions, source); err != nil {
 			return err
@@ -493,19 +483,14 @@ func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, policy str
 	}
 	count := len(waits)
 	kind := paths[0][0].Kind
-	children, locals := false, false
+	locals := false
 	for _, entry := range waits {
-		children = children || entry.leafKind() == "child"
 		locals = locals || entry.wait.Type == preparedLocalGroupCommand
 	}
 	if cancelled, err := r.groupCancellation(base, count, waits[0].wait.source); cancelled {
 		return nil, err
 	}
 	if r.cursor == len(r.steps) {
-		if children && r.cancellation != nil && r.cancellation.delivery == 0 {
-			r.fault = errChildGroupCancellation
-			return nil, r.fault
-		}
 		if err := r.requestGroupCancellation(base, count); err != nil {
 			return nil, err
 		}
@@ -572,10 +557,6 @@ func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, policy str
 	outcome := barrierOutcome(steps)
 	if cancel := r.cancellation; cancel != nil && cancel.delivery == 0 &&
 		(outcome.sequence == 0 || outcome.sequence >= cancel.request) {
-		if children {
-			r.fault = errChildGroupCancellation
-			return nil, r.fault
-		}
 		return nil, r.requestGroupCancellation(base, count)
 	}
 	if !outcome.failed && !r.offline && !r.observing {

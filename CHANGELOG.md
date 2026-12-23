@@ -6,12 +6,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-**Update the Server to 3.77.0 first, then the workers.** A worker of this release doesn't
-start with an older Server and says which version it found:
+**This release needs Server 3.77.0. Update the Server first, then all workers.** From the moment
+the Server is updated, workers with an older SDK get no workflow tasks and their runs wait.
+They go on as soon as the workers are updated; a run that is open keeps its history. A worker
+of this release doesn't start with an older Server and says which version it found:
 
 ```text
 this SDK needs Durable Workflow Server 3.77.0 or later, and the Server at http://localhost:8080 is 3.76.0
 ```
+
+**Names that are gone:**
+
+| Name | Instead |
+| --- | --- |
+| `workflow.ServiceOperationsUnavailableError`, `workflow.CancellationScopePolicyNotSupported`, `workflow.CancellationScopeActivityAbandonNotSupported` | Nothing. The worker reported them for Servers that it no longer starts with. Remove the code that handles them |
+| `client.Client.SupportsCommandRequestKeys` | Nothing. Every Server from 3.77.0 on supports request IDs |
+| `worker.UnsupportedConditionClockError` | Nothing. No history of a Server from 3.76.0 on causes it |
+| `dwlaravel.SignalURLsSupported` | Nothing. Every Server from 3.77.0 on supports signal URLs |
 
 ### Added
 
@@ -48,12 +59,15 @@ this SDK needs Durable Workflow Server 3.77.0 or later, and the Server at http:/
   `TimeoutCleanup`, `SignalWithRequestID`, `SignalWithStart`, `AppendMessage`,
   `WorkflowVersionUsage` and an update's `Result`. Each of them saves a request.
 
+### Fixed
+
+- A run that had passed a `Select` with a condition, a signal or a child, or a `Parallel` of
+  conditions, could no longer be cancelled with `RequestCancellation`. Every workflow task failed
+  with "require a workflow without cancellation delivery", and the run closed without its cleanup
+  when its cleanup time was over. It's now cancelled normally, also while it waits there.
+
 ### Removed
 
-- `workflow.ServiceOperationsUnavailableError`, `workflow.CancellationScopePolicyNotSupported`
-  and `workflow.CancellationScopeActivityAbandonNotSupported`. The worker reported them for
-  Servers that it no longer starts with. Remove the code that handles them.
-- `client.Client.SupportsCommandRequestKeys`. Every Server from 3.77.0 on supports request IDs.
 - Replay of histories that the PHP workflow package exported from its own database. The
   worker replays the exports of a Server.
 

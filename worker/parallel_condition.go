@@ -23,10 +23,16 @@ func (r *workflowReplay) parallelConditions(waits []*conditionWait, source workf
 		return err
 	}
 	base := r.nextSequence()
+	if cancelled, err := r.groupCancellation(base, len(waits), source); cancelled {
+		return err
+	}
 	member := func(index int) parallelConditionMember {
 		return parallelConditionMember{base: base, size: len(waits), index: index}
 	}
 	if r.cursor == len(r.steps) {
+		if err := r.requestGroupCancellation(base, len(waits)); err != nil {
+			return err
+		}
 		if len(r.prefix)+len(waits) > parallelBatchLimit {
 			r.fault = errors.New("parallel condition waits exceed the command batch limit")
 			return r.fault
@@ -67,6 +73,9 @@ func (r *workflowReplay) parallelConditions(waits []*conditionWait, source workf
 		}
 	}
 	if open > 0 {
+		if err := r.requestGroupCancellation(base, len(waits)); err != nil {
+			return err
+		}
 		if err := r.runMessages(span, 0); err != nil {
 			return err
 		}

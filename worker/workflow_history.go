@@ -188,6 +188,10 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 				groupTimers[payload.Index] = true
 				continue
 			}
+			if event.Kind == "TimerCancelled" && payload.TimerKind == "condition_timeout" && underRequest && cancellation.Kind == "parallel" {
+				// The delivery at the group ends its conditions.
+				continue
+			}
 			if event.Kind == "TimerFired" && groupTimers[payload.Index] {
 				return nil, nil, errors.New("workflow timer fired after its recorded group cancellation")
 			}
