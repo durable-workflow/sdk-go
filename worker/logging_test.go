@@ -396,6 +396,51 @@ func TestPollLogsAFailedDecodeWithoutPayloadValues(t *testing.T) {
 	})
 }
 
+func TestPollSaysThatAWorkflowEndedWithItsOwnError(t *testing.T) {
+	claim := newWorkflowClaimFixture(t)
+	pollContext, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	var polls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case workflowTaskPath + "/poll":
+			if polls.Add(1) > 1 {
+				stop()
+				_, _ = io.WriteString(w, `{"task":null}`)
+				return
+			}
+			writeWorkflowClaimFixture(w, claim)
+		case workflowTaskPath + "/task-1/complete":
+			_, _ = io.WriteString(w, `{"task_id":"task-1","workflow_task_attempt":2,"outcome":"completed","recorded":true,"run_id":"run-1","run_status":"failed"}`)
+		default:
+			t.Errorf("unexpected workflow request %s", req.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	client, err := transport.New(transport.Config{Endpoint: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs capturedRecords
+	registration := &Registration{
+		http: client, workerID: "owner", taskQueue: "queue", token: fixtureFence,
+		activitySlot: make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1), activityPoll: make(chan struct{}, 1), workflowPoll: make(chan struct{}, 1),
+		logger: slog.New(captureHandler{store: &logs}),
+		workflows: map[string]registeredHandler[workflow.Context]{"fixture.workflow": bindHandler(RegistrationSite{},
+			func(workflow.Context, input) (string, error) { return "", errors.New("out of stock") })},
+	}
+	if err := registration.poll(pollContext, t.Context(), &tokenGate{}, registration.runOneWorkflow); err != nil {
+		t.Fatal(err)
+	}
+	if len(logs.records) != 1 {
+		t.Fatalf("log records: %v", logs.records)
+	}
+	expectLogFields(t, logs.records[0], map[string]string{
+		"msg": "Go workflow ended with an error", "level": "WARN", "workflow_run_id": "run-1", "error": "out of stock", "what_happens_now": "",
+	})
+}
+
 func TestFailureTextLeavesOutWhatADecoderQuotes(t *testing.T) {
 	const marker = "secret-marker"
 	for _, tc := range []struct {

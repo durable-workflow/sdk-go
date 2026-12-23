@@ -381,9 +381,10 @@ func settledBeforeGroup(steps []replayStep) bool {
 // checkGroupTimer validates a timer member that Native cancelled under the
 // request while delivering at its parallel group or selection.
 func (cancel *cancellationReplay) checkGroupTimer(event historyEvent, payload stepEvent, steps []replayStep, cancelled map[int]bool) error {
+	first := cancel.Operation - 1
 	if event.Sequence <= cancel.request || cancel.delivery == 0 || event.Sequence >= cancel.delivery ||
 		event.CommandID != cancel.cause.RequestID || !cancel.covers(payload.Index) ||
-		len(steps) != cancel.Operation+cancel.Span-1 || cancelled[payload.Index] ||
+		first >= len(steps) || len(steps) != first+groupSpan(steps, first, cancel.Span) || cancelled[payload.Index] ||
 		event.Recorded.IsZero() || event.Recorded.After(cancel.at) {
 		return errors.New("group timer cancellation is outside its recorded delivery boundary")
 	}

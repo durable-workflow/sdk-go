@@ -57,6 +57,9 @@ type claimedTask struct {
 	// retired reports that the task's callback outlived it and its slot
 	// stopped taking work.
 	retired bool
+	// ended reports that the Server recorded the workflow's own error as the
+	// outcome of the run.
+	ended bool
 }
 
 func (task *claimedTask) attrs() []any {

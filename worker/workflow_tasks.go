@@ -269,7 +269,11 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 			if boundary := replay.failedActivity; boundary != nil {
 				replay.command.FailedStep, replay.command.FailedActivity = boundary.sequence, boundary.executionID
 			}
-			return true, errors.Join(replay.err, r.completeWorkflowTask(report, path, claim, replay))
+			refused := r.completeWorkflowTask(report, path, claim, replay)
+			if task != nil {
+				task.ended = refused == nil
+			}
+			return true, errors.Join(replay.err, refused)
 		}
 		refused := r.failWorkflowTask(report, path, claim, replay.err)
 		if registrationUnknown(refused) {

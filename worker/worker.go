@@ -440,6 +440,10 @@ func (r *Registration) poll(pollContext, taskContext context.Context, gate *toke
 		}
 		if worked {
 			attrs := append([]any{"worker_id", r.workerID}, task.attrs()...)
+			if task.ended {
+				r.logger.WarnContext(pollContext, "Go workflow ended with an error", append(attrs, failureAttrs(err)...)...)
+				continue
+			}
 			level := slog.LevelWarn
 			if task.workflow != nil {
 				// The run makes no progress until a task succeeds.
