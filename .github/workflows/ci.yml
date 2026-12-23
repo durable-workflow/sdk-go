@@ -205,7 +205,7 @@ jobs:
             if (( attempt == 60 )); then echo "the Server did not become ready" >&2; exit 1; fi
             sleep 1
           done
-          go test -count=1 -v -run '^TestPublishedServer' ./worker | tee published-server.log
+          go test -count=1 -v -run '^TestPublishedServer' ./client ./worker | tee published-server.log
           grep -q '^--- PASS: TestPublishedServerRunsLocalActivities ' published-server.log
       - name: Compare replay with the Server's current list of event types
         shell: bash

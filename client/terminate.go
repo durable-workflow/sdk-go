@@ -36,8 +36,8 @@ func (h *Handle[Out]) Terminate(ctx context.Context, options TerminationOptions)
 	return TerminationReceipt{CommandID: commandID}, err
 }
 
-// closeRun sends the terminate or cancel command to the selected run and
-// returns the accepted command's ID. noun names the command in errors.
+// closeRun sends the terminate, cancel or archive command to the selected run
+// and returns the accepted command's ID. noun names the command in errors.
 func (h *Handle[Out]) closeRun(ctx context.Context, command, outcome, noun, reason string) (string, error) {
 	operation := command + " workflow run"
 	if h == nil || h.client == nil || h.client.http == nil || !workflowIDPattern.MatchString(h.WorkflowID) || h.RunID == "" {
@@ -61,7 +61,7 @@ func (h *Handle[Out]) closeRun(ctx context.Context, command, outcome, noun, reas
 		return "", err
 	}
 	if response.WorkflowID != h.WorkflowID || response.RunID != h.RunID || response.CommandID == "" ||
-		response.CommandStatus != "accepted" || response.Outcome != outcome {
+		response.CommandStatus != "accepted" || (response.Outcome != outcome && response.Outcome != command+"_not_needed") {
 		return "", &Error{Operation: operation, Endpoint: h.client.http.Endpoint(), Code: "invalid_" + noun + "_receipt"}
 	}
 	return response.CommandID, nil

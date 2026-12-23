@@ -13,6 +13,12 @@ start with an older Server and says which version it found:
 this SDK needs Durable Workflow Server 3.77.0 or later, and the Server at http://localhost:8080 is 3.76.0
 ```
 
+### Added
+
+- `Handle.Archive` keeps a closed run when the retention time of its namespace ends.
+- `Client.ListWorkers`, `DescribeWorker`, `ListTaskQueues` and `DescribeTaskQueue` show which
+  workers are registered and how many tasks wait.
+
 ### Changed
 
 - **An activity without a retry policy now runs until it succeeds**, with waits of one second,
