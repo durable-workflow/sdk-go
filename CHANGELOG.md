@@ -31,6 +31,25 @@ this SDK needs Durable Workflow Server 3.77.0 or later, and the Server at http:/
 - Replay of histories that the PHP workflow package exported from its own database. The
   worker replays the exports of a Server.
 
+## [1.26.1] - 2026-12-23
+
+**Exported history files with an empty map are accepted.** Since 3.0, the Server computes a wrong
+checksum for them, so the SDK refused them, although nobody had changed them.
+
+- **Who is affected:** anyone who downloads a history with `ExportPortableHistory` or replays one
+  with `ReplayExport`, `ReplayContinuation` or the replay test. It happens with the files of every
+  Server from 3.0 to 3.76.0, if they hold an empty map (`{}`), for example in an argument or in a
+  memo.
+- **How to recognize it:** the error says "portable workflow history checksum verification
+  failed".
+- **What to do:** update the SDK and use the same file again. It needs no new export. Workers and
+  runs aren't affected.
+
+### Fixed
+
+- Servers 3.0 to 3.76.0 compute the checksum as if an empty map were `[]`. Server 3.77.0 computes
+  it over the file as it is. The SDK accepts both. A changed file still fails.
+
 ## [1.26.0] - 2026-12-23
 
 **The release to roll back to when a later one moves the clock to a signal.** It changes
