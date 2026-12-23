@@ -126,6 +126,9 @@ func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, v
 			return result, err
 		}
 	}
+	if waits && r.cursor == len(r.steps) && r.awaitsDecision(members) {
+		return result, r.yield(nil)
+	}
 	if cancelled, err := r.groupCancellation(base, len(leaves), source); cancelled {
 		return result, err
 	}

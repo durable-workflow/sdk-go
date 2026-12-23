@@ -262,8 +262,9 @@ type workflowReplay struct {
 	watch               *workflowWatch
 	offline             bool
 	observing           bool
-	observedRequest     int // the pending request for the run's cancellation
-	cancelledSteps      int // steps ended by stepAfterDelivery at cancelledStepsAt
+	awaitsDelivery      map[string]bool // signals received and not yet delivered
+	observedRequest     int             // the pending request for the run's cancellation
+	cancelledSteps      int             // steps ended by stepAfterDelivery at cancelledStepsAt
 	cancelledStepsAt    int
 	embeddedHistory     bool
 	payloadLimits       workerPayloadLimits
@@ -466,7 +467,8 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		serviceOperations: options.serviceOperations,
 		scopes:            recorded.scopes, cancellationScopes: options.cancellationScopes, scopeDelivery: options.scopeDelivery,
 		local: options.local, prepared: options.prepared, streamIdentity: options.streamIdentity, streamDirectives: options.streamDirectives,
-		identity: options.identity, metadata: options.metadata, targetBuild: options.targetBuild,
+		awaitsDelivery: undeliveredSignals(commands, options.signal),
+		identity:       options.identity, metadata: options.metadata, targetBuild: options.targetBuild,
 		historyBudget: options.historyBudget,
 		children:      options.children,
 		groupPolicies: options.groupPolicies,

@@ -29,7 +29,8 @@ the run.**
 
 - If a signal of `workflow.Select` has arrived before the race begins, it wins at once,
   the first one in the list if there are two. The race starts nothing, as with a condition
-  that is already true. The worker records which signal won, as a side effect in the run's
+  that is already true. That also holds for a signal that the Server hasn't delivered
+  yet, for example after `SignalWithStart`. The worker records which signal won, as a side effect in the run's
   history. A race that an earlier release started replays as it was recorded
   ([.github#942](https://github.com/durable-workflow/.github/issues/942)).
 - A race that follows a decided one with the same members is replayed as its own.

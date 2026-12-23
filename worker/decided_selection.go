@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"encoding/json"
 	"errors"
 
 	"go.durable-workflow.com/sdk/avro"
@@ -65,6 +66,58 @@ func (r *workflowReplay) decidedBySignal(members []workflowcontext.SelectMember,
 		return -1, r.wrongCommand("selection", "a selection that a signal had decided", source)
 	}
 	return -1, nil
+}
+
+// undeliveredSignals returns the names of the signals that history has
+// received and not yet applied. Native delivers each of them in a workflow
+// task of its own, except the one that the current task claims.
+func undeliveredSignals(history []historyEvent, claim *claimedSignal) map[string]bool {
+	names := make(map[string]string)
+	for _, event := range history {
+		if event.Kind != "SignalReceived" && event.Kind != "SignalApplied" {
+			continue
+		}
+		var signal signalPayload
+		if json.Unmarshal(event.Payload, &signal) != nil {
+			continue
+		}
+		if event.Kind == "SignalReceived" {
+			names[signal.SignalID] = signal.SignalName
+		} else {
+			delete(names, signal.SignalID)
+		}
+	}
+	if claim != nil {
+		delete(names, claim.ID)
+	}
+	undelivered := make(map[string]bool, len(names))
+	for _, name := range names {
+		undelivered[name] = true
+	}
+	return undelivered
+}
+
+// awaitsDecision reports whether a signal that can decide the selection has
+// arrived but isn't delivered yet. The selection then starts nothing: the
+// signal's own workflow task follows and decides it.
+func (r *workflowReplay) awaitsDecision(members []workflowcontext.SelectMember) bool {
+	if r.offline || r.observing || r.claimedUpdate != nil {
+		return false
+	}
+	for _, member := range members {
+		if member.Kind == "signal" && r.awaitsDelivery[member.Name] {
+			return true
+		}
+		if member.Kind != "condition" {
+			continue
+		}
+		for name := range r.signalHandlers {
+			if r.awaitsDelivery[name] {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // cancelUnstarted answers CancelLosers for a selection that started nothing.
