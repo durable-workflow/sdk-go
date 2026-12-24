@@ -142,6 +142,9 @@ Also fixed:
   throw it away: the workflow got the cancellation there, and nothing in the history said that the
   activity had run. Now the workflow gets the outcome, and the cancellation goes to its next call.
   A local activity that stops because its context is cancelled still counts as cancelled.
+- **A local activity ran a second time when the Server couldn't answer for a moment.** The worker
+  stopped it at the first lease renewal that failed. Now it goes on while the lease lasts, and the
+  worker sends its outcome again.
 - With a payload `Protector`, a query of a run that started before any worker had registered was
   always refused with `query_rejected`. It is answered now.
 - `worker.ReplayExport` refused the history of a cancelled run whose cleanup used a race, left an

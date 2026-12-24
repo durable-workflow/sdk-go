@@ -182,6 +182,8 @@ type preparedServer struct {
 	reports  map[string]map[string]any
 	acks     []string
 	prepared int
+	// busy answers this many control and outcome requests each with 503.
+	busy map[string]int
 	// live refuses this many recoveries while the lost attempt's lease runs.
 	live int
 }
@@ -200,6 +202,12 @@ func (server *preparedServer) ServeHTTP(w http.ResponseWriter, request *http.Req
 	defer server.mu.Unlock()
 	server.requests = append(server.requests, path)
 	lease := time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano)
+	if kind := path[strings.LastIndex(path, "/")+1:]; server.busy[kind] > 0 {
+		server.busy[kind]--
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(w, `{"reason":"backend_unavailable"}`)
+		return
+	}
 	switch {
 	case path == "/local-activities/recover":
 		if fields["sequence"] != 2.0 || fields["descriptor"] == nil {
@@ -321,6 +329,25 @@ func TestPreparedLocalAttemptRecordsHeartbeatsAndItsOutcome(t *testing.T) {
 	result, _ := report["result"].(map[string]any)
 	if result["codec"] != "avro" || result["blob"] != encodeHistoryValue(t, "done 42") || len(result) != 2 {
 		t.Fatalf("result envelope = %v", result)
+	}
+}
+
+// An attempt outlives a Server that can't answer for a while, and its outcome is
+// sent again. Otherwise it would count as interrupted and run a second time.
+func TestPreparedLocalAttemptOutlivesABusyServer(t *testing.T) {
+	server := &preparedServer{busy: map[string]int{"control": 9, "outcome": 9}}
+	runs := 0
+	err := runPreparedAttempts(t, server, func(ctx context.Context, _ localInput) (string, error) {
+		runs++
+		select {
+		case <-ctx.Done():
+			return "", context.Cause(ctx)
+		case <-time.After(400 * time.Millisecond):
+			return "done", nil
+		}
+	}, preparedTestCall(t, 3, "42", ""))
+	if report := server.reports["attempt-3"]; err != nil || runs != 1 || report["outcome"] != "completed" {
+		t.Fatalf("error = %v, runs = %d, report = %v, requests = %v", err, runs, report, server.requests)
 	}
 }
 

@@ -193,8 +193,10 @@ type localOutcome struct {
 	failure *dw.ActivityError
 }
 
-// renew renews the workflow task's lease. A refused renewal ends the claim. A
-// cancellation request that the claim did not carry is noted. The Server takes a task's heartbeat only with protocol 1.20.
+// renew renews the workflow task's lease. A refused renewal ends the claim. One
+// that got no answer, or that the Server couldn't take just then, doesn't: the
+// lease still runs, and local.ctx ends with it. A cancellation request that the
+// claim did not carry is noted.
 func (local *localActivities) renew() error {
 	if err := local.ctx.Err(); err != nil {
 		return errLocalClaimLost
@@ -205,8 +207,13 @@ func (local *localActivities) renew() error {
 		Renewed      bool            `json:"renewed"`
 		Cancellation json.RawMessage `json:"cancellation_request"`
 	}
-	err := r.http.Request(local.ctx, "heartbeat workflow task", http.MethodPost, local.path+"/heartbeat",
+	request, cancel := context.WithTimeout(local.ctx, stoppingRequestBudget)
+	defer cancel()
+	err := r.http.Request(request, "heartbeat workflow task", http.MethodPost, local.path+"/heartbeat",
 		protocolHeader, protocolVersion, local.claim.workflowFence, &response)
+	if err != nil && local.ctx.Err() == nil && (transientReportFailure(err) || r.ridesOutRefusal(err)) {
+		return nil
+	}
 	if err != nil || !response.Renewed || response.LeaseExpires.IsZero() {
 		return errors.Join(errLocalClaimLost, err)
 	}

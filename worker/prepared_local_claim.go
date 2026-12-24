@@ -477,6 +477,9 @@ func (s *preparedSupervisor) observe(attempt *preparedAttempt, reply preparedCon
 	if attempt.state == attemptSettled {
 		return
 	}
+	if err != nil && (transientReportFailure(err) || s.r.ridesOutRefusal(err)) {
+		return // The lease still runs, and the next renewal tries again.
+	}
 	var refusal *transport.Error
 	if err != nil && errors.As(err, &refusal) && refusal.StatusCode != 0 && refusal.Code != "" {
 		reply = preparedControl{Reason: refusal.Code}
@@ -610,8 +613,10 @@ func (s *preparedSupervisor) recordOutcome(attempt *preparedAttempt) {
 		Report map[string]any `json:"report"`
 	}{s.claim.workflowFence, attempt.report}
 	var receipt preparedOutcome
-	err := s.r.http.Request(s.ctx, "record local activity outcome", http.MethodPost, attempt.route+"/outcome",
-		protocolHeader, protocolVersion, body, &receipt)
+	err := s.r.deliverReport(s.ctx, "record local activity outcome", (&claimedTask{workflow: s.claim}).attrs(), func(ctx context.Context, _ bool) error {
+		return s.r.http.Request(ctx, "record local activity outcome", http.MethodPost, attempt.route+"/outcome",
+			protocolHeader, protocolVersion, body, &receipt)
+	})
 	var refusal *transport.Error
 	if errors.As(err, &refusal) && (refusal.Code == "cancellation_requested" || strings.HasPrefix(refusal.Code, "cancellation_scope_")) {
 		// A cancellation fenced the attempt first. Its control answer
