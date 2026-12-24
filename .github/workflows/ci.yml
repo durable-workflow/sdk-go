@@ -190,6 +190,13 @@ jobs:
         env:
           DB_CONNECTION: sqlite
           DW_AUTH_TOKEN: ci-${{ github.run_id }}-${{ github.run_attempt }}
+      staged:
+        # The same Server with staged workflow patches.
+        image: ghcr.io/durable-workflow/server@sha256:4a7932369462bc6dadf3c3abc1775adda274ad9586e6b401c8ffbffaea41c7a3
+        env:
+          DB_CONNECTION: sqlite
+          DW_AUTH_TOKEN: ci-${{ github.run_id }}-${{ github.run_attempt }}
+          DW_WORKFLOW_TURN_ENROLLMENT: "true"
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
         with:
@@ -207,6 +214,15 @@ jobs:
           done
           go test -count=1 -v -run '^TestPublishedServer' ./client ./worker | tee published-server.log
           grep -q '^--- PASS: TestPublishedServerRunsLocalActivities ' published-server.log
+      - name: Run staged patches against a Server that allows them
+        shell: bash
+        env:
+          DW_TEST_SERVER_URL: http://staged:8080
+          DW_TEST_SERVER_TOKEN: ci-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          curl -fsS --retry 60 --retry-delay 1 --retry-all-errors --max-time 1 "$DW_TEST_SERVER_URL/api/ready" >/dev/null
+          go test -count=1 -v -run '^TestPublishedServerRunsStepsWithAStagedPatch$' ./worker | tee staged-patches.log
+          grep -q '^    --- PASS: TestPublishedServerRunsStepsWithAStagedPatch/' staged-patches.log
       - name: Compare replay with the Server's current list of event types
         shell: bash
         run: |
