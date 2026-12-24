@@ -263,6 +263,15 @@ func checkWaitReceipts(receipts []scopeWaitReceipt, history []historyEvent) erro
 	return nil
 }
 
+// checkpoint commits commands under the claim. They can hold the outcome of a
+// local activity, which a new claim would run again, so it is repeated like a
+// report. Native knows a repeated checkpoint by its ID.
+func (r *Registration) checkpoint(ctx context.Context, claim *workflowClaim, operation, route string, body, receipt any) error {
+	return r.deliverReport(ctx, operation, (&claimedTask{workflow: claim}).attrs(), func(ctx context.Context, _ bool) error {
+		return r.http.Request(ctx, operation, http.MethodPost, route, protocolHeader, protocolVersion, body, receipt)
+	})
+}
+
 func (r *Registration) checkpointScopePrefix(ctx context.Context, path string, claim *workflowClaim, history workflowHistoryPage,
 	intent *scopeIntent,
 ) (workflowHistoryPage, error) {
@@ -280,8 +289,7 @@ func (r *Registration) checkpointScopePrefix(ctx context.Context, path string, c
 		Commands []workflowCommand `json:"commands"`
 	}{claim.workflowFence, fmt.Sprintf("%s:%d:%d", claim.TaskID, claim.Attempt, intent.start), intent.start, commands}
 	var receipt scopeCheckpointReceipt
-	if err := r.http.Request(ctx, "checkpoint cancellation scope prefix", http.MethodPost, path+"/cancellation-scopes/checkpoint",
-		protocolHeader, protocolVersion, body, &receipt); err != nil {
+	if err := r.checkpoint(ctx, claim, "checkpoint cancellation scope prefix", path+"/cancellation-scopes/checkpoint", body, &receipt); err != nil {
 		return workflowHistoryPage{}, err
 	}
 	if !receipt.Checkpointed || receipt.TaskID != claim.TaskID || receipt.Start != intent.start {

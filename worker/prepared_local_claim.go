@@ -175,7 +175,7 @@ func (r *Registration) checkpointLocal(ctx context.Context, path string, claim *
 	if members != 0 {
 		operation = "admit local activity group"
 	}
-	if err := r.http.Request(ctx, operation, http.MethodPost, path+route, protocolHeader, protocolVersion, body, &receipt); err != nil {
+	if err := r.checkpoint(ctx, claim, operation, path+route, body, &receipt); err != nil {
 		return workflowHistoryPage{}, err
 	}
 	if !receipt.Checkpointed || receipt.TaskID != claim.TaskID || receipt.Start != start || len(receipt.Members) != members {

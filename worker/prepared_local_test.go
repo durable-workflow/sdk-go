@@ -462,3 +462,54 @@ func TestPreparedLocalScopeCancellationFollowsItsPolicy(t *testing.T) {
 		})
 	}
 }
+
+// A checkpoint can hold the outcome of a local activity that has run. If it is
+// lost, the next claim runs that activity again.
+func TestCheckpointsOutlastABusyServer(t *testing.T) {
+	t.Parallel()
+	const reached = "history_reached"
+	for route, checkpoint := range map[string]func(*Registration, *workflowClaim, []workflowCommand) error{
+		"/task/cancellation-scopes/checkpoint": func(r *Registration, claim *workflowClaim, commands []workflowCommand) error {
+			_, err := r.checkpointScopePrefix(t.Context(), "/task", claim, workflowHistoryPage{}, &scopeIntent{route: "open", checkpoint: commands, start: 1})
+			return err
+		},
+		"/task/local-activities/checkpoint": func(r *Registration, claim *workflowClaim, commands []workflowCommand) error {
+			_, err := r.checkpointLocal(t.Context(), "/task", claim, workflowHistoryPage{}, "/local-activities/checkpoint", 1, commands, 0)
+			return err
+		},
+	} {
+		t.Run(route, func(t *testing.T) {
+			t.Parallel()
+			var sent []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+				body, _ := io.ReadAll(request.Body)
+				switch {
+				case request.URL.Path != route:
+					w.WriteHeader(http.StatusConflict)
+					_, _ = fmt.Fprintf(w, `{"reason":%q}`, reached)
+				case len(sent) < 2:
+					sent = append(sent, string(body))
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_, _ = fmt.Fprint(w, `{"reason":"a_reason_of_a_later_server"}`)
+				default:
+					sent = append(sent, string(body))
+					_, _ = fmt.Fprint(w, `{"checkpointed":true,"task_id":"task","start_sequence":1}`)
+				}
+			}))
+			defer server.Close()
+			client, err := transport.New(transport.Config{Endpoint: server.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			claim := &workflowClaim{TaskID: "task", RunID: "run", workflowFence: workflowFence{LeaseOwner: "worker", Attempt: 1}}
+			err = checkpoint(&Registration{http: client}, claim, []workflowCommand{{Type: "start_timer"}})
+			var refused *transport.Error
+			if !errors.As(err, &refused) || refused.Code != reached {
+				t.Errorf("the claim did not go on after the checkpoint: %v", err)
+			}
+			if len(sent) != 3 || sent[0] != sent[1] || sent[0] != sent[2] {
+				t.Errorf("the checkpoint was sent as %q, want the same request three times", sent)
+			}
+		})
+	}
+}
