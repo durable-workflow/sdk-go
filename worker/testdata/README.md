@@ -958,3 +958,17 @@ workflows and replays the exports.
 `shared-scope-after-signal.json` and `shared-changed-options.json` are copies of the
 cases in `conformance/continued-runs` of durable-workflow/.github, whose README describes them.
 `shared_continued_runs_test.go` replays them.
+
+## Signals around a cancellation and a race
+
+These are unmodified history exports of runs on a build of Server 3.77.0 before its release.
+`message_delivery_test.go` defines the workflows and replays the exports.
+
+| File | SHA-256 | History |
+| --- | --- | --- |
+| `native-3.77.0-cancelled-wait-export.json` | `b701eebdbb49a818f2efc719aea5d5172c06fe69d14225fa0dcdf10cc77372fa` | The run is cancelled while it waits for a signal. The signal arrives after the cancellation was delivered and before the cleanup opens its scope. |
+| `native-3.77.0-cancelled-wait-taken-export.json` | `c0144a7ea150589b8245adc4bdd59ba0481266dce140ab060b5323991685dd8e` | The Server applies the signal to the wait, and then the cancellation is delivered there. The cleanup reads the signal. |
+| `native-3.77.0-decided-race-export.json` | `cce8fdc68e7f1d0da8828d57498255fddc626ca0f71fa603d7beb1d0849981ce` | An activity wins a race against a timer. The run is cancelled before the workflow goes on. |
+| `native-3.77.0-lost-wait-export.json` | `797ef281674507cb1d091fce8beb56db11c88eea1032d21168cdf1dc8bdb46e1` | One signal decides a race of two. The next one names the wait that lost, and the third one names the wait that is open. |
+| `native-3.77.0-passed-wait-upgraded-export.json` | `41b8df02c8dda6d6812d471dd29ef22e67098404893e298796e5234ac9bca007` | Go v1.26.1 on Server 3.76.0 recorded a signal behind the cancellation request, and then a timer. The run goes on with this SDK on Server 3.77.0. |
+| `native-3.76.0-go-v1.26.1-lost-wait-export.json` | `34d3fa44bbc55b658ebc5787f87d22928dbc076e0c87e0d9daccd197110526ac` | The run of `lost-wait` on Server 3.76.0. Go v1.26.1 returned the two signals in the wrong order, and it has to replay like that. |

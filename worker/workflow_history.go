@@ -159,7 +159,7 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			}
 			event.Recorded = payload.ReusedRecordedAt
 		}
-		if event.Kind == "CancellationScopeOpened" && awaitsSignal(steps) && order.signalFirst(i) {
+		if event.Kind == "CancellationScopeOpened" && awaitsSignal(steps) && order.signalFirst(i, steps) {
 			continue
 		}
 		if len(heldRequests) != 0 && payload.Index > len(steps) {
@@ -169,6 +169,7 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			if err != nil {
 				return nil, nil, err
 			}
+			log.keepUnread(steps)
 			continue
 		}
 		if settledByScope(event, steps) || settledByRunCancellation(event, steps) {
@@ -183,6 +184,7 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 				if err != nil {
 					return nil, nil, err
 				}
+				log.keepUnread(steps)
 				continue
 			}
 			underRequest := event.CommandID == cancellation.cause.RequestID

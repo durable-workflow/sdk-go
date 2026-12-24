@@ -130,11 +130,21 @@ no repair.
 - **You cancelled a run with `RequestCancellation` that had passed a race** with a condition, a signal
   or a child workflow, or a `Parallel` of conditions. The log said "without cancellation delivery".
   If the cleanup time is over, such a run has closed without its cleanup.
+- **You cancelled a run just after a race was decided,** for example an activity that finished before
+  its timer. The log said "workflow cancellation skipped an earlier pending operation", and the
+  cleanup never ran.
+- **You cancelled a run while its worker was busy with a signal.** The cancellation went to the wait
+  that the workflow had already left, and the log said "workflow cancellation does not follow the
+  recorded command order". A run that already stands still like this doesn't go on; terminate it.
 - **Somebody sent a signal without an argument** to a workflow that waits for a
   `Signal[durableworkflow.Unit]`. The log said "Go signals require exactly one input argument".
 
 Also fixed:
 
+- **A cleanup that waits for a signal or a stream message gets it,** also if it arrives at the same
+  moment as the cancellation. It could get lost, and the cleanup waited until its time was over.
+- **Two signals of one name could arrive in the wrong order** if a race of two signals had just been
+  decided and the first of them came before the workflow waited again.
 - A run that is cancelled while it waits in a `Select` or `Parallel` for a condition, a signal or a
   child workflow runs its cleanup.
 - A workflow that opens a scope while its run is being cancelled can cancel that scope itself.

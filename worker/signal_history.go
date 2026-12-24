@@ -29,6 +29,9 @@ type signalPayload struct {
 type signalStep struct {
 	name    string
 	receipt *signalReceipt
+	// message is the signal that receipt names. If the workflow gets a
+	// cancellation at the wait instead, it's still unread.
+	message *workflowMessage
 	// opened and openedSequence record when the wait opened. It can't
 	// resolve before that.
 	opened         time.Time

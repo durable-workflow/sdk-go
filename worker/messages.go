@@ -81,23 +81,59 @@ func (log *messageLog) applySignal(event historyEvent, payload signalPayload, st
 		return errors.New("workflow history applies a signal that it didn't receive")
 	}
 	delete(log.receipts, payload.SignalID)
+	message := &workflowMessage{applied: event.Sequence, taskID: selectionTaskID(event.TaskID), signal: receipt}
 	if step := signalWait(steps, payload.WaitID); step != nil && !step.lostSelection() {
 		if step.signal.receipt != nil || step.signal.name != receipt.SignalName {
 			return errors.New("workflow history applies a signal to another signal's wait")
 		}
 		if step.resolved.IsZero() {
-			step.signal.receipt = receipt
+			// A Server before 3.77.0 also recorded the signal's value, and its
+			// signal stayed with the wait.
+			if len(payload.Value) == 0 {
+				log.takeEarliest(message, step.openedAt)
+				message.kept = true
+				step.signal.message = message
+			}
+			step.signal.receipt = message.signal
 			step.resolved, step.resolvedAt = step.signal.resolution(), event.Sequence
 		}
 		// Otherwise the wait's cancellation was delivered. The signal stays
 		// that wait's, and no later one takes it.
 		return nil
 	}
-	log.messages = append(log.messages, &workflowMessage{
-		applied: event.Sequence, taskID: selectionTaskID(event.TaskID), signal: receipt,
-		kept: !conditionOpen(steps), late: appliedLate(payload, steps),
-	})
+	message.kept, message.late = !conditionOpen(steps), appliedLate(payload, steps)
+	log.messages = append(log.messages, message)
 	return nil
+}
+
+// takeEarliest gives an open wait the first signal of its name that was applied
+// since it opened. That one can name the wait of a race that was decided before.
+// The signal that names this wait then takes its place.
+func (log *messageLog) takeEarliest(message *workflowMessage, openedAt int) {
+	for _, other := range log.messages {
+		if other.signal != nil && other.signal.SignalName == message.signal.SignalName && other.applied > openedAt {
+			message.signal, other.signal = other.signal, message.signal
+			message.applied, other.applied = other.applied, message.applied
+			return
+		}
+	}
+}
+
+// keepUnread keeps the signal of each wait at which the workflow got a
+// cancellation instead. The next AwaitSignal or ReceiveMessages returns it.
+func (log *messageLog) keepUnread(steps []replayStep) {
+	for _, step := range steps {
+		if step.signal == nil || step.signal.message == nil || step.cancellation == nil && step.scopeDelivery == nil {
+			continue
+		}
+		message := step.signal.message
+		step.signal.message = nil
+		at := slices.IndexFunc(log.messages, func(other *workflowMessage) bool { return other.applied > message.applied })
+		if at < 0 {
+			at = len(log.messages)
+		}
+		log.messages = slices.Insert(log.messages, at, message)
+	}
 }
 
 func conditionOpen(steps []replayStep) bool {

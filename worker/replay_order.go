@@ -39,9 +39,14 @@ func (order *replayOrder) next() int {
 
 // signalFirst puts the signal that had arrived before the scope at index, and
 // the race that it decided, ahead of the scope. It reports whether there is one.
-func (order *replayOrder) signalFirst(index int) bool {
+func (order *replayOrder) signalFirst(index int, steps []replayStep) bool {
 	from := slices.IndexFunc(order.indexes, func(at int) bool { return order.history[at].Kind == "SignalApplied" })
 	if from < 0 || !signalReceived(order.history[:index], order.history[order.indexes[from]]) {
+		return false
+	}
+	// A signal that names a wait which isn't open yet came after the scope.
+	var applied signalPayload
+	if json.Unmarshal(order.history[order.indexes[from]].Payload, &applied) != nil || applied.WaitID != "" && signalWait(steps, applied.WaitID) == nil {
 		return false
 	}
 	to := from + 1
@@ -74,5 +79,5 @@ func awaitsSignal(steps []replayStep) bool {
 	if at == 0 || acceptsNextSchedule(steps, parallelBarrierMember{}) {
 		return false
 	}
-	return steps[at-1].signal != nil || steps[at-1].selectionHistory != nil
+	return steps[at-1].cancellation == nil && (steps[at-1].signal != nil || steps[at-1].selectionHistory != nil)
 }

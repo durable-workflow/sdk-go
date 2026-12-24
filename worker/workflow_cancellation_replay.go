@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"time"
 
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
@@ -320,7 +321,7 @@ func (cancel *cancellationReplay) bind(steps []replayStep, timerCancelled bool, 
 		return nil, errors.New("workflow cancellation cancelled a timer outside its recorded boundary")
 	}
 	if len(steps)+1 == cancel.Operation && !timerCancelled {
-		if len(steps) != 0 && steps[len(steps)-1].resolved.IsZero() {
+		if len(steps) != 0 && !settledBeforeNext(steps) {
 			return nil, errors.New("workflow cancellation skipped an earlier pending operation")
 		}
 		return append(steps, replayStep{
@@ -360,7 +361,7 @@ func (cancel *cancellationReplay) bind(steps []replayStep, timerCancelled bool, 
 // records the delivery, and the group's wait returns the cancellation.
 func (cancel *cancellationReplay) bindGroup(steps []replayStep, groupTimers map[int]bool) ([]replayStep, error) {
 	if len(steps)+1 == cancel.Operation {
-		if len(groupTimers) != 0 || (len(steps) != 0 && !settledBeforeGroup(steps)) {
+		if len(groupTimers) != 0 || (len(steps) != 0 && !settledBeforeNext(steps)) {
 			return nil, errors.New("workflow cancellation skipped an earlier pending operation")
 		}
 		return append(steps, replayStep{
@@ -432,9 +433,10 @@ func groupSpan(steps []replayStep, first, size int) int {
 	return size
 }
 
-// settledBeforeGroup reports whether the last recorded operation finished
-// before a group that a cancellation delivery stopped before it scheduled.
-func settledBeforeGroup(steps []replayStep) bool {
+// settledBeforeNext reports whether the last recorded operation finished
+// before the one that a cancellation delivery stopped before it scheduled. A
+// race has finished once it's decided, also if its loser is still open.
+func settledBeforeNext(steps []replayStep) bool {
 	return acceptsNextSchedule(steps, parallelBarrierMember{})
 }
 
@@ -521,7 +523,7 @@ func (r *workflowReplay) cancellationAtWait(step replayStep) error {
 		// cancellation there and not the outcome.
 		return r.yield(nil)
 	}
-	if r.cancellation != nil && !step.passed(r.cancellation.request) {
+	if r.cancellation != nil && !step.passed(r.cancellation.request) && !r.wentOn() {
 		return r.requestCancellation(step.cancellationKind())
 	}
 	return nil
@@ -540,6 +542,15 @@ func (step replayStep) passed(request int) bool {
 		return step.activity.local && (step.activity.resultSequence != 0 || step.activity.failure != nil)
 	}
 	return step.condition != nil && !step.condition.fired && step.waitStop == nil
+}
+
+// wentOn reports whether a later step is recorded, so that the workflow has
+// left the one at the cursor. A Server before 3.77.0 applied a signal at the
+// end of a task, and so could record it after a request that the workflow had
+// yet to see. A scope's cancel request doesn't count: an update handler can
+// record it while the workflow waits.
+func (r *workflowReplay) wentOn() bool {
+	return slices.ContainsFunc(r.steps[r.cursor+1:], func(step replayStep) bool { return step.scopeStep == nil || !step.scopeStep.request })
 }
 
 func (r *workflowReplay) requestCancellation(kind string) error {
