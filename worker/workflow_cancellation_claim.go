@@ -12,6 +12,7 @@ import (
 
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/transport"
+	"go.durable-workflow.com/sdk/workflow"
 )
 
 type cancellationObservation struct {
@@ -109,6 +110,8 @@ func (r *Registration) replayCancellationClaim(ctx context.Context, path string,
 	if cancel.delivery == 0 {
 		result, abandoned := replay(history, cancel)
 		if abandoned || result.cancellationIntent == nil {
+			// The workflow can have got the cancellation in a scope.
+			result.cancelled = cancel.cause.Cause != workflow.CancellationTimeout && result.workflowReturnedError && onlyCancelled(result.err)
 			return result, abandoned
 		}
 		if result.command != nil || len(result.prefix) != 0 || result.err != nil {

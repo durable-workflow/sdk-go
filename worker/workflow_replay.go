@@ -152,6 +152,7 @@ type workflowCommand struct {
 	TargetRunID        string                               `json:"run_id,omitempty"`
 	Result             *avroEnvelope                        `json:"result,omitempty"`
 	Exception          *failure.Application                 `json:"exception,omitempty"`
+	Failure            *interruptedBy                       `json:"failure,omitempty"`
 	// FailedStep and FailedActivity name the activity whose failure a
 	// fail_workflow command reports, so the Server can redrive the run.
 	FailedStep     int    `json:"failed_step_sequence,omitempty"`
@@ -160,6 +161,11 @@ type workflowCommand struct {
 	TargetBuild string `json:"target_build,omitempty"`
 	scopeCommand
 	source workflowcontext.Source
+}
+
+// interruptedBy says that a failure is only the cancellation of the run.
+type interruptedBy struct {
+	Interruption string `json:"interruption"`
 }
 
 type replayStep struct {
@@ -231,6 +237,9 @@ type replayResult struct {
 	prefix                []workflowCommand
 	err                   error
 	workflowReturnedError bool
+	// cancelled says that only the cancellation, which the workflow got in a
+	// scope, ended it.
+	cancelled bool
 	// failedActivity is the step whose activity failure the workflow
 	// returned, when it returned one.
 	failedActivity     *activityFailureBoundary

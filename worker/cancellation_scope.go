@@ -113,8 +113,9 @@ type scopedContext struct {
 		Deadline    time.Time `json:"cleanup_deadline_at"`
 	} `json:"root_context"`
 	Lineage []struct {
-		ScopeID  string    `json:"scope_id"`
-		Deadline time.Time `json:"cleanup_deadline_at"`
+		ScopeID   string    `json:"scope_id"`
+		RequestID string    `json:"request_id"`
+		Deadline  time.Time `json:"cleanup_deadline_at"`
 	} `json:"lineage"`
 }
 

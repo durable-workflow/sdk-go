@@ -267,6 +267,10 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 				Exception:     &failure,
 				updateCommand: updateCommand{NonRetryable: &failure.NonRetryable},
 			}
+			if replay.cancelled {
+				// Without the marker, the Server takes the error for a failed cleanup.
+				replay.command.Failure, replay.err = &interruptedBy{Interruption: "cancellation"}, nil
+			}
 			if boundary := replay.failedActivity; boundary != nil {
 				replay.command.FailedStep, replay.command.FailedActivity = boundary.sequence, boundary.executionID
 			}

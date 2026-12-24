@@ -111,26 +111,54 @@ func readCancellationReplay(bundle *exportedHistoryBundle, history []historyEven
 	if err != nil {
 		return nil, err
 	}
-	if outcome := closed.Cleanup.Outcome; outcome != "" && outcome != "completed" && outcome != cleanupFailed {
-		return nil, cancelledByServer{closed.Cleanup.FinishedAt}
+	if stopped, found := closed.closedByServer(); found {
+		return nil, stopped
 	}
 	cancel, err := readCancellationHistory(history, bundle.Workflow.RunID)
 	if err != nil {
 		return nil, err
 	}
-	if cancel == nil || cancel.delivery == 0 || terminal.Sequence <= cancel.delivery || terminal.Recorded.Before(cancel.at) {
+	if cancel == nil {
 		return nil, errors.New("cancelled workflow history is missing its recorded delivery")
 	}
 	cleanup := closed.Cleanup
 	cause := cancel.cause
 	cancel.outcome = cleanup.Outcome
+	delivery, deliveryID, operation, at := cancel.delivery, cancel.deliveryID, cancel.Operation, cancel.at
+	if delivery == 0 {
+		delivery, deliveryID, operation, at = deliveryInScope(history, cause.RequestID)
+	}
+	if delivery == 0 || terminal.Sequence <= delivery || terminal.Recorded.Before(at) {
+		return nil, errors.New("cancelled workflow history is missing its recorded delivery")
+	}
 	if cleanup.Outcome == "" || closed.CommandID != cause.RequestID || cleanup.ID != cause.RequestID ||
-		cleanup.Delivery != cancel.deliveryID || cleanup.Operation != cancel.Operation ||
-		!cleanup.Deadline.Equal(cause.CleanupDeadline) || cleanup.FinishedAt.Before(cancel.at) ||
+		cleanup.Delivery != deliveryID || cleanup.Operation != operation ||
+		!cleanup.Deadline.Equal(cause.CleanupDeadline) || cleanup.FinishedAt.Before(at) ||
 		!cleanup.FinishedAt.Before(cause.CleanupDeadline) || terminal.Recorded.Before(cleanup.FinishedAt) {
 		return nil, errors.New("workflow cancellation outcome does not confirm the recorded delivery")
 	}
 	return cancel, nil
+}
+
+// deliveryInScope finds where a workflow that waited in a scope got the run's
+// cancellation: the sequence, ID, operation and time of that event.
+func deliveryInScope(history []historyEvent, requestID string) (int, string, int, time.Time) {
+	for _, event := range history {
+		if event.Kind != scopeDeliveredEvent {
+			continue
+		}
+		var payload scopeEventPayload
+		var context scopedContext
+		if json.Unmarshal(event.Payload, &payload) != nil || json.Unmarshal(payload.Cancellation, &context) != nil {
+			continue // readScopeHistory refuses it.
+		}
+		for _, entry := range context.Lineage {
+			if entry.ScopeID == rootScope && entry.RequestID == requestID {
+				return event.Sequence, event.ID, payload.Sequence, event.Recorded
+			}
+		}
+	}
+	return 0, "", 0, time.Time{}
 }
 
 // cleanupFailed is the outcome of a cleanup that returned an error.
@@ -140,6 +168,12 @@ const cleanupFailed = "failed"
 // when the time for the cleanup was over, so there is no workflow outcome to
 // compare. An outcome that this SDK doesn't know is treated in the same way.
 type cancelledByServer struct{ at time.Time }
+
+// closedByServer reports whether event, a WorkflowCancelled, is such a close.
+func (event cancellationHistoryEvent) closedByServer() (cancelledByServer, bool) {
+	outcome := event.Cleanup.Outcome
+	return cancelledByServer{event.Cleanup.FinishedAt}, outcome != "" && outcome != "completed" && outcome != cleanupFailed
+}
 
 func (cancelledByServer) Error() string { return "workflow cancelled without a workflow outcome" }
 

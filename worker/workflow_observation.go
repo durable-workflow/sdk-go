@@ -59,6 +59,13 @@ func (r *Registration) replayObservation(ctx context.Context, task *workflowObse
 		runOpen = false
 		prefix = prefix[:len(prefix)-1]
 	}
+	if tail.Kind == "WorkflowCancelled" {
+		if closed, err := decodeCancellationEvent(tail, task.Run); err == nil {
+			if stopped, found := closed.closedByServer(); found {
+				prefix = stopped.before(prefix)
+			}
+		}
+	}
 	cancellation, err := readCancellationHistory(prefix, task.Run)
 	if err != nil {
 		return workflow.ReadOnlyContext{}, err, false

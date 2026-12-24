@@ -27,29 +27,35 @@ func TestPublishedServerRecordsHowACleanupEnds(t *testing.T) {
 		Child bool `json:"child"`
 	}
 	refund := dw.Activity[input, string]("refund")
+	query := dw.Query[dw.Unit, string]("status")
 	failed := func(ctx workflow.Context) error {
 		_, err := workflow.CallActivity(ctx, refund, input{})
 		return err
 	}
 	for name, test := range map[string]struct {
+		scoped   bool
 		end      func(ctx workflow.Context, cancelled error) error
 		limit    time.Duration
 		reason   dw.ClosedReason
 		contains string
 	}{
-		"clean":   {func(_ workflow.Context, cancelled error) error { return cancelled }, 0, dw.ClosedReasonCancelled, "enough"},
-		"wrapped": {func(_ workflow.Context, cancelled error) error { return fmt.Errorf("order 42: %w", cancelled) }, 0, dw.ClosedReasonCancelled, "enough"},
-		"result":  {func(workflow.Context, error) error { return nil }, 0, dw.ClosedReasonCancelled, "enough"},
-		"failed": {func(ctx workflow.Context, _ error) error { return failed(ctx) }, 0, dw.ClosedReasonCleanupFailed,
+		"clean":   {false, func(_ workflow.Context, cancelled error) error { return cancelled }, 0, dw.ClosedReasonCancelled, "enough"},
+		"wrapped": {false, func(_ workflow.Context, cancelled error) error { return fmt.Errorf("order 42: %w", cancelled) }, 0, dw.ClosedReasonCancelled, "enough"},
+		"result":  {false, func(workflow.Context, error) error { return nil }, 0, dw.ClosedReasonCancelled, "enough"},
+		"failed": {false, func(ctx workflow.Context, _ error) error { return failed(ctx) }, 0, dw.ClosedReasonCleanupFailed,
 			"enough (the cleanup failed: RefundRefused: the card is closed)"},
-		"joined": {func(ctx workflow.Context, cancelled error) error { return errors.Join(cancelled, failed(ctx)) }, 0, dw.ClosedReasonCleanupFailed,
+		"joined": {false, func(ctx workflow.Context, cancelled error) error { return errors.Join(cancelled, failed(ctx)) }, 0, dw.ClosedReasonCleanupFailed,
 			"the card is closed"},
-		"saga": {func(ctx workflow.Context, cancelled error) error {
+		"saga": {false, func(ctx workflow.Context, cancelled error) error {
 			var saga workflow.Saga
 			saga.AddCompensation("payment", failed)
 			return saga.Compensate(ctx, cancelled)
 		}, 0, dw.ClosedReasonCleanupFailed, "enough (the cleanup failed: RefundRefused: the card is closed)"},
-		"too long": {func(ctx workflow.Context, _ error) error { return workflow.Sleep(ctx, time.Hour) }, 2 * time.Second, dw.ClosedReasonCleanupTimedOut, "enough"},
+		"too long":         {false, func(ctx workflow.Context, _ error) error { return workflow.Sleep(ctx, time.Hour) }, 2 * time.Second, dw.ClosedReasonCleanupTimedOut, "enough"},
+		"clean in a scope": {true, func(_ workflow.Context, cancelled error) error { return cancelled }, 0, dw.ClosedReasonCancelled, "enough"},
+		"failed in a scope": {true, func(workflow.Context, error) error {
+			return &dw.ApplicationError{Type: "RefundRefused", Message: "the card is closed"}
+		}, 0, dw.ClosedReasonCleanupFailed, "enough (the cleanup failed: RefundRefused: the card is closed)"},
 	} {
 		for _, child := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s child=%t", name, child), func(t *testing.T) {
@@ -69,8 +75,14 @@ func TestPublishedServerRecordsHowACleanupEnds(t *testing.T) {
 							}
 							return string(ended.ClosedReason), nil
 						}
-						return "", test.end(ctx, workflow.Sleep(ctx, time.Hour))
+						if !test.scoped {
+							return "", test.end(ctx, workflow.Sleep(ctx, time.Hour))
+						}
+						return "", test.end(ctx, workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
+							return workflow.Sleep(ctx, time.Hour)
+						}))
 					}),
+					worker.RegisterQuery(&registry, flow, query, func(workflow.ReadOnlyContext, dw.Unit) (string, error) { return "answered", nil }),
 					worker.RegisterActivity(&registry, refund, func(context.Context, input) (string, error) {
 						return "", &dw.ApplicationError{Type: "RefundRefused", Message: "the card is closed", NonRetryable: true}
 					}),
@@ -114,7 +126,10 @@ func TestPublishedServerRecordsHowACleanupEnds(t *testing.T) {
 						t.Fatalf("the run is %+v, %v", closed, err)
 					}
 				}
-				history, err := run.ExportPortableHistory(ctx, client.PortableHistoryOptions{})
+				if answer, err := client.Query(ctx, waiting, query, dw.Unit{}); err != nil || answer != "answered" {
+					t.Fatalf("the closed run answers a query with %q, %v", answer, err)
+				}
+				history, err := waiting.ExportPortableHistory(ctx, client.PortableHistoryOptions{})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -123,6 +138,56 @@ func TestPublishedServerRecordsHowACleanupEnds(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestPublishedServerAnswersQueriesOfARunNobodyCleanedUp cancels a run while no
+// worker is there, until the time for its cleanup is over.
+func TestPublishedServerAnswersQueriesOfARunNobodyCleanedUp(t *testing.T) {
+	endpoint, token := os.Getenv("DW_TEST_SERVER_URL"), os.Getenv("DW_TEST_SERVER_TOKEN")
+	if endpoint == "" {
+		t.Skip("set DW_TEST_SERVER_URL and DW_TEST_SERVER_TOKEN to run against a published Server image")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	queue := "nobody-" + strings.ToLower(rand.Text())
+	flow, query := dw.Workflow[dw.Unit, string]("nobody-cleans-up"), dw.Query[dw.Unit, string]("status")
+	var registry worker.Registry
+	if err := errors.Join(
+		worker.RegisterWorkflow(&registry, flow, func(ctx workflow.Context, _ dw.Unit) (string, error) {
+			return "", workflow.Sleep(ctx, time.Hour)
+		}),
+		worker.RegisterQuery(&registry, flow, query, func(workflow.ReadOnlyContext, dw.Unit) (string, error) { return "answered", nil }),
+	); err != nil {
+		t.Fatal(err)
+	}
+	work := func() (stop func()) {
+		running := worker.New(&registry, worker.Config{Endpoint: endpoint, Token: token, TaskQueue: queue, WorkerID: queue + rand.Text()})
+		workerCtx, cancel := context.WithCancel(context.Background())
+		stopped := make(chan struct{})
+		go func() { defer close(stopped); _ = running.Run(workerCtx) }()
+		return func() { cancel(); <-stopped }
+	}
+	stop := work()
+	sdk, err := client.New(client.Config{Endpoint: endpoint, Token: token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := client.Start(ctx, sdk, flow, client.StartOptions{WorkflowID: queue, TaskQueue: queue}, dw.Unit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	publishedEvent(t, ctx, run, "TimerScheduled")
+	stop()
+	if _, err := run.Cancel(ctx, client.CancelOptions{Reason: "enough", CleanupTimeout: 2 * time.Second}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run.Result(ctx); err == nil || ctx.Err() != nil {
+		t.Fatalf("the run ended with %v", err)
+	}
+	defer work()()
+	if answer, err := client.Query(ctx, run, query, dw.Unit{}); err != nil || answer != "answered" {
+		t.Fatalf("the closed run answers a query with %q, %v", answer, err)
 	}
 }
 
