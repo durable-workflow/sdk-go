@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -39,8 +40,9 @@ func (r *Registration) availableTaskSlots() workerTaskSlots {
 	return slots
 }
 
-// runWorkerHeartbeats runs until ctx ends, or until the Server has superseded
-// the registration. No later heartbeat would be accepted then.
+// runWorkerHeartbeats runs until ctx ends, until the Server has superseded the
+// registration, or until another process has registered the worker's ID. No
+// later heartbeat would be accepted then.
 func (r *Registration) runWorkerHeartbeats(ctx context.Context) error {
 	timer := time.NewTimer(r.heartbeatEvery)
 	defer timer.Stop()
@@ -58,6 +60,12 @@ func (r *Registration) runWorkerHeartbeats(ctx context.Context) error {
 			if registrationSuperseded(err) {
 				return errRegistrationSuperseded
 			}
+			if anotherRegistration(err) {
+				inUse := &WorkerIDInUseError{WorkerID: r.workerID}
+				r.logger.ErrorContext(ctx, "Go worker stops: another process has registered its worker ID", "worker_id", r.workerID,
+					"task_queue", r.taskQueue, "what_to_do", "give each worker process a WorkerID of its own")
+				return inUse
+			}
 			if serverLost(err) {
 				r.link.failed(ctx, "Go worker lost the Server; it tries again until the Server answers", err)
 			} else if err != nil {
@@ -67,6 +75,13 @@ func (r *Registration) runWorkerHeartbeats(ctx context.Context) error {
 			timer.Reset(r.heartbeatEvery)
 		}
 	}
+}
+
+// anotherRegistration reports whether the Server refused a request because the
+// worker's ID has a newer registration than the one that sent it.
+func anotherRegistration(err error) bool {
+	var request *transport.Error
+	return errors.As(err, &request) && request.Code == "lease_credential_mismatch"
 }
 
 func (r *Registration) reportWorkerSlots(ctx context.Context) error {

@@ -50,8 +50,9 @@ type Config struct {
 	Namespace string
 	// Token authenticates requests to the Server.
 	Token string
-	// WorkerID is a UTF-8 name of 1 to 255 bytes. Reusing it supersedes the
-	// previous incarnation's fence in the same namespace.
+	// WorkerID is a UTF-8 name of 1 to 255 bytes. Each worker process needs one
+	// of its own: when a second process registers the same ID in a namespace,
+	// the first one stops with a *WorkerIDInUseError.
 	WorkerID string
 	// TaskQueue is a UTF-8 name of 1 to 255 bytes.
 	TaskQueue string

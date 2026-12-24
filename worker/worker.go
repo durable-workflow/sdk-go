@@ -37,6 +37,26 @@ func registrationSuperseded(err error) bool {
 	return errors.As(err, &request) && request.Code == "worker_registration_superseded"
 }
 
+// WorkerIDInUseError says that another process has registered this worker's ID.
+// The Server then refuses every result of this worker, so Run stops with it.
+type WorkerIDInUseError struct {
+	// WorkerID is the ID that both processes use.
+	WorkerID string
+}
+
+func (err *WorkerIDInUseError) Error() string {
+	return fmt.Sprintf("another process has registered the worker ID %q, so this worker stops: give each worker process a WorkerID of its own", err.WorkerID)
+}
+
+// workerIDInUse is why the worker stopped, if another process took its ID.
+func workerIDInUse(ctx context.Context) error {
+	var inUse *WorkerIDInUseError
+	if errors.As(context.Cause(ctx), &inUse) {
+		return inUse
+	}
+	return nil
+}
+
 // registrationUnknown reports whether the Server refused a request because it
 // doesn't know the worker.
 func registrationUnknown(err error) bool {
@@ -81,6 +101,9 @@ func New(registry *Registry, config Config) *Worker {
 // Server heard nothing from it for too long, for example while the computer
 // slept, and gave one of its tasks to another worker. Then its running tasks
 // finish first.
+//
+// If another process registers the same worker ID, Run cancels the running
+// activities, stops and returns a *WorkerIDInUseError.
 //
 // While it stops, it repeats the report of a finished activity until the
 // shutdown timeout ends, and for at least 5 seconds. If the Server never takes
@@ -189,6 +212,9 @@ func (w *Worker) finish(ctx context.Context, current *service, earlier []*servic
 		// The original callback may still have side effects. Leave the
 		// claim until lease expiry, which fences any replacement attempt.
 		return drainError
+	}
+	if inUse := (*WorkerIDInUseError)(nil); errors.As(current.failure, &inUse) {
+		return drainError // The registration belongs to the other process now.
 	}
 	closeContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), workerDeregisterBudget)
 	defer cancel()
@@ -333,10 +359,15 @@ func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, s
 		heartbeatDone := make(chan struct{})
 		go func() {
 			defer close(heartbeatDone)
-			if errors.Is(r.runWorkerHeartbeats(heartbeatCtx), errRegistrationSuperseded) {
+			switch err := r.runWorkerHeartbeats(heartbeatCtx); {
+			case errors.Is(err, errRegistrationSuperseded):
 				r.superseded.Store(true)
 				forgotten()
-				stopPolls(errRegistrationSuperseded)
+				stopPolls(err)
+			case err != nil:
+				// The Server takes no result of a running task any more.
+				cancelTasks(err)
+				stop(err)
 			}
 		}()
 		defer func() {
@@ -377,6 +408,9 @@ func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, s
 	}
 	if refused := refusedTokenCause(ctx); refused != nil {
 		return refused
+	}
+	if inUse := workerIDInUse(ctx); inUse != nil {
+		return inUse
 	}
 	if failure == nil && ctx.Err() == nil && polls.Err() == nil {
 		return errors.New("worker has no remaining task slots")

@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -34,6 +35,9 @@ type forgetfulRuntime struct {
 	// superseded refuses heartbeats and hands out nothing, until the worker
 	// registers again. The registration's activities can still report.
 	superseded bool
+	// replaced refuses what another process with the worker's ID makes the
+	// Server refuse.
+	replaced bool
 
 	// forgetAt offers a workflow task, and forgets the worker at the request
 	// for that task that ends so.
@@ -85,6 +89,8 @@ func (runtime *forgetfulRuntime) ServeHTTP(w http.ResponseWriter, request *http.
 		answer(200, `{"worker_id":"owner","outcome":"deregistered","recovered_workflow_task_count":0,"registration_token":"`+fixtureFence+`"}`)
 	case path == "/worker/heartbeat" && runtime.superseded:
 		answer(409, `{"reason":"worker_registration_superseded","error":"Worker registration was fenced after its leases were recovered."}`)
+	case (path == "/worker/heartbeat" || strings.HasSuffix(path, "/deregister")) && runtime.replaced:
+		answer(409, `{"reason":"lease_credential_mismatch","message":"lease_credential_mismatch"}`)
 	case strings.HasSuffix(path, "/poll") && runtime.superseded:
 		answer(200, `{"task":null,"poll_status":"stale_worker_registration"}`)
 	case strings.HasSuffix(path, "/complete") && runtime.superseded:
@@ -243,6 +249,38 @@ func TestAnIdleSupersededWorkerRegistersAgain(t *testing.T) {
 	}
 	if err := awaitRunEnd(t, finished); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// If both processes registered again, they would take the ID from each other
+// for good. If the replaced one went on, it would take tasks that it can't answer.
+func TestAWorkerStopsWhenAnotherProcessRegistersItsID(t *testing.T) {
+	runtime, logs := &forgetfulRuntime{offer: true, arguments: encodeHistoryValue(t, []any{input{}})}, &lockedBuffer{}
+	running, cancelled := make(chan struct{}), make(chan error, 1)
+	_, finished := startForgottenWorker(t, runtime, 2, logs, func(ctx context.Context, _ input) (string, error) {
+		close(running)
+		<-ctx.Done()
+		cancelled <- context.Cause(ctx)
+		return "", ctx.Err()
+	})
+	<-running
+	runtime.locked(func() { runtime.replaced = true })
+	err := awaitRunEnd(t, finished)
+	var inUse *WorkerIDInUseError
+	if !errors.As(err, &inUse) || inUse.WorkerID != "owner" ||
+		err.Error() != `another process has registered the worker ID "owner", so this worker stops: give each worker process a WorkerID of its own` {
+		t.Fatalf("Run returned %v", err)
+	}
+	if cause := <-cancelled; !errors.As(cause, &inUse) {
+		t.Errorf("the activity was cancelled with %v", cause)
+	}
+	runtime.locked(func() {
+		if runtime.registrations != 1 {
+			t.Errorf("%d registrations, want 1", runtime.registrations)
+		}
+	})
+	if text := logs.String(); strings.Count(text, "another process has registered its worker ID") != 1 {
+		t.Fatal(text)
 	}
 }
 
