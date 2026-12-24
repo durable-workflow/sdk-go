@@ -687,8 +687,11 @@ func TestInProcessCleanupThatFails(t *testing.T) {
 		end     func(cancelled error) error
 		outcome string
 	}{
-		"returns the failure":      {func(error) error { return refused }, "failed"},
-		"joins both":               {func(cancelled error) error { return errors.Join(cancelled, refused) }, "failed"},
+		"returns the failure": {func(error) error { return refused }, "failed"},
+		"joins both":          {func(cancelled error) error { return errors.Join(cancelled, refused) }, "failed"},
+		"fails to compensate": {func(cancelled error) error {
+			return &workflow.SagaCompensationError{Cause: cancelled, Failures: []workflow.SagaCompensationFailure{{Name: "payment", RegistrationOrder: 1, Err: refused}}}
+		}, "failed"},
 		"wraps the cancellation":   {func(cancelled error) error { return fmt.Errorf("order 42: %w", cancelled) }, "completed"},
 		"returns the cancellation": {func(cancelled error) error { return cancelled }, "completed"},
 	} {
@@ -708,10 +711,10 @@ func TestInProcessCleanupThatFails(t *testing.T) {
 					t.Errorf("the replay of the outcome %s failed: %v", recorded, err)
 				}
 			}
-			// Server 3.76.0 recorded the joined errors as completed.
+			// Server 3.76.0 recorded the errors that carry the cancellation as completed.
 			other := map[string]string{"completed": "failed", "failed": "completed"}[test.outcome]
 			err = worker.ReplayExport(t.Context(), registry, []byte(strings.Replace(string(run.History), outcome, `"outcome":"`+other+`"`, 1)))
-			if (err == nil) != (name == "joins both") {
+			if (err == nil) != (name == "joins both" || name == "fails to compensate") {
 				t.Errorf("the replay of the outcome %s returned %v", other, err)
 			}
 		})

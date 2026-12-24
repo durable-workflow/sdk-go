@@ -15,6 +15,7 @@ import (
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	"go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/worker/internal/failure"
+	"go.durable-workflow.com/sdk/workflow"
 )
 
 const workflowTaskPath = "/api/worker/workflow-tasks"
@@ -483,8 +484,13 @@ const (
 // type, message and details, and a non-retryable decision anywhere in the
 // wrap chain is kept. Any other error closes the run as GoWorkflowFailure
 // with its error text, or with the SDK's name for an activity timeout or a
-// child workflow that closed without an application failure.
+// child workflow that closed without an application failure. A saga that failed
+// to undo a cancelled run closes it with the error of that compensation.
 func workflowRunFailure(err error) failure.Application {
+	var saga *workflow.SagaCompensationError
+	if errors.As(err, &saga) && len(saga.Failures) != 0 && onlyCancelled(saga.Cause) {
+		return workflowRunFailure(saga.Failures[0].Err)
+	}
 	// The Server trims these characters when it commits the failure.
 	const serverWhitespace = " \t\n\r\v\x00"
 	report, classified, reportErr := failure.ReportApplication(err)

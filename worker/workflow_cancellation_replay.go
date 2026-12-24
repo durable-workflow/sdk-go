@@ -634,11 +634,15 @@ func matchCancelledReplay(replayed replayResult, cancelled *cancellationReplay, 
 
 // onlyCancelled reports whether err is the cancellation of the run or of a
 // scope, also when it's wrapped. An error that joins it with another one, such
-// as a refund that failed, is a failed cleanup.
+// as a refund that failed, is a failed cleanup, and so is a saga whose
+// compensation failed.
 func onlyCancelled(err error) bool {
 	for err != nil {
 		if _, found := err.(*workflow.CancellationError); found {
 			return true
+		}
+		if _, found := err.(*workflow.SagaCompensationError); found {
+			return false
 		}
 		if joined, found := err.(interface{ Unwrap() []error }); found {
 			for _, member := range joined.Unwrap() {

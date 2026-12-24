@@ -135,8 +135,9 @@ type SagaCompensationFailure struct {
 // It unwraps to Cause only, so errors.Is and errors.As find the initiating
 // failure. A workflow that returns it fails its run with the type and message
 // of the initiating failure's *durableworkflow.ApplicationError, when it has
-// one. Read the
-// compensation failures from Failures. A *CancellationError returned by a
+// one. After a cancellation, the run closes as cancelled, and names the first
+// compensation failure as the error of its cleanup. Read all of them from
+// Failures. A *CancellationError returned by a
 // compensation is the exception: errors.Is and errors.As also find it, so a
 // cancellation delivered during compensation keeps the run's cancelled
 // outcome.

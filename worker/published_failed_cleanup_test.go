@@ -44,6 +44,11 @@ func TestPublishedServerRecordsHowACleanupEnds(t *testing.T) {
 			"enough (the cleanup failed: RefundRefused: the card is closed)"},
 		"joined": {func(ctx workflow.Context, cancelled error) error { return errors.Join(cancelled, failed(ctx)) }, 0, dw.ClosedReasonCleanupFailed,
 			"the card is closed"},
+		"saga": {func(ctx workflow.Context, cancelled error) error {
+			var saga workflow.Saga
+			saga.AddCompensation("payment", failed)
+			return saga.Compensate(ctx, cancelled)
+		}, 0, dw.ClosedReasonCleanupFailed, "enough (the cleanup failed: RefundRefused: the card is closed)"},
 		"too long": {func(ctx workflow.Context, _ error) error { return workflow.Sleep(ctx, time.Hour) }, 2 * time.Second, dw.ClosedReasonCleanupTimedOut, "enough"},
 	} {
 		for _, child := range []bool{false, true} {
