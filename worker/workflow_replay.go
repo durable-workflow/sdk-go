@@ -415,8 +415,8 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 			value := recover()
 			switch {
 			case r.fault != nil:
-				var uncovered *uncoveredStep
-				result = replayResult{err: r.fault, workflowReturnedError: errors.As(r.fault, &uncovered)}
+				var end endsRun
+				result = replayResult{err: r.fault, workflowReturnedError: errors.As(r.fault, &end)}
 			case r.suspended:
 				// A durable command has already been selected. The callback's
 				// subsequent unwinding cannot replace it.

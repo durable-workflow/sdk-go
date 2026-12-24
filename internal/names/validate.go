@@ -31,6 +31,11 @@ func TrimWire(name string) string {
 	})
 }
 
+// Edged reports whether the Server would remove something from the ends of
+// text. It then records another text than the workflow gave, and the next
+// replay finds a difference.
+func Edged(text string) bool { return TrimWire(text) != text }
+
 // MessageStreamSignal is the runtime signal that delivers inbound message
 // stream messages. Workflow code and clients can't declare or send it.
 const MessageStreamSignal = "__durable_workflow_message_stream"

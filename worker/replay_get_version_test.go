@@ -169,14 +169,14 @@ func TestGetVersionRefusesInvalidChangePoints(t *testing.T) {
 		reason string
 		text   string
 	}{
-		"empty ID":  {func(ctx workflow.Context) error { _, err := workflow.GetVersion(ctx, "", 0, 1); return err }, "version_change_id_invalid", ""},
-		"padded ID": {func(ctx workflow.Context) error { _, err := workflow.GetVersion(ctx, " a", 0, 1); return err }, "version_change_id_invalid", ""},
+		"empty ID":  {func(ctx workflow.Context) error { _, err := workflow.GetVersion(ctx, "", 0, 1); return err }, "", "must not be empty or have a space"},
+		"padded ID": {func(ctx workflow.Context) error { _, err := workflow.GetVersion(ctx, " a", 0, 1); return err }, "", "must not be empty or have a space"},
 		"empty range": {func(ctx workflow.Context) error { _, err := workflow.GetVersion(ctx, "a", 2, 1); return err },
-			"version_range_invalid", ""},
+			"", "version range 2..1 of change ID \"a\" is empty"},
 		"wide range": {func(ctx workflow.Context) error {
 			_, err := workflow.GetVersion(ctx, "a", 0, math.MaxInt32+1)
 			return err
-		}, "version_range_invalid", ""},
+		}, "", "outside 32-bit integers"},
 		"patched first": {func(ctx workflow.Context) error {
 			workflow.Patched(ctx, "a")
 			_, err := workflow.GetVersion(ctx, "a", workflow.DefaultVersion, 1)

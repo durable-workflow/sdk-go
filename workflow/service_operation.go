@@ -4,12 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
-	"strings"
 	"time"
 	"unicode/utf8"
 
 	"go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/names"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
@@ -334,5 +334,5 @@ func serviceOperation[In, Out any](ref durableworkflow.ServiceOperationRef[In, O
 }
 
 func validServiceText(text string) bool {
-	return text != "" && len(text) <= 255 && utf8.ValidString(text) && strings.TrimSpace(text) == text && !hasControl(text)
+	return text != "" && len(text) <= 255 && utf8.ValidString(text) && !names.Edged(text) && !hasControl(text)
 }

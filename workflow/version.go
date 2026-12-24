@@ -31,6 +31,9 @@ const DefaultVersion = -1
 // Each of these blocks replay until the run is repaired, and GetVersion
 // returns the failure.
 //
+// A change ID or a range that can never be recorded fails the run if the
+// call would record it as a new step.
+//
 // GetVersion shares Patched's replay rules: a marker recorded at this
 // position decides, and a committed workflow turn without a marker takes
 // DefaultVersion. A change ID belongs to either Patched or GetVersion, not

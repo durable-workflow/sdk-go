@@ -26,6 +26,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   options of an activity. Until now the worker refused the task again and again, and the run stood still. A run that
   stands still for this reason goes on with this version: it fails, or your workflow handles the error.
 
+- **A name that the Server would change no longer leaves a run standing.** The Server removes spaces at the ends of a name,
+  also ones that you can't see, such as a zero-width space. The next replay then found another name.
+  - A condition key, the workflow or run ID of `SignalExternalWorkflow`, and the names of a service operation: the call
+    returns an error.
+  - A change ID of `Patched` or `GetVersion`, also an empty one, and a version range that is empty: the run fails at
+    this line. `GetVersion` ends the run, too, instead of returning the error, because a workflow that handles it would take
+    another path on replay. A run that has already passed the line isn't affected.
+
 ### Removed
 
 - `worker.ReplayOptions.ConditionBindings` and `interop.ConditionBinding`. They applied only to the conditions of
