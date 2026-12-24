@@ -204,7 +204,7 @@ func TestPublishedDevServerRunsCancellationScopes(t *testing.T) {
 	t.Run("run cancellation leaves a shielded scope running", func(t *testing.T) {
 		handle := start("shielded")
 		waitForStatus(ctx, t, handle, dw.RunStatusWaiting)
-		if _, err := handle.RequestCancellation(ctx, client.CancellationOptions{Reason: "stop the run"}); err != nil {
+		if _, err := handle.Cancel(ctx, client.CancelOptions{Reason: "stop the run"}); err != nil {
 			t.Fatal(err)
 		}
 		select {

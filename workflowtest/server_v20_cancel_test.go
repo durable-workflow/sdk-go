@@ -12,8 +12,8 @@ import (
 	"go.durable-workflow.com/sdk/workflow"
 )
 
-// Handle.Cancel closes a waiting run at once on the pinned dev server, which
-// records CancelRequested and WorkflowCancelled, and refuses a closed run
+// Cancel ends the wait of a run, which then closes as cancelled. A second
+// Cancel returns the first receipt, and a terminated run is refused
 // (sdk-go#449).
 func TestPublishedDevServerCancelsARun(t *testing.T) {
 	server, sdk, ctx := requireDevServer(t)
@@ -38,7 +38,7 @@ func TestPublishedDevServerCancelsARun(t *testing.T) {
 	waitForStatus(ctx, t, handle, dw.RunStatusWaiting)
 
 	receipt, err := handle.Cancel(ctx, client.CancelOptions{Reason: "customer withdrew"})
-	if err != nil || receipt.CommandID == "" {
+	if err != nil || receipt.RequestID == "" {
 		t.Fatalf("cancel = %+v, %v", receipt, err)
 	}
 	var failure *client.Error
@@ -49,16 +49,17 @@ func TestPublishedDevServerCancelsARun(t *testing.T) {
 		t.Fatalf("describe after cancel = %+v, %v", description, err)
 	}
 	export := exportRun(ctx, t, server, handle.WorkflowID, handle.RunID)
-	requested, cancelled := historyEvents(t, export, "CancelRequested"), historyEvents(t, export, "WorkflowCancelled")
+	requested, cancelled := historyEvents(t, export, "CooperativeCancellationRequested"), historyEvents(t, export, "WorkflowCancelled")
 	if len(requested) != 1 || len(cancelled) != 1 || !strings.Contains(requested[0], `"customer withdrew"`) {
-		t.Fatalf("history has %v and %v, want one CancelRequested with the reason and one WorkflowCancelled", requested, cancelled)
+		t.Fatalf("history has %v and %v, want one CooperativeCancellationRequested with the reason and one WorkflowCancelled", requested, cancelled)
 	}
 	keepExport(t, "cancel", export)
 	if err := worker.ReplayExport(ctx, &registry, export); err != nil {
 		t.Fatalf("replay the cancelled run: %v", err)
 	}
-	_, err = handle.Cancel(ctx, client.CancelOptions{})
-	requireRefusal(t, err, http.StatusConflict, "run_not_active")
+	if again, err := handle.Cancel(ctx, client.CancelOptions{}); err != nil || !again.Duplicate || again.RequestID != receipt.RequestID {
+		t.Fatalf("second cancel = %+v, %v, want the first receipt", again, err)
+	}
 
 	// A terminated run's export replays the same way.
 	terminated, err := client.Start(ctx, sdk, flow, client.StartOptions{WorkflowID: "cancel-2", TaskQueue: queue}, dw.Unit{})
@@ -77,4 +78,6 @@ func TestPublishedDevServerCancelsARun(t *testing.T) {
 	if err := worker.ReplayExport(ctx, &registry, export); err != nil {
 		t.Fatalf("replay the terminated run: %v", err)
 	}
+	_, err = terminated.Cancel(ctx, client.CancelOptions{})
+	requireRefusal(t, err, http.StatusConflict, "run_not_active")
 }

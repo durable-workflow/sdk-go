@@ -310,7 +310,7 @@ func TestPublishedDevServerRunsPreparedLocalActivities(t *testing.T) {
 		t.Run("scope cancelled while a local activity runs under "+policy, func(t *testing.T) {
 			handle := start(policy)
 			awaitStart(policy)
-			if _, err := handle.RequestCancellation(ctx, client.CancellationOptions{Reason: "stop"}); err != nil {
+			if _, err := handle.Cancel(ctx, client.CancelOptions{Reason: "stop"}); err != nil {
 				t.Fatal(err)
 			}
 			var closed *client.Error

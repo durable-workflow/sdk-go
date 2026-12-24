@@ -272,7 +272,7 @@ func TestPublishedDevServerCallsServiceOperations(t *testing.T) {
 
 	cancelled := start("cancel", "")
 	waitForCall(cancelled)
-	if _, err := cancelled.RequestCancellation(ctx, client.CancellationOptions{Reason: "caller stops", CleanupTimeout: time.Minute}); err != nil {
+	if _, err := cancelled.Cancel(ctx, client.CancelOptions{Reason: "caller stops", CleanupTimeout: time.Minute}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := cancelled.Result(ctx); err == nil {

@@ -22,7 +22,9 @@ func TestPublishedDevServerAppliesParallelFailurePolicies(t *testing.T) {
 	flow := dw.Workflow[note, string](queue)
 	work := dw.Activity[note, string](queue + ".work")
 	call := func(text string) func(workflow.Context) (string, error) {
-		return func(ctx workflow.Context) (string, error) { return workflow.CallActivity(ctx, work, note{Text: text}) }
+		return func(ctx workflow.Context) (string, error) {
+			return workflow.CallActivityWithOptions(ctx, work, note{Text: text}, oneAttempt)
+		}
 	}
 	sleep := func(duration time.Duration) func(workflow.Context) (string, error) {
 		return func(ctx workflow.Context) (string, error) { return "slept", workflow.Sleep(ctx, duration) }
@@ -67,11 +69,11 @@ func TestPublishedDevServerAppliesParallelFailurePolicies(t *testing.T) {
 				})
 			return describe(outcomes), err
 		case "settle-futures":
-			failing, err := workflow.PrepareActivity(work, note{Text: "fail"})
+			failing, err := workflow.PrepareActivityWithOptions(work, note{Text: "fail"}, oneAttempt)
 			if err != nil {
 				return "", err
 			}
-			passing, err := workflow.PrepareActivity(work, note{Text: "ok"})
+			passing, err := workflow.PrepareActivityWithOptions(work, note{Text: "ok"}, oneAttempt)
 			if err != nil {
 				return "", err
 			}
