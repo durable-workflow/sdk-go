@@ -80,7 +80,6 @@ func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, v
 			waits = true
 			wait, err := newConditionWait(member.Condition, member.Predicate, source)
 			if err != nil {
-				r.fault = err
 				return result, err
 			}
 			condition = &selectionCondition{conditionWait: wait, member: index, position: len(leaves) - 1}
@@ -94,7 +93,6 @@ func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, v
 		if leaf.Kind == "timer" {
 			delay, err := r.timerDelay(leaf.Delay)
 			if err != nil {
-				r.fault = err
 				return result, err
 			}
 			delays[index] = delay
