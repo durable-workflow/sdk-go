@@ -3,8 +3,8 @@ module go.durable-workflow.com/sdk/integrations/laravel
 go 1.27
 
 require (
-	go.durable-workflow.com/sdk v1.0.0
-	go.durable-workflow.com/sdk/workflowtest v1.0.0
+	go.durable-workflow.com/sdk v1.27.0
+	go.durable-workflow.com/sdk/workflowtest v1.19.23
 	go.laravel.com v0.4.0
 )
 

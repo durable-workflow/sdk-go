@@ -91,7 +91,8 @@ laravel durable-workflow:work
 
 The command also accepts `--queue`, `--poll-timeout` and `--worker-id`. It prints
 `Registered and polling` with the advertised handler names once the Server
-accepts registration. The command runs the application's scheduled ticks. When
+accepts registration. While the Server doesn't answer, the log says so and the
+worker tries again. The command runs the application's scheduled ticks. When
 Laravel cancels the command context, the Go SDK stops polling and gives accepted
 work up to `SERVER_SHUTDOWN_TIMEOUT` to finish before deregistering. Wait for the
 old command to exit before starting a replacement.
@@ -164,7 +165,7 @@ Configure an update answer with `SetUpdateResult` and use `AssertUpdated` or
 `Updates` to inspect the admission. The fake stores the answer at admission.
 Repeating the same request key and input returns the same update ID and result.
 
-For `run.RequestCancellation`, use `AssertCancellationRequested` or
+For `run.Cancel`, use `AssertCancellationRequested` or
 `AssertCancellationNotRequested` with the workflow and run IDs. Use `Cancellations`
 to inspect the reason, cleanup timeout, and receipt. Duplicate requests to the
 current run retain the first receipt. The fake records admission only.

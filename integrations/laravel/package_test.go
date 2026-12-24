@@ -102,14 +102,16 @@ func TestWorkerRefusesInvalidPollOverrideOrEmptyRegistry(t *testing.T) {
 	}
 }
 
-func TestWorkerExplainsStartupRefusalsWithoutAnnouncingReadiness(t *testing.T) {
+// A refused credential ends the command and says what to check. A worker waits
+// for a Server that isn't there yet, until it's stopped.
+func TestWorkerWithoutARegistrationNeverAnnouncesReadiness(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		stop bool
 		hint string
 	}{
 		{"refused credential", false, "Check DURABLE_WORKFLOW_WORKER_TOKEN or DURABLE_WORKFLOW_AUTH_TOKEN"},
-		{"stopped runtime", true, "Start dw server:start-dev or set DURABLE_WORKFLOW_SERVER_URL"},
+		{"stopped runtime", true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -131,7 +133,13 @@ func TestWorkerExplainsStartupRefusalsWithoutAnnouncingReadiness(t *testing.T) {
 			}
 			var output bytes.Buffer
 			terminal := console.New(nil, &output, &output)
-			if err := app.Call(t.Context(), terminal, "durable-workflow:work"); err == nil || !strings.Contains(err.Error(), tc.hint) {
+			ctx, stop := context.WithTimeout(t.Context(), 2*time.Second)
+			defer stop()
+			err = app.Call(ctx, terminal, "durable-workflow:work")
+			if tc.stop && (err != nil || ctx.Err() == nil) {
+				t.Fatalf("worker command = %v before it was stopped", err)
+			}
+			if !tc.stop && (err == nil || !strings.Contains(err.Error(), tc.hint)) {
 				t.Fatalf("worker command = %v, want %q", err, tc.hint)
 			}
 			if strings.Contains(output.String(), "Registered and polling") {

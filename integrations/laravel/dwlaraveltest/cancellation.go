@@ -16,8 +16,8 @@ import (
 type Cancellation struct {
 	WorkflowID string
 	RunID      string
-	Options    client.CancellationOptions
-	Receipt    client.CancellationReceipt
+	Options    client.CancelOptions
+	Receipt    client.CancelReceipt
 }
 
 // Cancellations returns admitted cancellation requests in order. Duplicate
@@ -89,8 +89,8 @@ func (f *Fake) requestCancellation(body io.Reader, workflowID, runID string) (*h
 	cancellation := Cancellation{
 		WorkflowID: workflowID,
 		RunID:      runID,
-		Options:    client.CancellationOptions{Reason: request.Reason, CleanupTimeout: cleanupTimeout},
-		Receipt: client.CancellationReceipt{
+		Options:    client.CancelOptions{Reason: request.Reason, CleanupTimeout: cleanupTimeout},
+		Receipt: client.CancelReceipt{
 			RequestID:       "fake-cancellation-" + strconv.Itoa(len(f.cancellations)+1),
 			RequestedAt:     now,
 			CleanupDeadline: now.Add(budget),

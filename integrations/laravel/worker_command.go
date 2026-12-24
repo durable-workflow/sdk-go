@@ -124,17 +124,10 @@ func workerShutdownContext(parent context.Context, signals <-chan os.Signal) (co
 
 func workerError(err error) error {
 	var refusal *client.Error
-	if !errors.As(err, &refusal) {
-		return err
-	}
-	switch {
-	case refusal.StatusCode == http.StatusUnauthorized || refusal.StatusCode == http.StatusForbidden:
+	if errors.As(err, &refusal) && (refusal.StatusCode == http.StatusUnauthorized || refusal.StatusCode == http.StatusForbidden) {
 		return fmt.Errorf("%w. Check %s or %s", err, workerTokenVariable, sharedTokenVariables[0])
-	case refusal.Code == "request_failed":
-		return fmt.Errorf("%w. Start dw server:start-dev or set %s", err, runtimeVariable)
-	default:
-		return err
 	}
+	return err
 }
 
 // pollTimeout converts the command's whole-second setting, where zero asks
