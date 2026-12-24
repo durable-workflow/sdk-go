@@ -10,13 +10,14 @@ import (
 	"net/url"
 	"time"
 
-	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/transport"
 )
 
 // ActivityProgress is optional progress to record for the current activity
 // attempt. Current and Total can point to zero. Details accepts a JSON object
 // or array. A zero ActivityProgress records a heartbeat with no progress fields.
+// With a payload Protector, Details stays in the worker, because it would be
+// readable on the Server; a later attempt then finds none.
 type ActivityProgress struct {
 	Message string          `json:"message,omitempty"`
 	Current *float64        `json:"current,omitempty"`
@@ -41,6 +42,8 @@ type activityHeartbeats struct {
 	requests  chan<- activityHeartbeatRequest
 	maxBytes  int
 	protected bool
+	// detailsLeftOut logs that a protected heartbeat leaves without its details.
+	detailsLeftOut func()
 	// local collects the reports of a local activity attempt, which the
 	// worker sends with its workflow task.
 	local *localHeartbeats
@@ -73,7 +76,8 @@ func RecordActivityHeartbeat(ctx context.Context, progress ActivityProgress) err
 		return heartbeats.prepared.record(ctx, progress)
 	}
 	if heartbeats.protected && len(progress.Details) != 0 {
-		return &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported, Message: "protected activity heartbeat does not support details"}
+		progress.Details = nil
+		heartbeats.detailsLeftOut()
 	}
 	body, err := encodeActivityHeartbeat(heartbeats.fence, progress, heartbeats.maxBytes)
 	if err != nil {

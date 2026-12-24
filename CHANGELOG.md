@@ -90,6 +90,10 @@ longer has the route of `RequestCancellation`.
   step and says that payload protection doesn't cover it. Until now the worker tried the workflow
   task again without end. The workflow can't handle the error, so compensation for its earlier steps
   doesn't run.
+- With a payload `Protector`, an activity or a workflow that fails with `Details`, or an activity that
+  panics, is now reported, without the details. Until now nothing was reported: the activity ran
+  again and again, and the workflow never ended. A heartbeat with `Details` returned an error; now
+  it's sent without them, and a later attempt finds none. The worker logs both once.
 - With `AllowPlainRead`, a run that did such a step before you turned protection on goes on. The same
   is true for a recorded failure with details. Until now, both stopped the run.
 - When the Server refuses a worker because its SDK is too old, the error now says which release it

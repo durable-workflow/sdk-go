@@ -48,11 +48,12 @@ to retain a reference.
 A workflow with protection can't run local activities, signal other workflows,
 call Nexus operations or use workflow and message streams. The run ends at such
 a call, and the error names the step. The workflow can't handle that error, so
-compensation for its earlier steps doesn't run. The reason that a workflow gives to `CancellationScope.Cancel` isn't sent,
-and the worker logs that once. The reason of a client's `Handle.Cancel` isn't
+compensation for its earlier steps doesn't run. The reason that a workflow gives
+to `CancellationScope.Cancel` isn't sent, and the worker logs that once. The reason of a client's `Handle.Cancel` isn't
 encrypted, because operators see it in Waterline and `dw`.
 
-Protected activity heartbeats and protected failure reports do not accept
-details. Workflow and command identifiers, search fields, memo, labels, and
-error text remain metadata. Strict FIPS-only mode refuses XChaCha20-Poly1305
+The details of an error stay in the worker, which logs that once: a failed
+activity or workflow is reported with its type and message only. A heartbeat is
+sent without its details too, so a later attempt finds none. Workflow and command identifiers, search fields, memo, labels,
+heartbeat messages and error text remain metadata. Strict FIPS-only mode refuses XChaCha20-Poly1305
 when the keyring is constructed.

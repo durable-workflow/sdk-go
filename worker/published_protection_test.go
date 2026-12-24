@@ -488,3 +488,81 @@ func TestPublishedServerReturnsProtectedAnswers(t *testing.T) {
 		t.Fatalf("the later read answered %q, %v\n%s", got, err, logged.String())
 	}
 }
+
+// TestPublishedServerLeavesOutProtectedDetails fails activities and a workflow
+// with details that would be readable on the Server.
+func TestPublishedServerLeavesOutProtectedDetails(t *testing.T) {
+	endpoint, token := os.Getenv("DW_TEST_SERVER_URL"), os.Getenv("DW_TEST_SERVER_TOKEN")
+	if endpoint == "" {
+		t.Skip("set DW_TEST_SERVER_URL and DW_TEST_SERVER_TOKEN to run against a published Server image")
+	}
+	type input struct {
+		Case string `json:"case"`
+	}
+	const secret = "card 4111"
+	refused := &dw.ApplicationError{Type: "Refused", Message: "refused", NonRetryable: true, Details: map[string]string{"card": secret}}
+	step := dw.Activity[input, string]("step")
+	codec := payload.Codec{Protector: frameProtector{}}
+	for name, want := range map[string]string{
+		"activity":  "refused",
+		"panic":     "out of paper",
+		"heartbeat": "",
+		"workflow":  "refused",
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			queue := "details-" + strings.ToLower(rand.Text())
+			flow := dw.Workflow[input, string](queue)
+			var registry worker.Registry
+			if err := errors.Join(
+				worker.RegisterWorkflow(&registry, flow, func(ctx workflow.Context, in input) (string, error) {
+					if in.Case == "workflow" {
+						return "", refused
+					}
+					return workflow.CallActivityWithOptions(ctx, step, in, workflow.ActivityOptions{RetryPolicy: &workflow.ActivityRetryPolicy{MaxAttempts: map[string]int{"panic": 1}[in.Case]}})
+				}),
+				worker.RegisterActivity(&registry, step, func(ctx context.Context, in input) (string, error) {
+					switch in.Case {
+					case "panic":
+						panic("out of paper")
+					case "heartbeat":
+						return "went on", worker.RecordActivityHeartbeat(ctx, worker.ActivityProgress{Details: []byte(`{"card":"` + secret + `"}`)})
+					}
+					return "", refused
+				}),
+			); err != nil {
+				t.Fatal(err)
+			}
+			sdk, err := client.New(client.Config{Endpoint: endpoint, Token: token, Namespace: "default", PayloadCodec: codec})
+			if err != nil {
+				t.Fatal(err)
+			}
+			run, err := client.Start(ctx, sdk, flow, client.StartOptions{WorkflowID: queue, TaskQueue: queue}, input{Case: name})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var logged lockedBuffer
+			running := worker.New(&registry, worker.Config{Endpoint: endpoint, Token: token, Namespace: "default", TaskQueue: queue, WorkerID: queue,
+				PayloadCodec: codec, Logger: slog.New(slog.NewTextHandler(&logged, nil))})
+			workerCtx, stop := context.WithCancel(context.Background())
+			stopped := make(chan struct{})
+			go func() { defer close(stopped); _ = running.Run(workerCtx) }()
+			defer func() { stop(); <-stopped }()
+			result, err := run.Result(ctx)
+			if want == "" && (err != nil || result != "went on") || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+				t.Fatalf("the run ended with %q, %v\n%s", result, err, logged.String())
+			}
+			if strings.Count(logged.String(), "without its details") != 1 {
+				t.Fatalf("the worker logged %s", logged.String())
+			}
+			history, err := run.ExportPortableHistory(ctx, client.PortableHistoryOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(history, []byte("4111")) || bytes.Contains(history, []byte("goroutine")) {
+				t.Fatalf("the history has the details: %s", history)
+			}
+		})
+	}
+}

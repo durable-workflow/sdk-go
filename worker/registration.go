@@ -265,6 +265,8 @@ type Registration struct {
 	payloadLimits   workerPayloadLimits
 	payloadCodec    payload.Codec
 	reasonLeftOut   sync.Once
+	detailsLeftOut  sync.Once
+	progressLeftOut sync.Once
 	namespace       string
 	externalPayload transport.ExternalPayloadTransport
 	payloadStorage  transport.ExternalPayloadNamespace

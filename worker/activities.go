@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"go.durable-workflow.com/sdk"
-	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/tracewire"
 	"go.durable-workflow.com/sdk/internal/transport"
 	"go.durable-workflow.com/sdk/payload"
@@ -209,7 +208,7 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 		heartbeats := make(chan activityHeartbeatRequest)
 		activityContext = context.WithValue(activityContext, activityHeartbeatKey{}, activityHeartbeats{
 			activity: activityContext, fence: claim.fence(), requests: heartbeats,
-			maxBytes: r.payloadLimits.payload(), protected: r.payloadCodec.Protector != nil,
+			maxBytes: r.payloadLimits.payload(), protected: r.payloadCodec.Protector != nil, detailsLeftOut: r.leaveOutHeartbeatDetails,
 		})
 		stopObservation := r.watchActivity(activityContext, claim, cancelActivity, heartbeats)
 		var stopped bool
@@ -427,13 +426,11 @@ func classifyActivityFailure(failed error) (report failure.Application, classifi
 
 func (r *Registration) failActivity(ctx context.Context, claim *activityClaim, failed error, interrupted bool) error {
 	protected := r.payloadCodec.Protector != nil
-	if protected {
-		classified, _ := failure.ClassifyApplication(failed)
-		if classified != nil && classified.Details != nil {
-			return &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported, Message: "protected activity failure does not support details"}
-		}
-	}
 	report, classified, applicationReport := classifyActivityFailure(failed)
+	if protected && report.Details != nil {
+		report.Details = nil
+		r.leaveOutDetails()
+	}
 	if interrupted && !classified {
 		lost := &durableworkflow.ApplicationError{
 			Type: "worker_lost", Message: "The worker stopped before the activity produced an outcome",

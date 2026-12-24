@@ -332,21 +332,6 @@ func TestProtectedActivityOffloadKeepsTheClaimAndSealedBytes(t *testing.T) {
 	}
 }
 
-func TestProtectedActivityRefusesUnsupportedDetailsBeforeReporting(t *testing.T) {
-	t.Parallel()
-
-	unsupported := &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported}
-	r := Registration{payloadCodec: payload.Codec{Protector: &commandPayloadProtector{}}}
-	failed := &durableworkflow.ApplicationError{Type: "class", Message: "failed", Details: map[string]string{"secret": "value"}}
-	if err := r.failActivity(t.Context(), &activityClaim{}, failed, false); !errors.Is(err, unsupported) {
-		t.Fatalf("activity failure details returned %v", err)
-	}
-	ctx := context.WithValue(t.Context(), activityHeartbeatKey{}, activityHeartbeats{protected: true})
-	if err := RecordActivityHeartbeat(ctx, ActivityProgress{Details: json.RawMessage(`{"secret":"value"}`)}); !errors.Is(err, unsupported) {
-		t.Fatalf("activity heartbeat details returned %v", err)
-	}
-}
-
 func TestReferencedActivityInputIsVerifiedBeforeCallback(t *testing.T) {
 	t.Parallel()
 

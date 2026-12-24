@@ -43,8 +43,13 @@ func (r *Registration) prepareWorkflowCommands(commands []workflowCommand) error
 			})
 		}
 		arguments, result := workflowCommandBoundaries(command.Type)
-		if (command.Arguments != nil && arguments == "") || (command.Result != nil && result == "") ||
-			(command.Exception != nil && command.Exception.Details != nil) {
+		if command.Exception != nil && command.Exception.Details != nil {
+			failed := *command.Exception
+			failed.Details = nil
+			command.Exception = &failed
+			r.leaveOutDetails()
+		}
+		if (command.Arguments != nil && arguments == "") || (command.Result != nil && result == "") {
 			return &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported, Message: "workflow command has an unsupported payload boundary"}
 		}
 		var err error
@@ -63,6 +68,22 @@ func (r *Registration) prepareWorkflowCommands(commands []workflowCommand) error
 		}
 	}
 	return nil
+}
+
+// leaveOutDetails logs once that failures are reported without their details,
+// which would be readable on the Server.
+func (r *Registration) leaveOutDetails() {
+	r.detailsLeftOut.Do(func() {
+		r.logger.Warn("Go worker reported a failure without its details, because payload protection doesn't cover them",
+			"worker_id", r.workerID)
+	})
+}
+
+func (r *Registration) leaveOutHeartbeatDetails() {
+	r.progressLeftOut.Do(func() {
+		r.logger.Warn("Go worker sent an activity heartbeat without its details, because payload protection doesn't cover them",
+			"worker_id", r.workerID)
+	})
 }
 
 func (r *Registration) offloadsWorkflowResult(kind string, result *avroEnvelope) bool {
