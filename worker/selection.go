@@ -167,7 +167,7 @@ func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, v
 		(history.resolvedAt == 0 || history.resolvedAt >= cancel.request) {
 		return result, r.requestGroupCancellation(base, len(leaves))
 	}
-	span := selectionSpan(r.steps, r.cursor)
+	span := len(leaves)
 	if condition != nil {
 		condition.step = history.condition - 1
 	}
@@ -217,11 +217,7 @@ func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, v
 // decidedByCondition reports whether the condition member is already true when
 // the selection begins. It then wins, and nothing else starts.
 func (r *workflowReplay) decidedByCondition(condition *selectionCondition, base int) (bool, error) {
-	condition.ordinal = r.nextCondition
-	r.nextCondition++
-	if err := r.beginCondition(); err != nil {
-		return false, err
-	}
+	r.beginCondition()
 	if r.recordsCondition(condition.conditionWait) {
 		condition.step = r.cursor
 		if r.steps[r.cursor].resolved.IsZero() {
@@ -232,7 +228,7 @@ func (r *workflowReplay) decidedByCondition(condition *selectionCondition, base 
 		}
 		return true, r.advance(r.now)
 	}
-	if r.recordsSelection(condition, base) {
+	if r.recordsSelection(base) {
 		return false, nil
 	}
 	holds, err := r.conditionHolds(condition.conditionWait, rootScope)

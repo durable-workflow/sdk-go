@@ -11,8 +11,7 @@ import (
 	"go.durable-workflow.com/sdk/workflow"
 )
 
-// The workflow that recorded the Native 3.67.0 scoped outcome window
-// exports in testdata (#426). See testdata/README.md.
+// The workflow of the scoped outcome window exports (#426).
 
 type windowInput struct {
 	Case string
@@ -153,14 +152,14 @@ func windowSequence(t *testing.T, events []map[string]any, kind string) int {
 	return int(exportNumber(matched[0]["sequence"]))
 }
 
-// Native 3.67.0 records a scoped member's outcome after an update handler's
+// The Server records a scoped member's outcome after an update handler's
 // scope cancellation request and before the scope's delivery (#426). Each
 // await returns the scope's cancellation, which the recorded result
 // confirms, and the workflow continues outside the scope.
-func TestNative367ScopedOutcomeWindowExportsReplay(t *testing.T) {
+func TestScopedOutcomeWindowExportsReplay(t *testing.T) {
 	for name, outcome := range windowCases {
 		t.Run(name, func(t *testing.T) {
-			export := native367Export(t, "scope-window-"+name)
+			export := recordedExport(t, "scope-window-"+name)
 			if err := ReplayExport(t.Context(), windowRegistry(t, windowScoped), export); err != nil {
 				t.Fatalf("replay: %v", err)
 			}
@@ -182,11 +181,11 @@ func TestNative367ScopedOutcomeWindowExportsReplay(t *testing.T) {
 // The delivering task of each window export, replayed as a live claim. It
 // reads the outcome recorded in the window and still asks to deliver at the
 // member. After the delivery it schedules the echo activity.
-func TestNative367ScopedOutcomeWindowClaims(t *testing.T) {
+func TestScopedOutcomeWindowClaims(t *testing.T) {
 	for name, outcome := range windowCases {
 		t.Run(name, func(t *testing.T) {
-			fixture := loadRecordedRun(t, "testdata/native-3.67.0-scope-window-"+name+"-export.json", windowRegistry(t, windowScoped))
-			events := exportEvents(t, native367Export(t, "scope-window-"+name))
+			fixture := loadRecordedRun(t, recordedPath("scope-window-"+name), windowRegistry(t, windowScoped))
+			events := exportEvents(t, recordedExport(t, "scope-window-"+name))
 			delivered := windowSequence(t, events, "CancellationScopeDelivered")
 			for end := windowSequence(t, events, outcome); end < delivered; end++ {
 				delivering := fixture.replay(t, end)
@@ -206,14 +205,14 @@ func TestNative367ScopedOutcomeWindowClaims(t *testing.T) {
 
 // An outcome in the window must name the open member. Replay refuses one
 // moved to the scope's opening or to the update's request step.
-func TestNative367ScopedOutcomeWindowRefusesAnotherSequence(t *testing.T) {
+func TestScopedOutcomeWindowRefusesAnotherSequence(t *testing.T) {
 	for name, outcome := range windowCases {
 		if outcome == "SignalReceived" {
 			continue // a receipt names its wait, not a sequence
 		}
 		for _, sequence := range []string{"1", "3"} {
 			t.Run(name+" at "+sequence, func(t *testing.T) {
-				changed := editScopeExport(t, native367Export(t, "scope-window-"+name), func(body map[string]any) {
+				changed := editScopeExport(t, recordedExport(t, "scope-window-"+name), func(body map[string]any) {
 					editEvent(body, outcome, func(payload map[string]any) { payload["sequence"] = json.Number(sequence) })
 				})
 				err := ReplayExport(t.Context(), windowRegistry(t, windowScoped), changed)

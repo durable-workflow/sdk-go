@@ -93,22 +93,3 @@ func TestProtectionLeavesOutTheReasonOfAScopeCancellation(t *testing.T) {
 		}
 	}
 }
-
-// Before Server 3.77.0, the worker refused these steps in a cleanup.
-func TestAStepThatAnOldCleanupRefusedStaysRefused(t *testing.T) {
-	t.Parallel()
-	external := func(step replayStep) bool { return step.external != nil }
-	for name, test := range map[string]struct {
-		replay  workflowReplay
-		refused bool
-	}{
-		"another step is recorded": {workflowReplay{cancellationApplied: true, steps: []replayStep{{}}}, true},
-		"the step is recorded":     {workflowReplay{cancellationApplied: true, steps: []replayStep{{external: &externalSignalStep{}}}}, false},
-		"a new step":               {workflowReplay{cancellationApplied: true}, false},
-		"before the cancellation":  {workflowReplay{steps: []replayStep{{}}}, false},
-	} {
-		if test.replay.refusedInOldCleanup(external) != test.refused {
-			t.Errorf("%s: refused = %t", name, !test.refused)
-		}
-	}
-}

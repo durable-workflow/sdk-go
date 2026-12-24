@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
@@ -12,9 +11,7 @@ import (
 	"go.durable-workflow.com/sdk/workflow"
 )
 
-// The workflow that recorded the Native 3.63.0 scoped wait exports in
-// testdata (#393), and the Native 3.63.2 kept signal exports (#402). See
-// testdata/README.md.
+// The workflow of the scoped wait exports (#393).
 type scopeWaitInput struct {
 	Case  string
 	Value string
@@ -106,11 +103,11 @@ func scopeWaitScoped(ctx workflow.Context, in scopeWaitInput) (string, error) {
 			return "", err
 		}
 		return "late got=" + signal.Value, nil
-	case "kept", "kept-next":
-		// A go signal is received for the scope's wait just before the
-		// update cancels the scope (#402). The wait returns the
-		// cancellation and keeps the signal, so the next wait of its name
-		// takes the next signal. kept-next waits once more.
+	case "kept":
+		// A go signal arrives between the update's request to cancel the
+		// scope and the scope's delivery (#402). The wait returns the
+		// cancellation. The next wait of its name takes the signal, and the
+		// one after it the next signal.
 		err := scoped(func(ctx workflow.Context, _ *workflow.CancellationScope) error {
 			_, err := workflow.AwaitSignal(ctx, scopeWaitGo)
 			return err
@@ -123,14 +120,11 @@ func scopeWaitScoped(ctx workflow.Context, in scopeWaitInput) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if in.Case == "kept" {
-			return "kept reason=" + cancelled.Reason + " got=" + signal.Value, nil
-		}
 		next, err := workflow.AwaitSignal(ctx, scopeWaitGo)
 		if err != nil {
 			return "", err
 		}
-		return "kept-next reason=" + cancelled.Reason + " got=" + signal.Value + " next=" + next.Value, nil
+		return "kept reason=" + cancelled.Reason + " got=" + signal.Value + " next=" + next.Value, nil
 	case "self":
 		// The body cancels its own scope before its signal wait opens.
 		err := scoped(func(ctx workflow.Context, scope *workflow.CancellationScope) error {
@@ -229,15 +223,5 @@ func scopeWaitRegistry(t *testing.T, scoped func(workflow.Context, scopeWaitInpu
 
 func scopeWaitExport(t *testing.T, name string) []byte {
 	t.Helper()
-	return scopeWaitExportAt(t, "3.63.0", name)
-}
-
-// scopeWaitExportAt reads the scoped wait export of a Native release.
-func scopeWaitExportAt(t *testing.T, release, name string) []byte {
-	t.Helper()
-	export, err := os.ReadFile("testdata/native-" + release + "-scope-wait-" + name + "-export.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return export
+	return recordedExport(t, "scope-wait-"+name)
 }

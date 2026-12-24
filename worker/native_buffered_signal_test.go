@@ -30,7 +30,7 @@ var (
 	bufferedSignalNote    = durableworkflow.Signal[bufferedSignalOrder]("note")
 	bufferedSignalExports = map[string]string{
 		"signal before the first wait and during a timer": "testdata/native-3.56.0-early-sleep-export.json",
-		"condition signals before the condition opens":    "testdata/native-3.56.0-early-condition-sleep-export.json",
+		"condition signals before the condition opens":    recordedPath("early-condition-sleep"),
 		"signal-with-start that reuses the open run":      "testdata/native-3.56.0-sws-reuse-export.json",
 	}
 )

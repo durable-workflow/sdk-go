@@ -93,9 +93,6 @@ func (r *workflowReplay) signalExternal(signal workflowcontext.ExternalSignal, s
 	if err := r.canRun(); err != nil {
 		return workflowcontext.ExternalSignalOutcome{}, err
 	}
-	if r.refusedInOldCleanup(func(step replayStep) bool { return step.external != nil }) {
-		return workflowcontext.ExternalSignalOutcome{}, errors.New("external signals are unavailable while the workflow cleans up after cancellation")
-	}
 	if r.cursor == len(r.steps) {
 		if err := r.refuseUncovered("signals to other workflows", "send"); err != nil {
 			return workflowcontext.ExternalSignalOutcome{}, err

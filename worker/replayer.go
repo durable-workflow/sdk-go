@@ -15,7 +15,6 @@ import (
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	"go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/worker/internal/failure"
-	"go.durable-workflow.com/sdk/worker/interop"
 )
 
 type exportedHistoryEvent struct {
@@ -79,10 +78,6 @@ type ReplayOptions struct {
 	// It is required when PayloadCodec has a Protector. Supply it from trusted
 	// configuration. Replay does not derive it from the export.
 	PayloadNamespace string
-	// ConditionBindings associate recorded predicates with equivalent Go
-	// predicates for this offline replay. Each binding matches one occurrence
-	// and its recorded fingerprint.
-	ConditionBindings []interop.ConditionBinding
 	// SigningKey requires a valid signature on portable history exports,
 	// paired continuation exports, and legacy Native exports that rely on
 	// completed child-resume task evidence.
@@ -381,23 +376,15 @@ func replayDecodedExport(ctx context.Context, registry *Registry, options []Repl
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	var conditionBindings []interop.ConditionBinding
 	var runID string
 	if portable {
 		runID = bundle.Workflow.RunID
-	}
-	if len(options) == 1 {
-		for _, binding := range options[0].ConditionBindings {
-			if binding.WorkflowType == bundle.Workflow.Type {
-				conditionBindings = append(conditionBindings, binding)
-			}
-		}
 	}
 	replayed, _ := runWorkflowReplay(execution, history, startedAt, input, handler, replayOptions{
 		offline: true, behaviorFlags: flags,
 		updateHandlers: declaration.UpdateHandlers[bundle.Workflow.Type],
 		signalHandlers: declaration.SignalHandlers[bundle.Workflow.Type],
-		reader:         reader, turns: turns.Turns, conditionBindings: conditionBindings,
+		reader:         reader, turns: turns.Turns,
 		runID: runID, cancellation: recordedCancellation, continuation: continuation,
 		identity:    workflowcontext.Identity{WorkflowID: bundle.Workflow.InstanceID, RunID: bundle.Workflow.RunID},
 		closingTask: workflowClosingTask(terminal.Type, terminal.WorkflowTaskID),

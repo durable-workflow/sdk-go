@@ -1,4 +1,14 @@
-# Native history export
+# Recorded histories
+
+`native-3.77.1/` has the histories that `TestRecordHistories` in `record_live_test.go` records. Its table says how each
+one comes about: which workflow runs, what it's sent, and which request of the worker waits meanwhile. Record them again
+on a new Server with `DW_RECORD_SERVER` and `DW_RECORD_TOKEN`, after changing `recordedVersion`.
+
+The other files are older. Runs from before Server 3.77.1 don't go on with this SDK (see `earlier_release.go`), but these
+histories still test the offline replay. If one of them no longer replays, ask whether its fault could come back in a new run: if so,
+record it with `TestRecordHistories`, otherwise delete it.
+
+## Native history export
 
 `native-3.33.2-activity-timer-export.json` is the unmodified HTTP response
 from Native's `/api/workflows/{workflow_id}/runs/{run_id}/history/export`
@@ -55,32 +65,6 @@ The full child-failure replay and Go-produced live capture are tracked in
 the Go workflow written with `workflow.Saga`, which shows that the helper adds
 no command or history of its own.
 
-## Go saga cancelled during compensation
-
-`native-3.56.0-go-saga-cancelled-compensation-export.json` is the unmodified
-portable history envelope (`durable-workflow.portable.history-export`
-revision 1) returned by `handle.ExportPortableHistory` for a Go
-`workflow.Saga` run on Native 3.56.0. The file SHA-256 is
-`ffa66ec7919576296c4e37eccc426f720c661308eb0df3bf170bb15483117de7`.
-
-Run `01M9R9MB0G3E33B0M4M3A4V65X` of `fixture.saga-trip` books a flight, a
-hotel and a car (command sequences 1–3), and the charge at sequence 4 fails
-with `payment.declined`. With `ContinueOnError`, the saga cancels the car
-(sequence 5). A cooperative cancellation requested while the hotel
-compensation runs is delivered at its activity wait (sequence 6). The flight
-compensation still runs (sequence 7), and the run closes `cancelled`.
-`TestReplayGoSagaCancelledDuringCompensation` replays it and checks that
-stopping at the cancelled compensation, or hiding the cancellation, no longer
-replays.
-
-`native-3.56.0-go-saga-late-cancellation-ack-export.json` records the same
-saga again as run `01M9R9RY0KSX5YNBSAB3Y3NX86`. Its file SHA-256 is
-`264492d87f0ee098fdf298b4e6877e8700ebb4b50acc31ae250b80600e51a974`. Here the
-hotel activity's worker acknowledged the cancellation only after the run had
-closed, so `ActivityCancellationAcknowledged` follows `WorkflowCancelled`
-([#309](https://github.com/durable-workflow/sdk-go/issues/309)). The same test
-replays it.
-
 ## SDK metrics contract
 
 `sdk-metrics-contract.json` copies the shared revision 2 recorder contract from
@@ -109,7 +93,7 @@ wrong-kind decode error to `value_kind_mismatch`.
 
 ## Native buffered signals
 
-The three `native-3.56.0-*-export.json` files are unmodified responses from
+The two `native-3.56.0-*-export.json` files are unmodified responses from
 Native 3.56.0's `/api/workflows/{workflow_id}/runs/{run_id}/history/export`
 (published index
 `sha256:4d0ee7137991f961e5cb584b6a1e6e2e334c70472b7a4d2fe8880a6326b55c60`,
@@ -121,7 +105,6 @@ each export offline.
 | File | SHA-256 | History |
 | --- | --- | --- |
 | `native-3.56.0-early-sleep-export.json` | `da8a5f58948b34cb6a6a1e9ca37b57e5321946057a14150cf546e354b0e9b4fe` | `goparity.inbox` with input `sleep-first`. Both `note` signals arrive before the first task, with buffered `signal-command:` wait IDs. The workflow sleeps one second, then each `SignalWaitOpened` takes a buffered identity. The wait resolves at its opening time, after the timer. |
-| `native-3.56.0-early-condition-sleep-export.json` | `07710ef443c8eb39dfb6cb63f89996953b8656147da5caf7afdb3b654810a2c5` | `goparity.counter` with input `sleep-first`. The same two signals reach an `AwaitCondition` that opens after the timer. Each wake applies one buffered receipt, and the result is `count:2`. |
 | `native-3.56.0-sws-reuse-export.json` | `60c2606363a9a08e99bb2fb21484dcd53a2d13da52a9aa3b5e07b7de9edeca70` | `goparity.inbox` started by signal-with-start. Two later signal-with-start requests reuse the open run and record `StartAccepted` with outcome `returned_existing_active` before their signals. The result is `inbox:start:4`. |
 ## Native parent-close policies
 
@@ -159,34 +142,6 @@ It then sleeps one second and returns the outcomes.
 | --- | --- | --- |
 | `native-3.56.0-external-signal-export.json` | `98618e2de95a60fd642c1915cd731420dc2ce438b21a5a053e458ae06d17703a` | Default settings (schema version 2) |
 | `native-3.56.0-external-signal-turns-export.json` | `5178a8758b0afb99d120df117f822739817e80fb83c8ea62ab78de8427d4c34c` | `DW_WORKFLOW_TURN_ENROLLMENT=true`, exported with `schema_version=3`. Each external signal resumes on the turn after its command's turn, with no recorded input application. |
-## Native signal delivery without a wait
-
-These four files are unmodified portable history exports
-(`client.Handle.ExportPortableHistory`) from Native 3.57.0 (published index
-`sha256:50e353f1dc3b243867200b2573fffe047c2b567655e2dc2e57d8ab94175fd3ac`,
-SQLite, default settings) for
-[#306](https://github.com/durable-workflow/sdk-go/issues/306).
-`native_signal_delivery_test.go` defines the same workflows. It replays each
-export, and replays every recorded signal application as the live workflow
-task that claimed it.
-
-| File | SHA-256 | Run |
-| --- | --- | --- |
-| `native-3.57.0-signal-delivery-flow-export.json` | `f4b0538cc16158aa6bf8bd10475401e5faacb85a37673d5b3a26b2c04bc14c25` | `live306.flow` calls an activity, then waits for four `note` handler calls or `bump` updates. Two signals and an update arrive during the first task. Native delivers the first signal at events 9 and 10 with no open wait, and `AwaitCondition` runs its handler before opening its wait. |
-| `native-3.57.0-signal-delivery-inbox-export.json` | `e329b58f14967c687af95c9e4bbc3fcabcf1c5809f9c5ba8c4aef06055fed042` | `live306.inbox` sleeps two seconds, then calls `AwaitSignal` for `mail` three times. All three signals are delivered during the timer (events 7 to 12), and each `AwaitSignal` returns one without opening a wait. The result is `m1,m2,m3`. |
-| `native-3.57.0-signal-delivery-phases-export.json` | `aeaa354de1621acde11ab6c886723e01e02bebbf2c6ef6f971c2618b53b7fda2` | `live306.phases` waits for one signal, calls a three-second activity, then waits for three. Two signals are delivered during the activity (events 12 to 15), and the second `AwaitCondition` is satisfied without a wait. The result is `p1,p2,p3`. |
-| `native-3.57.0-claimed-condition-signal-update-export.json` | `dacc3e5913c29afdd68d098d1bdf239d288732c8a04b01d17ba3a8c2df4dbbd3` | `live306.flow` run by a v1.3.0 worker until the third condition wait, then finished by this release. The signal received at event 10 is claimed after update `bump` was applied inside the wait opened at event 18. v1.3.0 failed that task on every attempt; the run completed only after the worker was replaced. |
-
-Two more exports of the same workflows come from Native 3.57.0 with
-`DW_WORKFLOW_TURN_ENROLLMENT=true`. Their portable bodies carry
-`workflow_task_turns` and `workflow_task_turn_inputs`, and each delivery is
-the only input of its own turn.
-
-| File | SHA-256 | Run |
-| --- | --- | --- |
-| `native-3.57.0-signal-delivery-inbox-turns-export.json` | `bfc3db9669cfddeba546b5b0d38054d1ea2ddfcbf082575d75aee60550728a1e` | `live306.inbox`, as above. |
-| `native-3.57.0-signal-delivery-phases-turns-export.json` | `badd2947dfe6ef34c8899032a4e9b1b92ed4c0da5b7b2d37c9998573864914a3` | `live306.phases`, as above. |
-
 ## Native redrive
 
 Native 3.57.0 (default settings) recorded these two exports of `live286.order`,
@@ -305,38 +260,6 @@ Native 3.57.0 kept both inline and the run completed.
 | `native-3.58.0-payload-offload-export.json` | `9bf05d0486a96306bd1f22b38ad2781b4834536aa882422600aa2801cf52580d` |
 | `native-3.58.0-payload-offload-turns-export.json` | `49dbd4d22258efdd4cc9fa41cee365e4ea5856815cd31e058fe1c6ac303243b7` |
 
-## Native cancellation scopes
-
-The `native-e36ddb448-scope-*-export.json` files are unmodified responses from
-Native's `/api/workflows/{workflow_id}/runs/{run_id}/history/export`, recorded
-for [#284](https://github.com/durable-workflow/sdk-go/issues/284) by the Go
-worker of this change (branched from `4d2be1e668f9bb9590c5610809c85f37a0e9a5af`).
-
-- Native built from server `main` at
-  `e36ddb4489673920caae063ba8b2ce2910987f46` (`3.58.0-dev.e36ddb448`,
-  image `sha256:9f15b1cf2a9b921bb516a268ad859d4c67add3e1abbb0d9c008115b1d451cc93`),
-  SQLite, which advertises `cancellation_scopes` version 1
-- Worker protocol 1.20, cooperative workflow cancellation negotiated
-
-Each export is one branch of `scopeLiveScoped` in
-`native_cancellation_scope_test.go`, workflow `scope284.scoped`:
-
-| Export | What the run recorded | SHA-256 |
-| --- | --- | --- |
-| `child` | A scope runs an activity, a timer and a `try_cancel` child. The `cancel-scope` update cancels the scope while the child runs. The preparation freezes the child, the parent records `ChildCancellationRequested` and `CancellationScopeDelivered` at the child, the body gets a `*workflow.CancellationError` with its scope ID, and the run calls one more activity and completes. The child's later close is skipped on replay. | `a8a6eca8276fea223164226f19b9897a7304dd8a5c22db5e3c96d871c4af828b` |
-| `activity` | The same scope, cancelled by the update while its activity runs. The activity is fenced with a scoped `ActivityCancelled`. | `480a51b62d4e96405e6d99f89b257af12540e604b0cdde5fb794b803b17a5553` |
-| `timer` | The same scope, cancelled while its 60-second timer is open. The timer is fenced with a scoped `TimerCancelled`. | `c828186c74fd655e7fcd3daa3e920f34b1c7d1bac585f15fe5e461e0d6d92d84` |
-| `self` | The body cancels its own scope with `scope.Cancel`. The request commits with the task, and the delivery lands at the unscheduled timer that follows. | `96c289acc77a8bc894776f380b22b57a49917b05aca68dd8478f74d4625cd407` |
-| `nested` | An inner scope cancels its outer scope. The inner scope's request is inherited from the outer one, and a shielded scope then runs a cleanup activity. | `125fcaf404375e3a87eb6f112feab858a692528b567e1ebbdc0e5723f39102ad` |
-| `run` | Run cancellation reaches the scope's timer through a scope delivery, then the run's own delivery reaches the next activity outside the scope. A late scope opening is refused with `cancellation_scope_run_not_active`, a cleanup activity runs, and the run closes cancelled. | `51677a5a7e62fc9a211e33ae1030a83deb22e028da6fe86e36878e6c54b19d97` |
-| `shielded` | Run cancellation leaves a shielded scope's 8-second timer running. It fires, and the run's cancellation reaches the activity after it. | `a0dbfb8ec5cea852b6f162e9c7ae923ab03e7b01f5d1ab6c5462e57da02a932c` |
-| `can` | The successor of a run that completed a scope and continued as new. It opens its own scope at sequence 1. | `e7527c4808771e005589b3987cc38f16142cf5c4673497b099058fcb03c4a89e` |
-
-`TestNativeCancellationScopeExportsReplay` replays them. Changed workflows
-and changed histories are refused by
-`TestCancellationScopeReplayRefusesAChangedWorkflow` and
-`TestCancellationScopeReplayRefusesChangedHistory`.
-
 ## Native selection pairs
 
 The `native-3.61.0-select-*-export.json` files are unmodified history exports
@@ -366,16 +289,13 @@ were recorded with the Go worker of the sdk-go#292 condition and group
 branch. `selectGroupsRegistry` in `selection_groups_test.go` defines the same
 workflows.
 
-A condition member waits for `approved`, which signal `approve` sets. Signal
-`noise` runs a handler that leaves the predicate false. A group member is
+A condition member waits for `approved`, which signal `approve` sets. A group member is
 `PrepareChildGroup` over two children. A `slow` child sleeps 30 seconds, a
 `medium` child 3 seconds, a `fast` child returns at once and a `fail` child
 fails.
 
 | Export | Workflow | SHA-256 (default) | SHA-256 (`-turns`) |
 | --- | --- | --- | --- |
-| `child-condition-reopen` | Selects a slow child and an untimed condition. `noise` wakes the condition while it is false, so the task reopens its wait. `approve` then wins it. | `8a574dd286ef20cd479ed62f7fc0e9c596a27fd6555672ebf2f01eff0149271d` | `9a538e72421172f67f5b7843fa9ebe981978aa5fa96855f634af313735dc8504` |
-| `condition-group-reopen` | Selects a condition with a one-minute timeout and a group of two slow children. `noise` reopens the wait with the rest of its timeout, then `approve` wins. | `f0d256e24d6ceefa5ba8e1511ea5164c4028efad2ecdd37cdff6a29a35888946` | `0700d42bdb35c313432a9884b8f06328b9684081c18a4f00f205b292c169e6f8` |
 | `condition-loses-to-child` | Selects an untimed condition and a fast child; the child wins. `approve` arrives during a five-second sleep, and Native satisfies the losing wait. The next `AwaitCondition` runs the handler and returns true. | `1b37cd340dd7788a03de30bc895088cd2062757cb45a399540f1b00aa1b00164` | `928b6db27d71911d0445084eaeed2a0fdbb60bd61010e5494c22d7a4626b7539` |
 | `condition-timeout` | Selects a group of two slow children and a condition with a three-second timeout; the timeout wins and the condition returns false. | `aecacc098a19684c0376d597c65bf1b45df99e8624e9fe895ab88faf85992c19` | `43aa317cece2342c005a4a54992f5381a9060975ba74118973122e9484d467ea` |
 | `group-wins-condition` | Selects a group of a fast and a medium child and a condition; the group wins when the medium child completes. | `3b28557603baa20328065b1e10b1537de1eeeba13faf5e5b8f3a02e02839c446` | `ff95e4f75821b1e3bcebe0824b8fc8fba7139290ccd582bb9c3ca6bc207ef1eb` |
@@ -385,18 +305,6 @@ fails.
 
 `TestSelectionGroupsReplayNativeExports` replays each one and refuses it when
 the members are authored in the other order.
-`TestSelectionGroupsClaimMatchesRecordedApplication` replays each signal
-application in the default `child-condition-reopen`, `condition-group-reopen`
-and `signal-wins-group` exports as the live task that claimed it.
-
-`native-3.62.0-select-raced-claim-turns-export.json` (SHA-256
-`7ec62c490a88070eabfd669650042c24e1e0da833a1b21d183d7170a60dc916b`) is an
-export of an open `child-condition-reopen` run from the turn-enrolled server.
-Turn 2 opened for `noise` at event 6. An earlier build of the branch failed
-that task on each attempt. Meanwhile the slow child completed (event 8), and
-Native resolved the selection for it (event 9).
-`TestSelectionGroupsClaimAfterARacedChildWin` claims the signal on turn 2 and
-expects the workflow to complete with the child's result.
 
 ## Native prepared local activities
 
@@ -451,64 +359,6 @@ each activity event, with `null` for the options the command left out.
 `TestNativeWorkerSessionExportsRefuseAChangedSession` refuses each export for
 a changed or removed session.
 
-## Native scoped waits
-
-The `native-3.63.0-scope-wait-*-export.json` files are unmodified history
-exports from `ghcr.io/durable-workflow/server:3.63.0` (digest
-`sha256:13757960ce0ac66f55b0a21b4bc077e9cfb2c3a30f4d98115b46b575b4eee379`,
-schema version 2, SQLite), recorded for
-[#393](https://github.com/durable-workflow/sdk-go/issues/393) by the Go worker
-of this change (branched from `7edba903e96c21ab15f6c46e2331b6a625c84b77`).
-`scopeWaitScoped` in `native_scoped_wait_test.go` defines the workflow,
-`scope393.waits`. Its `cancel-scope` update cancels the scope the workflow
-waits in, or the outer scope in `nested`. Each case ends with one more
-activity outside the scope. Native records `cancellation_scope_id` on the
-wait's opening and on its timeout's `TimerScheduled`, and each preparation
-lists the scope's waits in `wait_members`.
-
-| Export | What the run recorded | SHA-256 |
-| --- | --- | --- |
-| `signal` | The update cancels the scope during its signal wait. Native records `SignalWaitCancelled`, and the wait returns the scope's cancellation. | `4fb4b758d2070228bc5e2979b86b48d7ab61f47b5660d7bcce5aefc53201a52c` |
-| `condition` | The same with a condition wait and its one-hour timeout. Native records `ConditionWaitCancelled` and then a scoped `TimerCancelled` for the timeout, which never fires. | `8069c9ece9fc117037455212a765e08647e2984bdbddde60288160a7feb03adb` |
-| `future` | A prepared condition future, untimed, awaited with `Get` in the scope and cancelled. | `5dbc377f130b3ee783aff786043469810862eab28de8216542313d9f3fbcd36a` |
-| `resolved` | A signal resolves the scope's wait. The body then cancels its scope, and the cancellation is delivered at the timer that follows. The resolved wait is still a wait member and keeps its signal. | `40ca51fc0dcd1b6900688ded71cc8f2bb75428d06f7ad2e92f51b1239f928612` |
-| `late` | The scope's signal wait is cancelled. A signal sent during the five-second timer that follows is received with a `signal-command:` wait id, buffered, and taken by the next `AwaitSignal` of its name outside the scope. | `79c59b784b666d5fc3f9297c41debc5db3d0f28a1ab8e0a33cb37d755b0fba87` |
-| `self` | The body cancels its own scope before its signal wait would open. The delivery comes before the wait is scheduled, so no wait opens. | `3eb924252b841c7a5e03a5bd428b508aa8410a5c79f98ca647e8007ce5a5adbf` |
-| `nested` | The update cancels the outer scope while the inner scope's timed condition waits. The outer preparation lists the wait in its descendant's `wait_members`. | `da9518d3b1ddaca6bfb4cf798ebd6c6ff388c26086c5723a7d9dc7d78e3d41a7` |
-| `timed-out` | The condition's one-second timeout fires first, and the wait returns false. The body then cancels its scope at the timer that follows. No `ConditionWaitCancelled` is recorded. | `e86fc07e5efe0b58660c051d4c6ce15f25d1cc183eb2a12eb8e7ff154baaff8f` |
-| `run` | Run cancellation reaches the scope's timed condition wait as a scope cancellation. The run's own cancellation then reaches the activity outside the scope, and the run closes as cancelled. | `a26f82cb7d056cf8b5afe8b837c4ad1ebb2d029a5aba8cf726ed1558c9484921` |
-
-`TestNativeScopedWaitExportsReplay` replays each one.
-
-The `native-3.63.2-scope-wait-kept*-export.json` files are unmodified history
-exports from the dev server pinned by CLI 2.27.1 (Native 3.63.2, schema
-version 2, SQLite), recorded for
-[#402](https://github.com/durable-workflow/sdk-go/issues/402) by the Go worker
-of this change (branched from `fc63230bd0bf6d1508b12ac74e75dfba7a4ff04b`).
-They run the `kept` and `kept-next` cases of `scope393.waits`. The worker
-stops after the scope's `go` wait opens. The `cancel-scope` update is
-accepted and a `go` signal is received for the wait while no worker polls,
-so the signal arrives while the update's task is open, as in the Server's
-`a_signal_received_before_the_fence_is_applied_on_its_own_task`. A new
-worker then runs the update's task, whose delivery keeps the signal: the
-receipt says `cancelled: false` and no `SignalWaitCancelled` is recorded.
-The wait returns the scope's cancellation, and the workflow awaits `go`
-again outside the scope. Native applies the kept signal to the scope's wait
-on its own task, after that later wait opened.
-
-| Export | What the run recorded | SHA-256 |
-| --- | --- | --- |
-| `kept` | A second `go` signal is applied to the later wait, and the run returns it. | `1080ed959c2801410c0431ef4f855611168422d15eff880f9b72f00d15a1b259` |
-| `kept-next` | The same, and the workflow awaits `go` a third time. That wait opens too, and a third signal resolves it. v1.14.0 handed the kept signal to that wait instead, which no longer replays this history. | `dabd52842a59c5925c7ca215345670d445b9ca0bca388b827d23424d0f23d069` |
-
-`TestNativeKeptScopedSignalExportsReplay` checks that each signal is applied
-to its own wait and replays both.
-
-`TestScopedWaitReplayRefusesAChangedWorkflow` and
-`TestScopedWaitReplayRefusesChangedHistory` refuse a wait moved out of or
-between scopes, a changed timeout, and edited `wait_members`, wait
-cancellations and wait scopes.
-
 ## Native service operations
 
 The `native-3.64.0-service-operation-*-export.json` files are unmodified
@@ -557,17 +407,15 @@ workflow task of each default export from the history it claimed.
 operation, request, target namespace or `WaitFor`, and edited call
 identities, statuses, requests and results.
 
-## Native 3.67.0 selection pairs and scoped abandon activities
+## Native 3.67.0 selection pairs
 
-The `native-3.67.0-select-*-export.json` and
-`native-3.67.0-scope-abandon-*-export.json` files are unmodified history exports from
+The `native-3.67.0-select-*-export.json` files are unmodified history exports from
 `ghcr.io/durable-workflow/server:3.67.0` (digest
 `sha256:84fb7f553cac110169e07e5e21e355325ac251b65752ce037236131188cbd70e`,
 schema version 2, SQLite, no turn enrollment), recorded for
 [#424](https://github.com/durable-workflow/sdk-go/issues/424) by the Go worker
 of this change (branched from `a0ea83607fb5ac33605f90d0f1c0a1333d7a987b`).
-The Server listed every pair in `selection_member_pairs` and `abandon` in
-`cancellation_scopes.activity_cancellation_policies`.
+The Server listed every pair in `selection_member_pairs`.
 `native_pairs_abandon_test.go` defines the workflows.
 
 `pairs424.select` selects over one of the pairs Native 3.67.0 added. A
@@ -588,70 +436,10 @@ No export records `SelectionCandidateReady`: Go conditions don't request
 `condition_wait_input_order`, so a timer never races a receipt-ordered
 condition.
 
-`abandon424.scoped` awaits the `slow` activity under
-`ActivityCancellationAbandon`, with a one-minute schedule-to-close timeout,
-in a cancellation scope. The `cancel-scope` update cancels the scope while
-the activity runs. Native's delivery writes nothing for the activity: no
-`ActivityCancelled` with a `cancellation_scope`.
-
-| Export | What the run recorded | SHA-256 |
-| --- | --- | --- |
-| `scope-abandon-before` | The worker's `deliver` call was held until the activity completed, so `ActivityCompleted` comes after `CancellationScopeDeliveryPrepared` and before `CancellationScopeDelivered`. The await returns the activity's result, and an `echo` activity follows outside the scope. | `005d7550daf27e66f069b11f924520d3aa924b68bccbd1b59b391293dee7b07c` |
-| `scope-abandon-after` | The await returns the scope's cancellation, and the workflow waits for a `finish` signal outside the scope. The activity completes during that wait (`ActivityCompleted` after `SignalWaitOpened`), which wakes the run without a new command. `finish` then arrives, and `echo` follows. | `cb76d31e50f954088a09d2622c702b1c072ed99ff74507cef30700283f84aae8` |
-| `scope-abandon-open` | The await returns the scope's cancellation and the workflow returns while the activity still runs. Native settles it with a `run_closed` `ActivityCancelled` before `WorkflowCompleted`. | `c7b855130ac3bb8362215a64f838c823e803fb951e533699635830e7e0b44eb9` |
-
-`TestNative367SelectionPairExportsReplay` and
-`TestNative367ScopedAbandonExportsReplay` replay each one, and
-`TestNative367ScopedAbandonClaims` replays the delivering task of `before`
-and the task the late result woke in `after` as live claims.
-`TestNative367SelectionPairExportsReplay` refuses each selection with its
-members in the other order, and
-`TestNative367ScopedAbandonReplayRefusesAChangedWorkflow` refuses each
-abandon export under `try_cancel`.
-`TestNative367SelectionPairReplayRefusesChangedHistory` and
-`TestNative367ScopedAbandonReplayRefusesChangedHistory` refuse edited loser
-coordinates and winners, an activity outcome moved across the delivery, and
-a scope fence on the abandoned activity.
-
-## Native 3.67.0 scoped outcomes between a scope request and its delivery
-
-The `native-3.67.0-scope-window-*-export.json` files are unmodified history
-exports from `ghcr.io/durable-workflow/server:3.67.0` (digest
-`sha256:84fb7f553cac110169e07e5e21e355325ac251b65752ce037236131188cbd70e`,
-schema version 2, SQLite, no turn enrollment), recorded for
-[#426](https://github.com/durable-workflow/sdk-go/issues/426) by the Go worker
-of this change (branched from `f941578b360346e48685664b7bc56cf279aba0ad`).
-`native_scoped_window_test.go` defines the workflow.
-
-`window426.scoped` awaits one member in a cancellation scope. While the
-member is open, the `cancel-scope` update cancels the scope. The recorder
-held the worker's `deliver` call until history recorded the member's
-outcome, so the outcome lands after `ScopeCancellationRequested` and
-`CancellationScopeDeliveryPrepared`, and before
-`CancellationScopeDelivered`. Each await returns the scope's cancellation,
-and an `echo` activity follows outside the scope. Before this change, Go
-replay refused each export except `condition-signal` with "no matching
-schedule" or "no pending signal wait", and the live worker failed every
-attempt of the delivering task.
-
-| Export | Member and the outcome in the window | SHA-256 |
-| --- | --- | --- |
-| `scope-window-timer` | A three-second timer. `TimerFired`. | `f211749e0132f6e94d34a99b653fc419a946c3187764a0642080e46a74fd819b` |
-| `scope-window-condition-timeout` | A condition wait with a three-second timeout whose predicate stays false. The timeout's `TimerFired`. | `ac718b3451af90ab98d8a6c4b55cb1017d686d6da009a84e0ae7542211652344` |
-| `scope-window-child` | A child that sleeps four seconds, under `try_cancel`. `ChildRunCompleted`, after which the delivery still records `ChildCancellationRequested` and `ChildCancellationResolved`. | `de425d9fbe43e1cb04ec486534853899a759d165b836cebdffd5d89ac9fadf11` |
-| `scope-window-child-abandon` | The same child under `abandon`. `ChildRunCompleted`, then `ChildCancellationRequested` only. | `9c7101150c072f02695e233c0dd2543afa9df6f3081ca97584ed5207462479ef` |
-| `scope-window-child-wait` | The same child under `wait_cancellation_completed`. `ChildRunCompleted`, then both child cancellation events. | `522824d7ce0a7d368f68d571148042816e7ad4cf364e34136399bad94a161c66` |
-| `scope-window-signal` | A `go` signal wait. `SignalReceived` for the wait. The delivery keeps the signal (no `SignalWaitCancelled`), and Native applies it to that wait after the `echo` activity is scheduled. | `0b1a881629063647f10677d78ca17eb16c3b6dd65fab79652bb02981b415e068` |
-| `scope-window-condition-signal` | An untimed condition wait that a `go` signal handler satisfies. `SignalReceived`; the delivery records `ConditionWaitCancelled`, and the signal is applied without a wait later. | `a19b450996e22adb3cd438470d9c163a95e169cd3848b23d08b618d12c2788c9` |
-
-`TestNative367ScopedOutcomeWindowExportsReplay` replays each one and checks
-the outcome's place in the window. `TestNative367ScopedOutcomeWindowClaims`
-replays the delivering task through each event of the window as a live
-claim, which still asks to deliver at the member, and the task after the
-delivery, which schedules `echo`.
-`TestNative367ScopedOutcomeWindowRefusesAnotherSequence` refuses a timer,
-condition timeout or child outcome moved to the scope's opening or to the
-update's request step.
+`TestNative367SelectionPairExportsReplay` replays each one, and refuses each
+selection with its members in the other order.
+`TestNative367SelectionPairReplayRefusesChangedHistory` refuses edited loser
+coordinates and winners.
 
 ## Native 3.67.0 command outcome turn inputs
 
@@ -924,7 +712,6 @@ defines the workflow and the signal that recorded them.
 | --- | --- | --- |
 | `native-3.73.0-condition-group-after-held-wait-export.json` | `835ae5295cdefc1c94dc54c88a16bf1ec5b26010aa8677507c6e8395491e6d15` | A wait that already holds records nothing, and a group of two waits follows and times out. |
 | `native-3.73.0-condition-group-after-woken-wait-export.json` | `1d2ca21de8b7d43988f7ef9bea1d6d6f86f7588ac945decec8ff8f430ad644b1` | A signal satisfies a wait, and a group of two waits follows and times out. |
-| `native-3.73.0-condition-group-signal-before-timeout-export.json` | `a51059a77ef8c6983745dc1bc363724706816246e8693995a4948b96d7742c89` | A signal arrives while the worker is away, before both waits of the group time out. Two more waits follow. |
 | `native-3.73.0-condition-group-signal-after-timeout-export.json` | `a84ff4efc517719b785ba63931e94e764eaf8a70c164eeeb18fc3ae500f61bf7` | The same, with the signal after both timeouts. |
 | `native-3.73.0-condition-group-signals-around-timeout-export.json` | `50b0a77975ee7cc2106a985a8b57340b3c32f82d903284a26f3ab59f21fc47a6` | The same, with one signal before the timeouts and one after them. |
 | `native-3.73.0-condition-group-cancelled-export.json` | `3f29cafb93b4799ae218d141964865a93806da7119f8aec98e09003d89341e7d` | The run is cancelled while a group waits for its timer. The other member is a condition that already holds, so the group recorded one operation. |
@@ -949,15 +736,13 @@ workflows and replays the exports.
 | File | SHA-256 | History |
 | --- | --- | --- |
 | `native-3.75.0-go-decided-race-signals-export.json` | `4506473c2c4a4ca25644ff22409e614316d13d14ffa6a2a561349021a223f047` | The signal decides the first race against a child. The second race starts both members, and the child wins. |
-| `native-3.75.0-go-decided-race-conditions-export.json` | `317b276080a2928217319ca0c34209d5e10f5632bac419cb2251011033223675` | The same with a condition against a timer. |
 | `native-3.75.0-go-decided-race-then-step-export.json` | `cc3e8b5ebc1bb91b7f70692ce75953968190c009a637b39997a64d6336cb33d6` | A condition decides one race against a timer, and an activity follows. The Server records nothing of the race. |
 | `native-3.75.0-go-v1.23.0-race-signals-export.json` | `c9b554a6602c4bc6b6b4ea4950fd1909974b54c1d8fc7cd6a6a07e1e96d3874d` | A run by Go v1.23.0, which started the first race although the signal was there. |
 
 ## Runs that go on after an upgrade
 
-`shared-scope-after-signal.json` and `shared-changed-options.json` are copies of the
-cases in `conformance/continued-runs` of durable-workflow/.github, whose README describes them.
-`shared_continued_runs_test.go` replays them.
+`shared-changed-options.json` is a copy of the case in `conformance/continued-runs` of
+durable-workflow/.github, whose README describes it. `shared_continued_runs_test.go` replays it.
 
 ## Signals around a cancellation and a race
 
@@ -970,5 +755,3 @@ These are unmodified history exports of runs on a build of Server 3.77.0 before 
 | `native-3.77.0-cancelled-wait-taken-export.json` | `c0144a7ea150589b8245adc4bdd59ba0481266dce140ab060b5323991685dd8e` | The Server applies the signal to the wait, and then the cancellation is delivered there. The cleanup reads the signal. |
 | `native-3.77.0-decided-race-export.json` | `cce8fdc68e7f1d0da8828d57498255fddc626ca0f71fa603d7beb1d0849981ce` | An activity wins a race against a timer. The run is cancelled before the workflow goes on. |
 | `native-3.77.0-lost-wait-export.json` | `797ef281674507cb1d091fce8beb56db11c88eea1032d21168cdf1dc8bdb46e1` | One signal decides a race of two. The next one names the wait that lost, and the third one names the wait that is open. |
-| `native-3.77.0-passed-wait-upgraded-export.json` | `41b8df02c8dda6d6812d471dd29ef22e67098404893e298796e5234ac9bca007` | Go v1.26.1 on Server 3.76.0 recorded a signal behind the cancellation request, and then a timer. The run goes on with this SDK on Server 3.77.0. |
-| `native-3.76.0-go-v1.26.1-lost-wait-export.json` | `34d3fa44bbc55b658ebc5787f87d22928dbc076e0c87e0d9daccd197110526ac` | The run of `lost-wait` on Server 3.76.0. Go v1.26.1 returned the two signals in the wrong order, and it has to replay like that. |

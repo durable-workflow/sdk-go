@@ -9,16 +9,11 @@ import (
 
 type conditionStep struct {
 	conditionFields
-	// Occurrence names the wait in a history from before Server 3.77.0.
-	Occurrence     string
 	timerID        string
 	timerCancelled bool
 	fired          bool
 	// time is the workflow's time after the condition became true.
 	time time.Time
-	// next is the wait that goes on from this one, counted from 1, in a
-	// history from before Server 3.77.0.
-	next int
 }
 
 func newConditionStep(payload stepEvent) (replayStep, error) {
@@ -26,7 +21,7 @@ func newConditionStep(payload stepEvent) (replayStep, error) {
 		payload.Timeout != nil && *payload.Timeout < 0 {
 		return replayStep{}, errors.New("invalid recorded condition wait")
 	}
-	return replayStep{id: payload.ConditionID, condition: &conditionStep{conditionFields: payload.conditionFields, Occurrence: payload.Occurrence}}, nil
+	return replayStep{id: payload.ConditionID, condition: &conditionStep{conditionFields: payload.conditionFields}}, nil
 }
 
 // recordConditionEvent records what happened to a condition's wait: it became
@@ -41,7 +36,6 @@ func recordConditionEvent(event historyEvent, payload stepEvent, steps []replayS
 	open := step.resolved.IsZero() && !step.lostSelection()
 	switch event.Kind {
 	case "ConditionWaitSatisfied":
-		log.recordConditionSignal(event, payload, step.lostSelection())
 		if open {
 			var resolution struct {
 				At time.Time `json:"resolved_at"`
@@ -84,19 +78,10 @@ func acceptsCondition(steps []replayStep, member parallelConditionMember) bool {
 	return (member.base == 0 || member.base == len(steps)+1) && acceptsNextSchedule(steps, parallelBarrierMember{})
 }
 
-// conditionGroupEnd is the index after the last step of the condition group
-// that starts at first.
-func conditionGroupEnd(steps []replayStep, first int) int {
-	end := first
-	for end < len(steps) && steps[end].parallelCondition.base == steps[first].parallelCondition.base {
-		end++
-	}
-	return end
-}
-
 func conditionGroupSettled(steps []replayStep, base int) bool {
-	group := steps[base-1 : conditionGroupEnd(steps, base-1)]
-	return len(group) >= group[0].parallelCondition.size && !slices.ContainsFunc(group, func(step replayStep) bool {
+	group := steps[base-1:]
+	size := group[0].parallelCondition.size
+	return len(group) >= size && !slices.ContainsFunc(group[:size], func(step replayStep) bool {
 		return step.resolved.IsZero()
 	})
 }

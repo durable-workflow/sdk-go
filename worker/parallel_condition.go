@@ -19,9 +19,7 @@ func (group parallelGroup) condition() (parallelConditionMember, error) {
 // parallelConditions waits until each condition of a group has ended. The
 // conditions that were already true aren't among them.
 func (r *workflowReplay) parallelConditions(waits []*conditionWait, source workflowcontext.Source) error {
-	if err := r.beginCondition(); err != nil {
-		return err
-	}
+	r.beginCondition()
 	base := r.nextSequence()
 	if cancelled, err := r.groupCancellation(base, len(waits), source); cancelled {
 		return err
@@ -52,11 +50,8 @@ func (r *workflowReplay) parallelConditions(waits []*conditionWait, source workf
 		if err := r.matchCondition(wait, r.steps[wait.step]); err != nil {
 			return err
 		}
-		for r.steps[wait.step].condition.next != 0 {
-			wait.step = r.steps[wait.step].condition.next - 1
-		}
 	}
-	span := conditionGroupEnd(r.steps, r.cursor) - r.cursor
+	span := len(waits)
 	open := len(waits)
 	for ; open > 0; open-- {
 		var next *conditionWait

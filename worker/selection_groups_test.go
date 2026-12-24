@@ -103,12 +103,6 @@ func selectGroupsRegistry(t *testing.T, swap bool) *Registry {
 		return fmt.Sprintf("%d:%s", selection.Index(), won), nil
 	}
 	bodies := map[string]func(workflow.Context) (string, error){
-		"child-condition-reopen": func(ctx workflow.Context) (string, error) {
-			return pick(ctx, child("slow"), approved(ctx, 0))
-		},
-		"condition-group-reopen": func(ctx workflow.Context) (string, error) {
-			return pick(ctx, approved(ctx, time.Minute), group("slow", "slow"))
-		},
 		"condition-loses-to-child": func(ctx workflow.Context) (string, error) {
 			picked, err := pick(ctx, approved(ctx, 0), child("fast"))
 			if err != nil {
@@ -169,15 +163,13 @@ func selectGroupsRegistry(t *testing.T, swap bool) *Registry {
 }
 
 // Native 3.62.0 records Select over a condition and a child workflow or a
-// child group, and over a child group and a signal, with each winner. In the
-// reopen cases a noise signal wakes the condition while its predicate is
-// still false, so the member's wait reopens before approve wins it. A group
+// child group, and over a child group and a signal, with each winner. A group
 // wins when its last child completes, or at its first child failure. The
 // -turns exports come from a server with DW_WORKFLOW_TURN_ENROLLMENT=true
 // (sdk-go#292).
 func TestSelectionGroupsReplayNativeExports(t *testing.T) {
 	for _, name := range []string{
-		"child-condition-reopen", "condition-group-reopen", "condition-loses-to-child", "condition-timeout",
+		"condition-loses-to-child", "condition-timeout",
 		"group-wins-condition", "signal-wins-group", "group-wins-signal", "group-fails",
 	} {
 		for _, suffix := range []string{"", "-turns"} {

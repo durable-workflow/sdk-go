@@ -39,7 +39,7 @@ func TestHistoryExportWithEmptyAndNumberedMapsReplays(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for _, server := range []string{"3.76.0", "3.77.0"} {
+	for _, server := range []string{"3.77.0"} {
 		raw := historyExport(t, "server-"+server+"-portable.json")
 		if err := worker.ReplayExport(context.Background(), &registry, raw); err != nil {
 			t.Fatalf("%s: %v", server, err)

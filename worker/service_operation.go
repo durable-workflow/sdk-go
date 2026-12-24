@@ -255,9 +255,6 @@ func (r *workflowReplay) callServiceOperation(operation workflowcontext.ServiceO
 	if err := r.beforeSchedule(serviceOperationKind, rootScope, source); err != nil {
 		return none, err
 	}
-	if r.refusedInOldCleanup(func(step replayStep) bool { return step.service != nil }) {
-		return none, errors.New("service operations are unavailable while the workflow cleans up after cancellation")
-	}
 	if r.cursor == len(r.steps) {
 		if err := r.refuseUncovered("Nexus operations", "start"); err != nil {
 			return none, err

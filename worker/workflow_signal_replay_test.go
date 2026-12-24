@@ -75,7 +75,6 @@ func TestWorkflowTakesASignalOnceItIsApplied(t *testing.T) {
 	receive := start.Add(time.Second)
 	input := signalInput{Value: 9007199254740993}
 	args := inlineSignalTestEnvelope(encodeHistoryValue(t, []any{input}))
-	value := avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, input)}
 	event := func(kind string, i int, at time.Time, payload any) historyEvent {
 		t.Helper()
 		b, err := json.Marshal(payload)
@@ -97,7 +96,7 @@ func TestWorkflowTakesASignalOnceItIsApplied(t *testing.T) {
 		}),
 		event("SignalApplied", 6, receive.Add(time.Second), map[string]any{
 			"sequence": 1, "signal_id": "signal-1", "signal_name": "advance", "signal_wait_id": "wait-1",
-			"workflow_command_id": "command-1", "value": value,
+			"workflow_command_id": "command-1",
 		}),
 	}
 
@@ -150,6 +149,25 @@ func TestWorkflowTakesASignalOnceItIsApplied(t *testing.T) {
 	}
 }
 
+// withoutAppliedValue makes a signal's application as Server 3.77 records it: without the signal's value.
+func withoutAppliedValue(t *testing.T, history []historyEvent) {
+	t.Helper()
+	for index, event := range history {
+		if event.Kind != "SignalApplied" {
+			continue
+		}
+		var payload map[string]json.RawMessage
+		if err := json.Unmarshal(event.Payload, &payload); err != nil {
+			t.Fatal(err)
+		}
+		delete(payload, "value")
+		var err error
+		if history[index].Payload, err = json.Marshal(payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestReferencedSignalWaitReplaysTheRecordedApplication(t *testing.T) {
 	raw, err := os.ReadFile("../testdata/replay-regressions/referenced-signal-application.json")
 	if err != nil {
@@ -163,6 +181,7 @@ func TestReferencedSignalWaitReplaysTheRecordedApplication(t *testing.T) {
 	if err := json.Unmarshal(raw, &fixture); err != nil || len(fixture.History) != 6 {
 		t.Fatalf("invalid referenced signal fixture: %v", err)
 	}
+	withoutAppliedValue(t, fixture.History)
 	type signalInput struct{ Value int64 }
 	handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (int64, error) {
 		value, err := workflow.AwaitSignal(ctx, durableworkflow.Signal[signalInput]("input"))
@@ -307,6 +326,7 @@ func TestRecordedSignalDecodeFaultIdentifiesOriginalReceipt(t *testing.T) {
 	if fixture.Expected.Event != sharedEvent || fixture.Expected.decodeRecoveryFailure != sharedFailure || !reflect.DeepEqual(applied.Value, sharedPayload) {
 		t.Fatal("recorded signal fixture differs from the pinned shared case")
 	}
+	withoutAppliedValue(t, fixture.History)
 	type incompatibleInput struct {
 		Zero int64  `json:"0"`
 		One  string `json:"1"`

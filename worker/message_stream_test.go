@@ -177,6 +177,7 @@ func TestReplayReportsMessageStreamCursorsAndWaits(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			history, start := exportedStreamHistory(t, export, test.through)
+			withoutAppliedValue(t, history)
 			result, _ := runWorkflowReplay(t.Context(), history, start, input, handler, replayOptions{})
 			if result.err != nil {
 				t.Fatal(result.err)

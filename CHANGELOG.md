@@ -4,6 +4,27 @@ All notable changes to the Durable Workflow Go SDK are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+**Let runs that began before Server 3.77.1 end before you update.** This SDK no longer reads what older Servers recorded.
+
+- **What happens to such a run:** it isn't failed. The worker refuses its tasks with an error that says why, and the log
+  has `failure_code=run_of_earlier_release`. A worker with SDK v1.27.0 can still end it, or continue it as new.
+- **Which runs:** those that waited for a condition, received a signal or an update, or read a message stream before
+  Server 3.77.1. Runs with only activities, timers and child workflows go on.
+- **One exception:** if a condition was already true when an older run reached it, the Server recorded nothing. Such a
+  run stops with the error about changed workflow code. It ends with v1.27.0, too.
+- **Workflows that wait for months:** an open run goes on after an upgrade to the next minor version. A run that began
+  two minor versions earlier may stop with an error. Before you upgrade, read
+  [Workflows that wait for months](https://durable-workflow.com/docs/deployment#long-waits).
+
+### Removed
+
+- `worker.ReplayOptions.ConditionBindings` and `interop.ConditionBinding`. They applied only to the conditions of
+  Servers before 3.77, which numbered them.
+- The replay of an export from Server 3.76 or earlier whose arguments, memo or results hold an empty map, or a map with the
+  keys 0, 1 and so on. Those Servers gave it a wrong checksum. Use v1.27.0 for them.
+
 ## [Laravel Go integration 0.15.0] - 2026-12-24
 
 These entries ship in `go.durable-workflow.com/sdk/integrations/laravel`

@@ -23,8 +23,6 @@ type stepEvent struct {
 	conditionFields
 	childHistory
 	ConditionID        string          `json:"condition_wait_id"`
-	Occurrence         string          `json:"condition_wait_occurrence_id"`
-	ConditionSignalID  string          `json:"workflow_signal_id"`
 	TimerKind          string          `json:"timer_kind"`
 	FireAt             time.Time       `json:"fire_at"`
 	Index              int             `json:"sequence"`
@@ -118,6 +116,9 @@ func collectWorkflowHistory(ctx context.Context, history []historyEvent, options
 }
 
 func collectHistory(ctx context.Context, history []historyEvent, options replayOptions) ([]replayStep, *messageLog, error) {
+	if !options.offline && ofEarlierRelease(history) {
+		return nil, nil, errRunOfEarlierRelease
+	}
 	start, err := workflowStartLength(history)
 	if err != nil {
 		return nil, nil, err
@@ -145,9 +146,7 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			return nil, nil, errors.New("workflow history sequence is incomplete or reordered")
 		}
 	}
-	order := newReplayOrder(history, start)
-	for order.more() {
-		i := order.next()
+	for i := start; i < len(history); i++ {
 		event := history[i]
 		var payload stepEvent
 		if err := json.Unmarshal(event.Payload, &payload); err != nil {
@@ -158,9 +157,6 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 				return nil, nil, errors.New("reused workflow history has inconsistent redrive provenance")
 			}
 			event.Recorded = payload.ReusedRecordedAt
-		}
-		if event.Kind == "CancellationScopeOpened" && awaitsSignal(steps) && order.signalFirst(i, steps) {
-			continue
 		}
 		if len(heldRequests) != 0 && payload.Index > len(steps) {
 			steps, heldRequests = append(steps, heldRequests...), nil
@@ -319,17 +315,6 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 				}
 				if err != nil {
 					return nil, nil, err
-				}
-				step, err := newConditionStep(payload)
-				if err != nil {
-					return nil, nil, err
-				}
-				if continues, err := continueCondition(steps, &step, selected, conditionMember); err != nil {
-					return nil, nil, err
-				} else if continues && payload.Index == len(steps)+1 {
-					step.openedAt = event.Sequence
-					steps = append(steps, step)
-					continue
 				}
 				if conditionMember.base != 0 && !acceptsCondition(steps, conditionMember) {
 					return nil, nil, errors.New("condition group members are outside sequential replay order")

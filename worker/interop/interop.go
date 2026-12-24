@@ -66,17 +66,3 @@ func RecordedVersion(ctx workflow.Context, changeID string) (int, error) {
 	defer workflowcontext.Pause(state)()
 	return workflowcontext.RecordedVersion(state, changeID, workflowcontext.Caller())
 }
-
-// ConditionBinding identifies the same condition in two workflow
-// implementations. Pass bindings in worker.ReplayOptions.ConditionBindings.
-// GoOccurrence is the zero-based ordinal of the call to
-// [workflow.AwaitCondition], including calls that resolve immediately.
-// GoRevision is the revision passed to workflow.AwaitCondition.
-type ConditionBinding struct {
-	WorkflowType        string
-	Key                 string
-	GoRevision          string
-	GoOccurrence        uint64
-	RecordedFingerprint string
-	RecordedOccurrence  string
-}

@@ -105,17 +105,7 @@ func cancelUnstarted(loser workflowcontext.SelectMember) func(workflowcontext.So
 
 var errLoserStays = errors.New("the Server cancels only activity and timer selection losers")
 
-// recordsSelection reports whether the next recorded step is the selection
-// with this condition.
-func (r *workflowReplay) recordsSelection(condition *selectionCondition, base int) bool {
-	if r.cursor == len(r.steps) || r.steps[r.cursor].selectionHistory == nil || r.steps[r.cursor].selection.base != base {
-		return false
-	}
-	block, _ := selectionSteps(r.steps, r.cursor+1)
-	for _, step := range block {
-		if step.condition != nil && !r.sameOccurrence(condition.conditionWait, step.condition) {
-			return false
-		}
-	}
-	return true
+// recordsSelection reports whether the next recorded step is a selection.
+func (r *workflowReplay) recordsSelection(base int) bool {
+	return r.cursor < len(r.steps) && r.steps[r.cursor].selectionHistory != nil && r.steps[r.cursor].selection.base == base
 }

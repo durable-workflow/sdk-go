@@ -194,7 +194,7 @@ func acceptsNextSchedule(steps []replayStep, member parallelBarrierMember) bool 
 			(previous.parallelBarrier.base == 0 || previous.parallelBarrier.index == previous.parallelBarrier.size-1)
 	}
 	if previous.selectionHistory != nil {
-		last := previous.selection.reopen || previous.selection.index == previous.selection.size-1
+		last := previous.selection.index == previous.selection.size-1
 		return beginning && last && previous.selectionHistory.resolvedAt != 0
 	}
 	if group := previous.parallelCondition; group.base != 0 {

@@ -180,6 +180,8 @@ func classifyFailure(err error) (code, reason string, status int) {
 		return "activity_worker_lost", "", 0
 	case errors.Is(err, ErrActivityCancelled):
 		return "activity_cancelled", "", 0
+	case errors.Is(err, errRunOfEarlierRelease):
+		return "run_of_earlier_release", "", 0
 	case errors.As(err, &signal):
 		return "signal_handler_failure", "signal_handler_failed", 0
 	case errors.As(err, &mismatch):
