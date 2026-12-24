@@ -2,29 +2,25 @@
 # Run every shared worker lifecycle case with the exact published Go SDK
 # against a digest-pinned Native server, assemble one receipt and check it
 # with the shared lifecycle checker. A worker that negotiates provisional
-# activity delivery runs the provisional matrix. A Go pseudo-version runs a
-# source preflight of that commit through the public module proxy.
+# activity delivery runs the provisional matrix. With "source", this checkout's
+# commit runs instead, served to Go as a test build that no release can be.
 set -euo pipefail
 umask 077
 
-tag_pattern='^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$'
-pseudo_pattern='^v[0-9]+\.[0-9]+\.[0-9]+-(0\.)?[0-9]{14}-[0-9a-f]{12}$'
-if [[ $# != 3 || ! ( $3 =~ $tag_pattern || $3 =~ $pseudo_pattern ) ]]; then
-    printf 'Usage: bash run-lifecycle.sh NEW_RECEIPT CORPUS_CHECKOUT GO_SDK_TAG_OR_PSEUDO_VERSION\n' >&2
+if [[ $# != 3 || ! $3 =~ ^(v[0-9]+\.[0-9]+\.[0-9]+|source)$ ]]; then
+    printf 'Usage: bash run-lifecycle.sh NEW_RECEIPT CORPUS_CHECKOUT GO_SDK_TAG|source\n' >&2
     exit 2
 fi
 
 receipt=$1
 corpus=$(cd -- "$2" && pwd -P)
 tag=$3
-receipt_version=$tag
-if [[ $tag =~ $pseudo_pattern ]]; then receipt_version=source-$tag; fi
 here=$(cd -- "$(dirname -- "$0")" && pwd -P)
 module=go.durable-workflow.com/sdk
 go_image=golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5
-native_index=sha256:fed9099ad2d2afb8c91ba89d6915397df998f946259d12d254dcc7e2c92ee39f
+native_index=sha256:@@DIGEST_3_77_0@@
 native=ghcr.io/durable-workflow/server@$native_index
-native_version=3.58.0
+native_version=3.77.0
 fixture=/corpus/conformance/lifecycle/worker-lifecycle-v1.json
 test ! -e "$receipt"
 
@@ -38,6 +34,19 @@ cleanup() {
 }
 trap cleanup EXIT
 
+receipt_version=$tag
+proxy=(-e GOPROXY=https://proxy.golang.org)
+if [[ $tag == source ]]; then
+    commit=$(git -C "$here" rev-parse HEAD)
+    tag=v1.999.0-source.g${commit:0:12}
+    receipt_version=source-$commit
+    PYTHONPATH="$here/../release_replay" python3 -B -c '
+import pathlib, sys, replay
+replay.source_module(pathlib.Path(sys.argv[1]), *sys.argv[2:])
+' "$scratch/proxy" "$tag" "$commit"
+    proxy=(-e GOPROXY=file:///work/proxy,https://proxy.golang.org -e "GONOSUMDB=$module")
+fi
+
 mkdir "$scratch/sigterm" "$scratch/recovery"
 cp "$here"/sigterm/{main,fixture,terminal,build_info,api_v0,api_v1}.go "$scratch/sigterm/"
 cp "$here"/recovery/{main,worker,history,stale,cancellation,provisional,api_v0,api_v1}.go "$scratch/recovery/"
@@ -46,13 +55,13 @@ docker run --rm --init --name "$prefix-build" --cpus 2 --memory 1536m --pids-lim
     --mount "type=bind,src=$scratch,dst=/work" \
     --tmpfs /cache:rw,nosuid,nodev,mode=1777,size=768m \
     -e GOTOOLCHAIN=local -e GOWORK=off -e GOSUMDB=sum.golang.org \
-    -e GOMODCACHE=/cache/modules -e GOCACHE=/cache/build \
+    -e GOMODCACHE=/cache/modules -e GOCACHE=/cache/build "${proxy[@]}" \
     --entrypoint /bin/bash "$go_image" -euc '
     module=$1
     tag=$2
     go mod init example.invalid/go-worker-lifecycle
     go mod edit -require="$module@$tag"
-    GOPROXY=https://proxy.golang.org go mod download -json "$module@$tag" > module.json
+    go mod download -json "$module@$tag" > module.json
     sha256sum "$GOMODCACHE/cache/download/$module/@v/$tag.zip" | cut -d " " -f 1 > package.sha256
     # v0.34.0 froze the v1 API; api_v0.go adapts the harness to earlier tags.
     api=dwapi_v1
