@@ -19,19 +19,15 @@ import (
 // Activity retries stay inside the barrier. The first recorded terminal
 // activity or child failure returns at once, without continuing the parked
 // branches.
-// When the run receives cooperative cancellation while a group of activities
-// or timers waits, the Server cancels every open member and Parallel returns
-// the *CancellationError without continuing the parked branches. A group
-// that finished before the request returns its results, and the
-// cancellation reaches the next wait. Groups of condition waits, and groups
-// that hold a child workflow, can't take cancellation delivery: the worker
-// fails the workflow task instead. A grouped child takes no explicit
-// cancellation policy.
+// When the run is cancelled while the group waits, the Server cancels every
+// open member and Parallel returns the *CancellationError without continuing
+// the parked branches. A group that finished before the request returns its
+// results, and the cancellation reaches the next wait. A grouped child takes no
+// explicit cancellation policy.
 //
-// An update that arrives while a group of activities, children or timers waits runs
-// at the group: its handler sees the workflow state from before the group
-// returns, and the branches resume after it. Groups of condition waits
-// can't be used in a workflow with update handlers. Use the branch context
+// An update that arrives while the group waits runs at the group: its handler
+// sees the workflow state from before the group returns, and the branches
+// resume after it. It can make a condition of the group true. Use the branch context
 // supplied to each callback.
 func Parallel[T any](ctx Context, branches ...func(Context) (T, error)) ([]T, error) {
 	return parallel(ctx, workflowcontext.Caller(), branches)

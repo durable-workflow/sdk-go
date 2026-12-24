@@ -74,16 +74,13 @@ func (selection Selection) CancelLosers() error {
 // input of that signal. A losing condition is not evaluated again; signals
 // that arrive later still run their handlers.
 //
-// When the run receives cooperative cancellation while an activity/timer
-// selection waits, the Server cancels both members and Select returns the
-// *CancellationError. A selection that resolved before the request returns
-// its winner, and the cancellation reaches the next wait. Selections with
-// a child, group, signal or condition member require a workflow without
-// cancellation delivery.
+// When the run is cancelled while the selection waits, the Server cancels both
+// members and Select returns the *CancellationError. A selection that resolved
+// before the request returns its winner, and the cancellation reaches the next
+// wait.
 //
 // An update that arrives while the selection waits runs at the selection,
-// before Select returns. Selections with a condition member require a
-// workflow without update handlers.
+// before Select returns. It can make a condition member true.
 func Select(ctx Context, futures ...Awaitable) (Selection, error) {
 	defer workflowcontext.Pause(ctx.state())()
 	if len(futures) != 2 || futures[0] == nil || futures[1] == nil || !selectablePair(futures[0].prepared(), futures[1].prepared()) {

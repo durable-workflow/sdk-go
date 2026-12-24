@@ -31,7 +31,7 @@ func TestPublishedServerRunsStepsWithAStagedPatch(t *testing.T) {
 		Child   bool `json:"child"`
 	}
 	const patch = "orders.fraud-check"
-	work := dw.Activity[input, string]("work")
+	work, refuse := dw.Activity[input, string]("work"), dw.Activity[input, string]("refuse")
 	call := func(seconds int) func(workflow.Context) (string, error) {
 		return func(ctx workflow.Context) (string, error) {
 			return workflow.CallActivity(ctx, work, input{Seconds: seconds})
@@ -104,6 +104,46 @@ func TestPublishedServerRunsStepsWithAStagedPatch(t *testing.T) {
 			}
 			return "", err
 		}, ""},
+		"race whose loser is cancelled": {func(ctx workflow.Context) (string, error) {
+			first, err := workflow.PrepareActivity(work, input{})
+			if err != nil {
+				return "", err
+			}
+			race, err := workflow.Select(ctx, first, workflow.PrepareTimer(time.Minute))
+			if err == nil {
+				err = race.CancelLosers()
+			}
+			return "", err
+		}, ""},
+		"activity that fails": {func(ctx workflow.Context) (string, error) {
+			if _, err := workflow.CallActivity(ctx, refuse, input{}); err == nil {
+				return "", errors.New("the activity succeeded")
+			}
+			return "", nil
+		}, ""},
+		"group in which an activity fails": {func(ctx workflow.Context) (string, error) {
+			_, err := workflow.Parallel(ctx, call(1), func(ctx workflow.Context) (string, error) { return workflow.CallActivity(ctx, refuse, input{}) })
+			if err == nil {
+				return "", errors.New("the group succeeded")
+			}
+			return "", nil
+		}, ""},
+		"local activity": {func(ctx workflow.Context) (string, error) { return workflow.CallLocalActivity(ctx, work, input{}) }, "x"},
+		"scope": {func(ctx workflow.Context) (string, error) {
+			return "", workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
+				_, err := call(0)(ctx)
+				return err
+			})
+		}, ""},
+		"group of conditions": {func(ctx workflow.Context) (string, error) {
+			never := func(key string) func(workflow.Context) (bool, error) {
+				return func(ctx workflow.Context) (bool, error) {
+					return workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: key, Revision: "v1", Timeout: time.Second}, func() bool { return false })
+				}
+			}
+			_, err := workflow.Parallel(ctx, never("left"), never("right"))
+			return "", err
+		}, ""},
 		"race that a timer wins": {func(ctx workflow.Context) (string, error) {
 			slow, err := workflow.PrepareActivity(work, input{Seconds: 3})
 			if err == nil {
@@ -145,6 +185,9 @@ func TestPublishedServerRunsStepsWithAStagedPatch(t *testing.T) {
 					rest, err := call(0)(ctx)
 					return got + rest, err
 				}),
+				worker.RegisterActivity(&registry, refuse, func(context.Context, input) (string, error) {
+					return "", &dw.ApplicationError{Message: "refused", NonRetryable: true}
+				}),
 				worker.RegisterActivity(&registry, work, func(ctx context.Context, in input) (string, error) {
 					time.Sleep(time.Duration(in.Seconds) * time.Second)
 					return "x", nil
@@ -170,7 +213,7 @@ func TestPublishedServerRunsStepsWithAStagedPatch(t *testing.T) {
 				t.Fatalf("staging the patch returned %d", status)
 			}
 			var logged lockedBuffer
-			running := worker.New(&registry, worker.Config{Endpoint: endpoint, Token: token, TaskQueue: queue, WorkerID: queue, SupportedPatchIDs: []string{patch},
+			running := worker.New(&registry, worker.Config{Endpoint: endpoint, Token: token, TaskQueue: queue, WorkerID: queue, SupportedPatchIDs: []string{patch}, LocalActivities: name == "local activity",
 				Logger: slog.New(slog.NewTextHandler(&logged, nil))})
 			workerCtx, stop := context.WithCancel(context.Background())
 			stopped := make(chan struct{})

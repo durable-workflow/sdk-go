@@ -107,7 +107,6 @@ func TestPublishedServerReplaysAScopeBehindAMessage(t *testing.T) {
 					t.Fatal(err)
 				}
 				if wait == "condition by update" {
-					// Races and groups of conditions take no update handlers.
 					if err := worker.RegisterUpdate(&registry, flow, change, func(ctx workflow.Context, _ input) (string, error) { note(ctx); return "ok", nil }); err != nil {
 						t.Fatal(err)
 					}
