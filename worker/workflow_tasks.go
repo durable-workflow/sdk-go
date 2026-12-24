@@ -510,7 +510,7 @@ func unclassifiedWorkflowFailureType(err error) string {
 	var child *durableworkflow.ChildWorkflowError
 	if errors.As(err, &child) && child != nil && child.Cause == nil {
 		switch child.ClosedReason {
-		case durableworkflow.ClosedReasonCancelled:
+		case durableworkflow.ClosedReasonCancelled, durableworkflow.ClosedReasonCleanupFailed, durableworkflow.ClosedReasonCleanupTimedOut:
 			return "ChildWorkflowCancelled"
 		case durableworkflow.ClosedReasonTerminated:
 			return "ChildWorkflowTerminated"

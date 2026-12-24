@@ -678,6 +678,46 @@ func TestInProcessCancelledRunKeepsItsResult(t *testing.T) {
 	}
 }
 
+// A cleanup that fails is recorded with its error, also when the workflow joins
+// it with the cancellation. A replay also accepts how later Servers may call the
+// end of a cancelled run.
+func TestInProcessCleanupThatFails(t *testing.T) {
+	refused := &dw.ApplicationError{Type: "RefundRefused", Message: "the card is closed", NonRetryable: true}
+	for name, test := range map[string]struct {
+		end     func(cancelled error) error
+		outcome string
+	}{
+		"returns the failure":      {func(error) error { return refused }, "failed"},
+		"joins both":               {func(cancelled error) error { return errors.Join(cancelled, refused) }, "failed"},
+		"wraps the cancellation":   {func(cancelled error) error { return fmt.Errorf("order 42: %w", cancelled) }, "completed"},
+		"returns the cancellation": {func(cancelled error) error { return cancelled }, "completed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			run, registry, err := runStepsWith(t, func(ctx workflow.Context, _ number) (string, error) {
+				return "", test.end(workflow.Sleep(ctx, 24*time.Hour))
+			}, nil, worker.InProcessCancellation("withdrawn", time.Hour))
+			if failed := errors.Is(err, refused) || strings.Contains(fmt.Sprint(err), refused.Message); failed != (test.outcome == "failed") {
+				t.Fatalf("got %v", err)
+			}
+			outcome := `"outcome":"` + test.outcome + `"`
+			if strings.Count(string(run.History), outcome) != 1 || strings.Contains(string(run.History), "RefundRefused: the card is closed") != (test.outcome == "failed") {
+				t.Fatalf("the run ended with %v\n%s", err, run.History)
+			}
+			for _, recorded := range []string{test.outcome, "deadline_expired", "something_new"} {
+				if err := worker.ReplayExport(t.Context(), registry, []byte(strings.Replace(string(run.History), outcome, `"outcome":"`+recorded+`"`, 1))); err != nil {
+					t.Errorf("the replay of the outcome %s failed: %v", recorded, err)
+				}
+			}
+			// Server 3.76.0 recorded the joined errors as completed.
+			other := map[string]string{"completed": "failed", "failed": "completed"}[test.outcome]
+			err = worker.ReplayExport(t.Context(), registry, []byte(strings.Replace(string(run.History), outcome, `"outcome":"`+other+`"`, 1)))
+			if (err == nil) != (name == "joins both") {
+				t.Errorf("the replay of the outcome %s returned %v", other, err)
+			}
+		})
+	}
+}
+
 // A shielded scope ends before the run's cancellation reaches the workflow.
 func TestInProcessShieldedScope(t *testing.T) {
 	var charged int

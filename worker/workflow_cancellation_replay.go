@@ -65,6 +65,7 @@ type cancellationReplay struct {
 	at           time.Time
 	deliveryID   string
 	deliveryTask cancellationTask
+	outcome      string // of the cleanup, in an export of a closed run
 	// scopeRefused is the sequence at which the Server refused this claim a
 	// new scope because of the request.
 	scopeRefused int
@@ -106,6 +107,13 @@ func readCancellationReplay(bundle *exportedHistoryBundle, history []historyEven
 		(len(output.Data) != 0 && string(output.Data) != "null") {
 		return nil, errors.New("cancelled workflow export has an unexpected output")
 	}
+	closed, err := decodeCancellationEvent(terminal, bundle.Workflow.RunID)
+	if err != nil {
+		return nil, err
+	}
+	if outcome := closed.Cleanup.Outcome; outcome != "" && outcome != "completed" && outcome != cleanupFailed {
+		return nil, cancelledByServer{closed.Cleanup.FinishedAt}
+	}
 	cancel, err := readCancellationHistory(history, bundle.Workflow.RunID)
 	if err != nil {
 		return nil, err
@@ -113,19 +121,37 @@ func readCancellationReplay(bundle *exportedHistoryBundle, history []historyEven
 	if cancel == nil || cancel.delivery == 0 || terminal.Sequence <= cancel.delivery || terminal.Recorded.Before(cancel.at) {
 		return nil, errors.New("cancelled workflow history is missing its recorded delivery")
 	}
-	closed, err := decodeCancellationEvent(terminal, bundle.Workflow.RunID)
-	if err != nil {
-		return nil, err
-	}
 	cleanup := closed.Cleanup
 	cause := cancel.cause
-	if closed.CommandID != cause.RequestID || cleanup.Outcome != "completed" || cleanup.ID != cause.RequestID ||
+	cancel.outcome = cleanup.Outcome
+	if cleanup.Outcome == "" || closed.CommandID != cause.RequestID || cleanup.ID != cause.RequestID ||
 		cleanup.Delivery != cancel.deliveryID || cleanup.Operation != cancel.Operation ||
 		!cleanup.Deadline.Equal(cause.CleanupDeadline) || cleanup.FinishedAt.Before(cancel.at) ||
 		!cleanup.FinishedAt.Before(cause.CleanupDeadline) || terminal.Recorded.Before(cleanup.FinishedAt) {
 		return nil, errors.New("workflow cancellation outcome does not confirm the recorded delivery")
 	}
 	return cancel, nil
+}
+
+// cleanupFailed is the outcome of a cleanup that returned an error.
+const cleanupFailed = "failed"
+
+// cancelledByServer says that the Server closed a cancelled run, for example
+// when the time for the cleanup was over, so there is no workflow outcome to
+// compare. An outcome that this SDK doesn't know is treated in the same way.
+type cancelledByServer struct{ at time.Time }
+
+func (cancelledByServer) Error() string { return "workflow cancelled without a workflow outcome" }
+
+// before drops the stops of the run's open work, which the Server recorded
+// when it closed the run.
+func (closed cancelledByServer) before(history []historyEvent) []historyEvent {
+	end := len(history)
+	for end > 0 && !closed.at.IsZero() && !history[end-1].Recorded.Before(closed.at) &&
+		(history[end-1].Kind == "TimerCancelled" || history[end-1].Kind == "ActivityCancelled") {
+		end--
+	}
+	return history[:end]
 }
 
 func readCancellationHistory(history []historyEvent, runID string) (*cancellationReplay, error) {
@@ -582,10 +608,21 @@ func (r *workflowReplay) replayCancellation(cancel *cancellationReplay) error {
 
 func matchCancelledReplay(replayed replayResult, cancelled *cancellationReplay, sequence int, source workflowcontext.Source) error {
 	if replayed.err != nil {
-		if replayed.workflowReturnedError && errors.Is(replayed.err, cancelled.cause) {
+		clean := onlyCancelled(replayed.err)
+		if cancelled.outcome != cleanupFailed {
+			// Server 3.76.0 records an error that joins the cancellation as completed.
+			clean = clean || errors.Is(replayed.err, cancelled.cause)
+		}
+		if !replayed.workflowReturnedError || !clean && cancelled.outcome != cleanupFailed {
+			return replayed.err
+		}
+		if !clean || cancelled.outcome != cleanupFailed {
 			return nil
 		}
-		return replayed.err
+	}
+	if cancelled.outcome == cleanupFailed {
+		return shapeMismatch(sequence, "workflow cancellation cleanup", "different workflow outcome",
+			"recorded_command_mismatch", "workflow finished the cleanup that its history records as failed", source)
 	}
 	// The Server closes a cancelled run that continues as new as cancelled.
 	if replayed.command == nil || (replayed.command.Type != "complete_workflow" && replayed.command.Type != "continue_as_new") {
@@ -593,4 +630,25 @@ func matchCancelledReplay(replayed replayResult, cancelled *cancellationReplay, 
 			"recorded_command_mismatch", "workflow did not finish its recorded cancellation cleanup", source)
 	}
 	return nil
+}
+
+// onlyCancelled reports whether err is the cancellation of the run or of a
+// scope, also when it's wrapped. An error that joins it with another one, such
+// as a refund that failed, is a failed cleanup.
+func onlyCancelled(err error) bool {
+	for err != nil {
+		if _, found := err.(*workflow.CancellationError); found {
+			return true
+		}
+		if joined, found := err.(interface{ Unwrap() []error }); found {
+			for _, member := range joined.Unwrap() {
+				if !onlyCancelled(member) {
+					return false
+				}
+			}
+			return len(joined.Unwrap()) != 0
+		}
+		err = errors.Unwrap(err)
+	}
+	return false
 }

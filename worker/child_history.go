@@ -84,7 +84,7 @@ func (step *replayStep) recordChild(ctx context.Context, event historyEvent, pay
 	case "ChildRunTerminated":
 		status = "terminated"
 	}
-	if next.Status != status || (next.ClosedReason != status && (status != "failed" || next.ClosedReason != "timed_out")) {
+	if next.Status != status || next.ClosedReason == "" {
 		return errors.New("child outcome disagrees with its terminal status")
 	}
 	if status == "completed" {

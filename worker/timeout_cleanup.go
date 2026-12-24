@@ -95,7 +95,7 @@ func readTimeoutCleanupReplay(bundle *exportedHistoryBundle, history []historyEv
 func matchTimeoutCleanupReplay(replayed replayResult, cancel *cancellationReplay, outcome string, sequence int, source workflowcontext.Source) error {
 	failed := replayed.err != nil && replayed.workflowReturnedError && !errors.Is(replayed.err, cancel.cause)
 	if outcome == timeoutCleanupFailed {
-		if failed {
+		if replayed.workflowReturnedError && !onlyCancelled(replayed.err) {
 			return nil
 		}
 		if replayed.err != nil && !replayed.workflowReturnedError {

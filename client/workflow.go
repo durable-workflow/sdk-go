@@ -1,6 +1,7 @@
 package client
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -308,6 +309,11 @@ func (h *Handle[Out]) Result(ctx context.Context) (Out, error) {
 			ClosedReason string           `json:"closed_reason"`
 			Output       *payloadEnvelope `json:"output_envelope"`
 			Failure      json.RawMessage  `json:"failure"`
+			StopReason   string           `json:"stop_reason"`
+			Cleanup      *struct {
+				Type    string `json:"type"`
+				Message string `json:"message"`
+			} `json:"cleanup_failure"`
 		}
 		err := reads.do(ctx, func(ctx context.Context) error {
 			return h.client.request(ctx, operation, http.MethodGet, path, nil, &response)
@@ -324,7 +330,19 @@ func (h *Handle[Out]) Result(ctx context.Context) (Out, error) {
 			err := h.client.decodeOutput(ctx, operation, payload.WorkflowResult, response.ClosedReason, response.Output, &result)
 			return result, err
 		case "failed", "cancelled", "terminated":
-			return result, &Error{Operation: operation, Endpoint: h.client.http.Endpoint(), Code: response.Status, Detail: failureMessage(response.Failure)}
+			// The reason that the caller gave, or the error of the workflow.
+			detail := cmp.Or(failureMessage(response.Failure), response.StopReason)
+			if failed := response.Cleanup; failed != nil {
+				text := "the cleanup failed: " + failed.Message
+				if failed.Type != "" {
+					text = "the cleanup failed: " + failed.Type + ": " + failed.Message
+				}
+				if detail != "" {
+					text = detail + " (" + text + ")"
+				}
+				detail = text
+			}
+			return result, &Error{Operation: operation, Endpoint: h.client.http.Endpoint(), Code: response.Status, Detail: detail}
 		case "pending", "running", "waiting":
 			// The run can still produce a result.
 		default:

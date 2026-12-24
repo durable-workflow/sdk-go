@@ -125,3 +125,28 @@ func TestCancelReadsTheAnswer(t *testing.T) {
 		})
 	}
 }
+
+func TestResultSaysWhyARunWasStoppedAndWhatFailedInItsCleanup(t *testing.T) {
+	for body, want := range map[string]string{
+		`"status":"cancelled","stop_reason":"enough"`: "cancelled: enough",
+		`"status":"cancelled","stop_reason":"enough","cleanup_failure":{"type":"RefundRefused","message":"the card is closed"}`: "cancelled: enough (the cleanup failed: RefundRefused: the card is closed)",
+		`"status":"cancelled","cleanup_failure":{"type":null,"message":"the card is closed"}`:                                   "cancelled: the cleanup failed: the card is closed",
+		`"status":"terminated","stop_reason":"stuck"`:                                                                           "terminated: stuck",
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"workflow_id":"order","run_id":"run",`+body+`}`)
+		}))
+		sdk, err := New(Config{Endpoint: server.URL, Token: "token"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		run, err := SelectRun[string](sdk, "order", "run")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := run.Result(t.Context()); err == nil || !strings.HasSuffix(err.Error(), want) {
+			t.Errorf("%s: %v, want …%s", body, err, want)
+		}
+		server.Close()
+	}
+}

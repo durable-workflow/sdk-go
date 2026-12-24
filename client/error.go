@@ -26,7 +26,8 @@ type Error struct {
 	// RetryAfterSeconds carries the Server's minimum retry delay when supplied.
 	RetryAfterSeconds int
 	// Detail says why the request got no answer, such as a refused connection,
-	// or carries the message of the failure that ended the run Result waits for.
+	// or how the run that Result waits for ended: with the message of its failure,
+	// or with the reason it was stopped for and the error of a failed cleanup.
 	Detail string
 	cause  error
 	// unanswered says that repeating the read can help.

@@ -330,6 +330,11 @@ func replayDecodedExport(ctx context.Context, registry *Registry, options []Repl
 		recordedFailure, err = readExportFailure(terminal, bundle.Payloads.Output, reader)
 	case bundle.Workflow.Status == "cancelled" && terminal.Type == "WorkflowCancelled":
 		recordedCancellation, err = readCancellationReplay(bundle, history, terminal.historyEvent)
+		var closed cancelledByServer
+		if errors.As(err, &closed) {
+			history, serverClosed = closed.before(history), true
+			recordedCancellation, err = readCancellationHistory(history, bundle.Workflow.RunID)
+		}
 	default:
 		return errors.New("workflow history export has an unsupported run outcome")
 	}
@@ -399,6 +404,10 @@ func replayDecodedExport(ctx context.Context, registry *Registry, options []Repl
 	})
 	source := workflowcontext.Source{File: handler.site.File, Line: handler.site.Line}
 	if serverClosed {
+		// What the workflow would have returned next was never recorded.
+		if replayed.workflowReturnedError {
+			return nil
+		}
 		return replayed.err
 	}
 	if timeoutCleanup != "" {

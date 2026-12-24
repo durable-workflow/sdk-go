@@ -137,14 +137,21 @@ func (run *inProcessRun) stopChild(step *inProcessStep) error {
 	}))
 }
 
-// recordCancelled closes the run after its cleanup.
-func (run *inProcessRun) recordCancelled() error {
+// recordCancelled closes the run after its cleanup, which returned err.
+func (run *inProcessRun) recordCancelled(err error) error {
+	reason, outcome, message := "cancelled", "completed", "Workflow cancelled: Cooperative cancellation completed."
+	var failed map[string]any
+	if err != nil && !onlyCancelled(err) {
+		failure := workflowRunFailure(err)
+		reason, outcome, message = "cleanup_failed", cleanupFailed, "Workflow cancelled: "+run.cancellation["reason"].(string)+" (The cleanup failed: "+failure.Type+": "+failure.Message+")"
+		failed = map[string]any{"type": failure.Type, "message": failure.Message}
+	}
 	return run.recordUnderRequest("WorkflowCancelled", map[string]any{
 		"workflow_instance_id": run.workflowID, "workflow_run_id": run.runID,
-		"failure_id": run.runID + "-failure", "failure_category": "cancelled", "closed_reason": "cancelled",
-		"message": "Workflow cancelled: Cooperative cancellation completed.",
+		"failure_id": run.runID + "-failure", "failure_category": "cancelled", "closed_reason": reason,
+		"message": message,
 		"cancellation_cleanup": map[string]any{
-			"request_id": run.requestID(), "outcome": "completed", "cleanup_deadline_at": run.cleanupEnd,
+			"request_id": run.requestID(), "outcome": outcome, "failure": failed, "cleanup_deadline_at": run.cleanupEnd,
 			"delivery_history_event_id": run.delivery, "delivery_sequence": run.deliverySequence, "finished_at": run.now,
 		},
 	})

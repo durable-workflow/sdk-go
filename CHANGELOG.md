@@ -43,8 +43,12 @@ longer has the route of `RequestCancellation`.
 
 ### Added
 
-- `ClosedReasonCleanupTimedOut` belongs to a cancelled run whose cleanup took too long. Its status
-  is cancelled.
+- **A cleanup that fails is visible.** Until now, a cancelled run looked the same whether its refund
+  went through or not. The run stays cancelled, and its closed reason is `ClosedReasonCleanupFailed`
+  when the workflow returns another error than the cancellation, also when it joins the two. History,
+  `dw`, Waterline and the error of `Result` have the type and message of that error, and `Result`
+  now names the reason that a run was cancelled or terminated for. A cleanup that took too long
+  has `ClosedReasonCleanupTimedOut`. The parent finds both in `ChildWorkflowError.ClosedReason`.
 - `Handle.Archive` keeps a closed run when the retention time of its namespace ends.
 - `Client.ListWorkers`, `DescribeWorker`, `ListTaskQueues` and `DescribeTaskQueue` show which
   workers are registered and how many tasks wait.

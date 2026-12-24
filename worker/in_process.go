@@ -202,13 +202,12 @@ func (run *inProcessRun) execute(workflowType, arguments string, budget *int) (n
 		}
 		if replayed.err != nil {
 			closed = true
-			var cancelled *workflow.CancellationError
-			if run.delivered && errors.As(replayed.err, &cancelled) {
-				if err := run.recordCancelled(); err != nil {
+			if run.delivered {
+				if err := run.recordCancelled(replayed.err); err != nil {
 					return nil, outcome, err
 				}
 				outcome.export, err = run.export(workflowType, startedAt, arguments, "", nil)
-				return nil, outcome, errors.Join(replayed.err, err)
+				return nil, outcome, errors.Join(run.withFakeError(replayed.err), err)
 			}
 			report := workflowRunFailure(replayed.err)
 			outcome.export, err = run.export(workflowType, startedAt, arguments, "", &report)
@@ -224,7 +223,7 @@ func (run *inProcessRun) execute(workflowType, arguments string, budget *int) (n
 		}
 		if last != nil && run.delivered {
 			// A cancelled run ends cancelled, whatever the workflow returns.
-			if err := run.recordCancelled(); err != nil {
+			if err := run.recordCancelled(nil); err != nil {
 				return nil, outcome, err
 			}
 			closed = true

@@ -121,7 +121,7 @@ func (r *Registration) replayCancellationClaim(ctx context.Context, path string,
 		}
 	}
 	result, abandoned := replay(history, cancel)
-	if result.workflowReturnedError && errors.Is(result.err, cancel.cause) {
+	if result.workflowReturnedError && onlyCancelled(result.err) {
 		encoded, err := avro.EncodeValue(avro.Null())
 		if err != nil {
 			return refuse(err)
