@@ -30,7 +30,7 @@ func checkoutCancellationHandler(request *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	receipt, err := run.RequestCancellation(request, client.CancellationOptions{
+	receipt, err := run.Cancel(request, client.CancelOptions{
 		Reason:         body.Reason,
 		CleanupTimeout: time.Duration(body.CleanupSeconds) * time.Second,
 	})
@@ -53,12 +53,12 @@ func TestFakeRecordsOneCancellationThroughLaravel(t *testing.T) {
 	body := checkoutCancellationRequest{
 		WorkflowID: run.WorkflowID, RunID: run.RunID, Reason: "customer requested λ", CleanupSeconds: 12,
 	}
-	first := app.PostJSON("/api/checkout/cancel", body).AssertOK().JSON[client.CancellationReceipt]()
+	first := app.PostJSON("/api/checkout/cancel", body).AssertOK().JSON[client.CancelReceipt]()
 	if first.RequestID == "" || first.Duplicate || first.CleanupDeadline.Sub(first.RequestedAt) != 12*time.Second {
 		t.Fatalf("first cancellation receipt = %+v", first)
 	}
 	body.Reason, body.CleanupSeconds = "second reason", 40
-	retry := app.PostJSON("/api/checkout/cancel", body).AssertOK().JSON[client.CancellationReceipt]()
+	retry := app.PostJSON("/api/checkout/cancel", body).AssertOK().JSON[client.CancelReceipt]()
 	want := first
 	want.Duplicate = true
 	if retry != want {
@@ -88,7 +88,7 @@ func TestFakeCancellationSelectsTheCurrentRunAndIsAppScoped(t *testing.T) {
 	}
 	original := start()
 	current := start()
-	_, err := original.RequestCancellation(ctx, client.CancellationOptions{})
+	_, err := original.Cancel(ctx, client.CancelOptions{})
 	assertClientError(t, err, "selected_run_not_current")
 	fake.AssertCancellationNotRequested(original.WorkflowID, original.RunID)
 	sdk, err := dwlaravel.Client(ctx)
@@ -99,9 +99,9 @@ func TestFakeCancellationSelectsTheCurrentRunAndIsAppScoped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = unknown.RequestCancellation(ctx, client.CancellationOptions{})
+	_, err = unknown.Cancel(ctx, client.CancelOptions{})
 	assertClientError(t, err, "run_not_found")
-	receipt, err := current.RequestCancellation(ctx, client.CancellationOptions{})
+	receipt, err := current.Cancel(ctx, client.CancelOptions{})
 	if err != nil || receipt.CleanupDeadline.Sub(receipt.RequestedAt) != 10*time.Minute {
 		t.Fatalf("default cancellation = %+v, err = %v", receipt, err)
 	}
@@ -117,7 +117,7 @@ func TestFakeCancellationSelectsTheCurrentRunAndIsAppScoped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = otherRun.RequestCancellation(other.Context(), client.CancellationOptions{})
+	_, err = otherRun.Cancel(other.Context(), client.CancelOptions{})
 	assertClientError(t, err, "instance_not_found")
 	otherFake.AssertCancellationNotRequested(current.WorkflowID, current.RunID)
 }

@@ -4,6 +4,28 @@ All notable changes to the Durable Workflow Go SDK are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Laravel Go integration 0.15.0] - 2026-12-24
+
+These entries ship in `go.durable-workflow.com/sdk/integrations/laravel`
+v0.15.0, tagged `integrations/laravel/v0.15.0`. Update it together with the SDK:
+
+```sh
+go get go.durable-workflow.com/sdk@v1.27.0 go.durable-workflow.com/sdk/integrations/laravel@v0.15.0
+```
+
+### Changed
+
+- The module requires Go SDK v1.27.0, which needs Server 3.77.1. Version 0.14.0 doesn't compile with
+  that SDK.
+- `run.Cancel` lets the workflow clean up, as in the SDK; `run.RequestCancellation` is gone.
+  `dwlaraveltest.Cancellation` has `client.CancelOptions` and `client.CancelReceipt` in its fields.
+- `durable-workflow:work` waits for a Server that doesn't answer yet, and the log says so. It used to
+  end with an error, unless the application had already updated the SDK to v1.25.0 or later.
+
+### Removed
+
+- `dwlaravel.SignalURLsSupported`. Every Server that this version works with supports signal URLs.
+
 ## [workflowtest 1.19.23] - 2026-12-24
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.23,
@@ -3813,6 +3835,7 @@ no environment variables.
 [1.26.0]: https://github.com/durable-workflow/sdk-go/compare/v1.25.0...v1.26.0
 [analyzer 0.3.0]: https://github.com/durable-workflow/sdk-go/compare/analyzer/v0.2.0...analyzer/v0.3.0
 [1.25.0]: https://github.com/durable-workflow/sdk-go/compare/v1.24.0...v1.25.0
+[Laravel Go integration 0.15.0]: https://github.com/durable-workflow/sdk-go/compare/integrations/laravel/v0.14.0...integrations/laravel/v0.15.0
 [workflowtest 1.19.23]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.19.22...workflowtest/v1.19.23
 [1.27.0]: https://github.com/durable-workflow/sdk-go/compare/v1.26.1...v1.27.0
 [workflowtest 1.19.22]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.19.21...workflowtest/v1.19.22

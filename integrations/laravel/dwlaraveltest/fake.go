@@ -208,7 +208,7 @@ func (f *Fake) runRequest(request *http.Request, suffix string) (*http.Response,
 		case request.Method == http.MethodGet && len(parts) == 3 && parts[1] == "updates":
 			return f.updateResult(workflowID, identity)
 		case request.Method == http.MethodPost && request.Body != nil && len(parts) == 4 &&
-			parts[1] == "runs" && parts[3] == "request-cancellation":
+			parts[1] == "runs" && parts[3] == "cancel":
 			return f.requestCancellation(request.Body, workflowID, identity)
 		case request.Method == http.MethodPost && request.Body != nil && len(parts) == 5 && parts[1] == "runs":
 			name, _ := url.PathUnescape(parts[4])
