@@ -361,8 +361,8 @@ func protectedCodec() (payload.Codec, error) {
 
 // faultTwice runs workflow tasks on the incompatible registration until the
 // run reports two consecutive faults. It records each fault, checks the run
-// stays open and the history is unchanged after the prefix was committed.
-func faultTwice(ctx context.Context, rep *report, reg *worker.Registration, wid, rid string, prefix []string) error {
+// stays open and the history has nothing after the committed prefix.
+func faultTwice(ctx context.Context, rep *report, reg *worker.Registration, wid, rid string, committed func([]event) []string) error {
 	deadline := time.Now().Add(60 * time.Second)
 	last := int64(0)
 	lastWorkerError := ""
@@ -401,7 +401,7 @@ func faultTwice(ctx context.Context, rep *report, reg *worker.Registration, wid,
 		if err != nil {
 			return err
 		}
-		if !reflect.DeepEqual(eventKeys(events), prefix) {
+		if !reflect.DeepEqual(eventKeys(events), committed(events)) {
 			rep.PrefixPreserved = false
 		}
 	}
@@ -432,6 +432,32 @@ func prefixThrough(events []event, sequence int) []string {
 		}
 	}
 	return eventKeys(cut)
+}
+
+// throughHandOut returns the history that a task gets for the signal at
+// received: through the two rows that the Server records when it hands out the
+// task, before a worker reads anything. These are the signal's own
+// SignalApplied and the step of the run's message cursor to it. Without exactly
+// these two, the history ends at the signal.
+func throughHandOut(events []event, received int) []string {
+	row := func(sequence int) event {
+		for _, e := range events {
+			if e.Sequence == sequence {
+				return e
+			}
+		}
+		return event{}
+	}
+	signal, applied, cursor := row(received), row(received+1), row(received+2)
+	id := signal.Payload["signal_id"]
+	command, _ := signal.Payload["command"].(map[string]any)
+	position, stream := command["message_sequence"], fmt.Sprint(cursor.Payload["stream_key"])
+	if id != nil && applied.Type == "SignalApplied" && applied.Payload["signal_id"] == id &&
+		position != nil && cursor.Type == "MessageCursorAdvanced" && strings.HasPrefix(stream, "instance:") &&
+		cursor.Payload["new_position"] == position {
+		return prefixThrough(events, received+2)
+	}
+	return prefixThrough(events, received)
 }
 
 func sequenceOf(events []event, kind string, nth int) int {
@@ -576,7 +602,7 @@ func activityCase(ctx context.Context, name string, external bool) (*report, err
 		rep.Notes = append(rep.Notes, "tampered external object "+filepath.Base(object))
 	}
 	prefix := prefixThrough(events, completed)
-	if err := faultTwice(ctx, rep, a, wid, h.RunID, prefix); err != nil {
+	if err := faultTwice(ctx, rep, a, wid, h.RunID, func([]event) []string { return prefix }); err != nil {
 		return rep, err
 	}
 	_ = a.Deregister(ctx)
@@ -829,7 +855,14 @@ func signalInput(ctx context.Context) (*report, error) {
 		return rep, errors.New("signal was not recorded")
 	}
 	prefix := prefixThrough(events, received)
-	if err := faultTwice(ctx, rep, a, wid, h.RunID, prefix); err != nil {
+	handedOut := false
+	if err := faultTwice(ctx, rep, a, wid, h.RunID, func(events []event) []string {
+		// The first task that brings the signal adds the rows of its hand-out.
+		if through := throughHandOut(events, received); !handedOut && reflect.DeepEqual(prefixThrough(events, received), prefix) {
+			prefix, handedOut = through, true
+		}
+		return prefix
+	}); err != nil {
 		return rep, err
 	}
 	_ = a.Deregister(ctx)
@@ -855,7 +888,7 @@ func signalInput(ctx context.Context) (*report, error) {
 	if err != nil {
 		return rep, err
 	}
-	if !reflect.DeepEqual(prefixThrough(final, received), prefix) {
+	if len(final) < len(prefix) || !reflect.DeepEqual(eventKeys(final[:len(prefix)]), prefix) {
 		rep.PrefixPreserved = false
 	}
 	replayOffline(ctx, rep, &regB, wid, h.RunID)
@@ -986,7 +1019,7 @@ func updateInput(ctx context.Context) (*report, error) {
 	if err != nil {
 		return rep, err
 	}
-	if err := faultTwice(ctx, rep, a, wid, h.RunID, prefix); err != nil {
+	if err := faultTwice(ctx, rep, a, wid, h.RunID, func([]event) []string { return prefix }); err != nil {
 		return rep, err
 	}
 	_ = a.Deregister(ctx)
@@ -1093,7 +1126,7 @@ func childResult(ctx context.Context) (*report, error) {
 		return rep, err
 	}
 	prefix := prefixThrough(events, completed)
-	if err := faultTwice(ctx, rep, a, wid, h.RunID, prefix); err != nil {
+	if err := faultTwice(ctx, rep, a, wid, h.RunID, func([]event) []string { return prefix }); err != nil {
 		return rep, err
 	}
 	_ = a.Deregister(ctx)
