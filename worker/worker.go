@@ -25,6 +25,18 @@ var errActivitySlotRetired = errors.New("shutdown retired an activity slot with 
 // registration of a computer that slept for a day.
 var errRegistrationUnknown = errors.New("the Server doesn't know this worker")
 
+// errRegistrationSuperseded is a heartbeat that the Server refuses because it
+// heard nothing from the worker for too long and gave one of its workflow tasks
+// to another worker. The registration gets no more tasks.
+var errRegistrationSuperseded = errors.New("the Server gave a task of this worker to another one")
+
+// registrationSuperseded reports whether the Server refused a request because
+// it has given up the worker's registration.
+func registrationSuperseded(err error) bool {
+	var request *transport.Error
+	return errors.As(err, &request) && request.Code == "worker_registration_superseded"
+}
+
 // registrationUnknown reports whether the Server refused a request because it
 // doesn't know the worker.
 func registrationUnknown(err error) bool {
@@ -65,7 +77,10 @@ func New(registry *Registry, config Config) *Worker {
 // reporting before deregistering the worker. A worker can be run once.
 //
 // If the Server no longer knows the worker, for example because it has started
-// with an empty database, the worker registers again.
+// with an empty database, the worker registers again. It also does so after the
+// Server heard nothing from it for too long, for example while the computer
+// slept, and gave one of its tasks to another worker. Then its running tasks
+// finish first.
 //
 // While it stops, it repeats the report of a finished activity until the
 // shutdown timeout ends, and for at least 5 seconds. If the Server never takes
@@ -129,8 +144,17 @@ func (w *Worker) Run(ctx context.Context) error {
 			forgotten = 0
 		}
 		wait := registerAgainDelay(forgotten)
-		registration.logger.WarnContext(pollContext, "The Server no longer knows this Go worker; it registers again",
+		message := "The Server no longer knows this Go worker; it registers again"
+		if registration.superseded.Load() {
+			message = "The Server gave a task of this Go worker to another one; it registers again once its running tasks have finished"
+		}
+		registration.logger.WarnContext(pollContext, message,
 			"worker_id", registration.workerID, "task_queue", registration.taskQueue, "in", wait)
+		if registration.superseded.Load() {
+			// The Server still takes the results of its running activities. A
+			// new registration would hand those activities out again.
+			<-current.done
+		}
 		select {
 		case <-time.After(wait):
 		case <-pollContext.Done():
@@ -141,8 +165,8 @@ func (w *Worker) Run(ctx context.Context) error {
 // service is one registration that serves the queue.
 type service struct {
 	registration *Registration
-	// forgotten closes when the Server no longer knows the registration. Its
-	// polls end then, and its running tasks go on.
+	// forgotten closes when the Server no longer knows the registration, or has
+	// superseded it. Its polls end then, and its running tasks go on.
 	forgotten chan struct{}
 	// done closes when no task runs any more. failure is set by then.
 	done    chan struct{}
@@ -281,8 +305,8 @@ func (w *Worker) Stop(ctx context.Context) error {
 }
 
 // serve runs until ctx ends or a poll fails for good. If the Server no longer
-// knows the registration, serve calls forgotten, stops only its polls, and
-// returns when the running tasks have ended.
+// knows the registration, or has superseded it, serve calls forgotten, stops
+// only its polls, and returns when the running tasks have ended.
 func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, shutdownTimeout time.Duration, forgotten func()) error {
 	polls, stopPolls := context.WithCancelCause(ctx)
 	defer stopPolls(ErrWorkerShutdown)
@@ -309,7 +333,11 @@ func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, s
 		heartbeatDone := make(chan struct{})
 		go func() {
 			defer close(heartbeatDone)
-			r.runWorkerHeartbeats(heartbeatCtx)
+			if errors.Is(r.runWorkerHeartbeats(heartbeatCtx), errRegistrationSuperseded) {
+				r.superseded.Store(true)
+				forgotten()
+				stopPolls(errRegistrationSuperseded)
+			}
 		}()
 		defer func() {
 			cancelHeartbeat()

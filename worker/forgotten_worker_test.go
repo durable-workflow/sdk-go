@@ -31,6 +31,10 @@ type forgetfulRuntime struct {
 	polls           int
 	arguments       any
 
+	// superseded refuses heartbeats and hands out nothing, until the worker
+	// registers again. The registration's activities can still report.
+	superseded bool
+
 	// forgetAt offers a workflow task, and forgets the worker at the request
 	// for that task that ends so.
 	forgetAt     string
@@ -75,10 +79,17 @@ func (runtime *forgetfulRuntime) ServeHTTP(w http.ResponseWriter, request *http.
 		answer(422, `{"reason":"invalid_registration","message":"refused"}`)
 	case path == "/worker/register":
 		runtime.registrations++
-		runtime.known = !runtime.forgetAlways
+		runtime.known, runtime.superseded = !runtime.forgetAlways, false
 		answer(200, `{"registered":true,"worker_id":"owner","task_queue":"queue","namespace":"default","runtime":"go","heartbeat_interval_seconds":1,"capabilities":["query_tasks"],"registration_token":"`+fixtureFence+`"}`)
 	case strings.HasSuffix(path, "/deregister"):
 		answer(200, `{"worker_id":"owner","outcome":"deregistered","recovered_workflow_task_count":0,"registration_token":"`+fixtureFence+`"}`)
+	case path == "/worker/heartbeat" && runtime.superseded:
+		answer(409, `{"reason":"worker_registration_superseded","error":"Worker registration was fenced after its leases were recovered."}`)
+	case strings.HasSuffix(path, "/poll") && runtime.superseded:
+		answer(200, `{"task":null,"poll_status":"stale_worker_registration"}`)
+	case strings.HasSuffix(path, "/complete") && runtime.superseded:
+		runtime.completions++
+		answer(200, `{"task_id":"task-1","activity_attempt_id":"attempt-1","attempt_id":"attempt-1","outcome":"completed","recorded":true}`)
 	case path == "/worker/query-tasks/poll" && (runtime.staleQueries || !runtime.known):
 		runtime.staleQueryPolls++
 		answer(200, `{"task":null,"poll_status":"stale_worker_registration"}`) // As Servers before 3.76.0 answer.
@@ -178,6 +189,60 @@ func TestAForgottenWorkerRegistersAgainAndItsActivityFinishes(t *testing.T) {
 	text := logs.String()
 	if strings.Count(text, "registers again") != 1 || strings.Count(text, "took no result") != 1 {
 		t.Fatal(text)
+	}
+}
+
+// Registering again would hand out the running activity a second time, so that
+// waits until the activity has reported.
+func TestASupersededWorkerRegistersAgainAfterItsActivityHasFinished(t *testing.T) {
+	runtime, logs := &forgetfulRuntime{offer: true, arguments: encodeHistoryValue(t, []any{input{}})}, &lockedBuffer{}
+	running, finish := make(chan struct{}), make(chan struct{})
+	w, finished := startForgottenWorker(t, runtime, 2, logs, func(ctx context.Context, _ input) (string, error) {
+		close(running)
+		select {
+		case <-finish:
+			return "done", nil
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	})
+	<-running
+	runtime.locked(func() { runtime.superseded = true })
+	awaitRefusedToken(t, "the refused heartbeat", func() bool { return strings.Contains(logs.String(), "to another one") })
+	// Longer than the shutdown timeout: losing the registration isn't a stop.
+	time.Sleep(1200 * time.Millisecond)
+	runtime.locked(func() {
+		if runtime.registrations != 1 || runtime.completions != 0 {
+			t.Errorf("%d registrations and %d results while the activity runs", runtime.registrations, runtime.completions)
+		}
+	})
+	close(finish)
+	var before int
+	runtime.await(t, "the new registration", func() bool { before = runtime.polls; return runtime.registrations == 2 })
+	runtime.await(t, "polls of the new registration", func() bool { return runtime.polls > before+3 && runtime.completions == 1 })
+	if err := w.Stop(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := awaitRunEnd(t, finished); err != nil {
+		t.Fatal(err)
+	}
+	if text := logs.String(); strings.Count(text, "registers again") != 1 {
+		t.Fatal(text)
+	}
+}
+
+func TestAnIdleSupersededWorkerRegistersAgain(t *testing.T) {
+	runtime, logs := &forgetfulRuntime{}, &lockedBuffer{}
+	w, finished := startForgottenWorker(t, runtime, 2, logs, func(context.Context, input) (string, error) { return "", nil })
+	runtime.await(t, "polls", func() bool { return runtime.polls > 3 })
+	var before int
+	runtime.locked(func() { runtime.superseded, before = true, runtime.polls })
+	runtime.await(t, "polls of the new registration", func() bool { return runtime.registrations == 2 && runtime.polls > before+3 })
+	if err := w.Stop(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := awaitRunEnd(t, finished); err != nil {
+		t.Fatal(err)
 	}
 }
 

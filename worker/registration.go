@@ -310,6 +310,9 @@ type Registration struct {
 	activityTrace                                                                     bool
 	traceCapability                                                                   tracewire.Capability
 
+	// superseded says that the Server has given up this registration.
+	superseded atomic.Bool
+
 	validationSlot    chan struct{}
 	validationRetired bool
 	protectedSignals  bool

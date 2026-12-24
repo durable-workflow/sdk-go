@@ -39,19 +39,24 @@ func (r *Registration) availableTaskSlots() workerTaskSlots {
 	return slots
 }
 
-func (r *Registration) runWorkerHeartbeats(ctx context.Context) {
+// runWorkerHeartbeats runs until ctx ends, or until the Server has superseded
+// the registration. No later heartbeat would be accepted then.
+func (r *Registration) runWorkerHeartbeats(ctx context.Context) error {
 	timer := time.NewTimer(r.heartbeatEvery)
 	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			return
+			return nil
 		case <-timer.C:
 			requestCtx, cancel := context.WithTimeout(ctx, r.heartbeatEvery)
 			err := r.reportWorkerSlots(requestCtx)
 			cancel()
 			if ctx.Err() != nil {
-				return
+				return nil
+			}
+			if registrationSuperseded(err) {
+				return errRegistrationSuperseded
 			}
 			if serverLost(err) {
 				r.link.failed(ctx, "Go worker lost the Server; it tries again until the Server answers", err)

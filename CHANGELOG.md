@@ -145,6 +145,10 @@ Also fixed:
 - **A local activity ran a second time when the Server couldn't answer for a moment.** The worker
   stopped it at the first lease renewal that failed. Now it goes on while the lease lasts, and the
   worker sends its outcome again.
+- **A worker stayed idle for good after a computer slept or the Server was away for a minute.** If
+  the Server had given one of its tasks to another worker meanwhile, it got no more tasks, and only
+  the warning `Go worker heartbeat failed` with `worker_registration_superseded` showed it. Now it
+  finishes its running tasks and registers again. Restart workers of earlier releases that log this.
 - With a payload `Protector`, a query of a run that started before any worker had registered was
   always refused with `query_rejected`. It is answered now.
 - `worker.ReplayExport` refused the history of a cancelled run whose cleanup used a race, left an
