@@ -69,9 +69,9 @@ func TestAStepWithAnImpossibleOptionIsTheWorkflowsError(t *testing.T) {
 
 func checkImpossibleStep(t *testing.T, step func(workflow.Context) error, want string) {
 	t.Helper()
+	history := []historyEvent{{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"}}
 	run := func(after func(workflow.Context, error) error) replayResult {
 		t.Helper()
-		history := []historyEvent{{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"}}
 		result, abandoned := runWorkflowReplay(t.Context(), history, time.Now(), workflowUpdateTestInput(t), bindHandler(RegistrationSite{},
 			func(ctx workflow.Context, _ dw.Unit) (string, error) { return "", after(ctx, step(ctx)) }), replayOptions{})
 		if abandoned || result.err != nil && !result.workflowReturnedError || len(result.prefix) != 0 {
@@ -91,6 +91,13 @@ func checkImpossibleStep(t *testing.T, step func(workflow.Context) error, want s
 	})
 	if result.command == nil || result.command.Type != "start_timer" || result.command.Sequence != 1 || result.command.DelaySeconds != 7 {
 		t.Errorf("the workflow went on with %+v", result.command)
+	}
+	// If history already has a step here, the mistake came with new code. The run waits for corrected code.
+	history = append(history, timerEvent(3, "TimerScheduled", 1, "timer-1", 7, time.Now()))
+	result, _ = runWorkflowReplay(t.Context(), history, time.Now(), workflowUpdateTestInput(t), bindHandler(RegistrationSite{},
+		func(ctx workflow.Context, _ dw.Unit) (string, error) { return "", step(ctx) }), replayOptions{})
+	if result.err == nil || result.workflowReturnedError || result.command != nil {
+		t.Errorf("with a recorded step the run ends or goes on: %v, fails the run: %t, command %+v", result.err, result.workflowReturnedError, result.command)
 	}
 }
 
