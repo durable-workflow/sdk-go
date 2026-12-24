@@ -44,8 +44,10 @@ type CancelReceipt struct {
 // cleanup. Let long workflows continue as new before that.
 //
 // The run must still be current and open. A run that already closed is refused
-// with Code "run_not_active", and a run that is no longer the workflow's
-// current run with "selected_run_not_current", both with HTTP status 409.
+// with Code "run_not_active"; if a cancellation closed it, Cancel returns the
+// receipt of that one, with Duplicate. A run that is no longer the workflow's
+// current run is refused with "selected_run_not_current". Both refusals have
+// HTTP status 409.
 // Cancel sends one request and doesn't retry it. Sending it again is safe.
 func (h *Handle[Out]) Cancel(ctx context.Context, options CancelOptions) (CancelReceipt, error) {
 	const operation = "cancel workflow run"

@@ -10,6 +10,7 @@ import (
 
 	"go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	"go.durable-workflow.com/sdk/workflow"
 )
 
@@ -134,6 +135,62 @@ func TestReplayPublishedNativeMetadataUpserts(t *testing.T) {
 						t.Fatalf("replay = %v, want %s", err, test.reason)
 					}
 				})
+			}
+		})
+	}
+}
+
+// Server 3.77.1 records a text with its spaces. A worker that compared the
+// trimmed text refused its own upsert, and the run stood still.
+func TestReplayNativeSearchAttributesAsSent(t *testing.T) {
+	export, err := os.ReadFile("testdata/native-3.77.1-metadata-upserts-export.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ReplayExport(t.Context(), metadataRegistry(t, metadataVariant{}), export); err != nil {
+		t.Fatalf("replay: %v", err)
+	}
+	var mismatch *ShapeMismatch
+	err = ReplayExport(t.Context(), metadataRegistry(t, metadataVariant{note: "first pass"}), export)
+	if !errors.As(err, &mismatch) || mismatch.Reason != "search_attribute_value_mismatch" {
+		t.Fatalf("replay with the trimmed note = %v, want search_attribute_value_mismatch", err)
+	}
+}
+
+// Before 3.77.0, the Server trimmed texts and recorded an empty one as a
+// removal, without a type. Both forms match what the workflow sent.
+func TestSearchAttributesMatchAsSentAndTrimmed(t *testing.T) {
+	for name, test := range map[string]struct {
+		authored    any
+		sent, older string
+		kind        string
+	}{
+		"text":        {"  x  ", `"  x  "`, `"x"`, "string"},
+		"empty":       {"", `""`, `null`, "string"},
+		"only spaces": {"   ", `"   "`, `null`, "keyword"},
+		"list":        {[]any{"  a ", "b"}, `["  a ","b"]`, `["a","b"]`, "keyword_list"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			upsert := workflowcontext.MetadataUpsert{Attributes: map[string]any{"Key": test.authored}, Types: map[string]string{"Key": test.kind}}
+			for _, recorded := range []string{test.sent, test.older} {
+				types := map[string]string{"Key": test.kind}
+				if recorded == "null" {
+					types = map[string]string{}
+				}
+				step := &metadataStep{attributes: map[string]json.RawMessage{"Key": json.RawMessage(recorded)}, types: types}
+				if reason := compareSearchAttributes(upsert, step); reason != "" {
+					t.Errorf("recorded %s: %s", recorded, reason)
+				}
+				if recorded != "null" {
+					step.types["Key"] = "int"
+					if reason := compareSearchAttributes(upsert, step); reason != "search_attribute_type_mismatch" {
+						t.Errorf("recorded %s with another type: %q", recorded, reason)
+					}
+				}
+			}
+			other := &metadataStep{attributes: map[string]json.RawMessage{"Key": json.RawMessage(`"other"`)}}
+			if reason := compareSearchAttributes(upsert, other); reason != "search_attribute_value_mismatch" {
+				t.Errorf("another value: %q", reason)
 			}
 		})
 	}

@@ -86,6 +86,9 @@ never starts. The example of `WithCancellationScope` shows how.
   revision. It no longer notices two swapped timers, or two swapped calls of the same activity with
   equal arguments. `AllSettled` in place of `All` is still another step. `ShapeMismatch.Reason` no
   longer has the value `timer_delay_mismatch`.
+- **A search attribute keeps the spaces at both ends of its text, and an empty text is a value.** The
+  Server used to trim texts and to remove the attribute for an empty one. Use
+  `RemoveSearchAttribute` to remove it.
 - A worker checks the Server's version once, when it starts. Before, it asked for each
   feature separately, and a workflow could fail in the middle of a run because the Server
   lacked one. A Server built from source, version `0.0.0`, passes the check.

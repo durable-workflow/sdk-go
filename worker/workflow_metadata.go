@@ -149,8 +149,9 @@ func (r *workflowReplay) recordMetadata(upsert workflowcontext.MetadataUpsert, m
 	return nil
 }
 
-// compareSearchAttributes compares an authored upsert with the recorded one
-// as Native normalized it: trimmed strings, an empty string as a removal.
+// compareSearchAttributes compares an authored upsert with the recorded one.
+// The Server records each value as it was sent. Before 3.77.0 it trimmed
+// strings and recorded an empty one as a removal, so that form matches too.
 // It returns a replay reason, or "" when they match.
 func compareSearchAttributes(upsert workflowcontext.MetadataUpsert, recorded *metadataStep) string {
 	if len(upsert.Attributes) != len(recorded.attributes) {
@@ -161,18 +162,21 @@ func compareSearchAttributes(upsert workflowcontext.MetadataUpsert, recorded *me
 		if !present {
 			return "search_attribute_value_mismatch"
 		}
-		normalized := normalizeSearchAttribute(authored)
-		if !sameSearchAttributeValue(normalized, raw) {
-			return "search_attribute_value_mismatch"
+		if !sameSearchAttributeValue(authored, raw) {
+			authored = normalizeSearchAttribute(authored)
+			if !sameSearchAttributeValue(authored, raw) {
+				return "search_attribute_value_mismatch"
+			}
 		}
-		if normalized != nil && recorded.types != nil && recorded.types[key] != upsert.Types[key] {
+		if authored != nil && recorded.types != nil && recorded.types[key] != upsert.Types[key] {
 			return "search_attribute_type_mismatch"
 		}
 	}
 	return ""
 }
 
-// normalizeSearchAttribute applies Native's UpsertSearchAttributesCall rules.
+// normalizeSearchAttribute returns what a Server before 3.77.0 recorded for
+// value.
 func normalizeSearchAttribute(value any) any {
 	switch value := value.(type) {
 	case string:

@@ -114,14 +114,14 @@ func (update SearchAttributeUpdate) Key() string { return update.key }
 // Type returns the update's indexed type. It is empty for a removal.
 func (update SearchAttributeUpdate) Type() SearchAttributeType { return update.kind }
 
-// SearchAttributeString sets key to a full-text string value. The Server
-// trims surrounding whitespace, and an empty value removes the key.
+// SearchAttributeString sets key to a full-text string value. The Server keeps
+// it as it is, also an empty one. RemoveSearchAttribute removes the key.
 func SearchAttributeString(key, value string) SearchAttributeUpdate {
 	return SearchAttributeUpdate{key: key, kind: SearchAttributeTypeString, value: value, err: validText(key, value, maxAttributeString)}
 }
 
-// SearchAttributeKeyword sets key to an exact-match keyword. The Server
-// trims surrounding whitespace, and an empty value removes the key.
+// SearchAttributeKeyword sets key to an exact-match keyword. The Server keeps
+// it as it is, also an empty one. RemoveSearchAttribute removes the key.
 func SearchAttributeKeyword(key, value string) SearchAttributeUpdate {
 	return SearchAttributeUpdate{key: key, kind: SearchAttributeTypeKeyword, value: value, err: validText(key, value, maxAttributeString)}
 }
