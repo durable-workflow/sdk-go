@@ -18,15 +18,17 @@ import (
 	"go.durable-workflow.com/sdk/workflow"
 )
 
-// TestPublishedServerRunsGroupsWithAStagedPatch runs groups of activities in
-// workflows of a worker that supports an active staged patch.
-func TestPublishedServerRunsGroupsWithAStagedPatch(t *testing.T) {
+// TestPublishedServerRunsStepsWithAStagedPatch runs steps in
+// workflows of a worker that supports an active staged patch. After each kind of
+// step, a new run has to take the new branch.
+func TestPublishedServerRunsStepsWithAStagedPatch(t *testing.T) {
 	endpoint, token := os.Getenv("DW_TEST_SERVER_URL"), os.Getenv("DW_TEST_SERVER_TOKEN")
 	if endpoint == "" {
 		t.Skip("set DW_TEST_SERVER_URL and DW_TEST_SERVER_TOKEN to run against a published Server image")
 	}
 	type input struct {
-		Seconds int `json:"seconds"`
+		Seconds int  `json:"seconds"`
+		Child   bool `json:"child"`
 	}
 	const patch = "orders.fraud-check"
 	work := dw.Activity[input, string]("work")
@@ -45,10 +47,70 @@ func TestPublishedServerRunsGroupsWithAStagedPatch(t *testing.T) {
 			return strings.Join(got, ""), err
 		}
 	}
+	self := dw.Workflow[input, string]("staged-steps")
+	child := func(ctx workflow.Context) (string, error) {
+		return workflow.CallChildWorkflow(ctx, self, input{Child: true})
+	}
+	brief := func(ctx workflow.Context) (string, error) { return "t", workflow.Sleep(ctx, time.Second) }
+	together := func(calls ...func(workflow.Context) (string, error)) func(workflow.Context) (string, error) {
+		return func(ctx workflow.Context) (string, error) {
+			got, err := workflow.Parallel(ctx, calls...)
+			return strings.Join(got, ""), err
+		}
+	}
 	shapes := map[string]struct {
 		run  func(workflow.Context) (string, error)
 		want string
 	}{
+		"timer": {brief, "t"},
+		"condition with a limit": {func(ctx workflow.Context) (string, error) {
+			_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "never", Revision: "v1", Timeout: time.Second}, func() bool { return false })
+			return "", err
+		}, ""},
+		"side effect": {func(ctx workflow.Context) (string, error) {
+			return workflow.SideEffect(ctx, func() (string, error) { return "s", nil })
+		}, "s"},
+		"child":              {child, "c"},
+		"children":           {together(child, child), "cc"},
+		"activity and timer": {together(call(0), brief), "xt"},
+		"activity and child": {together(call(0), child), "xc"},
+		"settled group": {func(ctx workflow.Context) (string, error) {
+			got, err := workflow.ParallelSettled(ctx, call(0), child)
+			return got[0].Value + got[1].Value, err
+		}, "xc"},
+		"signal to another workflow": {func(ctx workflow.Context) (string, error) {
+			if err := workflow.SignalExternalWorkflow(ctx, "nobody", "", dw.Signal[input]("release"), input{}); err == nil {
+				return "", errors.New("the signal reached nobody")
+			}
+			return "", nil
+		}, ""},
+		"Nexus operation": {func(ctx workflow.Context) (string, error) {
+			if _, err := workflow.CallServiceOperation(ctx, dw.ServiceOperation[input, string]("missing", "invoices", "create"), input{}, workflow.ServiceOperationOptions{}); err == nil {
+				return "", errors.New("the operation exists")
+			}
+			return "", nil
+		}, ""},
+		"race that an activity wins": {func(ctx workflow.Context) (string, error) {
+			first, err := workflow.PrepareActivity(work, input{})
+			if err == nil {
+				_, err = workflow.Select(ctx, first, workflow.PrepareTimer(time.Minute))
+			}
+			return "", err
+		}, ""},
+		"race that a child wins": {func(ctx workflow.Context) (string, error) {
+			first, err := workflow.PrepareChildWorkflow(self, input{Child: true})
+			if err == nil {
+				_, err = workflow.Select(ctx, first, workflow.PrepareTimer(time.Minute))
+			}
+			return "", err
+		}, ""},
+		"race that a timer wins": {func(ctx workflow.Context) (string, error) {
+			slow, err := workflow.PrepareActivity(work, input{Seconds: 3})
+			if err == nil {
+				_, err = workflow.Select(ctx, slow, workflow.PrepareTimer(time.Second))
+			}
+			return "", err
+		}, ""},
 		"no group":  {call(0), "x"},
 		"one group": {group(0, 2), "xx"},
 		"two groups, one after the other": {func(ctx workflow.Context) (string, error) {
@@ -70,10 +132,12 @@ func TestPublishedServerRunsGroupsWithAStagedPatch(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			queue := "staged-" + strings.ToLower(rand.Text())
-			flow := dw.Workflow[input, string](queue)
 			var registry worker.Registry
 			if err := errors.Join(
-				worker.RegisterWorkflow(&registry, flow, func(ctx workflow.Context, _ input) (string, error) {
+				worker.RegisterWorkflow(&registry, self, func(ctx workflow.Context, in input) (string, error) {
+					if in.Child {
+						return "c", nil
+					}
 					got, err := shape.run(ctx)
 					if err != nil || !workflow.Patched(ctx, patch) {
 						return "the old branch", err
@@ -122,7 +186,7 @@ func TestPublishedServerRunsGroupsWithAStagedPatch(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			run, err := client.Start(ctx, sdk, flow, client.StartOptions{WorkflowID: queue, TaskQueue: queue}, input{})
+			run, err := client.Start(ctx, sdk, self, client.StartOptions{WorkflowID: queue, TaskQueue: queue}, input{})
 			if err != nil {
 				t.Fatal(err)
 			}
