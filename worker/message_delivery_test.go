@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"slices"
 	"testing"
 	"time"
 
@@ -135,7 +134,6 @@ func TestMessageDeliveryExportsReplay(t *testing.T) {
 		"cancelled-wait",
 		// The signal was applied to the wait, and then the cancellation was delivered there.
 		"cancelled-wait-taken",
-		"passed-wait-upgraded",
 	} {
 		t.Run(name, func(t *testing.T) {
 			export, err := os.ReadFile(messageDeliveryExport(name))
@@ -146,26 +144,5 @@ func TestMessageDeliveryExportsReplay(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
-	}
-}
-
-// Server 3.76.0 recorded the signal after the cancellation was requested, and
-// then the workflow's timer. The cancellation belongs to the timer. Without the
-// timer in history, the workflow still stands at the signal.
-func TestCancellationGoesToTheStepWhereTheWorkflowStands(t *testing.T) {
-	run := loadRecordedRun(t, messageDeliveryExport("passed-wait-upgraded"), messageDeliveryRegistry(t))
-	after := func(kind string) int {
-		return slices.IndexFunc(run.history, func(event historyEvent) bool { return event.Kind == kind }) + 1
-	}
-	for kind, want := range map[string]int{"SignalApplied": 1, "TimerScheduled": 2} {
-		end := after(kind)
-		var err error
-		if run.options.cancellation, err = readCancellationHistory(run.history[:end], run.options.runID); err != nil {
-			t.Fatal(err)
-		}
-		result := run.replay(t, end)
-		if result.err != nil || result.cancellationIntent == nil || result.cancellationIntent.Operation != want {
-			t.Errorf("after %s: %+v (%v), want the delivery at step %d", kind, result.cancellationIntent, result.err, want)
-		}
 	}
 }

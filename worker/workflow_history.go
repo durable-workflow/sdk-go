@@ -116,6 +116,9 @@ func collectWorkflowHistory(ctx context.Context, history []historyEvent, options
 }
 
 func collectHistory(ctx context.Context, history []historyEvent, options replayOptions) ([]replayStep, *messageLog, error) {
+	if !options.offline && ofEarlierRelease(history) {
+		return nil, nil, errRunOfEarlierRelease
+	}
 	start, err := workflowStartLength(history)
 	if err != nil {
 		return nil, nil, err

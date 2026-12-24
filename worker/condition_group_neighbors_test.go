@@ -106,6 +106,7 @@ func TestConditionBeforeConditionGroupReplays(t *testing.T) {
 func TestOpenConditionBeforeRecordedConditionGroupIsRefused(t *testing.T) {
 	registry := besideGroupRegistry(t)
 	fixture := loadRecordedRun(t, besideGroupExport("after-held-wait"), registry)
+	fixture.options.offline = true
 	fixture.handler = bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ besideGroupInput) ([]bool, error) {
 		ready, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "same", Revision: "r"}, func() bool { return false })
 		return []bool{ready}, err
