@@ -29,6 +29,11 @@ returned. It has ten minutes, or what you set as `CleanupTimeout`. Programs that
 are updated together with the workers, because Server 3.77.0 answers `Cancel` differently and no
 longer has the route of `RequestCancellation`.
 
+**After `WithCancellationScope`, run the cleanup in a second scope with `Shielded: true`,** also
+`Saga.Compensate`. If the workflow is cancelled inside the first scope, the next step after it gets
+the cancellation a second time. Without the shield, that is the first step of the cleanup, and it
+never starts. The example of `WithCancellationScope` shows how.
+
 **Names that are gone:**
 
 | Name | Instead |

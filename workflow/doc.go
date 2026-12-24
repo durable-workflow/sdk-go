@@ -49,8 +49,13 @@
 //
 // When a run is asked to stop, the step it waits for returns a
 // [CancellationError]. Clean up, then return the error. With
-// [WithCancellationScope] you can cancel some steps and go on with others, or
-// shield the cleanup.
+// [WithCancellationScope] you can cancel some steps and go on with others.
+//
+// Put the cleanup after a scope, also [Saga.Compensate], into a second scope with
+// Shielded set, as in the example of [WithCancellationScope]. When the run is
+// cancelled inside the first scope, the next step outside gets the run's own
+// cancellation. Without the shield, that is the first step of the cleanup, which
+// then never starts.
 //
 // # Tests
 //

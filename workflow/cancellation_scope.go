@@ -168,7 +168,10 @@ func (scope *CancellationScope) Cancel(ctx Context, options ScopeCancelOptions) 
 // A run cancellation reaches the operations of unshielded scopes the same
 // way, through the scope's delivery. The body sees a *CancellationError at
 // its wait, and the run's own cancellation reaches the next wait outside
-// the scope. A scope opened between the request and that delivery takes the
+// the scope. So run the cleanup after a scope in a second one with Shielded
+// set. Otherwise its first step gets that cancellation and never starts.
+//
+// A scope opened between the request and that delivery takes the
 // run's cancellation at its first wait, unless it is shielded. A scope that
 // the run's cleanup opens after the delivery isn't cancelled by it, but the
 // cleanup can cancel it, for example to give up on a slow step. A scope
