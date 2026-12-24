@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 
+	"go.durable-workflow.com/sdk/internal/names"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
@@ -73,6 +74,10 @@ func (command workflowCommand) MarshalJSON() ([]byte, error) {
 	}{fields(command), command.Version, command.MinSupported, command.MaxSupported})
 }
 
+func validVersionRange(minSupported, maxSupported int) bool {
+	return minSupported <= maxSupported && minSupported >= math.MinInt32 && maxSupported <= math.MaxInt32
+}
+
 // getVersion selects the version of a ranged change point. A marker recorded
 // at the replay position decides it. Without one, a recorded command at that
 // position, a committed turn, or an offline replay at the end of its history
@@ -83,12 +88,20 @@ func (r *workflowReplay) getVersion(changeID string, minSupported, maxSupported 
 		return 0, err
 	}
 	expected := "version marker " + changeID
+	if r.newStep(r.currentTurn()) {
+		if !validStagedPatchID(changeID) {
+			return 0, r.refuseImpossible(invalidChangeID(changeID))
+		}
+		if !validVersionRange(minSupported, maxSupported) {
+			return 0, r.refuseImpossible(fmt.Sprintf("version range %d..%d of change ID %q is empty or outside 32-bit integers", minSupported, maxSupported, changeID))
+		}
+	}
 	if !validStagedPatchID(changeID) {
 		r.fault = shapeMismatch(r.cursor+1, "version marker", "version marker", "version_change_id_invalid",
 			"a version marker requires a nonempty change ID without surrounding whitespace or NUL characters", source)
 		return 0, r.fault
 	}
-	if minSupported > maxSupported || minSupported < math.MinInt32 || maxSupported > math.MaxInt32 {
+	if !validVersionRange(minSupported, maxSupported) {
 		r.fault = shapeMismatch(r.cursor+1, expected, expected, "version_range_invalid",
 			fmt.Sprintf("supported range %d..%d is empty or outside 32-bit integers", minSupported, maxSupported), source)
 		return 0, r.fault
@@ -157,6 +170,9 @@ func (r *workflowReplay) getVersion(changeID string, minSupported, maxSupported 
 	if r.cursor < len(r.steps) || turn.HistoryEnd != nil || r.offline {
 		// The run reached this point before the marker existed.
 		return supported(legacyPatchVersion, 0)
+	}
+	if names.Edged(changeID) {
+		return 0, r.refuseImpossible(invalidChangeID(changeID))
 	}
 	r.prefix = append(r.prefix, workflowCommand{Type: versionMarkerCommand, source: source, workflowPatchMarker: workflowPatchMarker{
 		ChangeID: changeID, Version: maxSupported, MinSupported: minSupported, MaxSupported: maxSupported,
