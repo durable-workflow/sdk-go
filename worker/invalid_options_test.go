@@ -55,28 +55,33 @@ func TestAStepWithAnImpossibleOptionIsTheWorkflowsError(t *testing.T) {
 		"condition in a race":            {race(workflow.ConditionOptions{Key: " ready", Revision: "v1"}, time.Second), "condition key"},
 		"condition in a group":           {group(condition(workflow.ConditionOptions{Key: " ready", Revision: "v1"})), "condition key"},
 	} {
-		t.Run(name, func(t *testing.T) {
-			history := []historyEvent{{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"}}
-			run := func(after func(workflow.Context, error) error) replayResult {
-				result, abandoned := runWorkflowReplay(t.Context(), history, time.Now(), workflowUpdateTestInput(t), bindHandler(RegistrationSite{},
-					func(ctx workflow.Context, _ dw.Unit) (string, error) { return "", after(ctx, test.step(ctx)) }), replayOptions{})
-				if abandoned || result.err != nil && !result.workflowReturnedError || len(result.prefix) != 0 {
-					t.Fatalf("the task was refused: %+v (%v)", result, result.err)
-				}
-				return result
-			}
-			if result := run(func(_ workflow.Context, err error) error { return err }); !result.workflowReturnedError || !strings.Contains(result.err.Error(), test.want) {
-				t.Errorf("the workflow ended with %v", result.err)
-			}
-			// The workflow may also handle the error. Its next step is then the first one in history.
-			if result := run(func(ctx workflow.Context, err error) error {
-				if err == nil {
-					t.Error("the step succeeded")
-				}
-				return workflow.Sleep(ctx, 7*time.Second)
-			}); result.command == nil || result.command.Type != "start_timer" || result.command.Sequence != 1 || result.command.DelaySeconds != 7 {
-				t.Errorf("the workflow went on with %+v", result.command)
-			}
-		})
+		t.Run(name, func(t *testing.T) { checkImpossibleStep(t, test.step, test.want) })
+	}
+}
+
+func checkImpossibleStep(t *testing.T, step func(workflow.Context) error, want string) {
+	t.Helper()
+	run := func(after func(workflow.Context, error) error) replayResult {
+		t.Helper()
+		history := []historyEvent{{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"}}
+		result, abandoned := runWorkflowReplay(t.Context(), history, time.Now(), workflowUpdateTestInput(t), bindHandler(RegistrationSite{},
+			func(ctx workflow.Context, _ dw.Unit) (string, error) { return "", after(ctx, step(ctx)) }), replayOptions{})
+		if abandoned || result.err != nil && !result.workflowReturnedError || len(result.prefix) != 0 {
+			t.Fatalf("the task was refused: %+v (%v)", result, result.err)
+		}
+		return result
+	}
+	if result := run(func(_ workflow.Context, err error) error { return err }); !result.workflowReturnedError || !strings.Contains(result.err.Error(), want) {
+		t.Errorf("the workflow ended with %v", result.err)
+	}
+	// The workflow may also handle the error. Its next step is then the first one in history.
+	result := run(func(ctx workflow.Context, err error) error {
+		if err == nil {
+			t.Error("the step succeeded")
+		}
+		return workflow.Sleep(ctx, 7*time.Second)
+	})
+	if result.command == nil || result.command.Type != "start_timer" || result.command.Sequence != 1 || result.command.DelaySeconds != 7 {
+		t.Errorf("the workflow went on with %+v", result.command)
 	}
 }
