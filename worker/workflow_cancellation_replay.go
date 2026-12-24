@@ -370,7 +370,7 @@ func (cancel *cancellationReplay) bindGroup(steps []replayStep, groupTimers map[
 		}), nil
 	}
 	first := cancel.Operation - 1
-	if first >= len(steps) || first+groupSpan(steps, first, cancel.Span) != len(steps) {
+	if first >= len(steps) || first+cancel.Span != len(steps) {
 		return nil, errors.New("workflow cancellation does not follow the recorded command order")
 	}
 	members := steps[first:]
@@ -389,8 +389,7 @@ func (cancel *cancellationReplay) bindGroup(steps []replayStep, groupTimers map[
 			return nil, errors.New("workflow cancellation delivery does not match its pending group")
 		}
 		before := step.resolvedAt != 0 && step.resolvedAt < cancel.request
-		// A wait that Server 3.76.0 opened again goes on in a later step.
-		allResolved = allResolved && (before || step.condition != nil && step.condition.next != 0)
+		allResolved = allResolved && before
 		if before && step.activity != nil && step.activity.failure != nil {
 			return nil, errors.New("workflow cancellation was delivered to a group that had already failed")
 		}
@@ -421,18 +420,6 @@ func (cancel *cancellationReplay) bindGroup(steps []replayStep, groupTimers map[
 	return steps, nil
 }
 
-// groupSpan is the number of steps of the group that starts at the index
-// first, with the waits that Server 3.76.0 opened again.
-func groupSpan(steps []replayStep, first, size int) int {
-	switch {
-	case steps[first].selectionHistory != nil && first+size <= len(steps):
-		return selectionSpan(steps, first)
-	case steps[first].parallelCondition.base != 0:
-		return conditionGroupEnd(steps, first) - first
-	}
-	return size
-}
-
 // settledBeforeNext reports whether the last recorded operation finished
 // before the one that a cancellation delivery stopped before it scheduled. A
 // race has finished once it's decided, also if its loser is still open.
@@ -446,7 +433,7 @@ func (cancel *cancellationReplay) checkGroupTimer(event historyEvent, payload st
 	first := cancel.Operation - 1
 	if event.Sequence <= cancel.request || cancel.delivery == 0 || event.Sequence >= cancel.delivery ||
 		event.CommandID != cancel.cause.RequestID || !cancel.covers(payload.Index) ||
-		first >= len(steps) || len(steps) != first+groupSpan(steps, first, cancel.Span) || cancelled[payload.Index] ||
+		first >= len(steps) || len(steps) != first+cancel.Span || cancelled[payload.Index] ||
 		event.Recorded.IsZero() || event.Recorded.After(cancel.at) {
 		return errors.New("group timer cancellation is outside its recorded delivery boundary")
 	}
@@ -634,7 +621,7 @@ func (r *workflowReplay) groupCancellation(base, span int, source workflowcontex
 	}
 	steps := 1
 	if !r.steps[r.cursor].cancelledBeforeSchedule {
-		steps = groupSpan(r.steps, r.cursor, span)
+		steps = span
 	}
 	if err := r.advanceBy(steps, cancel.at); err != nil {
 		return true, err
@@ -654,10 +641,6 @@ func (r *workflowReplay) replayCancellation(cancel *cancellationReplay) error {
 func matchCancelledReplay(replayed replayResult, cancelled *cancellationReplay, sequence int, source workflowcontext.Source) error {
 	if replayed.err != nil {
 		clean := onlyCancelled(replayed.err)
-		if cancelled.outcome != cleanupFailed {
-			// Server 3.76.0 records an error that joins the cancellation as completed.
-			clean = clean || errors.Is(replayed.err, cancelled.cause)
-		}
 		if !replayed.workflowReturnedError || !clean && cancelled.outcome != cleanupFailed {
 			return replayed.err
 		}

@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"strconv"
 	"strings"
 )
 
@@ -57,11 +56,6 @@ func verifyPortableReplayIntegrity(integrity, export map[string]any, signingKey 
 	if err != nil {
 		return err
 	}
-	if !hasChecksum(canonical, integrity) {
-		if canonical, err = EncodeCanonical(asPHPArrays(export)); err != nil {
-			return err
-		}
-	}
 	if integrity["canonicalization"] != "json-recursive-ksort-v1" || integrity["checksum_algorithm"] != "sha256" ||
 		!hasChecksum(canonical, integrity) {
 		return errors.New("portable workflow history checksum verification failed")
@@ -95,39 +89,6 @@ func verifyPortableReplayIntegrity(integrity, export map[string]any, signingKey 
 func hasChecksum(canonical []byte, integrity map[string]any) bool {
 	checksum := sha256.Sum256(canonical)
 	return integrity["checksum"] == hex.EncodeToString(checksum[:])
-}
-
-// asPHPArrays is what Servers 3.0 to 3.76.0 compute the checksum over, wrongly.
-// An empty map is a list there, and so is a map with the keys "0", "1" and so
-// on, although the file shows maps.
-//
-// Delete this in the first release after the one for Server 3.77.0. Then no
-// supported Server writes such files.
-func asPHPArrays(value any) any {
-	switch value := value.(type) {
-	case []any:
-		list := make([]any, len(value))
-		for i, item := range value {
-			list[i] = asPHPArrays(item)
-		}
-		return list
-	case map[string]any:
-		list, object := make([]any, 0, len(value)), make(map[string]any, len(value))
-		for i := range len(value) {
-			if item, exists := value[strconv.Itoa(i)]; exists {
-				list = append(list, asPHPArrays(item))
-			}
-		}
-		if len(list) == len(value) {
-			return list
-		}
-		for name, item := range value {
-			object[name] = asPHPArrays(item)
-		}
-		return object
-	default:
-		return value
-	}
 }
 
 func validatePortableReplayBody(body map[string]any) error {

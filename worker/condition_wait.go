@@ -22,8 +22,6 @@ type conditionWait struct {
 	fields    conditionFields
 	predicate func() bool
 	source    workflowcontext.Source
-	// ordinal counts the workflow's conditions.
-	ordinal uint64
 	// step is the index of its recorded wait.
 	step int
 	// satisfied is the wait's result, once it has ended.
@@ -80,11 +78,7 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 		r.fault = err
 		return false, err
 	}
-	wait.ordinal = r.nextCondition
-	r.nextCondition++
-	if err := r.beginCondition(); err != nil {
-		return false, err
-	}
+	r.beginCondition()
 	if !r.recordsCondition(wait) {
 		if holds, err := r.conditionHolds(wait, scope); holds || err != nil {
 			return holds, err
@@ -101,11 +95,6 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 			return false, r.yield(&command)
 		}
 		return false, r.wrongCondition(wait)
-	}
-	for r.steps[r.cursor].condition.next != 0 {
-		if err := r.advance(r.now); err != nil {
-			return false, err
-		}
 	}
 	step := r.steps[r.cursor]
 	if err := r.sameScope(step, scope, "condition wait", source); err != nil {
@@ -145,14 +134,13 @@ func (r *workflowReplay) recordsCondition(wait *conditionWait) bool {
 }
 
 func (r *workflowReplay) sameCondition(wait *conditionWait, recorded *conditionStep) bool {
-	return r.sameOccurrence(wait, recorded) && recorded.Key == wait.fields.Key && recorded.Revision == wait.fields.Revision
+	return recorded.Key == wait.fields.Key && recorded.Revision == wait.fields.Revision
 }
 
 // conditionHolds reports whether a condition is already true when the
 // workflow reaches it. A workflow task then records its wait together with
-// its end, and the workflow goes on. History records nothing for one that a
-// worker before Server 3.77.0 reached, or in a scope that is already
-// cancelled, where no step can follow.
+// its end, and the workflow goes on. History records nothing for one in a
+// scope that is already cancelled, where no step can follow.
 func (r *workflowReplay) conditionHolds(wait *conditionWait, scope string) (bool, error) {
 	if !r.evaluateCondition(wait.predicate) || r.fault != nil {
 		return false, r.fault

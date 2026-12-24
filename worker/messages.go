@@ -49,9 +49,6 @@ type workflowMessage struct {
 	kept bool
 	// handled marks a signal whose handler ran.
 	handled bool
-	// late marks a signal that a Server before 3.77.0 applied while no
-	// condition was open (see old_server.go).
-	late bool
 }
 
 // messageLog collects a run's signals and updates from its history.
@@ -87,13 +84,9 @@ func (log *messageLog) applySignal(event historyEvent, payload signalPayload, st
 			return errors.New("workflow history applies a signal to another signal's wait")
 		}
 		if step.resolved.IsZero() {
-			// A Server before 3.77.0 also recorded the signal's value, and its
-			// signal stayed with the wait.
-			if len(payload.Value) == 0 {
-				log.takeEarliest(message, step.openedAt)
-				message.kept = true
-				step.signal.message = message
-			}
+			log.takeEarliest(message, step.openedAt)
+			message.kept = true
+			step.signal.message = message
 			step.signal.receipt = message.signal
 			step.resolved, step.resolvedAt = step.signal.resolution(), event.Sequence
 		}
@@ -101,7 +94,7 @@ func (log *messageLog) applySignal(event historyEvent, payload signalPayload, st
 		// that wait's, and no later one takes it.
 		return nil
 	}
-	message.kept, message.late = !conditionOpen(steps), appliedLate(payload, steps)
+	message.kept = !conditionOpen(steps)
 	log.messages = append(log.messages, message)
 	return nil
 }
@@ -173,7 +166,7 @@ func (log *messageLog) recordUpdate(event historyEvent, steps []replayStep) erro
 		accepted.accepted = event.Sequence
 		log.updates[payload.ID] = &accepted
 	case "UpdateApplied":
-		log.messages = append(log.messages, &workflowMessage{applied: updateApplied(event, steps), taskID: selectionTaskID(event.TaskID), update: update})
+		log.messages = append(log.messages, &workflowMessage{applied: event.Sequence, taskID: selectionTaskID(event.TaskID), update: update})
 	case "UpdateCompleted":
 		update.answered = true
 		if payload.FailureID != "" {
@@ -244,13 +237,8 @@ func (r *workflowReplay) runMessage(message *workflowMessage) error {
 	if message.update != nil {
 		return r.runUpdate(message.update)
 	}
-	if !message.late {
-		if err := r.runLateSignals(); err != nil {
-			return err
-		}
-		if err := r.runSignalHandler(message); err != nil || message.handled && !message.kept {
-			return err
-		}
+	if err := r.runSignalHandler(message); err != nil || message.handled && !message.kept {
+		return err
 	}
 	r.arrived = append(r.arrived, message)
 	return nil
@@ -295,12 +283,8 @@ func (r *workflowReplay) runUpdate(update *workflowUpdate) error {
 
 // beginCondition gives the signals that arrived to the condition that the
 // workflow has reached. No later AwaitSignal returns the ones with a handler.
-func (r *workflowReplay) beginCondition() error {
-	if err := r.runLateSignals(); err != nil {
-		return err
-	}
+func (r *workflowReplay) beginCondition() {
 	r.arrived = slices.DeleteFunc(r.arrived, func(message *workflowMessage) bool { return message.handled })
-	return nil
 }
 
 // takeSignal returns the earliest signal for name that arrived and that

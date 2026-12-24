@@ -16,7 +16,6 @@ import (
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	"go.durable-workflow.com/sdk/worker/internal/failure"
-	"go.durable-workflow.com/sdk/worker/interop"
 	"go.durable-workflow.com/sdk/workflow"
 )
 
@@ -277,8 +276,6 @@ type workflowReplay struct {
 	computingSideEffect bool
 	evaluatingCondition bool
 	runningParallel     bool
-	nextCondition       uint64
-	conditionBindings   []interop.ConditionBinding
 	prefix              []workflowCommand
 	updateHandlers      map[string]registeredHandler[workflow.Context]
 	signalHandlers      map[string]registeredHandler[workflow.Context]
@@ -331,25 +328,24 @@ type workflowReplay struct {
 }
 
 type replayOptions struct {
-	logger            *slog.Logger
-	watch             *workflowWatch
-	offline           bool
-	payloadLimits     workerPayloadLimits
-	behaviorFlags     *replayBehaviorFlags
-	updateHandlers    map[string]registeredHandler[workflow.Context]
-	signalHandlers    map[string]registeredHandler[workflow.Context]
-	conditionBindings []interop.ConditionBinding
-	taskID            string
-	taskStarted       time.Time
-	runID             string
-	reader            replayPayloadReader
-	turns             []workflowTaskTurn
-	patchStates       map[string]stagedPatchState
-	stagedPatchIDs    map[string]struct{} // the worker's SupportedPatchIDs
-	cancellation      *cancellationReplay
-	continuation      *recordedContinuation
-	observeContext    bool
-	closingTask       string
+	logger         *slog.Logger
+	watch          *workflowWatch
+	offline        bool
+	payloadLimits  workerPayloadLimits
+	behaviorFlags  *replayBehaviorFlags
+	updateHandlers map[string]registeredHandler[workflow.Context]
+	signalHandlers map[string]registeredHandler[workflow.Context]
+	taskID         string
+	taskStarted    time.Time
+	runID          string
+	reader         replayPayloadReader
+	turns          []workflowTaskTurn
+	patchStates    map[string]stagedPatchState
+	stagedPatchIDs map[string]struct{} // the worker's SupportedPatchIDs
+	cancellation   *cancellationReplay
+	continuation   *recordedContinuation
+	observeContext bool
+	closingTask    string
 
 	// runOpen is set for a query or an update validation of a run that
 	// isn't closed.
@@ -388,7 +384,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		updateHandlers: options.updateHandlers, signalHandlers: options.signalHandlers,
 		messages: recorded.log.messages, undelivered: recorded.log.undelivered(),
 		taskID: options.taskID, taskStarted: options.taskStarted,
-		conditionBindings: options.conditionBindings, turns: options.turns, patchStates: options.patchStates,
+		turns: options.turns, patchStates: options.patchStates,
 		cancellation: options.cancellation,
 		scopes:       recorded.scopes, runOpen: options.runOpen,
 		local: options.local, streamIdentity: options.streamIdentity,

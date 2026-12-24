@@ -39,9 +39,6 @@ type selectionMember struct {
 	kind string
 	// group is the selection's kind: signal for two signals, else mixed.
 	group string
-	// reopen marks a later physical wait of a condition member after a
-	// false wake. Its frame names the member's original position.
-	reopen bool
 }
 
 // selectionPair reports whether two member kinds form a selection Native
@@ -159,8 +156,7 @@ func (group parallelGroup) selection(sequence int, kind string) (selectionMember
 	if (member.kind == "group" && kind != "child") || (member.kind != "group" && (member.kind != kind || member.memberSize != 1)) {
 		return selectionMember{}, invalid
 	}
-	member.reopen = kind == "condition" && sequence > member.position()
-	if (sequence != member.position() && !member.reopen) || !member.matchesFrame(outer) {
+	if sequence != member.position() || !member.matchesFrame(outer) {
 		return selectionMember{}, invalid
 	}
 	if member.kind == "group" {
@@ -285,25 +281,15 @@ func selectionSteps(steps []replayStep, base int) ([]replayStep, bool) {
 		if member.member == 1 {
 			owner = last
 		}
-		if step.selectionHistory != history || member.reopen || member.index != index || !member.sameMember(owner) {
+		if step.selectionHistory != history || member.index != index || !member.sameMember(owner) {
 			return block, false
 		}
 	}
 	return block, true
 }
 
-// selectionSpan is the number of steps from the start of a selection: its
-// command block and a condition member's reopened waits.
-func selectionSpan(steps []replayStep, first int) int {
-	end := first + steps[first].selection.size
-	for end < len(steps) && steps[end].selectionHistory == steps[first].selectionHistory && steps[end].selection.reopen {
-		end++
-	}
-	return end - first
-}
-
 // selectionMemberSteps returns the history indexes of a logical member's
-// steps: its command block positions, then any reopened waits.
+// steps.
 func selectionMemberSteps(steps []replayStep, history *selectionHistory, base, member int) []int {
 	var indexes []int
 	for index := base - 1; index < len(steps); index++ {
@@ -331,9 +317,7 @@ func recordSelectionWinner(history []historyEvent, event historyEvent, steps []r
 	var member selectionMember
 	selected := -1
 	for _, position := range selectionMemberSteps(steps, group, winner.GroupBase, index) {
-		if !steps[position].selection.reopen {
-			member = steps[position].selection
-		}
+		member = steps[position].selection
 		if steps[position].resolvedAt == terminalAt {
 			selected = position
 		}
@@ -345,9 +329,6 @@ func recordSelectionWinner(history []historyEvent, event historyEvent, steps []r
 	switch member.kind {
 	case "group":
 		identity = fmt.Sprintf("group:%d:%d", member.memberBase, member.memberSize)
-	case "condition":
-		// A reopened condition keeps its original wait's identity.
-		identity = steps[member.position()-1].id
 	}
 	if !winner.selectionReceipt.matchesMember(member, identity) {
 		return invalid
@@ -528,7 +509,7 @@ func nextSelection(steps []replayStep, member selectionMember) (*selectionHistor
 	}
 	previous := steps[len(steps)-1]
 	last := previous.selection
-	if previous.selectionHistory == nil || last.reopen || last.base != member.base || last.size != member.size ||
+	if previous.selectionHistory == nil || last.base != member.base || last.size != member.size ||
 		last.group != member.group || last.index+1 != member.index {
 		return nil, false
 	}
@@ -542,7 +523,7 @@ func nextSelection(steps []replayStep, member selectionMember) (*selectionHistor
 
 func checkSelectionHistory(steps []replayStep) error {
 	for _, step := range steps {
-		if step.selection.index != 0 || step.selection.reopen || step.selectionHistory == nil {
+		if step.selection.index != 0 || step.selectionHistory == nil {
 			continue
 		}
 		block, complete := selectionSteps(steps, step.selection.base)
