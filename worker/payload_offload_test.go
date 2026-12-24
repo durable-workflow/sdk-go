@@ -52,6 +52,8 @@ func TestUnprotectedActivityResultOffloadIsOptIn(t *testing.T) {
 						"lease_expires_at": time.Now().Add(time.Minute), "activity_type": "example.echo", "payload_codec": "avro",
 						"arguments": avroEnvelope{Codec: "avro", Blob: argument},
 					}})
+				case "/api/worker/activity-tasks/task-1/status": // sent if the activity hasn't ended by then
+					_, _ = io.WriteString(w, `{"task_id":"task-1","activity_attempt_id":"attempt-1","lease_owner":"owner","can_continue":true,"heartbeat_recorded":false}`)
 				case "/api/external-payloads/v1":
 					uploads.Add(1)
 					body, _ := io.ReadAll(req.Body)
