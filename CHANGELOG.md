@@ -96,8 +96,9 @@ longer has the route of `RequestCancellation`.
   asks for.
 - With a payload `Protector`, the reason that a workflow gives to `CancellationScope.Cancel` stays in
   the worker, because it would be readable on the Server. The `*workflow.CancellationError` then has
-  no reason, and the worker logs that once. The reason of a client's `Handle.Cancel` is still sent
-  and isn't encrypted: operators see it in Waterline and `dw`.
+  no reason, and the worker logs that once. Releases since 1.7.0 sent the reason readable, and what
+  the Server has stored stays readable. The reason of a client's `Handle.Cancel` is still sent and
+  isn't encrypted: operators see it in Waterline and `dw`.
 
 ### Fixed
 
