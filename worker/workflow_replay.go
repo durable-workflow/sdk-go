@@ -400,11 +400,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		r.scheduleOrigin = &origin
 	}
 	r.inbox = seedStreamInbox(ctx, options.reader, history)
-	for _, step := range steps {
-		if step.selection.index == 0 && step.selectionHistory != nil && step.selectionHistory.cancelledAt != 0 {
-			r.cancelSelections = append(r.cancelSelections, step.selectionHistory)
-		}
-	}
+	r.cancelSelections = cancelledSelections(steps)
 	r.stagedPatchIDs = options.stagedPatchIDs
 	if options.logger != nil && !options.offline {
 		r.logHandler = options.logger.Handler()
@@ -461,6 +457,17 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		close(r.unwind)
 		return replayResult{err: ctx.Err()}, true
 	}
+}
+
+// cancelledSelections are the races whose losers the workflow cancelled.
+func cancelledSelections(steps []replayStep) []*selectionHistory {
+	var cancelled []*selectionHistory
+	for _, step := range steps {
+		if step.selection.index == 0 && step.selectionHistory != nil && step.selectionHistory.cancelledAt != 0 {
+			cancelled = append(cancelled, step.selectionHistory)
+		}
+	}
+	return cancelled
 }
 
 // observationView is the state a query or update validator observes: the
