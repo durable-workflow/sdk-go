@@ -133,8 +133,8 @@ func (scope *CancellationScope) Cancel(ctx Context, options ScopeCancelOptions) 
 // child of this one, and cancelling a scope reaches its unshielded
 // descendants. WithCancellationScope returns the body's error.
 //
-// Inside a scope, Parallel, All and Select fail the workflow task. Use the
-// context from outside the scope for them.
+// Inside a scope, also a shielded one, Parallel, All, Select and service calls
+// fail the workflow task. Use the context from outside the scope for them.
 //
 // After the scope's cancellation is delivered, no new step starts in it: each
 // one returns the same *CancellationError at once. A shielded scope can still
