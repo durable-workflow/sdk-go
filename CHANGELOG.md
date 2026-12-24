@@ -20,7 +20,7 @@ go get go.durable-workflow.com/sdk@v1.27.0 go.durable-workflow.com/sdk/integrati
 - `run.Cancel` lets the workflow clean up, as in the SDK; `run.RequestCancellation` is gone.
   `dwlaraveltest.Cancellation` has `client.CancelOptions` and `client.CancelReceipt` in its fields.
 - `durable-workflow:work` waits for a Server that doesn't answer yet, and the log says so. It used to
-  end with an error, unless the application had already updated the SDK to v1.25.0 or later.
+  end with an error, unless the application had already updated the SDK to v1.22.0 or later.
 
 ### Removed
 
