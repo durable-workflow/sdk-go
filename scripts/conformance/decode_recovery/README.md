@@ -15,7 +15,10 @@ Each case writes one JSON report. A case passes when:
   `consecutive_fault_count` 1 then 2 and Native's backoff between them;
 - each fault records reason `payload_type_mismatch` and `failure.sequence`
   equal to the history position of the undecodable event;
-- the run stays open and its committed history prefix is unchanged;
+- the run stays open and its committed history prefix is unchanged. For a
+  signal, the two rows that the Server records when it hands out the task,
+  `SignalApplied` and the step of the run's message cursor, belong to that
+  prefix, and a third row fails the case;
 - a compatible worker (or the restored object) completes the same run without
   repeating the settled activity, child or update; and
 - the completed run's portable export replays offline with the compatible

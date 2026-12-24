@@ -4,6 +4,17 @@ All notable changes to the Durable Workflow Go SDK are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [workflowtest 1.19.23] - 2026-12-24
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.23,
+tagged `workflowtest/v1.19.23`.
+
+### Changed
+
+- `StartDevServer` runs CLI 2.43.0 with Server 3.77.1 (was CLI 2.41.0 with Server 3.75.1). That
+  Server refuses workers with an SDK before v1.27.0, so update both together.
+- `workflowtest` requires Go SDK v1.27.0 (was v1.24.0).
+
 ## [1.27.0] - 2026-12-24
 
 **This release needs Server 3.77.1. Stop all workers, update the Server, then start the workers
@@ -3798,10 +3809,12 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.26.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.27.0...HEAD
 [1.26.0]: https://github.com/durable-workflow/sdk-go/compare/v1.25.0...v1.26.0
 [analyzer 0.3.0]: https://github.com/durable-workflow/sdk-go/compare/analyzer/v0.2.0...analyzer/v0.3.0
 [1.25.0]: https://github.com/durable-workflow/sdk-go/compare/v1.24.0...v1.25.0
+[workflowtest 1.19.23]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.19.22...workflowtest/v1.19.23
+[1.27.0]: https://github.com/durable-workflow/sdk-go/compare/v1.26.1...v1.27.0
 [workflowtest 1.19.22]: https://github.com/durable-workflow/sdk-go/compare/workflowtest/v1.19.21...workflowtest/v1.19.22
 [1.24.0]: https://github.com/durable-workflow/sdk-go/compare/v1.23.2...v1.24.0
 [1.23.2]: https://github.com/durable-workflow/sdk-go/compare/v1.23.1...v1.23.2
