@@ -87,8 +87,12 @@ never starts. The example of `WithCancellationScope` shows how.
   equal arguments. `AllSettled` in place of `All` is still another step. `ShapeMismatch.Reason` no
   longer has the value `timer_delay_mismatch`.
 - **A search attribute keeps the spaces at both ends of its text, and an empty text is a value.** The
-  Server used to trim texts and to remove the attribute for an empty one. Use
-  `RemoveSearchAttribute` to remove it.
+  Server used to trim texts and to remove the attribute for an empty one. Trim the text yourself if
+  you search for it without the spaces, and use `RemoveSearchAttribute` to remove it. Only a text that
+  is too long because of its spaces is still trimmed.
+- **An error without a message gets one that names its type,** such as
+  "OutOfStock was returned without a message." Until now an `ApplicationError` lost its type and its
+  details then, and one with only spaces as its message was refused by the Server.
 - A worker checks the Server's version once, when it starts. Before, it asked for each
   feature separately, and a workflow could fail in the middle of a run because the Server
   lacked one. A Server built from source, version `0.0.0`, passes the check.

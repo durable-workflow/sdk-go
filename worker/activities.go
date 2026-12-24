@@ -414,11 +414,7 @@ func classifyActivityFailure(failed error) (report failure.Application, classifi
 	}
 	report, classified, err := failure.ReportApplication(failed)
 	if err != nil || !classified {
-		message := failed.Error()
-		if strings.TrimSpace(message) == "" {
-			message = "Go activity failed"
-		}
-		report.Type, report.Message = "GoActivityFailure", message
+		report.Type, report.Message = "GoActivityFailure", failure.Message(failed.Error(), fmt.Sprintf("%T", failed))
 		return report, classified, false
 	}
 	return report, classified, true

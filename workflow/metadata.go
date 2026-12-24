@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -116,12 +117,14 @@ func (update SearchAttributeUpdate) Type() SearchAttributeType { return update.k
 // SearchAttributeString sets key to a full-text string value. The Server keeps
 // it as it is, also an empty one. RemoveSearchAttribute removes the key.
 func SearchAttributeString(key, value string) SearchAttributeUpdate {
+	value = fitText(value, maxAttributeString)
 	return SearchAttributeUpdate{key: key, kind: SearchAttributeTypeString, value: value, err: validText(key, value, maxAttributeString)}
 }
 
 // SearchAttributeKeyword sets key to an exact-match keyword. The Server keeps
 // it as it is, also an empty one. RemoveSearchAttribute removes the key.
 func SearchAttributeKeyword(key, value string) SearchAttributeUpdate {
+	value = fitText(value, maxAttributeItem)
 	return SearchAttributeUpdate{key: key, kind: SearchAttributeTypeKeyword, value: value, err: validText(key, value, maxAttributeString)}
 }
 
@@ -131,6 +134,7 @@ func SearchAttributeKeywordList(key string, values ...string) SearchAttributeUpd
 	list := make([]any, len(values))
 	var err error
 	for i, value := range values {
+		value = fitText(value, maxAttributeItem)
 		list[i] = value
 		if err == nil {
 			err = validText(key, value, maxAttributeItem)
@@ -174,6 +178,16 @@ func SearchAttributeDatetime(key string, value time.Time) SearchAttributeUpdate 
 // RemoveSearchAttribute removes key from the run's search attributes.
 func RemoveSearchAttribute(key string) SearchAttributeUpdate {
 	return SearchAttributeUpdate{key: key, removal: true}
+}
+
+// fitText returns value as it was given. If it's over the Server's limit in
+// bytes, it returns it without the characters at its ends that Servers before
+// 3.77.0 trimmed.
+func fitText(value string, limit int) string {
+	if len(value) > limit {
+		return strings.Trim(value, " \t\n\r\x00\x0b")
+	}
+	return value
 }
 
 // validText checks a string the way the Server does, which counts spaces too.

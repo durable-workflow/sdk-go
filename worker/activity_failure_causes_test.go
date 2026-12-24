@@ -137,7 +137,7 @@ func TestActivityFailureSendsTheAdvertisedCauseList(t *testing.T) {
 	}{
 		"no descriptor":       {failed: causeFixtureFailure(true)},
 		"unclassified error":  {bounds: v1, failed: fmt.Errorf("wrapped: %w", &dw.FailureCause{Type: "t", Message: "m"})},
-		"invalid application": {bounds: v1, failed: &dw.ApplicationError{Type: "t", Cause: &dw.FailureCause{Type: "t", Message: "m"}}},
+		"invalid application": {bounds: v1, failed: &dw.ApplicationError{Message: "m", Cause: &dw.FailureCause{Type: "t", Message: "m"}}},
 		"blank first cause":   {bounds: v1, failed: &dw.ApplicationError{Type: "t", Message: "m", Cause: &dw.FailureCause{Type: " ", Message: "m"}}},
 	} {
 		bodies, err := failReports(t, test.bounds, test.failed)

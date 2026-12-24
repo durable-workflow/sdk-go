@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -478,10 +479,7 @@ func (history *workflowHistoryPage) appendPage(page workflowHistoryPage, claim *
 
 // Failure types for a run whose workflow returned an error without a
 // usable ApplicationError classification.
-const (
-	workflowFailureType     = "GoWorkflowFailure"
-	workflowFailureFallback = "Go workflow failed"
-)
+const workflowFailureType = "GoWorkflowFailure"
 
 // workflowRunFailure maps an error returned by workflow code to the portable
 // failure that closes the run. The innermost ApplicationError supplies the
@@ -505,10 +503,7 @@ func workflowRunFailure(err error) failure.Application {
 	}
 	report.Kind, report.Details = "", nil
 	report.Type = unclassifiedWorkflowFailureType(err)
-	report.Message = strings.Trim(err.Error(), serverWhitespace)
-	if report.Message == "" {
-		report.Message = workflowFailureFallback
-	}
+	report.Message = failure.Message(strings.Trim(err.Error(), serverWhitespace), fmt.Sprintf("%T", err))
 	return report
 }
 

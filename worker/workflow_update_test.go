@@ -128,6 +128,10 @@ func TestClaimedWorkflowUpdateFailureOutcomes(t *testing.T) {
 					Type: "InvoiceRejected", Message: strings.Repeat("é", 2049), NonRetryable: true,
 				}
 			})},
+		{name: "classified error without a message", class: "InvoiceRejected", message: "InvoiceRejected was returned without a message.",
+			handler: wrap(func(workflow.Context, input) (string, error) {
+				return "", &durableworkflow.ApplicationError{Type: "InvoiceRejected", Message: " ", NonRetryable: true}
+			})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			claim := newWorkflowClaimFixture(t)

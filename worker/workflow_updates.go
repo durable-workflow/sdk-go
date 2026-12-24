@@ -92,8 +92,8 @@ func (r *workflowReplay) answerUpdate(update *workflowUpdate, live bool) (comman
 			if classified != nil {
 				class := strings.TrimSpace(boundedHandlerText(classified.Type, 255))
 				message := strings.TrimSpace(boundedHandlerText(classified.Message, 4096))
-				if class != "" && message != "" {
-					failed.ExceptionClass, failed.Message = class, message
+				if !failure.Blank(class) {
+					failed.ExceptionClass, failed.Message = class, failure.Message(message, class)
 					failed.NonRetryable = &nonRetryable
 				}
 			}

@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -101,14 +102,23 @@ func TestUpsertSearchAttributesRefusesWhatTheServerRefuses(t *testing.T) {
 			}
 		})
 	}
-	// The Server counts the spaces, too.
-	for _, update := range []SearchAttributeUpdate{
-		SearchAttributeKeywordList("A", strings.Repeat("x", maxAttributeItem)+"  "),
-		SearchAttributeString("A", strings.Repeat("x", maxAttributeString)+"  "),
-	} {
-		var upserts []workflowcontext.MetadataUpsert
-		if err := UpsertSearchAttributes(metadataContext(&upserts), update); err == nil || len(upserts) != 0 {
-			t.Errorf("UpsertSearchAttributes = %v with %d upserts", err, len(upserts))
-		}
+}
+
+// A text keeps its spaces, unless it's too long for the Server only because of
+// them. Servers before 3.77.0 trimmed every text.
+func TestSearchAttributeTextsAreTrimmedOnlyToFit(t *testing.T) {
+	text, item := strings.Repeat("x", maxAttributeString), strings.Repeat("x", maxAttributeItem)
+	var upserts []workflowcontext.MetadataUpsert
+	if err := UpsertSearchAttributes(metadataContext(&upserts),
+		SearchAttributeString("Text", "  x  "), SearchAttributeString("LongText", text+"  "),
+		SearchAttributeKeyword("Keyword", " \t"), SearchAttributeKeyword("LongKeyword", " "+item+"\n"),
+		SearchAttributeKeywordList("List", " x ", "", "  "+item+"  "),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if want := (map[string]any{
+		"Text": "  x  ", "LongText": text, "Keyword": " \t", "LongKeyword": item, "List": []any{" x ", "", item},
+	}); len(upserts) != 1 || !reflect.DeepEqual(upserts[0].Attributes, want) {
+		t.Fatalf("upserts = %v", upserts)
 	}
 }

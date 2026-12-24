@@ -441,7 +441,11 @@ func TestWorkflowRunFailureMapsReturnedErrors(t *testing.T) {
 		details      bool
 	}{
 		{name: "plain", err: errors.New("plain"), kind: "GoWorkflowFailure", message: "plain"},
-		{name: "blank text", err: errors.New(" \n"), kind: "GoWorkflowFailure", message: "Go workflow failed"},
+		{name: "blank text", err: errors.New(" \n"), kind: "GoWorkflowFailure", message: "*errors.errorString was returned without a message."},
+		{
+			name: "application without a message", nonRetryable: true, kind: "fixture.empty", message: "fixture.empty was returned without a message.", details: true,
+			err: &durableworkflow.ApplicationError{Type: "fixture.empty", Message: "  ", NonRetryable: true, Details: int64(7)},
+		},
 		{name: "application", err: fmt.Errorf("wrapped: %w", declined), kind: "fixture.declined", message: "declined", details: true},
 		{
 			name: "non-retryable wrapper", nonRetryable: true, kind: "fixture.declined", message: "declined", details: true,
