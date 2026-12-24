@@ -347,8 +347,6 @@ func TestEachAnswerResolvesAgainstItsOwnRequest(t *testing.T) {
 
 // A digest the transport cannot resolve keeps the answer (the completion is
 // never repeated), reads cluster/info in its place and forgets the digest.
-// This Server is older than Native 3.72.0: cluster/info has only
-// server_capabilities, which stands in.
 func TestUnknownDigestKeepsTheAnswerAndReadsClusterInfo(t *testing.T) {
 	capabilities := fixtureCapabilities(1)
 	discovered := fixtureCapabilities(7)
@@ -366,7 +364,7 @@ func TestUnknownDigestKeepsTheAnswerAndReadsClusterInfo(t *testing.T) {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"worker_protocol": map[string]any{"server_capabilities": discovered}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"worker_protocol": map[string]any{"answer_capabilities": discovered}})
 		case completePath:
 			completions.Add(1)
 			unknown := capabilitiesPrefix + strings.Repeat("0", 64)
@@ -704,13 +702,11 @@ func TestRegistrationCopyAdoptsTheDiscoveredCapabilities(t *testing.T) {
 	full := fixtureCapabilities(1)
 	full["workflow_task_turns"] = map[string]any{"supported": true}
 	for name, protocol := range map[string]map[string]any{
-		"current": {"server_capabilities": capabilities},
-		"stale":   {"server_capabilities": fixtureCapabilities(2)},
-		// From Native 3.72.0 the digest names answer_capabilities, which
-		// can be smaller than the full set.
-		"answer capabilities": {"server_capabilities": full, "answer_capabilities": capabilities,
+		// The digest names answer_capabilities, which can be smaller than the
+		// full set.
+		"current": {"server_capabilities": full, "answer_capabilities": capabilities,
 			"answer_capabilities_digest": fixtureDigest(capabilities)},
-		"stale answer capabilities": {"server_capabilities": capabilities, "answer_capabilities": fixtureCapabilities(2)},
+		"stale": {"server_capabilities": capabilities, "answer_capabilities": fixtureCapabilities(2)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := &recorder{}

@@ -163,7 +163,7 @@ func TestPublishedDevServerDeliversWorkflowCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForStatus(ctx, t, handle, dw.RunStatusWaiting)
-	receipt, err := handle.RequestCancellation(ctx, client.CancellationOptions{Reason: "test cleanup"})
+	receipt, err := handle.Cancel(ctx, client.CancelOptions{Reason: "test cleanup"})
 	if err != nil {
 		t.Fatal(err)
 	}

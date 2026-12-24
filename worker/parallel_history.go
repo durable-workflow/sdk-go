@@ -161,6 +161,19 @@ func (group parallelGroup) position(kind, prefix string) (parallelPosition, erro
 	return member, nil
 }
 
+// closeCancelledWait ends the last step if the run's cancellation was delivered
+// there and the cleanup goes on. Until then the wait stays open, to validate a
+// signal that arrived with the cancellation.
+func closeCancelledWait(steps []replayStep) {
+	if len(steps) == 0 {
+		return
+	}
+	last := &steps[len(steps)-1]
+	if last.cancellation != nil && last.resolved.IsZero() && last.parallelBarrier.base == 0 && last.selectionHistory == nil {
+		last.resolved, last.resolvedAt = last.cancellation.at, last.cancellation.delivery
+	}
+}
+
 func acceptsNextSchedule(steps []replayStep, member parallelBarrierMember) bool {
 	beginning := member.base == 0 || member.index == 0
 	// A scope cancellation request is not a wait. An update handler can
@@ -172,6 +185,9 @@ func acceptsNextSchedule(steps []replayStep, member parallelBarrierMember) bool 
 		return beginning
 	}
 	previous := steps[len(steps)-1]
+	if previous.cancellation != nil && previous.parallelCondition.base != 0 {
+		return beginning
+	}
 	if previous.cancellation != nil && (previous.selectionHistory != nil || previous.parallelBarrier.base != 0) {
 		// A cancellation delivered at the group settled it.
 		return beginning && (previous.selectionHistory == nil || previous.selection.index == previous.selection.size-1) &&
@@ -180,6 +196,9 @@ func acceptsNextSchedule(steps []replayStep, member parallelBarrierMember) bool 
 	if previous.selectionHistory != nil {
 		last := previous.selection.reopen || previous.selection.index == previous.selection.size-1
 		return beginning && last && previous.selectionHistory.resolvedAt != 0
+	}
+	if group := previous.parallelCondition; group.base != 0 {
+		return beginning && conditionGroupSettled(steps, group.base)
 	}
 	group := previous.parallelBarrier
 	if group.base == 0 {

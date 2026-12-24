@@ -33,28 +33,6 @@ func TestColdReplayDispatchesInputToItsRecordedTurn(t *testing.T) {
 				bundle["workflow_task_turns"].([]workflowTaskTurn)[2].HistoryEnd = &finalCut
 			},
 		},
-		{
-			name:   "missing application",
-			change: func(bundle map[string]any) { bundle["workflow_task_turn_inputs"] = []any{} },
-			want:   "has no input application on a later workflow turn",
-		},
-		{
-			name: "inconsistent earlier turn",
-			change: func(bundle map[string]any) {
-				bundle["workflow_task_turn_inputs"] = []workflowTaskTurnInput{{HistorySequence: 4, TurnSequence: 2}}
-			},
-			want: "does not name a recorded application",
-		},
-		{
-			name:   "omitted input stream",
-			change: func(bundle map[string]any) { delete(bundle, "workflow_task_turn_inputs") },
-			want:   "requires recorded input applications",
-		},
-		{
-			name:   "open last turn",
-			change: func(bundle map[string]any) { bundle["workflow_task_turns"].([]workflowTaskTurn)[2].HistoryEnd = nil },
-			want:   "requires a closed final turn",
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bundle := trackedTimerBundle(t)

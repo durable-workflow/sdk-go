@@ -17,19 +17,15 @@ type ConditionOptions struct {
 	Timeout time.Duration
 }
 
-// AwaitCondition re-evaluates predicate when a declared signal handler returns
-// or the condition timer fires. Before it first checks predicate, it runs the
-// handlers of signals the Server delivered while the workflow waited on
-// something else, such as an activity or timer, in arrival order. Return its error from the workflow to let the
-// runtime suspend execution. The boolean is false if the timeout expires while
-// the predicate remains false.
-// Predicate must be deterministic and read only workflow state.
-// Native history shows a false wake as ConditionWaitSatisfied followed by a
-// physical reopen of the same logical occurrence.
-// Inside a cancellation scope the wait and its timeout join the scope, which
-// needs a Server that lists condition_wait as a scope member (Native 3.63.0
-// and later). The scope's cancellation returns a *CancellationError. Update
-// handlers don't settle a scoped wait. See WithCancellationScope.
+// AwaitCondition waits until predicate is true. It returns false if the timeout
+// expires first. The worker checks predicate each time the workflow goes on,
+// after the handlers of the signals and updates that have arrived, in their
+// order of arrival. Return its error from the workflow, so the worker can
+// suspend it.
+//
+// Predicate must be deterministic and read only workflow state. Inside a
+// cancellation scope the wait and its timeout join the scope, and the scope's
+// cancellation returns a *CancellationError. See WithCancellationScope.
 func AwaitCondition(ctx Context, options ConditionOptions, predicate func() bool) (bool, error) {
 	return workflowcontext.AwaitCondition(ctx.state(), workflowcontext.Condition(options), predicate, workflowcontext.Caller())
 }

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -177,13 +176,9 @@ func TestNative367ScopedAbandonExportsReplay(t *testing.T) {
 // and then continues with that result. In after the result recorded after
 // the delivery wakes the run, and its task finds nothing new to do.
 func TestNative367ScopedAbandonClaims(t *testing.T) {
-	capability := scopeCapability()
-	capability.ActivityPolicies = append(capability.ActivityPolicies, "abandon")
-	claim := func(name string) (deliveryFixture, []map[string]any) {
+	claim := func(name string) (recordedRun, []map[string]any) {
 		path := "testdata/native-3.67.0-scope-abandon-" + name + "-export.json"
-		fixture := loadClaimFixture(t, path, abandonRegistry(t, abandonScoped))
-		fixture.options.cooperativeCancellation, fixture.options.cancellationScopes = true, capability
-		fixture.options.scopeDelivery, fixture.options.timerSelection = true, true
+		fixture := loadRecordedRun(t, path, abandonRegistry(t, abandonScoped))
 		return fixture, exportEvents(t, native367Export(t, "scope-abandon-"+name))
 	}
 	at := func(events []map[string]any, kind string) int {
@@ -191,41 +186,33 @@ func TestNative367ScopedAbandonClaims(t *testing.T) {
 	}
 
 	fixture, events := claim("before")
-	delivering := fixture.replay(t, at(events, "CancellationScopeDelivered")-1, nil)
+	delivering := fixture.replay(t, at(events, "CancellationScopeDelivered")-1)
 	if intent := delivering.scopeIntent; delivering.err != nil || intent == nil || intent.route != "deliver" ||
 		intent.boundary.Operation != 2 || intent.boundary.Kind != "activity" {
 		t.Fatalf("before the delivery: %+v (%v)", delivering, delivering.err)
 	}
-	delivered := fixture.replay(t, at(events, "CancellationScopeDelivered"), nil)
+	delivered := fixture.replay(t, at(events, "CancellationScopeDelivered"))
 	if delivered.err != nil || delivered.command == nil || delivered.command.Type != "schedule_activity" ||
 		delivered.command.ActivityType != abandonEcho.Name() || delivered.command.Sequence != 4 {
 		t.Fatalf("after the delivery: %+v (%v)", delivered, delivered.err)
 	}
 
 	fixture, events = claim("after")
-	woken := fixture.replay(t, at(events, "ActivityCompleted"), nil)
+	woken := fixture.replay(t, at(events, "ActivityCompleted"))
 	if woken.err != nil || woken.command != nil || len(woken.prefix) != 0 || woken.scopeIntent != nil {
 		t.Fatalf("the late result's task: %+v (%v)", woken, woken.err)
 	}
 }
 
-func TestNative367ScopedAbandonReplayRefusesAChangedWorkflow(t *testing.T) {
+// The activity keeps its recorded policy, so that it ends as it did.
+func TestNative367ScopedAbandonReplaysWithAChangedPolicy(t *testing.T) {
 	tryCancel := func(ctx workflow.Context, in abandonInput) (string, error) {
-		err := workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
-			_, err := workflow.CallActivityWithOptions(ctx, abandonSlow, in, workflow.ActivityOptions{
-				CancellationPolicy: workflow.ActivityCancellationTryCancel, ScheduleToCloseTimeout: time.Minute,
-				RetryPolicy: &workflow.ActivityRetryPolicy{MaxAttempts: 1},
-			})
-			return err
-		})
-		return "", err
+		return abandonScopedWith(ctx, in, workflow.ActivityCancellationTryCancel)
 	}
 	for _, name := range abandonCases {
 		t.Run(name, func(t *testing.T) {
-			err := ReplayExport(t.Context(), abandonRegistry(t, tryCancel), native367Export(t, "scope-abandon-"+name))
-			var mismatch *ShapeMismatch
-			if !errors.As(err, &mismatch) {
-				t.Fatalf("replay with try_cancel = %v", err)
+			if err := ReplayExport(t.Context(), abandonRegistry(t, tryCancel), native367Export(t, "scope-abandon-"+name)); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}
@@ -282,16 +269,12 @@ func TestNative367ScopedAbandonReplayRefusesChangedHistory(t *testing.T) {
 // A selection pair that Native 3.67.0 added needs the Server's
 // selection_member_pairs. Without it the pair is refused before any
 // command, as on earlier Servers.
-func TestSelectionAddedPairsNeedTheServerList(t *testing.T) {
+func TestSelectionPairsWithATimer(t *testing.T) {
 	start := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
 	input, err := avro.Marshal(dw.Unit{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	native := readSelectionPairs(json.RawMessage(`[["activity","timer"],["child","signal"],["child","condition"],` +
-		`["group","signal"],["group","condition"],["signal","signal"],["child","timer"],["group","timer"],["timer","condition"]]`))
-	original := readSelectionPairs(json.RawMessage(`[["activity","timer"],["child","signal"],["child","condition"],` +
-		`["group","signal"],["group","condition"],["signal","signal"]]`))
 	child := func(name string) *workflow.Future[string] {
 		future, err := workflow.PrepareChildWorkflow(pairsChild, pairsInput{Case: name})
 		if err != nil {
@@ -325,25 +308,9 @@ func TestSelectionAddedPairsNeedTheServerList(t *testing.T) {
 			_, err := workflow.Select(ctx, test.members()...)
 			return "", err
 		})
-		for _, refused := range []struct {
-			label   string
-			options replayOptions
-		}{
-			{"no list", replayOptions{timerSelection: true}},
-			{"the original list", replayOptions{timerSelection: true, selectionPairs: original}},
-			{"offline replay without the list", replayOptions{offline: true}},
-		} {
-			t.Run(name+" with "+refused.label, func(t *testing.T) {
-				opened, _ := runWorkflowReplay(t.Context(), turnFixtureHistory("StartAccepted", "WorkflowStarted"), start, input, handler, refused.options)
-				if len(opened.prefix) != 0 || opened.command != nil || !opened.workflowReturnedError || opened.err == nil ||
-					!strings.Contains(opened.err.Error(), "selection_member_pairs") {
-					t.Fatalf("Select = %+v (%v)", opened, opened.err)
-				}
-			})
-		}
-		t.Run(name+" with the Native 3.67.0 list", func(t *testing.T) {
-			opened, _ := runWorkflowReplay(t.Context(), turnFixtureHistory("StartAccepted", "WorkflowStarted"), start, input, handler,
-				replayOptions{timerSelection: true, selectionPairs: native})
+		t.Run(name, func(t *testing.T) {
+			opened, _ := runWorkflowReplay(t.Context(), bareHistory("StartAccepted", "WorkflowStarted"), start, input, handler,
+				replayOptions{})
 			if opened.err != nil || len(opened.prefix) != len(test.commands) {
 				t.Fatalf("Select = %+v (%v)", opened, opened.err)
 			}
@@ -359,63 +326,19 @@ func TestSelectionAddedPairsNeedTheServerList(t *testing.T) {
 	}
 }
 
-func TestSelectionMemberPairsCapability(t *testing.T) {
-	listed := func(raw string) selectionPairs { return readSelectionPairs(json.RawMessage(raw)) }
-	for name, test := range map[string]struct {
-		pairs selectionPairs
-		lists map[string]bool
-	}{
-		"absent": {readSelectionPairs(nil), map[string]bool{"activity+timer": true, "timer+child": false, "signal+signal": true}},
-		"null":   {listed("null"), map[string]bool{"child+condition": true, "condition+timer": false}},
-		"listed in one order": {listed(`[["timer","condition"],["child","signal"]]`),
-			map[string]bool{"condition+timer": true, "timer+condition": true, "signal+child": true, "activity+timer": false}},
-		"malformed": {listed(`{"child":"timer"}`), map[string]bool{"activity+timer": false}},
-		"unknown pairs": {listed(`[["timer","timer"],["activity"],["update","timer"]]`),
-			map[string]bool{"timer+timer": false, "activity+timer": false}},
-		"discovery without the list and a reply with it": {readSelectionPairs(nil).intersect(listed(`[["child","timer"],["activity","timer"]]`)),
-			map[string]bool{"activity+timer": true, "child+timer": false}},
-		"both lists": {listed(`[["child","timer"],["group","timer"]]`).intersect(listed(`[["timer","child"]]`)),
-			map[string]bool{"child+timer": true, "timer+child": true, "group+timer": false}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			for pair, want := range test.lists {
-				first, second, _ := strings.Cut(pair, "+")
-				if got := test.pairs.lists(first, second); got != want {
-					t.Errorf("lists(%s) = %t, want %t", pair, got, want)
-				}
-			}
-		})
-	}
-	if readSelectionPairs(nil).intersect(nil) != nil {
-		t.Fatal("two absent lists became a list")
-	}
-}
-
 // A scoped abandon activity needs abandon in the Server's
 // activity_cancellation_policies (Native 3.67.0).
-func TestCancellationScopeAbandonActivityNeedsTheServerPolicy(t *testing.T) {
+func TestAbandonedActivityJoinsTheCancellationScope(t *testing.T) {
 	history := append(scopeTestStart(), scopeOpened(t, 3, 1, "scope-1", rootScope, false))
 	body := func(ctx workflow.Context, _ *workflow.CancellationScope) error {
 		_, err := workflow.CallActivityWithOptions(ctx, scopeTestActivity, scopeTestInput{},
 			workflow.ActivityOptions{CancellationPolicy: workflow.ActivityCancellationAbandon, ScheduleToCloseTimeout: time.Minute})
 		return err
 	}
-	var refusal *workflow.CancellationScopeError
-	for label, options := range map[string]replayOptions{
-		"without abandon listed": {cooperativeCancellation: true, cancellationScopes: scopeCapability()},
-		"offline":                {offline: true},
-	} {
-		refused := runScopeWorkflow(t, history, options, body)
-		if !errors.As(refused.err, &refusal) || refusal.Reason != workflow.CancellationScopeActivityAbandonNotSupported || refused.command != nil {
-			t.Fatalf("%s: %+v (%v)", label, refused, refused.err)
-		}
-	}
-	capability := scopeCapability()
-	capability.ActivityPolicies = append(capability.ActivityPolicies, "abandon")
-	admitted := runScopeWorkflow(t, history, replayOptions{cooperativeCancellation: true, cancellationScopes: capability}, body)
+	admitted := runScopeWorkflow(t, history, replayOptions{}, body)
 	command := admitted.command
 	if admitted.err != nil || command == nil || command.Type != "schedule_activity" || command.Sequence != 2 ||
 		command.MemberScope != "scope-1" || command.CancellationPolicy != "abandon" || command.ActivityTimeouts.ScheduleToClose != 60 {
-		t.Fatalf("with abandon listed: %+v (%v)", admitted, admitted.err)
+		t.Fatalf("result = %+v (%v)", admitted, admitted.err)
 	}
 }

@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"math"
 	"strconv"
-
-	"go.durable-workflow.com/sdk/avro"
 )
 
 // selectionSize is the number of members in a selection. A child group
@@ -47,8 +45,7 @@ type selectionMember struct {
 }
 
 // selectionPair reports whether two member kinds form a selection Native
-// admits, and that selection's group kind. It includes the pairs Native
-// 3.67.0 added (see selectionPairAdded).
+// admits, and that selection's group kind.
 func selectionPair(first, second string) (string, bool) {
 	switch first + "+" + second {
 	case "activity+timer", "timer+activity", "child+signal", "signal+child",
@@ -60,72 +57,6 @@ func selectionPair(first, second string) (string, bool) {
 		return "signal", true
 	}
 	return "", false
-}
-
-// selectionPairAdded reports a pair that a Server admits only when its
-// server_capabilities.selection_member_pairs lists it (Server #1808, Native
-// 3.67.0). A Server without the list admits only the original six.
-func selectionPairAdded(first, second string) bool {
-	switch first + "+" + second {
-	case "child+timer", "timer+child", "group+timer", "timer+group", "timer+condition", "condition+timer":
-		return true
-	}
-	return false
-}
-
-// selectionMemberKinds are the kinds a selection_member_pairs entry names.
-var selectionMemberKinds = []string{"activity", "child", "group", "timer", "signal", "condition"}
-
-// selectionPairs is a Server's selection_member_pairs: each listed pair, in
-// both orders. A nil set stands for a Server without the list.
-type selectionPairs map[string]bool
-
-// readSelectionPairs reads selection_member_pairs. An absent or null list
-// is nil. A malformed list admits no pair.
-func readSelectionPairs(raw json.RawMessage) selectionPairs {
-	if len(raw) == 0 || string(raw) == "null" {
-		return nil
-	}
-	pairs := selectionPairs{}
-	var listed [][]string
-	if json.Unmarshal(raw, &listed) != nil {
-		return pairs
-	}
-	for _, pair := range listed {
-		if len(pair) != 2 {
-			continue
-		}
-		if _, known := selectionPair(pair[0], pair[1]); known {
-			pairs[pair[0]+"+"+pair[1]], pairs[pair[1]+"+"+pair[0]] = true, true
-		}
-	}
-	return pairs
-}
-
-// lists reports whether the Server admits the pair, in either order.
-func (pairs selectionPairs) lists(first, second string) bool {
-	if pairs == nil {
-		_, admitted := selectionPair(first, second)
-		return admitted && !selectionPairAdded(first, second)
-	}
-	return pairs[first+"+"+second]
-}
-
-// intersect keeps the pairs that both lists admit. A registration reads the
-// list from discovery and from its registration reply.
-func (pairs selectionPairs) intersect(other selectionPairs) selectionPairs {
-	if pairs == nil && other == nil {
-		return nil
-	}
-	result := selectionPairs{}
-	for _, first := range selectionMemberKinds {
-		for _, second := range selectionMemberKinds {
-			if pairs.lists(first, second) && other.lists(first, second) {
-				result[first+"+"+second] = true
-			}
-		}
-	}
-	return result
 }
 
 func (member selectionMember) id() string {
@@ -321,14 +252,11 @@ type selectionHistory struct {
 	stopAt       int
 	cancelledAt  int
 	closeCleanup bool
-	applied      bool
-	cancelTurn   int
 	cancelCursor int
 	consumed     bool
-	// condition is the history index of a condition member's latest
-	// physical wait, and reopens counts its reopened waits.
+	// condition is the number of the step with a condition member's latest
+	// wait.
 	condition int
-	reopens   int
 }
 
 // selectionSteps returns the steps a selection authored at base opened
@@ -487,39 +415,6 @@ func (step replayStep) lostSelection() bool {
 	return group != nil && group.resolvedAt != 0 && group.winner != step.selection.member
 }
 
-// delivery is a signal Native applied to a losing selection wait, for the
-// next AwaitSignal of its name. applied is zero for the signal the current
-// task applies.
-func (signal *signalStep) delivery(applied int) *signalDelivery {
-	arguments := []avro.Value{signal.input}
-	return &signalDelivery{
-		receipt: signal.event, received: signal.received, receiptSequence: signal.receiptSequence,
-		applied: applied, arguments: &arguments,
-	}
-}
-
-// selectionSignalStep finds the open selection signal wait a signal event
-// belongs to: by wait ID, or for an input cursor, the wait whose receipt it
-// follows. It returns -1 when no selection wait takes the event.
-func selectionSignalStep(steps []replayStep, kind string, payload stepEvent) int {
-	for index := len(steps) - 1; index >= 0; index-- {
-		step := steps[index]
-		if step.selectionHistory == nil || step.signal == nil || !step.resolved.IsZero() {
-			continue
-		}
-		if kind == "MessageCursorAdvanced" {
-			if !step.signal.received.IsZero() && !step.signal.advanced {
-				return index
-			}
-			continue
-		}
-		if payload.WaitID == step.id {
-			return index
-		}
-	}
-	return -1
-}
-
 func recordSelectionStop(event historyEvent, payload stepEvent, steps []replayStep, closing bool) error {
 	invalid := errors.New("selection cancellation does not match its recorded losing member")
 	step := &steps[payload.Index-1]
@@ -552,7 +447,7 @@ func recordSelectionStop(event historyEvent, payload stepEvent, steps []replaySt
 
 func workflowClosingTask(kind string, task json.RawMessage) string {
 	switch kind {
-	case "WorkflowCompleted", "WorkflowFailed", "WorkflowContinuedAsNew", "WorkflowTimedOut":
+	case "WorkflowCompleted", "WorkflowFailed", "WorkflowContinuedAsNew", "WorkflowTimedOut", "WorkflowCancelled":
 		return selectionTaskID(task)
 	}
 	return ""
@@ -581,7 +476,11 @@ func runCloseCleanupStart(history []historyEvent, task string) int {
 			var stop struct {
 				Reason string `json:"cancellation_reason"`
 			}
-			if json.Unmarshal(event.Payload, &stop) != nil || stop.Reason != "run_closed" {
+			if json.Unmarshal(event.Payload, &stop) != nil {
+				return end
+			}
+			// At the end of a cancelled run, the event names the cancellation instead.
+			if stop.Reason != "run_closed" && (stop.Reason != "" || event.CommandID == "") {
 				return end
 			}
 		case "TimerCancelled":
@@ -639,34 +538,6 @@ func nextSelection(steps []replayStep, member selectionMember) (*selectionHistor
 	group, admitted := selectionPair(last.kind, member.kind)
 	return previous.selectionHistory, admitted && group == member.group && last.member == 0 && member.member == 1 &&
 		last.key != member.key && member.memberBase == member.position() && member.memberBase+member.memberSize == member.base+member.size
-}
-
-// reopenSelectionCondition binds a condition member's reopened wait. Native
-// records it in the task that recorded the false wake, with the frame of the
-// member's original position.
-func reopenSelectionCondition(steps []replayStep, member selectionMember, step *replayStep) error {
-	invalid := errors.New("reopened selection condition does not follow a false wake of its member")
-	block, complete := selectionSteps(steps, member.base)
-	if !complete || step.condition == nil {
-		return invalid
-	}
-	original := block[member.index]
-	group := original.selectionHistory
-	if !original.selection.sameMember(member) || original.selection.kind != "condition" || group.resolvedAt != 0 || group.condition == 0 {
-		return invalid
-	}
-	previous := steps[group.condition-1]
-	wait, next := previous.condition, step.condition
-	if previous.resolved.IsZero() || wait.fired || wait.signal == nil || !wait.reopened ||
-		wait.Key != next.Key || wait.Revision != next.Revision || wait.Occurrence == "" || wait.Occurrence != next.Occurrence ||
-		wait.Policy != next.Policy || !sameConditionSeconds(wait.Budget, next.Budget) ||
-		(wait.Policy == "" && !sameConditionSeconds(wait.Timeout, next.Timeout)) {
-		return invalid
-	}
-	step.selection, step.selectionHistory = member, group
-	group.condition = len(steps) + 1
-	group.reopens++
-	return nil
 }
 
 func checkSelectionHistory(steps []replayStep) error {

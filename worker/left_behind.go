@@ -34,5 +34,13 @@ func settledByRunCancellation(event historyEvent, steps []replayStep) bool {
 		return false
 	}
 	step := steps[payload.Index-1]
-	return step.leftBehind() && step.child != nil && step.child.identity.CallID == payload.CallID
+	return step.cancellation != nil && step.child != nil && step.child.identity.CallID == payload.CallID
+}
+
+func isChildTerminalEvent(kind string) bool {
+	switch kind {
+	case "ChildRunCompleted", "ChildRunFailed", "ChildRunCancelled", "ChildRunTerminated":
+		return true
+	}
+	return false
 }

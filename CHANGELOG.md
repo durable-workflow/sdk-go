@@ -4,30 +4,192 @@ All notable changes to the Durable Workflow Go SDK are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.27.0] - 2026-12-24
 
-## [1.26.2] - 2026-12-23
+**This release needs Server 3.77.1. Stop all workers, update the Server, then start the workers
+with this release.** Open runs wait in between, keep their history, and go on with the new
+workers. The updated Server refuses workers with an older SDK. A worker
+of this release doesn't start with an older Server and says which version it found:
 
-**A run that has passed a race can be cancelled again with its cleanup.**
+```text
+this SDK needs Durable Workflow Server 3.77.0 or later, and the Server at http://localhost:8080 is 3.76.0
+```
 
-- **Who is affected:** workflows that use `Select` with a condition, a signal or a child workflow,
-  or `Parallel` with only conditions, and that you cancel with `RequestCancellation`. It doesn't
-  matter how long ago the race ended.
-- **How to recognize it:** after the request, every workflow task of the run fails, and the error
-  in the worker's log ends with "without cancellation delivery". The run closes when its cleanup time is over, 10
-  minutes by default, and its cleanup hasn't run.
-- **What to do:** update the workers. A run whose cleanup time isn't over yet goes on by itself. In
-  a run that has closed already, the cleanup stays undone.
-- **What still doesn't work:** cancelling a run **while** it waits in such a race. It closes
-  without its cleanup, as before, and the worker's log now says why. That needs a change in the
-  Server.
+With the Laravel integration, update both modules in one step. Its version 0.14.0 doesn't compile
+with this release:
+
+```sh
+go get go.durable-workflow.com/sdk@v1.27.0 go.durable-workflow.com/sdk/integrations/laravel@v0.15.0
+```
+
+**`Cancel` now lets the workflow clean up.** Until now it closed the run at once, and its code never
+got the chance to refund a payment; `Terminate` still does that. A cancelled workflow gets a
+`*workflow.CancellationError` from the call that it waits in and closes as cancelled when it has
+returned. It has ten minutes, or what you set as `CleanupTimeout`. A run with more than 10,000
+history events closes at once as well, without a cleanup, and the receipt has no `RequestID`; let
+long workflows continue as new before that. Update programs that cancel workflows together with the
+workers, because the new Server answers `Cancel` differently and no longer has the route of
+`RequestCancellation`.
+
+**After `WithCancellationScope`, run the cleanup in a second scope with `Shielded: true`,** also
+`Saga.Compensate`. If the workflow is cancelled inside the first scope, the next step after it gets
+the cancellation a second time. Without the shield, that is the first step of the cleanup, and it
+never starts. The example of `WithCancellationScope` shows how.
+
+**Names that are gone:**
+
+| Name | Instead |
+| --- | --- |
+| `workflow.ServiceOperationsUnavailableError`, `workflow.CancellationScopePolicyNotSupported`, `workflow.CancellationScopeActivityAbandonNotSupported` | Nothing. The worker reported them for Servers that it no longer starts with. Remove the code that handles them |
+| `Handle.RequestCancellation`, `client.CancellationOptions`, `client.CancellationReceipt` | `Handle.Cancel`, `client.CancelOptions`, `client.CancelReceipt`, with the same fields |
+| `client.CancelReceipt.CommandID` | `RequestID` |
+| `workflow.ParentCloseRequestCancel` | `workflow.ParentCloseRequestCancellation`, or `workflow.ParentCloseTerminate` to close the child at once. Runs that are open can keep going with either |
+| `client.Client.SupportsCommandRequestKeys` | Nothing. Every Server from 3.77.0 on supports request IDs |
+| `worker.UnsupportedConditionClockError` | Nothing. No history of a Server from 3.76.0 on causes it |
+| `dwlaravel.SignalURLsSupported` | Nothing. Every Server from 3.77.0 on supports signal URLs |
+
+### Added
+
+- **A cleanup that fails is visible.** Until now, a cancelled run looked the same whether its refund
+  went through or not. The run stays cancelled, and its closed reason is `ClosedReasonCleanupFailed`
+  when the workflow returns another error than the cancellation, also when it joins the two. History,
+  `dw`, Waterline and the error of `Result` have the type and message of that error, and `Result`
+  now names the reason that a run was cancelled or terminated for. A cleanup that took too long
+  has `ClosedReasonCleanupTimedOut`. The parent finds both in `ChildWorkflowError.ClosedReason`.
+- `Handle.Archive` keeps a closed run when the retention time of its namespace ends.
+- `Client.ListWorkers`, `DescribeWorker`, `ListTaskQueues` and `DescribeTaskQueue` show which
+  workers are registered and how many tasks wait.
+
+### Changed
+
+- **An activity without a retry policy now runs until it succeeds**, with waits of one second,
+  doubled up to 100. Server 3.77.0 does this. A step that must not run twice needs
+  `RetryPolicy: &workflow.ActivityRetryPolicy{MaxAttempts: 1}`. An activity whose error is final
+  returns an `ApplicationError` with `NonRetryable`; without one of the two, the workflow never
+  sees the error, and a saga doesn't compensate.
+  - `ActivityRetryPolicy` without `MaxAttempts` has no limit, where it meant one attempt. Without
+    `Backoff` it uses the waits above, where it retried at once; an empty list still does.
+    A local activity and a child workflow keep one attempt.
+  - `RunWorkflowInProcess` retries in the same way. A fake that fails 100 times in a row ends
+    the test with an error that says what to set.
+  - The worker's log says when a failed activity runs again.
+- **A condition is checked by the worker with everything that has arrived.** One workflow task
+  brings a step's result and all signals and updates before it. The worker runs their handlers in
+  order, answers each update, and goes on with the workflow in the same task.
+  - Conditions can stand beside update handlers in `Select` and `Parallel`.
+  - A signal's handler runs as soon as the workflow goes on, where it waited for the next
+    condition. `AwaitSignal` still returns a signal that came while the workflow waited for
+    something else.
+  - A condition that is already true is recorded in history.
+- **You can change the options of a step while runs are open.** Replay compares the type and the order
+  of the steps, their names and arguments, a child's own workflow ID, and a condition's key and
+  revision. It no longer notices two swapped timers, or two swapped calls of the same activity with
+  equal arguments. `AllSettled` in place of `All` is still another step. `ShapeMismatch.Reason` no
+  longer has the value `timer_delay_mismatch`.
+- **A search attribute keeps the spaces at both ends of its text, and an empty text is a value.** The
+  Server used to trim texts and to remove the attribute for an empty one. Trim the text yourself if
+  you search for it without the spaces, and use `RemoveSearchAttribute` to remove it. Only a text that
+  is too long because of its spaces is still trimmed.
+- **An error without a message gets one that names its type,** such as
+  "OutOfStock was returned without a message." Until now an `ApplicationError` lost its type and its
+  details then, and one with only spaces as its message was refused by the Server.
+- A worker checks the Server's version once, when it starts. Before, it asked for each
+  feature separately, and a workflow could fail in the middle of a run because the Server
+  lacked one. A Server built from source, version `0.0.0`, passes the check.
+- The client no longer asks the Server for its features before `StartNamed` with
+  `TimeoutCleanup`, `SignalWithRequestID`, `SignalWithStart`, `AppendMessage`,
+  `WorkflowVersionUsage` and an update's `Result`. Each of them saves a request.
+- **The cleanup of a cancelled run can use every step.** It can also open a cancellation scope, for
+  example to give up on a slow step, signal another workflow and call a Nexus operation. Until now
+  these three returned an error in a cleanup. Continue-as-new is the exception: it closes the run
+  as cancelled and starts no new one.
+- **With a payload `Protector`, a workflow that runs a local activity, signals another workflow, calls
+  a Nexus operation, or uses a workflow or message stream now fails at once.** The error names the
+  step and says that payload protection doesn't cover it. Until now the worker tried the workflow
+  task again without end. The workflow can't handle the error, so compensation for its earlier steps
+  doesn't run.
+- With a payload `Protector`, an activity or a workflow that fails with `Details`, or an activity that
+  panics, is now reported, without the details. Until now nothing was reported: the activity ran
+  again and again, and the workflow never ended. A heartbeat with `Details` returned an error; now
+  it's sent without them, and a later attempt finds none. The worker logs both once.
+- With `AllowPlainRead`, a run that did such a step before you turned protection on goes on. The same
+  is true for a recorded failure with details. Until now, both stopped the run.
+- When the Server refuses a worker because its SDK is too old, the error now says which release it
+  asks for.
+- With a payload `Protector`, the reason that a workflow gives to `CancellationScope.Cancel` stays in
+  the worker, because it would be readable on the Server. The `*workflow.CancellationError` then has
+  no reason, and the worker logs that once. Releases since 1.7.0 sent the reason readable, and what
+  the Server has stored stays readable. The reason of a client's `Handle.Cancel` is still sent and
+  isn't encrypted: operators see it in Waterline and `dw`.
 
 ### Fixed
 
-- Replay refused every such race in a run with a cancellation request, also one that had ended
-  before the request. It now replays them.
-- A run that is cancelled before it reaches such a race, or a `Parallel` with child workflows, gets
-  the cancellation there.
+These faults stopped open runs: every new workflow task failed, and the log showed the error. A run
+that stands still because of one of them goes on once the Server and the worker are updated. It needs
+no repair.
+
+- **You changed an option of a step that is already in the history,** such as a timeout, a task queue,
+  a policy, the duration of a timer or the time limit of a condition. The log said `shape_mismatch`
+  with "workflow changed the activity type or options", "workflow changed delay" or a similar text.
+  Now the step keeps its recorded options, and the new ones apply from the next call on.
+- **A workflow opened a cancellation scope directly after a signal it had waited for.** The log said
+  "cancellation scope opening is outside sequential replay order". This also happened after a condition
+  that a signal had made true. A run that already stands still behind such a condition doesn't go on;
+  terminate it.
+- **You cancelled a run with `RequestCancellation` that had passed a race** with a condition, a signal
+  or a child workflow, or a `Parallel` of conditions. The log said "without cancellation delivery".
+  If the cleanup time is over, such a run has closed without its cleanup.
+- **You cancelled a run just after a race was decided,** for example an activity that finished before
+  its timer. The log said "workflow cancellation skipped an earlier pending operation", and the
+  cleanup never ran.
+- **You cancelled a run while its worker was busy with a signal.** The cancellation went to the wait
+  that the workflow had already left, and the log said "workflow cancellation does not follow the
+  recorded command order". A run that already stands still like this doesn't go on; terminate it.
+  In one of about 1,000 upgraded test runs, 1.26.1 had recorded the condition that the run waited for
+  as true, although it was false. Such a run stops with "the condition is recorded as true, and now
+  it is false"; terminate it as well.
+- **Somebody sent a signal without an argument** to a workflow that waits for a
+  `Signal[durableworkflow.Unit]`. The log said "Go signals require exactly one input argument".
+
+Also fixed:
+
+- **A cleanup that waits for a signal or a stream message gets it,** also if it arrives at the same
+  moment as the cancellation. It could get lost, and the cleanup waited until its time was over.
+- **Two signals of one name could arrive in the wrong order** if a race of two signals had just been
+  decided and the first of them came before the workflow waited again.
+- A run that is cancelled while it waits in a `Select` or `Parallel` for a condition, a signal or a
+  child workflow runs its cleanup.
+- A workflow that opens a scope while its run is being cancelled can cancel that scope itself.
+- **A local activity that ends after its run was cancelled keeps its outcome.** The worker used to
+  throw it away: the workflow got the cancellation there, and nothing in the history said that the
+  activity had run. Now the workflow gets the outcome, and the cancellation goes to its next call.
+  A local activity that stops because its context is cancelled still counts as cancelled.
+- **A local activity ran a second time when the Server couldn't answer for a moment.** The worker
+  stopped it at the first lease renewal that failed. Now it goes on while the lease lasts, and the
+  worker sends its outcome again.
+- **A worker stayed idle for good after a computer slept or the Server was away for a minute.** If
+  the Server had given one of its tasks to another worker meanwhile, it got no more tasks, and only
+  the warning `Go worker heartbeat failed` with `worker_registration_superseded` showed it. Now it
+  finishes its running tasks and registers again. Restart workers of earlier releases that log this.
+- **Two worker processes with the same `WorkerID` kept most runs waiting.** The one that registered
+  first went on taking workflow tasks, but the Server refused their results
+  (`lease_credential_mismatch` in the log), and each task waited a minute for the other process.
+  Now the first one stops, and `Run` returns a `*WorkerIDInUseError`. Give each process an ID of
+  its own, also each replica of a deployment: `"orders-" + rand.Text()`.
+- With a payload `Protector`, a query of a run that started before any worker had registered was
+  always refused with `query_rejected`. It is answered now.
+- `worker.ReplayExport` refused the history of a cancelled run whose cleanup used a race, left an
+  activity of a group behind, or continued as new.
+- A query on a run whose code no longer fits its history answers with the step, the line and what to
+  do, as the worker's log does. With encrypted payloads, it answers without details.
+- When a workflow returns an error, the worker logs "Go workflow ended with an error" as a warning. It
+  used to log an error that said "the run waits and the Server sends the task again", although the run
+  had ended.
+
+### Removed
+
+- Replay of histories that the PHP workflow package exported from its own database. The
+  worker replays the exports of a Server.
 
 ## [1.26.1] - 2026-12-23
 

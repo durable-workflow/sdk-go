@@ -120,8 +120,8 @@ func runInProcess(ctx context.Context, registered registryDeclaration, plan inPr
 			inProcessHistory: inProcessHistory{
 				workflowID: workflowID, runID: inProcessRunID(workflowType, at, arguments), fakeErrors: map[string]error{},
 			},
-			ctx: ctx, registered: registered, plan: plan, now: at, begin: begin,
-			open: map[int]*inProcessStep{}, deadlines: map[string]time.Time{}, reached: map[string]string{}, sent: sent,
+			ctx: ctx, workflowType: workflowType, registered: registered, plan: plan, now: at, begin: begin,
+			open: map[int]*inProcessStep{}, reached: map[string]string{}, sent: sent,
 		}
 		next, outcome, err := run.execute(workflowType, arguments, &budget)
 		if next == nil || err != nil {
@@ -164,7 +164,6 @@ func (run *inProcessRun) execute(workflowType, arguments string, budget *int) (n
 		}
 		outcome.export = prefix
 	}()
-	var claim *claimedSignal
 	for {
 		if err := run.ctx.Err(); err != nil {
 			return nil, outcome, err
@@ -172,7 +171,7 @@ func (run *inProcessRun) execute(workflowType, arguments string, budget *int) (n
 		if *budget--; *budget < 0 {
 			return nil, outcome, fmt.Errorf("the in-process workflow didn't end within %d workflow tasks", inProcessTaskLimit)
 		}
-		replayed, err := run.replay(workflowType, startedAt, frame, claim)
+		replayed, err := run.replay(workflowType, startedAt, frame)
 		if err != nil {
 			return nil, outcome, err
 		}
@@ -198,24 +197,17 @@ func (run *inProcessRun) execute(workflowType, arguments string, budget *int) (n
 				commands = append(slices.Clone(commands), *command)
 			}
 		}
-		if claim != nil {
-			if err := run.apply(run.pending, commands); err != nil {
-				return nil, outcome, err
-			}
-			claim, run.pending = nil, nil
-		}
 		if err := run.recordCommands(commands); err != nil {
 			return nil, outcome, errors.Join(replayed.err, err)
 		}
 		if replayed.err != nil {
 			closed = true
-			var cancelled *workflow.CancellationError
-			if run.delivered && errors.As(replayed.err, &cancelled) {
-				if err := run.recordCancelled(); err != nil {
+			if run.delivered {
+				if err := run.recordCancelled(replayed.err); err != nil {
 					return nil, outcome, err
 				}
 				outcome.export, err = run.export(workflowType, startedAt, arguments, "", nil)
-				return nil, outcome, errors.Join(replayed.err, err)
+				return nil, outcome, errors.Join(run.withFakeError(replayed.err), err)
 			}
 			report := workflowRunFailure(replayed.err)
 			outcome.export, err = run.export(workflowType, startedAt, arguments, "", &report)
@@ -231,7 +223,7 @@ func (run *inProcessRun) execute(workflowType, arguments string, budget *int) (n
 		}
 		if last != nil && run.delivered {
 			// A cancelled run ends cancelled, whatever the workflow returns.
-			if err := run.recordCancelled(); err != nil {
+			if err := run.recordCancelled(nil); err != nil {
 				return nil, outcome, err
 			}
 			closed = true
@@ -268,29 +260,21 @@ func (run *inProcessRun) execute(workflowType, arguments string, budget *int) (n
 			// The commands are recorded now, so replay again.
 			continue
 		}
-		if claim, err = run.goOn(); err != nil {
+		if err := run.goOn(); err != nil {
 			return nil, outcome, err
 		}
 	}
 }
 
 // replay runs one workflow task.
-func (run *inProcessRun) replay(workflowType string, startedAt time.Time, frame []byte, claim *claimedSignal) (replayResult, error) {
+func (run *inProcessRun) replay(workflowType string, startedAt time.Time, frame []byte) (replayResult, error) {
 	options := replayOptions{
 		local:          &inProcessLocal{ctx: run.ctx, registered: run.registered, fakeErrors: run.fakeErrors, offset: run.nextSequence()},
 		identity:       workflowcontext.Identity{WorkflowID: run.workflowID, RunID: run.runID},
 		runID:          run.runID,
-		metadata:       metadataCapabilities{memo: true, attributes: true},
-		signal:         claim,
 		signalHandlers: run.registered.SignalHandlers[workflowType],
 		updateHandlers: run.registered.UpdateHandlers[workflowType],
-		// What a Native Server advertises.
-		prepared:         &preparedLocalSupport{groups: true, policies: []string{"try_cancel", "wait_cancellation_completed"}},
-		opensInputClock:  run.plan.inputClock,
-		anchorConditions: true, cooperativeCancellation: true, timerSelection: true, externalSignals: true,
-		selectionPairs: inProcessSelectionPairs(), groupPolicies: groupPolicies, targetBuild: true,
-		children:           childCapabilities{explicitID: true, timeoutCleanup: true},
-		cancellationScopes: inProcessScopes(), scopeDelivery: true,
+		taskStarted:    run.now,
 	}
 	if run.cancelled {
 		cancellation, err := readCancellationHistory(run.events, run.runID)
@@ -364,7 +348,7 @@ func inProcessFailure(failed error, policy *workflowcontext.ActivityRetryPolicy,
 	if applicationReport {
 		report.Causes = failure.PortableChain(failed)
 	}
-	if policy == nil || number >= policy.MaxAttempts || report.NonRetryable {
+	if policy == nil || policy.MaxAttempts != 0 && number >= policy.MaxAttempts || report.NonRetryable {
 		return report, false
 	}
 	return report, !slices.Contains(policy.NonRetryableErrorTypes, report.Type)

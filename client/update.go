@@ -339,21 +339,7 @@ func (h *UpdateHandle[Out]) Result(ctx context.Context) (_ Out, err error) {
 			err = ended
 		}
 	}()
-	var discovery struct {
-		Capabilities struct {
-			UpdateOutcomeReads bool `json:"update_outcome_reads"`
-		} `json:"capabilities"`
-	}
 	reads := newWaitingReads(h.client, fmt.Sprintf("update %q of workflow %q", h.UpdateID, h.WorkflowID))
-	err = reads.do(ctx, func(ctx context.Context) error {
-		return h.client.request(ctx, "discover workflow update outcomes", http.MethodGet, "/api/cluster/info", nil, &discovery)
-	})
-	if err != nil {
-		return zero, err
-	}
-	if !discovery.Capabilities.UpdateOutcomeReads {
-		return zero, &Error{Operation: operation, Endpoint: h.client.http.Endpoint(), Code: "update_outcome_reads_unavailable"}
-	}
 	path := "/api/workflows/" + url.PathEscape(h.WorkflowID) + "/updates/" + url.PathEscape(h.UpdateID)
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()

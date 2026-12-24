@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -101,10 +102,23 @@ func TestUpsertSearchAttributesRefusesWhatTheServerRefuses(t *testing.T) {
 			}
 		})
 	}
-	// The Server measures trimmed strings.
+}
+
+// A text keeps its spaces, unless it's too long for the Server only because of
+// them. Servers before 3.77.0 trimmed every text.
+func TestSearchAttributeTextsAreTrimmedOnlyToFit(t *testing.T) {
+	text, item := strings.Repeat("x", maxAttributeString), strings.Repeat("x", maxAttributeItem)
 	var upserts []workflowcontext.MetadataUpsert
-	padded := "  " + strings.Repeat("x", maxAttributeItem) + "\t"
-	if err := UpsertSearchAttributes(metadataContext(&upserts), SearchAttributeKeywordList("A", padded)); err != nil {
+	if err := UpsertSearchAttributes(metadataContext(&upserts),
+		SearchAttributeString("Text", "  x  "), SearchAttributeString("LongText", text+"  "),
+		SearchAttributeKeyword("Keyword", " \t"), SearchAttributeKeyword("LongKeyword", " "+item+"\n"),
+		SearchAttributeKeywordList("List", " x ", "", "  "+item+"  "),
+	); err != nil {
 		t.Fatal(err)
+	}
+	if want := (map[string]any{
+		"Text": "  x  ", "LongText": text, "Keyword": " \t", "LongKeyword": item, "List": []any{" x ", "", item},
+	}); len(upserts) != 1 || !reflect.DeepEqual(upserts[0].Attributes, want) {
+		t.Fatalf("upserts = %v", upserts)
 	}
 }

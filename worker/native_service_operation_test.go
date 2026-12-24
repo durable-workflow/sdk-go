@@ -196,8 +196,7 @@ func TestNativeServiceOperationExportsReplay(t *testing.T) {
 func TestNativeServiceOperationClaimsReplayTheirRecordedCommands(t *testing.T) {
 	for _, name := range svcCases {
 		t.Run(name, func(t *testing.T) {
-			fixture := loadClaimFixture(t, svcExport(name, false), svcRegistry(t, nil))
-			fixture.options.serviceOperations = true
+			fixture := loadRecordedRun(t, svcExport(name, false), svcRegistry(t, nil))
 			history := fixture.history
 			for end := 2; end < len(history); end++ {
 				next := history[end]
@@ -213,7 +212,7 @@ func TestNativeServiceOperationClaimsReplayTheirRecordedCommands(t *testing.T) {
 				if history[end-1].Kind == "CooperativeCancellationRequested" {
 					continue
 				}
-				result := fixture.replay(t, end, nil)
+				result := fixture.replay(t, end)
 				if result.err != nil || result.command == nil || result.command.Type != want {
 					t.Fatalf("claim after event %d: command %+v, err %v; want %s", end, result.command, result.err, want)
 				}
@@ -379,7 +378,7 @@ func TestServiceOperationCommand(t *testing.T) {
 			Labels: map[string]string{"team": "billing"}, Memo: map[string]any{"note": "first"},
 			SearchAttributes: map[string]any{"Region": "eu"}, Metadata: map[string]string{"trace": "t-1"},
 		}
-		result, _ := runWorkflowReplay(t.Context(), history, start, input, svcCallHandler(options), replayOptions{serviceOperations: true})
+		result, _ := runWorkflowReplay(t.Context(), history, start, input, svcCallHandler(options), replayOptions{})
 		if result.err != nil || result.command == nil {
 			t.Fatalf("result = %+v", result)
 		}
@@ -415,7 +414,7 @@ func TestServiceOperationCommand(t *testing.T) {
 		}
 	})
 	t.Run("defaults", func(t *testing.T) {
-		result, _ := runWorkflowReplay(t.Context(), history, start, input, svcCallHandler(workflow.ServiceOperationOptions{}), replayOptions{serviceOperations: true})
+		result, _ := runWorkflowReplay(t.Context(), history, start, input, svcCallHandler(workflow.ServiceOperationOptions{}), replayOptions{})
 		if result.err != nil || result.command == nil {
 			t.Fatalf("result = %+v", result)
 		}
@@ -429,13 +428,6 @@ func TestServiceOperationCommand(t *testing.T) {
 			t.Fatalf("wire command %s", wire)
 		}
 	})
-	t.Run("not advertised", func(t *testing.T) {
-		result, _ := runWorkflowReplay(t.Context(), history, start, input, svcCallHandler(workflow.ServiceOperationOptions{}), replayOptions{})
-		var unavailable *workflow.ServiceOperationsUnavailableError
-		if result.command != nil || !errors.As(result.err, &unavailable) || result.workflowReturnedError {
-			t.Fatalf("result = %+v", result)
-		}
-	})
 	for name, options := range map[string]workflow.ServiceOperationOptions{
 		"wait":         {WaitFor: "never"},
 		"timeout":      {WaitTimeout: 61 * time.Second},
@@ -447,7 +439,7 @@ func TestServiceOperationCommand(t *testing.T) {
 		"search value": {SearchAttributes: map[string]any{"bad": func() {}}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			result, _ := runWorkflowReplay(t.Context(), history, start, input, svcCallHandler(options), replayOptions{serviceOperations: true})
+			result, _ := runWorkflowReplay(t.Context(), history, start, input, svcCallHandler(options), replayOptions{})
 			if !result.workflowReturnedError || result.err == nil || !strings.Contains(result.err.Error(), "service operation") {
 				t.Fatalf("invalid call produced %+v", result)
 			}
@@ -459,7 +451,7 @@ func TestServiceOperationCommand(t *testing.T) {
 // task fails before anything is sent.
 func TestServiceOperationRefusesACancellationScope(t *testing.T) {
 	history := append(scopeTestStart(), scopeOpened(t, 3, 1, "scope-1", rootScope, false))
-	result := runScopeWorkflow(t, history, replayOptions{cooperativeCancellation: true, cancellationScopes: scopeCapability(), serviceOperations: true},
+	result := runScopeWorkflow(t, history, replayOptions{},
 		func(ctx workflow.Context, _ *workflow.CancellationScope) error {
 			_, err := workflow.CallServiceOperation(ctx, svcInvoice, svcOrder{OrderID: "o-1"}, workflow.ServiceOperationOptions{})
 			return err
@@ -504,7 +496,7 @@ func TestServiceOperationFuturesStayOutOfGroups(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ svcOrder) (string, error) { return "", body(ctx) })
-			result, _ := runWorkflowReplay(t.Context(), history, time.Now(), input, handler, replayOptions{serviceOperations: true})
+			result, _ := runWorkflowReplay(t.Context(), history, time.Now(), input, handler, replayOptions{})
 			if result.err == nil || (result.command != nil && result.command.Type == serviceOperationCommand) {
 				t.Fatalf("grouped service operation produced %+v", result)
 			}
@@ -522,22 +514,6 @@ func TestServiceOperationRefusesPayloadProtection(t *testing.T) {
 	var refusal *avro.Error
 	if !errors.As(err, &refusal) || refusal.Code != avro.CodePayloadEnvelopeUnsupported {
 		t.Fatalf("protected service operation = %v", err)
-	}
-}
-
-func TestServiceOperationCapability(t *testing.T) {
-	for raw, want := range map[string]bool{
-		`{"supported_workflow_task_commands":["start_timer","start_service_operation"]}`: true,
-		`{"supported_workflow_task_commands":["start_timer"]}`:                           false,
-		`{}`: false,
-	} {
-		var capabilities workerSelectionCapabilities
-		if err := json.Unmarshal([]byte(raw), &capabilities); err != nil {
-			t.Fatal(err)
-		}
-		if got := capabilities.supportsServiceOperations(); got != want {
-			t.Errorf("%s: %v, want %v", raw, got, want)
-		}
 	}
 }
 

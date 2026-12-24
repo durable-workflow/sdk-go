@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// Scoped abandon activities (Server #1808, Native 3.67.0). A scope's
+// Scoped abandon activities. A scope's
 // delivery does not fence an activity under ActivityCancellationAbandon: it
 // writes nothing for it, and the activity keeps running to its own
 // schedule-to-close deadline. Its outcome is recorded as usual, before or
@@ -27,17 +27,6 @@ func (step replayStep) abandonedOutcomeFirst() bool {
 	return step.scopedAbandon() && delivered != nil && delivered.delivered != nil && step.activity.stop == nil &&
 		step.resolvedAt != 0 && step.resolvedAt < delivered.delivered.event &&
 		(step.activity.failure != nil || step.activity.resultSequence != 0)
-}
-
-// scopedAbandonRecorded reports whether history records a scoped abandon
-// activity, which only a Server that lists abandon admits.
-func scopedAbandonRecorded(steps []replayStep) bool {
-	for _, step := range steps {
-		if step.scopedAbandon() {
-			return true
-		}
-	}
-	return false
 }
 
 // abandonedAfterDelivery reports an abandon activity whose wait a delivery of

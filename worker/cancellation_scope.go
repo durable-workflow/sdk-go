@@ -5,15 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	"go.durable-workflow.com/sdk/workflow"
 )
 
-// Native's cancellation scope execution (Server #1800), advertised as
-// server_capabilities.cancellation_scopes version 1.
+// The Server's cancellation scope execution (Server #1800).
 const (
 	scopeRequestCommand      = "request_scope_cancellation"
 	scopeOpenedEvent         = "CancellationScopeOpened"
@@ -34,39 +32,8 @@ const (
 	rootScope                = workflowcontext.RootScope
 )
 
-// cancellationScopeCapability is the Server's cancellation_scopes block.
-type cancellationScopeCapability struct {
-	Supported        bool     `json:"supported"`
-	Version          int      `json:"version"`
-	MinimumProtocol  string   `json:"minimum_protocol_version"`
-	WorkerCapability string   `json:"worker_capability"`
-	RequestCommand   string   `json:"request_command"`
-	Routes           []string `json:"routes"`
-	MemberKinds      []string `json:"member_kinds"`
-	ActivityPolicies []string `json:"activity_cancellation_policies"`
-	ChildPolicies    []string `json:"child_cancellation_policies"`
-}
-
-// usable reports whether the block is the version 1 contract this worker
-// implements.
-func (capability *cancellationScopeCapability) usable() bool {
-	if capability == nil || !capability.Supported || capability.Version != 1 ||
-		capability.MinimumProtocol != protocolVersion || capability.WorkerCapability != "cooperative_cancellation" ||
-		capability.RequestCommand != scopeRequestCommand {
-		return false
-	}
-	for _, route := range []string{"open", "checkpoint", "prepare", "deliver"} {
-		if !slices.Contains(capability.Routes, route) {
-			return false
-		}
-	}
-	return true
-}
-
-// member reports whether a scoped operation kind is listed.
-func (capability *cancellationScopeCapability) member(kind string) bool {
-	return capability != nil && slices.Contains(capability.MemberKinds, kind)
-}
+// scopeMemberKinds are the operations that a cancellation scope can hold.
+var scopeMemberKinds = []string{"activity", "timer", "child_workflow", localActivityKind, signalWaitMember, conditionWaitMember}
 
 func scopeRefusal(reason, message string) error {
 	return &workflow.CancellationScopeError{Reason: reason, Message: message}
@@ -146,8 +113,9 @@ type scopedContext struct {
 		Deadline    time.Time `json:"cleanup_deadline_at"`
 	} `json:"root_context"`
 	Lineage []struct {
-		ScopeID  string    `json:"scope_id"`
-		Deadline time.Time `json:"cleanup_deadline_at"`
+		ScopeID   string    `json:"scope_id"`
+		RequestID string    `json:"request_id"`
+		Deadline  time.Time `json:"cleanup_deadline_at"`
 	} `json:"lineage"`
 }
 
@@ -158,7 +126,7 @@ func invalidScopeHistory(detail string) error {
 // readScopeHistory reads the run's scope tree before step projection.
 func readScopeHistory(history []historyEvent, runID string) (*scopeHistory, error) {
 	var scopes *scopeHistory
-	for index, event := range history {
+	for _, event := range history {
 		switch event.Kind {
 		case scopeOpenedEvent, scopeRequestStepEvent, scopeRequestedEvent, scopeConflictEvent, scopePreparedEvent, scopeDeliveredEvent:
 		default:
@@ -211,17 +179,6 @@ func readScopeHistory(history []historyEvent, runID string) (*scopeHistory, erro
 		case scopePreparedEvent, scopeDeliveredEvent:
 			if err := scopes.boundary(scope, payload, event); err != nil {
 				return nil, err
-			}
-			if event.Kind == scopePreparedEvent {
-				// The preparation froze the waits its history had opened.
-				if err := checkWaitMembers(history[:index], scope.id, payload.Waits); err != nil {
-					return nil, err
-				}
-				for _, descendant := range payload.Descendants {
-					if err := checkWaitMembers(history[:index], descendant.ScopeID, descendant.Waits); err != nil {
-						return nil, err
-					}
-				}
 			}
 		}
 	}
@@ -374,24 +331,11 @@ func (scopes *scopeHistory) uncancelled(id string, cursor int) string {
 	}
 }
 
-// deliveredAt returns the scope whose delivery is recorded at an
-// operation's boundary.
-func (scopes *scopeHistory) deliveredAt(sequence int) *scopeRecord {
-	if scopes == nil {
-		return nil
-	}
-	for _, scope := range scopes.byID {
-		if scope.delivered != nil && scope.delivered.Operation == sequence {
-			return scope
-		}
-	}
-	return nil
-}
-
 // scopeStep is the replay projection of a scope opening or request.
 type scopeStep struct {
 	scope   *scopeRecord
 	request bool
+	taskID  string
 }
 
 type scopedEventPayload struct {
@@ -429,13 +373,14 @@ func collectScopeEvent(event historyEvent, scopes *scopeHistory, steps, held *[]
 		}
 		scope := scopes.scope(payload.ScopeID)
 		step := replayStep{
-			scopeStep: &scopeStep{scope: scope, request: event.Kind == scopeRequestStepEvent},
+			scopeStep: &scopeStep{scope: scope, request: event.Kind == scopeRequestStepEvent, taskID: selectionTaskID(event.TaskID)},
 			openedAt:  event.Sequence, resolvedAt: event.Sequence, resolved: event.Recorded,
 		}
 		if step.scopeStep.request {
 			*held = append(*held, step)
 			return true, nil
 		}
+		closeCancelledWait(*steps)
 		if !acceptsNextSchedule(*steps, parallelBarrierMember{}) {
 			return true, errors.New("cancellation scope opening is outside sequential replay order")
 		}
@@ -598,24 +543,27 @@ func (r *workflowReplay) takeScope() string {
 	return scope
 }
 
-func (r *workflowReplay) openScope(parent string, shielded bool, source workflowcontext.Source) (string, error) {
+func (r *workflowReplay) openScope(parent string, authored *bool, source workflowcontext.Source) (string, error) {
 	if err := r.canRun(); err != nil {
 		return "", err
 	}
 	opening := r.cursor < len(r.steps) && r.steps[r.cursor].scopeStep != nil && !r.steps[r.cursor].scopeStep.request
+	if opening && r.steps[r.cursor].scopeStep.scope != nil {
+		*authored = r.steps[r.cursor].scopeStep.scope.shielded
+	}
+	shielded := *authored
 	if shielded {
 		parent = r.scopes.uncancelled(parent, r.cursor)
 	}
 	if err := r.stepAfterDelivery(parent); err != nil {
 		return "", err
 	}
-	if r.observing && r.cursor == len(r.steps) && r.cancellationScopes.usable() &&
-		(r.cancellation == nil || r.cancellation.delivery == 0) {
+	if r.observing && r.cursor == len(r.steps) && r.runOpen {
 		// A query or update validation stops at the frontier. A refusal here
 		// would send the workflow down a path that its own task doesn't take.
 		return "", r.yield(nil)
 	}
-	if !opening && r.cancellation != nil && !r.canOpenPendingCancellation() {
+	if !opening && r.cancellation != nil && !r.canOpenAfterRequest() {
 		return "", scopeRefusal(workflow.CancellationScopeRunNotActive,
 			"the run's cancellation was requested, so no new cancellation scope can open")
 	}
@@ -625,22 +573,19 @@ func (r *workflowReplay) openScope(parent string, shielded bool, source workflow
 			return "", r.wrongCommand("cancellation scope", step.kind(), source)
 		}
 		recorded := step.scopeStep.scope
-		if recorded == nil || recorded.parent != parent || recorded.shielded != shielded {
+		if recorded == nil || recorded.parent != parent {
 			r.fault = shapeMismatch(r.cursor+1, "cancellation scope", "cancellation scope", "recorded_command_detail_mismatch",
-				"workflow changed the scope's parent or shielding", source)
+				"workflow changed the scope's parent", source)
 			return "", r.fault
 		}
 		r.advanceReplayCursor()
 		return recorded.id, nil
 	}
-	if !r.scopesEnabled() || r.offline {
+	if r.offline {
 		// Offline, a scope that history did not record was refused when the
 		// run executed.
 		return "", r.refuseStep(workflow.CancellationScopeNotSupported,
-			"the Server does not advertise cancellation_scopes version 1 to this cooperative worker")
-	}
-	if r.claimedUpdate != nil {
-		return "", r.yield(nil)
+			"history doesn't record this cancellation scope")
 	}
 	if err := r.checkpointable(); err != nil {
 		return "", err
@@ -652,17 +597,13 @@ func (r *workflowReplay) openScope(parent string, shielded bool, source workflow
 	return "", r.yield(nil)
 }
 
-// canOpenPendingCancellation reports whether the claim should ask the Server
-// for a new scope although the run's cancellation was requested. Native 3.75.0
-// opens one until the cancellation is delivered; earlier releases refuse it. A
-// recorded step at this position shows that the scope was refused before.
-func (r *workflowReplay) canOpenPendingCancellation() bool {
-	return r.cancellation.delivery == 0 && r.cursor == len(r.steps) && !r.offline && r.scopesEnabled() &&
-		r.claimedUpdate == nil && r.cancellation.scopeRefused != r.nextSequence() && r.checkpointBlocker() == nil
-}
-
-func (r *workflowReplay) scopesEnabled() bool {
-	return r.cancellationScopes.usable() && r.cooperativeCancellation
+// canOpenAfterRequest reports whether the claim should ask the Server for a
+// new scope although the run's cancellation was requested. The cleanup may
+// open one as well. A recorded step at this position shows that the scope was
+// refused before, as Servers before 3.77.0 did after the delivery.
+func (r *workflowReplay) canOpenAfterRequest() bool {
+	return r.cursor == len(r.steps) && !r.offline &&
+		r.cancellation.scopeRefused != r.nextSequence() && r.checkpointBlocker() == nil
 }
 
 // checkpointable refuses a turn whose earlier commands cannot commit
@@ -676,9 +617,14 @@ func (r *workflowReplay) checkpointable() error {
 }
 
 func (r *workflowReplay) checkpointBlocker() error {
-	for _, command := range r.prefix {
+	for index, command := range r.prefix {
 		switch command.Type {
-		case cancelSelectionCommand, scopeRequestCommand, "open_condition_wait", "open_signal_wait":
+		case "open_condition_wait":
+			if index+1 < len(r.prefix) && r.prefix[index+1].Type == resolveConditionCommand && r.prefix[index+1].Sequence == command.Sequence {
+				continue
+			}
+			return errors.New("cancellation scope opening or delivery cannot follow an open condition wait in the same workflow task")
+		case cancelSelectionCommand, scopeRequestCommand, "open_signal_wait":
 			return fmt.Errorf("cancellation scope opening or delivery cannot follow %s in the same workflow task", command.Type)
 		case localActivityCommand:
 			// Native records a plain local activity only with the task's
@@ -694,9 +640,15 @@ func (r *workflowReplay) requestScope(scopeID string, request workflowcontext.Sc
 	if err := r.canRun(); err != nil {
 		return err
 	}
+	scope := r.scopes.scope(scopeID)
+	recorded := r.cursor < len(r.steps) && r.steps[r.cursor].scopeStep != nil && r.steps[r.cursor].scopeStep.request
+	if scope != nil && scope.request != nil && !recorded {
+		// The scope is being cancelled already, so this call had nothing to ask for.
+		return nil
+	}
 	if r.cursor < len(r.steps) {
 		step := r.steps[r.cursor]
-		if step.scopeStep == nil || !step.scopeStep.request {
+		if !recorded {
 			return r.wrongCommand("scope cancellation request", step.kind(), source)
 		}
 		if step.scopeStep.scope == nil || step.scopeStep.scope.id != scopeID {
@@ -715,22 +667,14 @@ func (r *workflowReplay) requestScope(scopeID string, request workflowcontext.Sc
 			"workflow cancelled a scope beyond its recorded history", source)
 		return r.fault
 	}
-	if !r.scopesEnabled() {
-		return r.refuseStep(workflow.CancellationScopeNotSupported,
-			"the Server does not advertise cancellation_scopes version 1 to this cooperative worker")
-	}
-	scope := r.scopes.scope(scopeID)
 	if scope == nil {
 		r.fault = errors.New("workflow cancelled a scope that is not recorded in this run")
 		return r.fault
 	}
 	r.prefix = append(r.prefix, scopeRequestCommandFor(scopeID, request, source))
-	if scope.request == nil {
-		// The Server records the request when this task completes and
-		// leaves a task to deliver it. End the turn here.
-		return r.yield(nil)
-	}
-	return nil
+	// The Server records the request when this task completes and leaves a
+	// task to deliver it. End the turn here.
+	return r.yield(nil)
 }
 
 func scopeRequestCommandFor(scopeID string, request workflowcontext.ScopeRequest, source workflowcontext.Source) workflowCommand {
@@ -742,21 +686,21 @@ func scopeRequestCommandFor(scopeID string, request workflowcontext.ScopeRequest
 
 // handlerScopeRuntime lets an update handler request a scope's
 // cancellation. A live handler adds the command to its completion. A
-// replayed handler matches a recorded request after the open wait.
-func (r *workflowReplay) handlerScopeRuntime(live bool, authored *[]workflowCommand) *workflowcontext.ScopeRuntime {
+// replayed handler matches a recorded request after the open wait. If the
+// update failed or has no answer yet, there is none.
+func (r *workflowReplay) handlerScopeRuntime(update *workflowUpdate, live bool, authored *[]workflowCommand) *workflowcontext.ScopeRuntime {
 	return &workflowcontext.ScopeRuntime{Request: func(scopeID string, request workflowcontext.ScopeRequest, source workflowcontext.Source) error {
 		if live {
-			if !r.scopesEnabled() {
-				return r.refuseStep(workflow.CancellationScopeNotSupported,
-					"the Server does not advertise cancellation_scopes version 1 to this cooperative worker")
-			}
 			if r.scopes.scope(scopeID) == nil {
 				return errors.New("update handler cancelled a scope that is not recorded in this run")
 			}
 			*authored = append(*authored, scopeRequestCommandFor(scopeID, request, source))
 			return nil
 		}
-		for index := r.cursor + 1; index < len(r.steps); index++ {
+		if !update.answered || update.failed != "" {
+			return nil
+		}
+		for index := r.nextStep; index < len(r.steps); index++ {
 			step := r.steps[index]
 			if step.scopeStep == nil || !step.scopeStep.request || r.handlerRequests[index] {
 				continue
@@ -784,27 +728,6 @@ func (r *workflowReplay) skipHandlerRequests() {
 	}
 }
 
-// scopeLists is the capability that offline replay checks new scoped
-// commands against. Version 1 is the only contract. A history that records
-// a scoped wait came from a Server that lists waits as members.
-func (r *workflowReplay) scopeLists() *cancellationScopeCapability {
-	if r.cancellationScopes == nil && r.offline {
-		lists := &cancellationScopeCapability{
-			MemberKinds:      []string{"activity", "timer", "child_workflow"},
-			ActivityPolicies: []string{"try_cancel", "wait_cancellation_completed"},
-			ChildPolicies:    []string{"try_cancel", "wait_cancellation_completed", "abandon"},
-		}
-		if scopedWaitsRecorded(r.steps) {
-			lists.MemberKinds = append(lists.MemberKinds, signalWaitMember, conditionWaitMember)
-		}
-		if scopedAbandonRecorded(r.steps) {
-			lists.ActivityPolicies = append(lists.ActivityPolicies, "abandon")
-		}
-		return lists
-	}
-	return r.cancellationScopes
-}
-
 // scopeMember refuses an operation that cannot run in scope. In a cancelled
 // scope, it returns the cancellation.
 func (r *workflowReplay) scopeMember(scope, kind string) error {
@@ -814,59 +737,10 @@ func (r *workflowReplay) scopeMember(scope, kind string) error {
 	if err := r.stepAfterDelivery(scope); err != nil {
 		return err
 	}
-	switch kind {
-	case "activity", "timer", "child_workflow":
-		if r.cursor < len(r.steps) || r.scopeLists().member(kind) {
-			return nil
-		}
-		return r.refuseStep(workflow.CancellationScopePolicyNotSupported, "the Server does not list "+kind+" as a scope member")
-	case signalWaitMember, conditionWaitMember:
-		// Replay takes a recorded wait. Where history records none, the
-		// wait was refused when the run executed.
-		if r.cursor < len(r.steps) && r.recordsWait(kind) || r.cursor == len(r.steps) && r.scopeLists().member(kind) {
-			return nil
-		}
-		return r.refuseStep(workflow.CancellationScopeMemberNotSupported,
-			"a "+strings.ReplaceAll(kind, "_", " ")+" can run inside a cancellation scope only when the Server lists "+kind+" as a scope member")
-	case localActivityKind:
-		// A local activity joins a scope through Native's prepared path.
-		if r.cursor < len(r.steps) || r.offline || r.prepared != nil && r.scopeLists().member(kind) {
-			return nil
-		}
-		return r.refuseStep(workflow.CancellationScopeMemberNotSupported,
-			"a local activity can run inside a cancellation scope only when the worker negotiated prepared_local_activities "+
-				"and the Server lists local_activity as a scope member")
-	default:
-		return r.refuseStep(workflow.CancellationScopeMemberNotSupported, kind+" cannot run inside a cancellation scope")
-	}
-}
-
-// scopePolicy refuses a cancellation policy the Server does not list for a
-// new scoped operation.
-func (r *workflowReplay) scopePolicy(scope, kind, policy string) error {
-	if scope == rootScope || policy == "" || r.cursor < len(r.steps) {
+	if slices.Contains(scopeMemberKinds, kind) {
 		return nil
 	}
-	lists := r.scopeLists()
-	if kind == "activity" && policy == "abandon" && (lists == nil || !slices.Contains(lists.ActivityPolicies, policy)) {
-		// Native 3.67.0 lists abandon (Server #1808). Earlier Servers
-		// refuse a scoped abandon activity.
-		return r.refuseStep(workflow.CancellationScopeActivityAbandonNotSupported,
-			"an activity in a cancellation scope can use ActivityCancellationAbandon only when the Server lists abandon "+
-				"in activity_cancellation_policies")
-	}
-	if lists == nil {
-		return nil
-	}
-	policies := lists.ActivityPolicies
-	if kind == "child" {
-		policies = lists.ChildPolicies
-	}
-	if !slices.Contains(policies, policy) {
-		return r.refuseStep(workflow.CancellationScopePolicyNotSupported,
-			"the Server does not list cancellation policy "+policy+" for a scoped "+kind)
-	}
-	return nil
+	return r.refuseStep(workflow.CancellationScopeMemberNotSupported, kind+" cannot run inside a cancellation scope")
 }
 
 // scopeBeforeSchedule handles a scope cancellation at an operation that has
@@ -924,18 +798,20 @@ func (r *workflowReplay) requestScopeDelivery(kind, scope string, sequence int, 
 	if target == nil {
 		return nil
 	}
-	if step != nil && step.resolvedAt != 0 && step.resolvedAt < target.request.event {
-		// The operation finished before the request.
+	if step != nil && (step.passed(target.request.event) || r.wentOn()) {
 		return nil
 	}
-	if step != nil && r.cursor == len(r.steps)-1 && (r.observing && r.cancellationScopes.usable() || r.claimedUpdate != nil && r.scopeDelivery) {
+	if step != nil && r.cursor == len(r.steps)-1 && r.observing && r.runOpen {
 		// The operation has stopped, but its scope's cancellation isn't
-		// delivered yet. A query, a validation or an update still sees the
-		// workflow waiting for it, as with a run's cancellation.
+		// delivered yet. A query or a validation still sees the workflow
+		// waiting for it, as with a run's cancellation.
 		return r.yield(nil)
 	}
-	if r.offline || r.claimedUpdate != nil || !r.scopeDelivery {
+	if r.offline {
 		return nil
+	}
+	if err := r.runMessages(len(r.steps)-r.cursor, 0); err != nil {
+		return err
 	}
 	if target.prepared != nil && target.prepared.Operation != sequence {
 		r.fault = errors.New("cancellation scope delivery was prepared at another operation")

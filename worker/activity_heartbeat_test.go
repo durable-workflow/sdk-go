@@ -54,8 +54,8 @@ func TestActivityHeartbeatRecordsProgressAndRefreshesTheLease(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
 		case "/api/cluster/info":
-			_, _ = io.WriteString(w, `{"limits":{"max_payload_bytes":256},"worker_protocol":{"version":"1.20",
-				"server_capabilities":{"activity_lease_renewal":true,"worker_deregistration_fencing":{"supported":true}}}}`)
+			_, _ = io.WriteString(w, `{"version":"`+minimumServerVersion+`","limits":{"max_payload_bytes":256},"worker_protocol":{"version":"1.20",
+				"server_capabilities":{}}}`)
 		case "/api/worker/register":
 			w.WriteHeader(http.StatusCreated)
 			_, _ = io.WriteString(w, `{"registered":true,"worker_id":"owner","task_queue":"queue","namespace":"default",
@@ -68,7 +68,7 @@ func TestActivityHeartbeatRecordsProgressAndRefreshesTheLease(t *testing.T) {
 			heartbeats.Add(1)
 			var body map[string]any
 			if err := json.NewDecoder(request.Body).Decode(&body); err != nil ||
-				len(body) != 7 || body["activity_attempt_id"] != "attempt-1" || body["lease_owner"] != "owner" ||
+				len(body) != 8 || body["registration_token"] != fixtureFence || body["activity_attempt_id"] != "attempt-1" || body["lease_owner"] != "owner" ||
 				body["message"] != "Reading source records" || body["unit"] != "records" ||
 				body["current"] != float64(0) || body["total"] != float64(8) {
 				t.Errorf("unexpected heartbeat request %#v", body)
@@ -87,6 +87,8 @@ func TestActivityHeartbeatRecordsProgressAndRefreshesTheLease(t *testing.T) {
 				t.Error("expected completion after the original lease")
 			}
 			_, _ = io.WriteString(w, `{"task_id":"task-1","activity_attempt_id":"attempt-1","recorded":true,"outcome":"completed"}`)
+		case "/api/worker/activity-tasks/task-1/status":
+			continueActivity(w, "task-1", "attempt-1")
 		default:
 			t.Errorf("unexpected activity request %s", request.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -153,8 +155,6 @@ func TestActivityHeartbeatStopCompletesTheCanonicalAcknowledgement(t *testing.T)
 	}))
 	defer server.Close()
 	registration := activityTestRegistration(t, server, handler)
-	registration.renewActivity = true
-	registration.observeActivity = true
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	if worked, err := registration.RunOneActivity(ctx); !worked || err != nil || !acknowledged.Load() {

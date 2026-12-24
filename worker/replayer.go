@@ -254,20 +254,16 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 	if err != nil {
 		return err
 	}
-	return replayDecodedExport(ctx, registry, export, options, bundle, portable, reader, nil)
+	return replayDecodedExport(ctx, registry, options, bundle, portable, reader, nil)
 }
 
-func replayDecodedExport(ctx context.Context, registry *Registry, export []byte, options []ReplayOptions, bundle *exportedHistoryBundle, portable bool, reader replayPayloadReader, continuation *recordedContinuation) error {
+func replayDecodedExport(ctx context.Context, registry *Registry, options []ReplayOptions, bundle *exportedHistoryBundle, portable bool, reader replayPayloadReader, continuation *recordedContinuation) error {
 	var err error
 	tracked := bundle.Version == 3 || (portable && (bundle.Turns != nil || bundle.Inputs != nil))
-	var turns *replayTurnPlan
+	var turns workflowTurnProjection
 	if tracked {
-		turns = &replayTurnPlan{}
-		if err := json.Unmarshal(bundle.Turns, &turns.projection.Turns); err != nil || len(turns.projection.Turns) == 0 {
+		if err := json.Unmarshal(bundle.Turns, &turns.Turns); err != nil || len(turns.Turns) == 0 {
 			return errors.New("tracked workflow export requires recorded turns")
-		}
-		if err := json.Unmarshal(bundle.Inputs, &turns.projection.Inputs); err != nil || turns.projection.Inputs == nil {
-			return errors.New("tracked workflow export requires recorded input applications")
 		}
 	}
 	if !portable && (!bundle.Complete || bundle.Redaction == nil || bundle.Redaction.Applied) {
@@ -276,30 +272,12 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 	if len(bundle.Events) < 2 || bundle.Workflow.Last != len(bundle.Events) {
 		return errors.New("workflow history export is incomplete")
 	}
-	embedded := !tracked && bundle.Workflow.SourceRuntime == "embedded"
-	if embedded {
-		for i := range bundle.Events {
-			if err := readEmbeddedAvro(&bundle.Events[i]); err != nil {
-				return fmt.Errorf("embedded history event %d (%s): %w", bundle.Events[i].Sequence, bundle.Events[i].Type, err)
-			}
-		}
-	}
 	if bundle.Events[len(bundle.Events)-1].Sequence != bundle.Workflow.Last {
 		return errors.New("workflow history export is missing its recorded outcome")
 	}
 	events := withoutParentCloseRecords(bundle.Events, func(event exportedHistoryEvent) string { return event.Type })
 	terminal := events[len(events)-1]
-	if turns != nil && len(events) < len(bundle.Events) {
-		// The closing turn ends at the records dropped after the outcome.
-		last := &turns.projection.Turns[len(turns.projection.Turns)-1]
-		if last.HistoryEnd != nil && *last.HistoryEnd > terminal.Sequence {
-			end := terminal.Sequence
-			last.HistoryEnd = &end
-		}
-	}
-	if turns == nil {
-		events = events[:len(events)-1]
-	}
+	events = events[:len(events)-1]
 	history := make([]historyEvent, 0, len(events))
 	for _, event := range events {
 		event.Kind = event.Type
@@ -321,16 +299,9 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 		// the history before the request, as a query does.
 		closed := terminal.historyEvent
 		closed.Kind = terminal.Type
-		full := history
-		if turns == nil {
-			full = append(history[:len(history):len(history)], closed)
-		}
+		full := append(history[:len(history):len(history)], closed)
 		if kept := withoutServerClose(full); len(kept) < len(full) {
 			history, serverClosed = kept, true
-			if turns != nil {
-				// The history ends in a turn's waits, as a query reads it.
-				turns.readOnly = true
-			}
 		}
 	}
 	if continuation == nil && bundle.Workflow.Status == "failed" && bundle.Workflow.ClosedReason == "timed_out" &&
@@ -339,10 +310,6 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 		if errors.Is(err, errTimedOutByServer) {
 			// The Server timed the run out. Replay checks the history
 			// before the close, as a query reads it.
-			if turns != nil {
-				history = history[:len(history)-1]
-				turns.readOnly = true
-			}
 			history, serverClosed = withoutTimeoutClose(history), true
 			recordedCancellation, err = readCancellationHistory(history, bundle.Workflow.RunID)
 		}
@@ -363,6 +330,11 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 		recordedFailure, err = readExportFailure(terminal, bundle.Payloads.Output, reader)
 	case bundle.Workflow.Status == "cancelled" && terminal.Type == "WorkflowCancelled":
 		recordedCancellation, err = readCancellationReplay(bundle, history, terminal.historyEvent)
+		var closed cancelledByServer
+		if errors.As(err, &closed) {
+			history, serverClosed = closed.before(history), true
+			recordedCancellation, err = readCancellationHistory(history, bundle.Workflow.RunID)
+		}
 	default:
 		return errors.New("workflow history export has an unsupported run outcome")
 	}
@@ -390,19 +362,9 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 	if err != nil {
 		return err
 	}
-	var flags *replayBehaviorFlags
-	if turns != nil {
-		flags, err = turns.projection.snapshotBehaviorFlags(history, false)
-		if err != nil {
-			return err
-		}
-		if !portable && bundle.Workflow.SourceRuntime == "standalone_server" &&
-			len(bundle.Tasks) != 0 && recordedCancellation == nil {
-			turns.legacyChildResumes = &legacyChildResumeEvidence{bundle: bundle, wire: export}
-			if len(options) == 1 {
-				turns.legacyChildResumes.signingKey = options[0].SigningKey
-			}
-		}
+	flags, err := turns.snapshotBehaviorFlags(history, false)
+	if err != nil {
+		return err
 	}
 	start, err := workflowStartLength(history)
 	if err != nil {
@@ -421,7 +383,7 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 	}
 	var conditionBindings []interop.ConditionBinding
 	var runID string
-	if portable || embedded {
+	if portable {
 		runID = bundle.Workflow.RunID
 	}
 	if len(options) == 1 {
@@ -432,16 +394,20 @@ func replayDecodedExport(ctx context.Context, registry *Registry, export []byte,
 		}
 	}
 	replayed, _ := runWorkflowReplay(execution, history, startedAt, input, handler, replayOptions{
-		offline: true, closedFailure: recordedFailure != nil, embeddedHistory: embedded && !portable, behaviorFlags: flags,
+		offline: true, behaviorFlags: flags,
 		updateHandlers: declaration.UpdateHandlers[bundle.Workflow.Type],
 		signalHandlers: declaration.SignalHandlers[bundle.Workflow.Type],
-		reader:         reader, turnPlan: turns, conditionBindings: conditionBindings, readConditionClock: true,
+		reader:         reader, turns: turns.Turns, conditionBindings: conditionBindings,
 		runID: runID, cancellation: recordedCancellation, continuation: continuation,
 		identity:    workflowcontext.Identity{WorkflowID: bundle.Workflow.InstanceID, RunID: bundle.Workflow.RunID},
 		closingTask: workflowClosingTask(terminal.Type, terminal.WorkflowTaskID),
 	})
 	source := workflowcontext.Source{File: handler.site.File, Line: handler.site.Line}
 	if serverClosed {
+		// What the workflow would have returned next was never recorded.
+		if replayed.workflowReturnedError {
+			return nil
+		}
 		return replayed.err
 	}
 	if timeoutCleanup != "" {
@@ -524,7 +490,7 @@ func readExportFailure(terminal exportedHistoryEvent, output exportedPayload, re
 	}
 	details := event.Exception.Details
 	if details != nil {
-		if reader.codec.Protector != nil {
+		if reader.codec.Protector != nil && !reader.codec.AllowPlainRead {
 			return nil, unsupportedFailureDetails()
 		}
 		if details.Codec != "avro" {

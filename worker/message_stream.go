@@ -7,7 +7,6 @@ import (
 	"maps"
 	"regexp"
 	"slices"
-	"strings"
 
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/names"
@@ -38,6 +37,8 @@ type streamInbox struct {
 	// and absorbed counts those a receive has taken.
 	receipts []streamReceipt
 	absorbed int
+	// known has the streams that history names.
+	known map[string]bool
 }
 
 type streamReceipt struct {
@@ -85,7 +86,7 @@ type messageStreamCompletion struct {
 }
 
 func newStreamInbox() *streamInbox {
-	return &streamInbox{pending: map[string][]streamMessage{}, cursors: map[string]int64{}, waits: map[string]int64{}}
+	return &streamInbox{pending: map[string][]streamMessage{}, cursors: map[string]int64{}, waits: map[string]int64{}, known: map[string]bool{}}
 }
 
 // seedStreamInbox reads the runtime signal's receipts, and applies the
@@ -109,7 +110,11 @@ func seedStreamInbox(ctx context.Context, reader replayPayloadReader, history []
 		}
 		inbox.receipts = append(inbox.receipts, streamReceipt{sequence: event.Sequence, argument: arguments[0]})
 		var delivery streamDelivery
-		if arguments[0].Decode(&delivery) == nil && delivery.Schema == messageStreamCursorSchema {
+		if arguments[0].Decode(&delivery) != nil {
+			continue
+		}
+		inbox.known[delivery.Stream] = true
+		if delivery.Schema == messageStreamCursorSchema {
 			inbox.checkpoint(delivery)
 		}
 	}
@@ -206,9 +211,10 @@ func (r *workflowReplay) receiveMessages(stream string, maxItems int, check func
 	if !messageStreamNamePattern.MatchString(stream) || maxItems < 1 || maxItems > workflow.MaxMessageBatch {
 		return nil, errors.New("message stream receive requires a valid stream name and a batch of 1 to 100")
 	}
-	if !r.offline && !r.messageStreams {
-		r.fault = errors.New("message_streams_unavailable: workflow code receives message streams only from a Server that advertises message_streams, on a worker without a payload Protector")
-		return nil, r.fault
+	if !r.offline && r.cursor == len(r.steps) {
+		if err := r.refuseUncovered("message streams", "read from"); err != nil {
+			return nil, err
+		}
 	}
 	scope := r.operationScope
 	take := func() error {
@@ -231,10 +237,10 @@ func (r *workflowReplay) receiveMessages(stream string, maxItems int, check func
 		// as the Rust SDK does. Native gives those receipts to later waits
 		// too, which then return no new message.
 		step := r.steps[r.cursor-1]
-		if step.signal == nil || step.signal.name != messageStreamSignal || step.signal.receiptSequence != sequence {
+		if step.signal == nil || step.signal.name != messageStreamSignal || step.signal.receipt.sequence != sequence {
 			return nil
 		}
-		_, resolution := step.signal.resolution()
+		resolution := max(step.signal.receipt.sequence, step.signal.openedSequence)
 		for ; r.inbox.absorbed < len(r.inbox.receipts) && r.inbox.receipts[r.inbox.absorbed].sequence < resolution; r.inbox.absorbed++ {
 			receipt := r.inbox.receipts[r.inbox.absorbed]
 			if err := r.inbox.accept(r.taskContext, r.reader, receipt.argument, receipt.sequence); err != nil {
@@ -245,7 +251,7 @@ func (r *workflowReplay) receiveMessages(stream string, maxItems int, check func
 		return nil
 	}
 	for {
-		for r.hasDeliveredSignal(messageStreamSignal) {
+		for r.peekSignal(messageStreamSignal) != nil {
 			if err := take(); err != nil {
 				return nil, err
 			}
@@ -265,23 +271,15 @@ func (r *workflowReplay) receiveMessages(stream string, maxItems int, check func
 			delete(r.inbox.waits, stream)
 			return received, nil
 		}
+		if !r.offline && !r.inbox.known[stream] {
+			// The wait would send the stream's name, which the Server doesn't have.
+			if err := r.refuseUncovered("message streams", "read from"); err != nil {
+				return nil, err
+			}
+		}
 		r.inbox.waits[stream] = r.inbox.cursors[stream]
 		if err := take(); err != nil {
 			return nil, err
 		}
 	}
-}
-
-// streamCursorEvent reports whether event is the MessageCursorAdvanced that
-// records a message stream cursor, which follows the completion that moved
-// it. A signal's instance cursor uses an instance: stream key.
-func streamCursorEvent(event historyEvent, payload stepEvent) (bool, error) {
-	if event.Kind != "MessageCursorAdvanced" || strings.HasPrefix(payload.Stream, "instance:") {
-		return false, nil
-	}
-	if !messageStreamNamePattern.MatchString(payload.Stream) || payload.Previous == nil || *payload.Previous < 0 ||
-		payload.Position <= *payload.Previous {
-		return true, errors.New("message stream cursor advance is invalid")
-	}
-	return true, nil
 }

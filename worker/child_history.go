@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"slices"
 
@@ -34,7 +33,6 @@ type childStep struct {
 	resultSequence int
 	failure        *dw.ChildWorkflowError
 	terminalKind   string
-	failureHandled bool
 	requestedStop  *childCancellationEvent
 	resolvedStop   bool
 }
@@ -86,7 +84,7 @@ func (step *replayStep) recordChild(ctx context.Context, event historyEvent, pay
 	case "ChildRunTerminated":
 		status = "terminated"
 	}
-	if next.Status != status || (next.ClosedReason != status && (status != "failed" || next.ClosedReason != "timed_out")) {
+	if next.Status != status || next.ClosedReason == "" {
 		return errors.New("child outcome disagrees with its terminal status")
 	}
 	if status == "completed" {
@@ -117,27 +115,6 @@ func (step *replayStep) recordChild(ctx context.Context, event historyEvent, pay
 	return nil
 }
 
-// The embedded engine records when workflow code catches a child's failure.
-// The child resolution already delivers the failure to Go. Preserve the event
-// position and check that the handling record refers to that same resolution.
-func (step *replayStep) recordEmbeddedChildFailureHandled(event historyEvent, failureID string) error {
-	child := step.child
-	var marker struct {
-		SourceKind      string `json:"source_kind"`
-		SourceID        string `json:"source_id"`
-		PropagationKind string `json:"propagation_kind"`
-		Handled         bool   `json:"handled"`
-	}
-	if child == nil || child.terminalKind != "ChildRunFailed" || child.failure == nil || child.failureHandled ||
-		json.Unmarshal(event.Payload, &marker) != nil || !marker.Handled ||
-		marker.SourceKind != "child_workflow_run" || marker.PropagationKind != "child" ||
-		marker.SourceID != child.failure.RunID || failureID != child.failure.FailureID {
-		return errors.New("embedded handled failure differs from its recorded child failure")
-	}
-	child.failureHandled = true
-	return nil
-}
-
 func (r *workflowReplay) callChildWorkflow(name, arguments string, options workflowcontext.ChildWorkflowOptions, destination any, source workflowcontext.Source) error {
 	if err := r.canRun(); err != nil {
 		return err
@@ -146,22 +123,10 @@ func (r *workflowReplay) callChildWorkflow(name, arguments string, options workf
 	if err := r.scopeMember(scope, "child_workflow"); err != nil {
 		return err
 	}
-	if err := r.scopePolicy(scope, "child", options.CancellationPolicy); err != nil {
-		return err
-	}
 	if err := r.beforeSchedule("child", scope, source); err != nil {
 		return err
 	}
 	if r.cursor == len(r.steps) {
-		// Native needs a cooperative claim for these policies.
-		if (childPolicy(options.CancellationPolicy) != "abandon" || options.ParentClosePolicy == "request_cancellation") &&
-			!r.cooperativeCancellation && !r.offline {
-			r.fault = errors.New("child workflow cancellation policy requires a negotiated cooperative worker")
-			return r.fault
-		}
-		if err := r.checkChildOptions(options); err != nil {
-			return err
-		}
 		command := childWorkflowCommand(name, arguments, options, source)
 		command.Sequence, command.scopeCommand = r.nextSequence(), memberScope(scope)
 		return r.yield(&command)
@@ -175,11 +140,9 @@ func (r *workflowReplay) callChildWorkflow(name, arguments string, options workf
 	}
 	child := step.child
 	identity := child.identity
-	if identity.WorkflowType != name || identity.RequestedID != options.WorkflowID ||
-		childPolicy(identity.ParentClose) != childPolicy(options.ParentClosePolicy) ||
-		childPolicy(identity.Cancellation) != childPolicy(options.CancellationPolicy) {
+	if identity.WorkflowType != name || identity.RequestedID != options.WorkflowID {
 		r.fault = shapeMismatch(r.cursor+1, "child workflow", "child workflow", "recorded_command_detail_mismatch",
-			"workflow changed the child type or options", source)
+			"workflow changed the child type or its workflow ID", source)
 		return r.fault
 	}
 	if err := r.atWait(step, "child", source); err != nil {

@@ -52,9 +52,7 @@ Use the [release replay procedure](scripts/conformance/release_replay/README.md)
 to verify the source and installed-module runs and publish the release.
 Create the tag with `release.py --create-tag`, which refuses unless the
 cross-release replay passed on the exact commit. The tag gate workflow fails
-for any core tag pushed without that evidence. Release candidates use
-`vX.Y.Z-rc.N` tags and the same commands; they replay against the latest final
-release.
+for any core tag pushed without that evidence.
 
 Companion modules (`workflowtest`, `payloadcrypto`, `otel`, `analyzer` and
 `integrations/laravel`) have their own versions. `workflowtest` is v1, and a new

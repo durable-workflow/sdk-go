@@ -183,23 +183,19 @@ func TestNative367ScopedOutcomeWindowExportsReplay(t *testing.T) {
 // reads the outcome recorded in the window and still asks to deliver at the
 // member. After the delivery it schedules the echo activity.
 func TestNative367ScopedOutcomeWindowClaims(t *testing.T) {
-	capability := scopeCapability()
-	capability.MemberKinds = append(capability.MemberKinds, signalWaitMember, conditionWaitMember)
 	for name, outcome := range windowCases {
 		t.Run(name, func(t *testing.T) {
-			fixture := loadClaimFixture(t, "testdata/native-3.67.0-scope-window-"+name+"-export.json", windowRegistry(t, windowScoped))
-			fixture.options.cooperativeCancellation, fixture.options.cancellationScopes = true, capability
-			fixture.options.scopeDelivery = true
+			fixture := loadRecordedRun(t, "testdata/native-3.67.0-scope-window-"+name+"-export.json", windowRegistry(t, windowScoped))
 			events := exportEvents(t, native367Export(t, "scope-window-"+name))
 			delivered := windowSequence(t, events, "CancellationScopeDelivered")
 			for end := windowSequence(t, events, outcome); end < delivered; end++ {
-				delivering := fixture.replay(t, end, nil)
+				delivering := fixture.replay(t, end)
 				if intent := delivering.scopeIntent; delivering.err != nil || intent == nil || intent.route != "deliver" ||
 					intent.boundary.Operation != 2 {
-					t.Fatalf("through %s at %d: %+v (%v)", fixture.history[end-1].Kind, end, delivering, delivering.err)
+					t.Fatalf("through %s at %d: %v", fixture.history[end-1].Kind, end, delivering.err)
 				}
 			}
-			after := fixture.replay(t, delivered, nil)
+			after := fixture.replay(t, delivered)
 			if after.err != nil || after.command == nil || after.command.Type != "schedule_activity" ||
 				after.command.ActivityType != windowEcho.Name() || after.command.Sequence != 4 {
 				t.Fatalf("after the delivery: %+v (%v)", after, after.err)

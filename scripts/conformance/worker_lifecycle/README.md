@@ -34,14 +34,13 @@ with the provisional delivery cells is checked as the provisional matrix
 scenarios and the first published repeat are tracked in Go #7 and #1.
 
 The [installed lifecycle workflow](../../../.github/workflows/worker-drain.yml)
-runs all seven cases on each core version tag and on pull requests that
-change these drivers. A pull request also runs them on its own commit, which
-`run-lifecycle.sh` takes as a public Go pseudo-version and records as
-`source-<pseudo-version>`. You can also dispatch it from main with a published
-SDK tag. It retains `go-worker-lifecycle.json` after the shared checker
+runs all seven cases on each core version tag, with the module from the public
+proxy. You can also dispatch it from main with a published SDK tag. A pull
+request that changes these drivers runs them on its own commit: with `source` in
+place of the tag, `run-lifecycle.sh` serves the checkout to Go as
+`v1.999.0-source.g<commit>` and records it as `source-<commit>`. It retains `go-worker-lifecycle.json` after the shared checker
 accepts all seven cases. The receipt identifies the public module ZIP, the
-compiled SDK dependency and the Native 3.58.0 index
-`sha256:fed9099ad2d2afb8c91ba89d6915397df998f946259d12d254dcc7e2c92ee39f`,
+compiled SDK dependency and the published image of Server 3.77.1,
 which runs with its default lease credential setting and a 4-second activity
 lease so the recovery cases wait out one lease.
 

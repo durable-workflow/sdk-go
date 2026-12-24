@@ -1,6 +1,7 @@
 package client
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -46,10 +47,8 @@ type StartOptions struct {
 	// the workflow returns, or at the hard timeout. It must be whole seconds
 	// from one second to 86400 seconds and shorter than each timeout that is
 	// set, and the Server needs an execution or run timeout to reserve it
-	// from. The Server must advertise timeout_cleanup, and it refuses the
-	// start with timeout_cleanup_not_supported unless a live worker on the
-	// task queue declares it. Go workers that negotiate cooperative workflow
-	// cancellation declare it.
+	// from. The Server refuses the start with timeout_cleanup_not_supported
+	// unless a live worker that runs workflows polls the task queue.
 	TimeoutCleanup time.Duration
 	// Memo is recorded with the run and returned by describe and list
 	// calls, but is not indexed. Values are JSON-encoded. The Server takes
@@ -230,9 +229,6 @@ func start[Out any](ctx context.Context, c *Client, name string, options StartOp
 	if err != nil {
 		return nil, err
 	}
-	if err := c.checkTimeoutCleanup(ctx, "start workflow", fields); err != nil {
-		return nil, err
-	}
 	input, err := c.encodeArguments(payload.WorkflowInput, arguments)
 	if err != nil {
 		return nil, err
@@ -313,6 +309,11 @@ func (h *Handle[Out]) Result(ctx context.Context) (Out, error) {
 			ClosedReason string           `json:"closed_reason"`
 			Output       *payloadEnvelope `json:"output_envelope"`
 			Failure      json.RawMessage  `json:"failure"`
+			StopReason   string           `json:"stop_reason"`
+			Cleanup      *struct {
+				Type    string `json:"type"`
+				Message string `json:"message"`
+			} `json:"cleanup_failure"`
 		}
 		err := reads.do(ctx, func(ctx context.Context) error {
 			return h.client.request(ctx, operation, http.MethodGet, path, nil, &response)
@@ -329,7 +330,19 @@ func (h *Handle[Out]) Result(ctx context.Context) (Out, error) {
 			err := h.client.decodeOutput(ctx, operation, payload.WorkflowResult, response.ClosedReason, response.Output, &result)
 			return result, err
 		case "failed", "cancelled", "terminated":
-			return result, &Error{Operation: operation, Endpoint: h.client.http.Endpoint(), Code: response.Status, Detail: failureMessage(response.Failure)}
+			// The reason that the caller gave, or the error of the workflow.
+			detail := cmp.Or(failureMessage(response.Failure), response.StopReason)
+			if failed := response.Cleanup; failed != nil {
+				text := "the cleanup failed: " + failed.Message
+				if failed.Type != "" {
+					text = "the cleanup failed: " + failed.Type + ": " + failed.Message
+				}
+				if detail != "" {
+					text = detail + " (" + text + ")"
+				}
+				detail = text
+			}
+			return result, &Error{Operation: operation, Endpoint: h.client.http.Endpoint(), Code: response.Status, Detail: detail}
 		case "pending", "running", "waiting":
 			// The run can still produce a result.
 		default:
@@ -402,28 +415,4 @@ func (c *Client) fetchExternalPayload(ctx context.Context, reference transport.E
 	}
 	data, err := c.http.FetchExternalPayload(ctx, discovery.WorkerProtocol.ServerCapabilities.ExternalPayload, reference)
 	return data, clientError(err)
-}
-
-// checkTimeoutCleanup refuses a timeout cleanup allowance with
-// timeout_cleanup_unavailable unless GET /api/cluster/info advertises
-// timeout_cleanup version 1.
-func (c *Client) checkTimeoutCleanup(ctx context.Context, operation string, fields startFields) error {
-	if fields.TimeoutCleanup == 0 {
-		return nil
-	}
-	var discovery struct {
-		Capabilities struct {
-			TimeoutCleanup struct {
-				Supported bool `json:"supported"`
-				Version   int  `json:"version"`
-			} `json:"timeout_cleanup"`
-		} `json:"capabilities"`
-	}
-	if err := c.request(ctx, "discover timeout cleanup", http.MethodGet, "/api/cluster/info", nil, &discovery); err != nil {
-		return err
-	}
-	if advertised := discovery.Capabilities.TimeoutCleanup; !advertised.Supported || advertised.Version != 1 {
-		return &Error{Operation: operation, Endpoint: c.http.Endpoint(), Code: "timeout_cleanup_unavailable"}
-	}
-	return nil
 }

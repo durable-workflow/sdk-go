@@ -21,18 +21,15 @@ type streamOrder struct {
 
 var streamOrders = dw.MessageStream[streamOrder]("orders")
 
-// messageStreamServer answers discovery with advertised, and each append
-// with status and response.
-func messageStreamServer(t *testing.T, advertised bool, status int, response string, check func(map[string]any)) (*Handle[string], *atomic.Int32) {
+// messageStreamServer answers each append with status and response.
+func messageStreamServer(t *testing.T, status int, response string, check func(map[string]any)) (*Handle[string], *atomic.Int32) {
 	t.Helper()
-	var discoveries atomic.Int32
+	var appends atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch request.URL.Path {
-		case "/api/cluster/info":
-			discoveries.Add(1)
-			_ = json.NewEncoder(w).Encode(map[string]any{"capabilities": map[string]any{"message_streams": advertised}})
 		case "/api/workflows/order-7/message-streams/orders/messages":
+			appends.Add(1)
 			var body map[string]any
 			if request.Method != http.MethodPost || request.Header.Get("X-Durable-Workflow-Control-Plane-Version") != "2" ||
 				json.NewDecoder(request.Body).Decode(&body) != nil {
@@ -53,11 +50,11 @@ func messageStreamServer(t *testing.T, advertised bool, status int, response str
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &Handle[string]{WorkflowID: "order-7", RunID: "run-1", client: sdk}, &discoveries
+	return &Handle[string]{WorkflowID: "order-7", RunID: "run-1", client: sdk}, &appends
 }
 
 func TestAppendMessageSendsTheMessageIDAndAvroInput(t *testing.T) {
-	handle, discoveries := messageStreamServer(t, true, http.StatusAccepted,
+	handle, _ := messageStreamServer(t, http.StatusAccepted,
 		`{"accepted":true,"duplicate":false,"workflow_id":"order-7","run_id":"run-2","stream_name":"orders",`+
 			`"message_id":"m-1","position":3,"cursor_position":1,"outcome":"accepted","reason":null}`,
 		func(body map[string]any) {
@@ -78,13 +75,10 @@ func TestAppendMessageSendsTheMessageIDAndAvroInput(t *testing.T) {
 			t.Fatalf("append = %+v, %v", appended, err)
 		}
 	}
-	if discoveries.Load() != 1 {
-		t.Fatalf("discovery read %d times", discoveries.Load())
-	}
 }
 
 func TestAppendMessageReportsADuplicate(t *testing.T) {
-	handle, _ := messageStreamServer(t, true, http.StatusOK,
+	handle, _ := messageStreamServer(t, http.StatusOK,
 		`{"accepted":true,"duplicate":true,"workflow_id":"order-7","stream_name":"orders","message_id":"m-1",`+
 			`"position":2,"cursor_position":2,"outcome":"duplicate","reason":null}`, nil)
 	appended, err := AppendMessage(t.Context(), handle, streamOrders, "m-1", streamOrder{Item: "lamp"})
@@ -109,7 +103,7 @@ func TestAppendMessageReportsRefusals(t *testing.T) {
 			`"message_id":"m-1","position":3,"cursor_position":1}`, http.StatusAccepted, "invalid_message_receipt"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			handle, _ := messageStreamServer(t, true, test.status, test.response, nil)
+			handle, _ := messageStreamServer(t, test.status, test.response, nil)
 			var refused *Error
 			if _, err := AppendMessage(t.Context(), handle, streamOrders, "m-1", streamOrder{Item: "lamp"}); !errors.As(err, &refused) ||
 				refused.Code != test.code {
@@ -120,7 +114,7 @@ func TestAppendMessageReportsRefusals(t *testing.T) {
 }
 
 func TestAppendMessageChecksItsInputBeforeSending(t *testing.T) {
-	handle, discoveries := messageStreamServer(t, false, http.StatusAccepted, `{}`, func(map[string]any) {
+	handle, appends := messageStreamServer(t, http.StatusAccepted, `{}`, func(map[string]any) {
 		t.Error("an invalid append reached the Server")
 	})
 	for name, append := range map[string]func() error{
@@ -145,14 +139,10 @@ func TestAppendMessageChecksItsInputBeforeSending(t *testing.T) {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	if discoveries.Load() != 0 {
-		t.Fatal("an invalid append read discovery")
+	if appends.Load() != 0 {
+		t.Fatal("an invalid append was sent")
 	}
 	var refused *Error
-	if _, err := AppendMessage(t.Context(), handle, streamOrders, "m-1", streamOrder{}); !errors.As(err, &refused) ||
-		refused.Code != "message_streams_unavailable" {
-		t.Fatalf("append without the capability = %v", err)
-	}
 	protected := *handle
 	sdk := *handle.client
 	sdk.payloadCodec = payload.Codec{Protector: testPayloadProtector{}}
@@ -164,7 +154,7 @@ func TestAppendMessageChecksItsInputBeforeSending(t *testing.T) {
 }
 
 func TestSignalRefusesTheMessageStreamSignal(t *testing.T) {
-	handle, _ := messageStreamServer(t, true, http.StatusAccepted, `{}`, nil)
+	handle, _ := messageStreamServer(t, http.StatusAccepted, `{}`, nil)
 	err := Signal(t.Context(), handle, dw.Signal[streamOrder]("__durable_workflow_message_stream"), streamOrder{})
 	if err == nil || !strings.Contains(err.Error(), "reserved by the workflow runtime") {
 		t.Fatalf("signal = %v", err)

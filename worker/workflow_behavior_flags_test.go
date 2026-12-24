@@ -147,15 +147,13 @@ func TestTimerCeilingRequiresTheRecordedSuccessorTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan := &replayTurnPlan{projection: projection, current: &successor,
-		pending: &workflowTaskTurnInput{HistorySequence: 5, TurnSequence: 2}}
 	handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (durableworkflow.Unit, error) {
 		if err := workflow.Sleep(ctx, time.Second); err != nil {
 			return durableworkflow.Unit{}, err
 		}
 		return durableworkflow.Unit{}, workflow.Sleep(ctx, 1500*time.Millisecond)
 	})
-	result, abandoned := runWorkflowReplay(t.Context(), history, start, frame, handler, replayOptions{turnPlan: plan, behaviorFlags: flags})
+	result, abandoned := runWorkflowReplay(t.Context(), history, start, frame, handler, replayOptions{turns: projection.Turns, behaviorFlags: flags})
 	if abandoned || result.err != nil || result.command == nil || result.command.Type != "start_timer" || result.command.DelaySeconds != 2 {
 		t.Fatalf("the successor should round its timer delay up: %#v, abandoned=%t", result, abandoned)
 	}
@@ -163,7 +161,7 @@ func TestTimerCeilingRequiresTheRecordedSuccessorTurn(t *testing.T) {
 	first := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (durableworkflow.Unit, error) {
 		return durableworkflow.Unit{}, workflow.Sleep(ctx, 1500*time.Millisecond)
 	})
-	result, abandoned = runWorkflowReplay(t.Context(), history, start, frame, first, replayOptions{turnPlan: plan, behaviorFlags: flags})
+	result, abandoned = runWorkflowReplay(t.Context(), history, start, frame, first, replayOptions{turns: projection.Turns, behaviorFlags: flags})
 	if abandoned || result.command != nil || result.err == nil || result.err.Error() != "workflow timer requires a positive whole-second duration" {
 		t.Fatalf("the activation must preserve the emitting turn's timer validation: %#v, abandoned=%t", result, abandoned)
 	}
@@ -184,7 +182,7 @@ func TestUnsupportedBehaviorFlagDoesNotMaskInvalidHistory(t *testing.T) {
 	}{
 		{name: "command sequence", expected: "commands are outside sequential replay order",
 			event: historyEvent{Sequence: 3, Kind: "TimerScheduled", Payload: []byte(`{"sequence":2,"timer_id":"timer","delay_seconds":1}`)}},
-		{name: "update projection", expected: "workflow update history is missing its run or command identity",
+		{name: "update projection", expected: "workflow history has an invalid UpdateApplied at sequence 3",
 			event: historyEvent{Sequence: 3, Kind: "UpdateApplied", Payload: []byte(`{}`)}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -303,8 +301,7 @@ func TestRunOneWorkflowReleasesUnsupportedEffectiveFlag(t *testing.T) {
 					t.Errorf("unexpected route %s", r.URL.Path)
 					w.WriteHeader(http.StatusNotFound)
 				}
-			}, workflowTurnsProtocol)
-			worker.flagReader = true
+			})
 			worker.token = fixtureFence
 			worked, err := worker.RunOneWorkflow(t.Context())
 			if !worked || len(reported) != 1 {

@@ -33,8 +33,7 @@ type Message[In any] struct {
 // to the run a continue-as-new starts, together with every message that
 // wasn't received. Producers append with client.AppendMessage.
 //
-// It needs a Server that advertises message_streams (Native 3.71.0 and
-// later) and a worker without a payload Protector. A message whose input
+// The worker can't have a payload Protector. A message whose input
 // doesn't decode into In fails the workflow task. Return any error promptly
 // so the worker can join the coroutine at a task boundary.
 func ReceiveMessages[In any](ctx Context, ref durableworkflow.MessageStreamRef[In], maxItems int) ([]Message[In], error) {

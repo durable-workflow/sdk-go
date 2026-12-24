@@ -7,10 +7,14 @@ on:
         description: Published predecessor module tag, such as v0.3.1
         type: string
         required: true
-      candidate_tag:
-        description: Published candidate module tag, or empty to test this commit before tagging
+      candidate:
+        description: Module tag of the new release, such as v0.4.0
         type: string
-        required: false
+        required: true
+      published:
+        description: Test the published module. Before the tag exists, test this commit
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -28,30 +32,19 @@ jobs:
           persist-credentials: false
       - name: Test release evidence verification
         run: python3 -B -m unittest discover -s scripts/conformance/release_replay -p '*_test.py'
-      - name: Replay both upgrade and rollback directions
+      - name: Update the Server and the SDK while runs are open
         env:
           PREDECESSOR: ${{ inputs.predecessor }}
-          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
+          CANDIDATE: ${{ inputs.candidate }}
+          PUBLISHED: ${{ inputs.published }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           output="$RUNNER_TEMP/release-replay"
-          if [[ -z "$CANDIDATE_TAG" ]]; then
-            bash scripts/conformance/release_replay/run.sh "$output" "$PREDECESSOR" --source "$GITHUB_SHA"
-            jq -e --arg revision "$GITHUB_SHA" '.candidate.source_revision == $revision' "$output/receipt.json"
-          else
-            bash scripts/conformance/release_replay/run.sh "$output" "$PREDECESSOR" "$CANDIDATE_TAG"
-            revision=$(jq -er '.candidate.source_revision | select(test("^[a-f0-9]{40}$"))' "$output/receipt.json")
-            git merge-base --is-ancestor "$revision" "$GITHUB_SHA"
-          fi
-          jq -e '.schema_version == 12 and .behavior_flags.unknown_flag_release == "passed"' "$output/receipt.json"
-          evidence=(receipt.json cases)
-          if [[ -n "$CANDIDATE_TAG" ]]; then
-            # A published candidate's corpus set goes to durable-workflow/.github.
-            test -f "$output/set/manifest.json"
-            evidence+=(set)
-          fi
-          tar -C "$output" -czf "$RUNNER_TEMP/go-release-replay.tar.gz" "${evidence[@]}"
+          source=(--source "$GITHUB_SHA")
+          if [[ "$PUBLISHED" == true ]]; then source=(); fi
+          python3 -B scripts/conformance/release_replay/replay.py "$output" "$PREDECESSOR" "$CANDIDATE" "${source[@]}"
+          cd "$output"
+          tar -czf "$RUNNER_TEMP/go-release-replay.tar.gz" -- *
       - name: Keep the replay evidence
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:

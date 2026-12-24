@@ -5,11 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -116,8 +112,9 @@ func parallelPolicyRegistry(t *testing.T, change workflow.ParallelFailurePolicy)
 	return &registry
 }
 
-// Native 3.71.0 exports of groups under each failure policy replay, and
-// replay refuses a changed policy (sdk-go#452).
+// Native 3.71.0 exports of groups under each failure policy replay. The
+// recorded policy applies when the workflow changes what a failure does to
+// the other members. A group that waits for all its members is another call.
 func TestReplayPublishedNativeParallelPolicies(t *testing.T) {
 	for _, name := range []string{"propagate", "cancel", "settle", "settle-futures"} {
 		for _, suffix := range []string{"", "-turns"} {
@@ -133,8 +130,15 @@ func TestReplayPublishedNativeParallelPolicies(t *testing.T) {
 					"propagate": workflow.ParallelCancelRemaining, "cancel": workflow.ParallelPropagate,
 					"settle": workflow.ParallelPropagate, "settle-futures": workflow.ParallelCancelRemaining,
 				}[name]
+				err = ReplayExport(t.Context(), parallelPolicyRegistry(t, changed), export)
+				if !strings.HasPrefix(name, "settle") {
+					if err != nil {
+						t.Fatalf("replay with policy %s: %v", changed, err)
+					}
+					return
+				}
 				var mismatch *ShapeMismatch
-				if err := ReplayExport(t.Context(), parallelPolicyRegistry(t, changed), export); !errors.As(err, &mismatch) ||
+				if !errors.As(err, &mismatch) ||
 					!strings.HasPrefix(mismatch.Reason, "parallel_") {
 					t.Fatalf("replay with policy %s = %v", changed, err)
 				}
@@ -222,13 +226,6 @@ func TestParallelPolicyCommands(t *testing.T) {
 			},
 			policies: all, want: groupPolicySettle,
 		},
-		"not registered": {
-			run: func(ctx workflow.Context) error {
-				_, err := workflow.ParallelWithOptions(ctx, workflow.ParallelOptions{FailurePolicy: workflow.ParallelCancelRemaining}, call, call)
-				return err
-			},
-			policies: []string{groupPolicySettle}, refused: "parallel_group_policy_unavailable",
-		},
 		"a nested policy": {
 			run: func(ctx workflow.Context) error {
 				_, err := workflow.ParallelSettled(ctx, call, func(ctx workflow.Context) (string, error) {
@@ -268,7 +265,7 @@ func TestParallelPolicyCommands(t *testing.T) {
 			handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ parallelPolicyMode) (string, error) {
 				return "", test.run(ctx)
 			})
-			result, _ := runWorkflowReplay(t.Context(), history, start, input, handler, replayOptions{groupPolicies: test.policies})
+			result, _ := runWorkflowReplay(t.Context(), history, start, input, handler, replayOptions{})
 			if test.refused != "" {
 				if result.err == nil || !strings.Contains(result.err.Error(), test.refused) || len(result.prefix) != 0 {
 					t.Fatalf("result = %v, %d commands, want refusal %q", result.err, len(result.prefix), test.refused)
@@ -297,69 +294,6 @@ func TestParallelPolicyCommands(t *testing.T) {
 						t.Fatalf("command frame %s", wire)
 					}
 				}
-			}
-		})
-	}
-}
-
-// A workflow worker registers the policies the Server advertises, with a
-// manifest entry of exactly supported, version and policies.
-func TestWorkflowWorkerRegistersParallelGroupPolicies(t *testing.T) {
-	for name, test := range map[string]struct {
-		advertised string
-		want       []string
-	}{
-		"all":             {`{"supported":true,"version":1,"policies":["settle","propagate","cancel_remaining"]}`, []string{"propagate", "cancel_remaining", "settle"}},
-		"some":            {`{"supported":true,"version":1,"policies":["settle","first"]}`, []string{"settle"}},
-		"another version": {`{"supported":true,"version":2,"policies":["settle"]}`, nil},
-		"not advertised":  {`null`, nil},
-	} {
-		t.Run(name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/api/cluster/info":
-					_, _ = io.WriteString(w, `{"worker_protocol":{"version":"1.20","server_capabilities":{
-						"worker_deregistration_fencing":{"supported":true},"parallel_group_policies":`+test.advertised+`}}}`)
-				case "/api/worker/register":
-					var request struct {
-						Capabilities []string                   `json:"capabilities"`
-						Manifest     map[string]json.RawMessage `json:"capability_manifest"`
-					}
-					if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-						t.Error(err)
-					}
-					entry, declared := request.Manifest[groupPoliciesCapability]
-					if slices.Contains(request.Capabilities, groupPoliciesCapability) != (test.want != nil) || declared != (test.want != nil) {
-						t.Errorf("registration offered %v with %s", request.Capabilities, entry)
-					}
-					if declared {
-						want, _ := json.Marshal(map[string]any{"supported": true, "version": 1, "policies": test.want})
-						var got, expected any
-						_ = json.Unmarshal(entry, &got)
-						_ = json.Unmarshal(want, &expected)
-						if fmt.Sprint(got) != fmt.Sprint(expected) {
-							t.Errorf("manifest entry %s", entry)
-						}
-					}
-					w.WriteHeader(http.StatusCreated)
-					_ = json.NewEncoder(w).Encode(workerReceipt())
-				default:
-					t.Errorf("unexpected request %s", r.URL.Path)
-					w.WriteHeader(http.StatusNotFound)
-				}
-			}))
-			defer server.Close()
-			var registry Registry
-			if err := RegisterWorkflow(&registry, dw.Workflow[parallelPolicyMode, string]("fixture.flow"),
-				func(workflow.Context, parallelPolicyMode) (string, error) { return "", nil }); err != nil {
-				t.Fatal(err)
-			}
-			registration, err := Register(t.Context(), &registry, Config{Endpoint: server.URL, WorkerID: "fixture-worker", TaskQueue: "queue"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !slices.Equal(registration.groupPolicies, test.want) {
-				t.Fatalf("group policies = %v", registration.groupPolicies)
 			}
 		})
 	}

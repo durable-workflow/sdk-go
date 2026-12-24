@@ -4,7 +4,6 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
-	"sync/atomic"
 	"time"
 
 	"go.durable-workflow.com/sdk/internal/transport"
@@ -84,8 +83,6 @@ type Client struct {
 	offloadLarge    bool
 	payloadPolicies *payloadPolicyCache
 	warnings        *slog.Logger
-	// messageStreams is set once discovery has advertised message_streams.
-	messageStreams *atomic.Bool
 }
 
 // New constructs a client without sending a request. Endpoint is the Server
@@ -106,7 +103,7 @@ func New(config Config) (*Client, error) {
 	return &Client{
 		warnings: warnings,
 		http:     http, payloadCodec: config.PayloadCodec, offloadLarge: config.OffloadLargePayloads,
-		payloadPolicies: &payloadPolicyCache{now: time.Now}, messageStreams: new(atomic.Bool),
+		payloadPolicies: &payloadPolicyCache{now: time.Now},
 	}, nil
 }
 

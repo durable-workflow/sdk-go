@@ -32,8 +32,8 @@ type scopedWaitStateKey struct{}
 // open signal wait, its timed condition wait with the timeout's timer, and
 // a prepared condition future; a wait that returned first keeps its
 // result; a signal sent after the cancellation is buffered for the next
-// AwaitSignal of its name; and a signal received just before the
-// cancellation reached its wait stays that wait's (sdk-go#402).
+// AwaitSignal of its name; and a signal applied to the wait just
+// before the cancellation is read there (sdk-go#402).
 func TestPublishedDevServerRunsScopedWaits(t *testing.T) {
 	server, sdk, ctx := requireDevServer(t)
 
@@ -117,12 +117,18 @@ func TestPublishedDevServerRunsScopedWaits(t *testing.T) {
 			}
 			return "late got=" + signal.Value, nil
 		case "kept":
-			// A go signal is received for the scope's wait just before the
-			// fence. The wait returns the cancellation and keeps the signal,
-			// so each later wait of its name takes a later signal.
+			// A go signal is applied to the scope's wait just before an update
+			// cancels the scope. The wait returns the signal, the cancellation
+			// comes at the scope's next step, and each later wait takes a later
+			// signal.
+			var first string
 			err := scoped(func(ctx workflow.Context, _ *workflow.CancellationScope) error {
-				_, err := workflow.AwaitSignal(ctx, goSignal)
-				return err
+				signal, err := workflow.AwaitSignal(ctx, goSignal)
+				if err != nil {
+					return err
+				}
+				first = signal.Value
+				return workflow.Sleep(ctx, time.Hour)
 			})
 			var cancelled *workflow.CancellationError
 			if !errors.As(err, &cancelled) || cancelled.ScopeID == "" {
@@ -136,7 +142,7 @@ func TestPublishedDevServerRunsScopedWaits(t *testing.T) {
 			if err != nil {
 				return "", err
 			}
-			return fmt.Sprintf("kept reason=%s got=%s next=%s", cancelled.Reason, got.Value, next.Value), nil
+			return fmt.Sprintf("kept first=%s reason=%s got=%s next=%s", first, cancelled.Reason, got.Value, next.Value), nil
 		case "future":
 			// A prepared condition future, awaited with Get in the scope.
 			err := scoped(func(ctx workflow.Context, _ *workflow.CancellationScope) error {
@@ -357,10 +363,10 @@ func TestPublishedDevServerRunsScopedWaits(t *testing.T) {
 		}
 	})
 
-	// sdk-go#402: Native 3.63.1 and later apply a signal kept at the fence
-	// to the cancelled wait on its own task, and keep the next wait of its
-	// name open for the next signal.
-	t.Run("a signal received just before the fence stays its cancelled wait's", func(t *testing.T) {
+	// sdk-go#402: the Server applies the signal to the scope's wait before the
+	// update cancels the scope. The wait returns it, and the next waits of its
+	// name stay open for the next signals.
+	t.Run("a signal applied just before the cancellation is read", func(t *testing.T) {
 		defer timed(t)()
 		// The run has its own queue, so its worker can stop while the
 		// update and the signal arrive.
@@ -417,8 +423,7 @@ func TestPublishedDevServerRunsScopedWaits(t *testing.T) {
 		}
 		waitForCount(handle, "SignalWaitOpened", 1)
 		// With no worker polling, the signal is received for the scoped
-		// wait while the update's task is open, as in the Server's
-		// a_signal_received_before_the_fence_is_applied_on_its_own_task.
+		// wait while the update's task is open.
 		stop()
 		update, err := client.StartUpdate(ctx, handle, cancelScope, scopedWaitCase{Value: "stop"}, client.UpdateOptions{})
 		if err != nil {
@@ -430,23 +435,22 @@ func TestPublishedDevServerRunsScopedWaits(t *testing.T) {
 		if got, err := update.Result(ctx); err != nil || got != "requested" {
 			t.Fatalf("cancel update = %q, %v", got, err)
 		}
-		// The kept signal's own task applies it to the cancelled wait.
 		waitForCount(handle, "SignalApplied", 1)
 		waitForCount(handle, "SignalWaitOpened", 2)
 		send(handle, "second")
 		waitForCount(handle, "SignalWaitOpened", 3)
 		send(handle, "third")
-		result(t, handle, "kept reason=stop got=second next=third")
+		result(t, handle, "kept first=first reason=stop got=second next=third")
 
 		bundle := export(t, handle)
 		if err := worker.ReplayExport(ctx, &registry, bundle); err != nil {
 			t.Fatalf("replay: %v", err)
 		}
 		if cancelled := historyEvents(t, bundle, "SignalWaitCancelled"); len(cancelled) != 0 {
-			t.Fatalf("the kept wait was cancelled: %v", cancelled)
+			t.Fatalf("the scope's wait was cancelled: %v", cancelled)
 		}
-		// Each signal is applied to its own wait, the kept one to the
-		// scope's wait after the scope's delivery.
+		// Each signal is applied to its own wait, the first one to the
+		// scope's wait before the scope is cancelled.
 		waitID := func(event string) string {
 			var decoded struct {
 				Payload struct {
@@ -468,7 +472,7 @@ func TestPublishedDevServerRunsScopedWaits(t *testing.T) {
 			}
 		}
 		types := exportPrepared(ctx, t, server, handle, "kept")
-		if !containsInOrder(types, []string{"SignalWaitOpened", "SignalReceived", "CancellationScopeDelivered", "SignalWaitOpened", "SignalApplied", "WorkflowCompleted"}) {
+		if !containsInOrder(types, []string{"SignalWaitOpened", "SignalReceived", "SignalApplied", "CancellationScopeRequested", "CancellationScopeDelivered", "SignalWaitOpened", "WorkflowCompleted"}) {
 			t.Fatalf("history %v", types)
 		}
 	})

@@ -22,25 +22,6 @@ type WorkerSession struct {
 	AllowReacquireAfterFailure bool     `json:"allow_reacquire_after_failure"`
 }
 
-// Equal reports whether two sessions route the same way.
-func (session *WorkerSession) Equal(other *WorkerSession) bool {
-	if session == nil || other == nil {
-		return session == other
-	}
-	if session.ID != other.ID || session.Queue != other.Queue || session.LeaseSeconds != other.LeaseSeconds ||
-		session.TTLSeconds != other.TTLSeconds || session.MaxConcurrentActivities != other.MaxConcurrentActivities ||
-		session.CreateIfMissing != other.CreateIfMissing || session.AllowReacquireAfterFailure != other.AllowReacquireAfterFailure ||
-		len(session.Requirements) != len(other.Requirements) {
-		return false
-	}
-	for i, requirement := range session.Requirements {
-		if other.Requirements[i] != requirement {
-			return false
-		}
-	}
-	return true
-}
-
 // ActivityTimeouts contains whole-second command and history deadline fields.
 type ActivityTimeouts struct {
 	StartToClose    int64 `json:"start_to_close_timeout,omitempty"`
@@ -51,7 +32,8 @@ type ActivityTimeouts struct {
 
 // ActivityRetryPolicy contains the normalized retry settings in commands and history.
 type ActivityRetryPolicy struct {
-	MaxAttempts            int      `json:"max_attempts"`
-	BackoffSeconds         []int64  `json:"backoff_seconds,omitempty"`
+	// Zero attempts and a nil backoff leave the default to the Server.
+	MaxAttempts            int      `json:"max_attempts,omitempty"`
+	BackoffSeconds         []int64  `json:"backoff_seconds,omitzero"`
 	NonRetryableErrorTypes []string `json:"non_retryable_error_types,omitempty"`
 }

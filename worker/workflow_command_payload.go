@@ -3,8 +3,6 @@ package worker
 import (
 	"context"
 	"encoding/json"
-	"strconv"
-	"strings"
 
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/payload"
@@ -36,9 +34,22 @@ func (r *Registration) prepareWorkflowCommands(commands []workflowCommand) error
 			// namespace's protected payloads.
 			return &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported, Message: "service operations do not support payload protection"}
 		}
+		if command.Type == scopeRequestCommand && command.Reason != nil {
+			// The reason comes from workflow code and would be readable.
+			command.Reason = nil
+			r.reasonLeftOut.Do(func() {
+				r.logger.Warn("Go worker sent a scope cancellation without its reason, because payload protection doesn't cover the text",
+					"worker_id", r.workerID)
+			})
+		}
 		arguments, result := workflowCommandBoundaries(command.Type)
-		if (command.Arguments != nil && arguments == "") || (command.Result != nil && result == "") ||
-			(command.Exception != nil && command.Exception.Details != nil) {
+		if command.Exception != nil && command.Exception.Details != nil {
+			failed := *command.Exception
+			failed.Details = nil
+			command.Exception = &failed
+			r.leaveOutDetails()
+		}
+		if (command.Arguments != nil && arguments == "") || (command.Result != nil && result == "") {
 			return &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported, Message: "workflow command has an unsupported payload boundary"}
 		}
 		var err error
@@ -59,11 +70,24 @@ func (r *Registration) prepareWorkflowCommands(commands []workflowCommand) error
 	return nil
 }
 
+// leaveOutDetails logs once that failures are reported without their details,
+// which would be readable on the Server.
+func (r *Registration) leaveOutDetails() {
+	r.detailsLeftOut.Do(func() {
+		r.logger.Warn("Go worker reported a failure without its details, because payload protection doesn't cover them",
+			"worker_id", r.workerID)
+	})
+}
+
+func (r *Registration) leaveOutHeartbeatDetails() {
+	r.progressLeftOut.Do(func() {
+		r.logger.Warn("Go worker sent an activity heartbeat without its details, because payload protection doesn't cover them",
+			"worker_id", r.workerID)
+	})
+}
+
 func (r *Registration) offloadsWorkflowResult(kind string, result *avroEnvelope) bool {
 	storage := r.payloadStorage.Storage
-	// Native 3.57.0 admits a reference to an unprotected result only on
-	// complete_workflow. Native 3.58.0 (server#1805) also admits one on
-	// complete_update and record_side_effect.
 	if r.payloadCodec.Protector == nil && !r.storesUnprotectedResult(kind) {
 		return false
 	}
@@ -75,40 +99,7 @@ func (r *Registration) offloadsWorkflowResult(kind string, result *avroEnvelope)
 // storesUnprotectedResult reports whether the Server stores an unprotected
 // result of this command kind by reference.
 func (r *Registration) storesUnprotectedResult(kind string) bool {
-	switch kind {
-	case "complete_workflow":
-		return true
-	case "complete_update", "record_side_effect":
-		return r.resultReferences
-	default:
-		return false
-	}
-}
-
-// unprotectedResultReferences is the first Native release that stores an
-// unprotected update or side-effect result by reference (server#1805).
-var unprotectedResultReferences = [3]int{3, 58, 0}
-
-// serverAtLeast reports whether a Server release version, as GET
-// /api/cluster/info reports it, is at least the given release. A pre-release
-// of that release, an unparsable version and an empty one are older.
-func serverAtLeast(version string, release [3]int) bool {
-	version, _, _ = strings.Cut(version, "+")
-	core, prerelease, _ := strings.Cut(version, "-")
-	parts := strings.Split(core, ".")
-	if len(parts) != 3 {
-		return false
-	}
-	for i, part := range parts {
-		n, err := strconv.Atoi(part)
-		if err != nil || n < 0 || strconv.Itoa(n) != part {
-			return false
-		}
-		if n != release[i] {
-			return n > release[i]
-		}
-	}
-	return prerelease == ""
+	return kind == "complete_workflow" || kind == "complete_update" || kind == "record_side_effect"
 }
 
 // offloadsResults reports whether results may be stored by reference.

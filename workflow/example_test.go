@@ -33,7 +33,7 @@ func register(code func(workflow.Context, order) (string, error)) *worker.Regist
 	fake := func(done string) func(context.Context, order) (string, error) {
 		return func(_ context.Context, input order) (string, error) {
 			if done == "charged" && input.ID == "order-2" {
-				return "", errors.New("the card was refused")
+				return "", &dw.ApplicationError{Type: "CardRefused", Message: "the card was refused", NonRetryable: true}
 			}
 			fmt.Println(done, input.ID)
 			return done, nil
@@ -216,6 +216,34 @@ func ExampleWithCancellationScope() {
 	// Output:
 	// charged order-1
 	// true
+}
+
+// Undo a step after the run was cancelled inside a scope. The second scope shields the
+// compensation. Without it, the compensation would get the run's cancellation
+// and never start. RunWorkflowInProcess can't cancel a run inside a scope, so test this
+// with a Server.
+func ExampleWithCancellationScope_cleanup() {
+	_ = register(func(ctx workflow.Context, input order) (string, error) {
+		saga := workflow.NewSaga(workflow.SagaOptions{})
+		if _, err := workflow.CallActivity(ctx, reserve, input); err != nil {
+			return "", err
+		}
+		saga.AddCompensation("release", func(ctx workflow.Context) error {
+			_, err := workflow.CallActivity(ctx, release, input)
+			return err
+		})
+		err := workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
+			_, err := workflow.AwaitSignal(ctx, approve)
+			return err
+		})
+		if err != nil {
+			shield := workflow.CancellationScopeOptions{Shielded: true}
+			return "", workflow.WithCancellationScope(ctx, shield, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
+				return saga.Compensate(ctx, err)
+			})
+		}
+		return workflow.CallActivity(ctx, charge, input)
+	})
 }
 
 // Start the next run with an empty history once a day's work is done.

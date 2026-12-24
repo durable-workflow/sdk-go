@@ -2,7 +2,6 @@ package worker
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -390,59 +389,6 @@ func (p *replayFixtureProtector) Open(ctx payload.Context, frame avro.ProtectedV
 		return nil, payload.ErrAuthenticationFailed
 	}
 	return plain, nil
-}
-
-func TestProtectedSignalApplicationPreservesItsReceivedFrame(t *testing.T) {
-	protector := replayFixtureProtector{frames: make(map[payload.Boundary][]byte)}
-	reader := replayPayloadReader{namespace: replayFixtureNamespace, codec: payload.Codec{Protector: &protector}}
-	blob := protector.frame(t, payload.SignalInput, encodeHistoryValue(t, []any{"received"}))
-	arguments := inlineSignalTestEnvelope(blob)
-	received, protected, err := reader.signalArguments(t.Context(), arguments)
-	if err != nil || !protected || len(received) != 1 {
-		t.Fatalf("open received input failed: %v", err)
-	}
-	matches, err := reader.matchesSignalApplication(t.Context(), arguments, arguments, received[0], protected)
-	if err != nil || !matches {
-		t.Fatalf("application refused the received protected arguments: %v", err)
-	}
-	raw, err := base64.StdEncoding.DecodeString(blob)
-	if err != nil {
-		t.Fatal(err)
-	}
-	frame, err := avro.DecodeProtectedValue(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	frame.Nonce[0]++
-	raw, err = avro.EncodeProtectedValue(frame)
-	if err != nil {
-		t.Fatal(err)
-	}
-	changed := inlineSignalTestEnvelope(base64.StdEncoding.EncodeToString(raw))
-	if matches, err = reader.matchesSignalApplication(t.Context(), arguments, changed, received[0], protected); err != nil || matches {
-		t.Fatalf("application accepted another valid frame for the received value: %v", err)
-	}
-
-	const originalID = "ep_01M6AMBC6WGHS4SECC1QCWFC39"
-	const substitutedID = "ep_01M6AMBC6WGHS4SECC1QCWFC40"
-	fetches := 0
-	reader.fetchExternal = func(_ context.Context, ref transport.ExternalPayloadReference) ([]byte, error) {
-		fetches++
-		body := []byte(blob)
-		return body, ref.Verify(body)
-	}
-	original := externalPayloadTestEnvelope(originalID, blob)
-	received, protected, err = reader.signalArguments(t.Context(), original)
-	if err != nil || !protected || len(received) != 1 {
-		t.Fatalf("open referenced protection failed: %v", err)
-	}
-	if matches, err = reader.matchesSignalApplication(t.Context(), original, original, received[0], protected); err != nil || !matches {
-		t.Fatalf("application refused the original protected reference: %v", err)
-	}
-	substituted := externalPayloadTestEnvelope(substitutedID, blob)
-	if matches, err = reader.matchesSignalApplication(t.Context(), original, substituted, received[0], protected); err != nil || matches || fetches != 1 {
-		t.Fatalf("application replaced its protected reference or fetched it again: matches=%v fetches=%d err=%v", matches, fetches, err)
-	}
 }
 
 func inlineSignalTestEnvelope(blob string) json.RawMessage {

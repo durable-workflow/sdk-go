@@ -2,7 +2,6 @@ package worker_test
 
 import (
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -10,9 +9,9 @@ import (
 	"go.durable-workflow.com/sdk/workflow"
 )
 
-// The clock after a condition is the time of the signal that made it true, and
-// never earlier than the start of the wait (.github#957).
-func TestConditionMovesTheClockToItsSignal(t *testing.T) {
+// The clock after a condition is the start of the workflow task that found it
+// true (.github#957).
+func TestConditionMovesTheClock(t *testing.T) {
 	type state struct{ got int }
 	const key = "state"
 	signals := func(after ...time.Duration) (options []worker.InProcessOption) {
@@ -61,21 +60,21 @@ func TestConditionMovesTheClockToItsSignal(t *testing.T) {
 		}
 	}
 	for _, test := range []struct {
-		name     string
-		wait     func(workflow.Context) error
-		signals  []worker.InProcessOption
-		old, now time.Duration
+		name    string
+		wait    func(workflow.Context) error
+		signals []worker.InProcessOption
+		want    time.Duration
 	}{
-		{"one signal", wait(1), signals(3 * time.Hour), time.Hour, 3 * time.Hour},
-		{"the third signal", wait(3), signals(2*time.Hour, 3*time.Hour, 4*time.Hour), time.Hour, 4 * time.Hour},
-		{"a signal before the wait", wait(1), signals(time.Minute), time.Hour, time.Hour},
-		{"one before and one after", wait(2), signals(time.Minute, 5*time.Hour), time.Hour, 5 * time.Hour},
-		{"the timeout", wait(1), nil, 25 * time.Hour, 25 * time.Hour},
-		{"a race", race(1), signals(3 * time.Hour), time.Hour, 3 * time.Hour},
-		{"a race, the second signal", race(2), signals(2*time.Hour, 6*time.Hour), time.Hour, 6 * time.Hour},
-		{"a race that is decided", race(1), signals(time.Minute), time.Hour, time.Hour},
-		{"a group", group(1, 1), signals(3 * time.Hour), time.Hour, 3 * time.Hour},
-		{"a group, the last signal", group(2, 1), signals(2*time.Hour, 7*time.Hour), time.Hour, 7 * time.Hour},
+		{"one signal", wait(1), signals(3 * time.Hour), 3 * time.Hour},
+		{"the third signal", wait(3), signals(2*time.Hour, 3*time.Hour, 4*time.Hour), 4 * time.Hour},
+		{"a signal before the wait", wait(1), signals(time.Minute), time.Hour},
+		{"one before and one after", wait(2), signals(time.Minute, 5*time.Hour), 5 * time.Hour},
+		{"the timeout", wait(1), nil, 25 * time.Hour},
+		{"a race", race(1), signals(3 * time.Hour), 3 * time.Hour},
+		{"a race, the second signal", race(2), signals(2*time.Hour, 6*time.Hour), 6 * time.Hour},
+		{"a race that is decided", race(1), signals(time.Minute), time.Hour},
+		{"a group", group(1, 1), signals(3 * time.Hour), 3 * time.Hour},
+		{"a group, the last signal", group(2, 1), signals(2*time.Hour, 7*time.Hour), 7 * time.Hour},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			code := func(ctx workflow.Context, _ number) (string, error) {
@@ -102,19 +101,11 @@ func TestConditionMovesTheClockToItsSignal(t *testing.T) {
 					return nil
 				})
 			}
-			fakes := append([]worker.InProcessOption{worker.InProcessNeverFinishes(stepChild)}, test.signals...)
-			for version, options := range map[string][]worker.InProcessOption{"v1": fakes, "v2": append(fakes, worker.InProcessInputClock())} {
-				want := map[string]time.Duration{"v1": test.old, "v2": test.now}[version]
-				run, registry, err := runStepsWith(t, code, register, options...)
-				wantResult(t, run, err, want.String())
-				if waits := strings.Count(string(run.History), "go:condition:"+version); (waits == 0) != (strings.Contains(test.name, "before the wait") || strings.Contains(test.name, "decided")) ||
-					strings.Count(string(run.History), "go:condition:") != waits {
-					t.Errorf("%s: the history has another kind of wait\n%s", version, kinds(run.History))
-				}
-				// The replayer opens v1 waits itself. It keeps what history says.
-				if err := worker.ReplayExport(t.Context(), registry, run.History); err != nil {
-					t.Errorf("%s: replay: %v\n%s", version, err, kinds(run.History))
-				}
+			options := append([]worker.InProcessOption{worker.InProcessNeverFinishes(stepChild)}, test.signals...)
+			run, registry, err := runStepsWith(t, code, register, options...)
+			wantResult(t, run, err, test.want.String())
+			if err := worker.ReplayExport(t.Context(), registry, run.History); err != nil {
+				t.Errorf("replay: %v\n%s", err, kinds(run.History))
 			}
 		})
 	}

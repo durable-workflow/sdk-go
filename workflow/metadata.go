@@ -24,7 +24,7 @@ var (
 const maxMetadataKeys = 100
 
 // The Server's fixed limits on one memo value and on all of an upsert's
-// values, as Avro bytes, and on trimmed search attribute strings and list
+// values, as Avro bytes, and on search attribute strings and list
 // items, in characters.
 const (
 	maxMemoValueBytes  = 10_240
@@ -50,9 +50,6 @@ const (
 // bytes in all. UpsertMemo returns an error for a call beyond these limits,
 // and the Server refuses the workflow task's completion when the merged memo
 // exceeds them. Memo entries are not sealed by a payload protector.
-//
-// The worker needs a Server that advertises workflow_memo_updates. On one
-// that doesn't, the workflow task fails before anything is recorded.
 func UpsertMemo(ctx Context, entries map[string]any) error {
 	defer workflowcontext.Pause(ctx.state())()
 	if len(entries) == 0 {
@@ -117,15 +114,17 @@ func (update SearchAttributeUpdate) Key() string { return update.key }
 // Type returns the update's indexed type. It is empty for a removal.
 func (update SearchAttributeUpdate) Type() SearchAttributeType { return update.kind }
 
-// SearchAttributeString sets key to a full-text string value. The Server
-// trims surrounding whitespace, and an empty value removes the key.
+// SearchAttributeString sets key to a full-text string value. The Server keeps
+// it as it is, also an empty one. RemoveSearchAttribute removes the key.
 func SearchAttributeString(key, value string) SearchAttributeUpdate {
+	value = fitText(value, maxAttributeString)
 	return SearchAttributeUpdate{key: key, kind: SearchAttributeTypeString, value: value, err: validText(key, value, maxAttributeString)}
 }
 
-// SearchAttributeKeyword sets key to an exact-match keyword. The Server
-// trims surrounding whitespace, and an empty value removes the key.
+// SearchAttributeKeyword sets key to an exact-match keyword. The Server keeps
+// it as it is, also an empty one. RemoveSearchAttribute removes the key.
 func SearchAttributeKeyword(key, value string) SearchAttributeUpdate {
+	value = fitText(value, maxAttributeItem)
 	return SearchAttributeUpdate{key: key, kind: SearchAttributeTypeKeyword, value: value, err: validText(key, value, maxAttributeString)}
 }
 
@@ -135,6 +134,7 @@ func SearchAttributeKeywordList(key string, values ...string) SearchAttributeUpd
 	list := make([]any, len(values))
 	var err error
 	for i, value := range values {
+		value = fitText(value, maxAttributeItem)
 		list[i] = value
 		if err == nil {
 			err = validText(key, value, maxAttributeItem)
@@ -180,13 +180,22 @@ func RemoveSearchAttribute(key string) SearchAttributeUpdate {
 	return SearchAttributeUpdate{key: key, removal: true}
 }
 
-// validText checks a string the way the Server's upsert normalizer does,
-// on the value with PHP's trim applied.
+// fitText returns value as it was given. If it's over the Server's limit in
+// bytes, it returns it without the characters at its ends that Servers before
+// 3.77.0 trimmed.
+func fitText(value string, limit int) string {
+	if len(value) > limit {
+		return strings.Trim(value, " \t\n\r\x00\x0b")
+	}
+	return value
+}
+
+// validText checks a string the way the Server does, which counts spaces too.
 func validText(key, value string, limit int) error {
 	if !utf8.ValidString(value) {
 		return fmt.Errorf("search attribute %q must be valid UTF-8", key)
 	}
-	if utf8.RuneCountInString(strings.Trim(value, " \t\n\r\x00\x0b")) > limit {
+	if utf8.RuneCountInString(value) > limit {
 		return fmt.Errorf("search attribute %q must be up to %d characters", key, limit)
 	}
 	return nil
@@ -217,9 +226,7 @@ func avroSize(value avro.Value) (int, error) {
 // constructors record an error for a longer value that UpsertSearchAttributes
 // returns. A run holds at most 100 attributes and 65,536 bytes of them, and
 // the Server refuses values that its registered attribute types or its
-// configured byte limits don't accept. The worker needs a Server that advertises
-// typed_search_attributes. On one that doesn't, the workflow task fails
-// before anything is recorded.
+// configured byte limits don't accept.
 func UpsertSearchAttributes(ctx Context, updates ...SearchAttributeUpdate) error {
 	defer workflowcontext.Pause(ctx.state())()
 	if len(updates) == 0 {

@@ -810,8 +810,6 @@ func emailManager(ctx context.Context, in ExpenseInput) (dw.Unit, error) {
   - `HEAD` sends nothing.
   - `POST` sends the signal to exactly that run with the minted request ID, so posting twice
     records one signal.
-- **Runtime support.** Without the Server capability `command_request_keys`, `POST` answers
-  `501`. `dwlaravel.SignalURLsSupported(ctx)` lets an application check this at boot.
 - **Size limit.** Arguments over 2 KiB of JSON are refused when the URL is minted.
 - **Fake.** The fake records minted URLs and deliveries.
 
@@ -908,7 +906,6 @@ the developer's local runtime. Laravel Go tests otherwise read the same `.env`.
 | Runtime unreachable | First client call, worker registration | `can't reach the Durable Workflow runtime at http://localhost:8080 (connection refused): start one with "dw server:start-dev", or set DURABLE_WORKFLOW_SERVER_URL` |
 | Credential refused | First client call, worker registration | `the runtime at http://localhost:8080 refused the worker credential (401): set DURABLE_WORKFLOW_WORKER_TOKEN or DURABLE_WORKFLOW_AUTH_TOKEN ("dw server:start-dev" uses dev-token)` |
 | Namespace missing | Same | `namespace "billing" doesn't exist on http://localhost:8080: create it with "dw namespace:create billing", or set DURABLE_WORKFLOW_NAMESPACE` |
-| Signal URLs unsupported | `POST` to a signal URL, or `SignalURLsSupported` | `501`, and a log line naming `command_request_keys` |
 
 `Register` makes no network calls. It runs for every command and every test, and it may run more
 than once ([packages.md](https://laravel.com/go/docs/packages#checks-at-startup)).
@@ -1047,7 +1044,7 @@ states this limit.
    already serves as the reference to another language (§5.4).
 6. **Start options.** ID, queue, execution and run timeouts (unset values are omitted), the
    duplicate policy with a new-or-existing outcome, memo, and search attributes.
-7. **Signals with a caller request ID,** and a probe for the `command_request_keys` capability.
+7. **Signals with a caller request ID.**
 8. **SDK error types** for an unreachable runtime, a refused credential (with the HTTP status) and
    a missing namespace, so the integration can word its messages.
 9. **An in-process test engine** with activity stubs, timer skipping and signal injection, plus

@@ -10,13 +10,14 @@ import (
 	"net/url"
 	"time"
 
-	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/transport"
 )
 
 // ActivityProgress is optional progress to record for the current activity
 // attempt. Current and Total can point to zero. Details accepts a JSON object
 // or array. A zero ActivityProgress records a heartbeat with no progress fields.
+// With a payload Protector, Details stays in the worker, because it would be
+// readable on the Server; a later attempt then finds none.
 type ActivityProgress struct {
 	Message string          `json:"message,omitempty"`
 	Current *float64        `json:"current,omitempty"`
@@ -25,8 +26,8 @@ type ActivityProgress struct {
 	Details json.RawMessage `json:"details,omitempty"`
 }
 
-// ErrActivityHeartbeatUnavailable indicates that the supplied context carries
-// no heartbeat sender for a Server advertising activity lease renewal.
+// ErrActivityHeartbeatUnavailable indicates that the supplied context isn't
+// an activity's.
 var ErrActivityHeartbeatUnavailable = errors.New("activity heartbeat unavailable")
 
 // ErrActivityHeartbeatTooLarge indicates that an encoded heartbeat would
@@ -41,6 +42,8 @@ type activityHeartbeats struct {
 	requests  chan<- activityHeartbeatRequest
 	maxBytes  int
 	protected bool
+	// detailsLeftOut logs that a protected heartbeat leaves without its details.
+	detailsLeftOut func()
 	// local collects the reports of a local activity attempt, which the
 	// worker sends with its workflow task.
 	local *localHeartbeats
@@ -59,8 +62,8 @@ type activityHeartbeatRequest struct {
 // Pass the context from an activity callback or a context derived from it.
 // It waits for the Server's response. A heartbeat can refresh the task lease
 // and heartbeat timeout while the attempt's execution deadline stays fixed.
-// The encoded request is limited to the advertised payload size, or 2 MiB
-// if the Server did not advertise one.
+// The encoded request is limited to the Server's payload size, or 2 MiB
+// if the Server doesn't name one.
 func RecordActivityHeartbeat(ctx context.Context, progress ActivityProgress) error {
 	heartbeats, ok := ctx.Value(activityHeartbeatKey{}).(activityHeartbeats)
 	if !ok {
@@ -73,7 +76,8 @@ func RecordActivityHeartbeat(ctx context.Context, progress ActivityProgress) err
 		return heartbeats.prepared.record(ctx, progress)
 	}
 	if heartbeats.protected && len(progress.Details) != 0 {
-		return &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported, Message: "protected activity heartbeat does not support details"}
+		progress.Details = nil
+		heartbeats.detailsLeftOut()
 	}
 	body, err := encodeActivityHeartbeat(heartbeats.fence, progress, heartbeats.maxBytes)
 	if err != nil {
@@ -164,10 +168,8 @@ func (r *Registration) sendActivityHeartbeat(ctx context.Context, claim *activit
 }
 
 func (r *Registration) heartbeatStop(ctx context.Context, claim *activityClaim, prior time.Time, cancelled bool, reason string) activityStop {
-	if r.observeActivity {
-		if stop := r.observeActivityBefore(ctx, claim, prior); stop.cause != nil {
-			return stop
-		}
+	if stop := r.observeActivityBefore(ctx, claim, prior); stop.cause != nil {
+		return stop
 	}
 	if cancelled {
 		return activityStop{cause: ErrActivityCancelled}

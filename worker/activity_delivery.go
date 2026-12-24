@@ -7,7 +7,6 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"slices"
 	"time"
 
 	"go.durable-workflow.com/sdk/internal/transport"
@@ -28,20 +27,6 @@ const activityDeliveryRequestBudget = 10 * time.Second
 // or a retry.
 var ErrActivityDeliveryAbandoned = errors.New("provisional activity delivery abandoned")
 
-// activityDeliveryDescriptor reports whether a discovery or registration
-// descriptor is exactly {"supported": true, "version": 1}.
-func activityDeliveryDescriptor(raw json.RawMessage) bool {
-	return transport.AvroJSONAdvertisedVersion(raw, 1)
-}
-
-// activityDeliveryConfirmed reports whether a registration reply confirms
-// the offered capability: its descriptor, and the flag itself when the reply
-// lists its capabilities.
-func activityDeliveryConfirmed(offered bool, descriptor json.RawMessage, capabilities []string) bool {
-	return offered && activityDeliveryDescriptor(descriptor) &&
-		(capabilities == nil || slices.Contains(capabilities, activityDeliveryCapability))
-}
-
 type activityDeliveryReceipt struct {
 	TaskID        string          `json:"task_id"`
 	AttemptID     string          `json:"activity_attempt_id"`
@@ -53,11 +38,10 @@ type activityDeliveryReceipt struct {
 }
 
 // settleActivityDelivery admits a provisional delivery before its callback
-// runs, or releases it when the worker is stopping or never confirmed the
-// capability. Admission replaces the claim's lease expiry and deadlines with
+// runs, or releases it when the worker is stopping. Admission replaces the claim's lease expiry and deadlines with
 // the grant's. Any error means the callback must not run.
 func (r *Registration) settleActivityDelivery(pollContext, taskContext context.Context, claim *activityClaim) error {
-	release := !r.activityDelivery || pollContext.Err() != nil
+	release := pollContext.Err() != nil
 	if !time.Now().Before(claim.LeaseExpires) {
 		// The reservation already expired; the Server returns it to the queue.
 		return errors.Join(ErrActivityDeliveryAbandoned, context.DeadlineExceeded)
@@ -115,14 +99,7 @@ func (r *Registration) settleActivityDelivery(pollContext, taskContext context.C
 		return r.http.WrapError(operation, "invalid_activity_delivery_receipt", nil)
 	}
 	if release {
-		if pollContext.Err() != nil {
-			return errors.Join(ErrActivityDeliveryAbandoned, pollContext.Err())
-		}
-		if r.logger != nil {
-			r.logger.WarnContext(taskContext, "Released a provisional activity delivery this registration did not negotiate",
-				append((&claimedTask{activity: claim}).attrs(), "worker_id", r.workerID)...)
-		}
-		return ErrActivityDeliveryAbandoned
+		return errors.Join(ErrActivityDeliveryAbandoned, pollContext.Err())
 	}
 	if receipt.AttemptNumber != claim.AttemptNumber || receipt.LeaseExpires.IsZero() ||
 		!bytes.HasPrefix(bytes.TrimSpace(receipt.Deadlines), []byte("{")) {

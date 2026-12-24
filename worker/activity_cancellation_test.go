@@ -87,7 +87,6 @@ func testActivityCancellationAcknowledgement(t *testing.T, retire bool) {
 	registration := activityTestRegistration(t, server, handler)
 	recorder := &metricRecorder{}
 	registration.metrics = recorder
-	registration.observeActivity = true
 	registration.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
@@ -183,7 +182,6 @@ func TestActivityObservationPreservesServerHeartbeatTimeout(t *testing.T) {
 			}))
 			defer server.Close()
 			registration := activityTestRegistration(t, server, handler)
-			registration.observeActivity = true
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 			defer cancel()
 			worked, err := registration.RunOneActivity(ctx)
@@ -209,4 +207,12 @@ func activityClaimFixture(t *testing.T, expires time.Time) map[string]any {
 		"lease_expires_at": expires, "activity_type": "example.echo",
 		"payload_codec": "avro", "arguments": avroEnvelope{Codec: "avro", Blob: argument},
 	}
+}
+
+// continueActivity answers a status request: the attempt may go on.
+func continueActivity(w http.ResponseWriter, task, attempt string) {
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"task_id": task, "activity_attempt_id": attempt, "lease_owner": "owner",
+		"can_continue": true, "cancel_requested": false, "heartbeat_recorded": false,
+	})
 }

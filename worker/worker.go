@@ -25,6 +25,38 @@ var errActivitySlotRetired = errors.New("shutdown retired an activity slot with 
 // registration of a computer that slept for a day.
 var errRegistrationUnknown = errors.New("the Server doesn't know this worker")
 
+// errRegistrationSuperseded is a heartbeat that the Server refuses because it
+// heard nothing from the worker for too long and gave one of its workflow tasks
+// to another worker. The registration gets no more tasks.
+var errRegistrationSuperseded = errors.New("the Server gave a task of this worker to another one")
+
+// registrationSuperseded reports whether the Server refused a request because
+// it has given up the worker's registration.
+func registrationSuperseded(err error) bool {
+	var request *transport.Error
+	return errors.As(err, &request) && request.Code == "worker_registration_superseded"
+}
+
+// WorkerIDInUseError says that another process has registered this worker's ID.
+// The Server gives the tasks to that process then, so Run stops with it.
+type WorkerIDInUseError struct {
+	// WorkerID is the ID that both processes use.
+	WorkerID string
+}
+
+func (err *WorkerIDInUseError) Error() string {
+	return fmt.Sprintf("another process has registered the worker ID %q, so this worker stops: give each worker process a WorkerID of its own", err.WorkerID)
+}
+
+// workerIDInUse is why the worker stopped, if another process took its ID.
+func workerIDInUse(ctx context.Context) error {
+	var inUse *WorkerIDInUseError
+	if errors.As(context.Cause(ctx), &inUse) {
+		return inUse
+	}
+	return nil
+}
+
 // registrationUnknown reports whether the Server refused a request because it
 // doesn't know the worker.
 func registrationUnknown(err error) bool {
@@ -65,7 +97,13 @@ func New(registry *Registry, config Config) *Worker {
 // reporting before deregistering the worker. A worker can be run once.
 //
 // If the Server no longer knows the worker, for example because it has started
-// with an empty database, the worker registers again.
+// with an empty database, the worker registers again. It also does so after the
+// Server heard nothing from it for too long, for example while the computer
+// slept, and gave one of its tasks to another worker. Then its running tasks
+// finish first.
+//
+// If another process registers the same worker ID, Run stops as after Stop and
+// returns a *WorkerIDInUseError.
 //
 // While it stops, it repeats the report of a finished activity until the
 // shutdown timeout ends, and for at least 5 seconds. If the Server never takes
@@ -129,8 +167,17 @@ func (w *Worker) Run(ctx context.Context) error {
 			forgotten = 0
 		}
 		wait := registerAgainDelay(forgotten)
-		registration.logger.WarnContext(pollContext, "The Server no longer knows this Go worker; it registers again",
+		message := "The Server no longer knows this Go worker; it registers again"
+		if registration.superseded.Load() {
+			message = "The Server gave a task of this Go worker to another one; it registers again once its running tasks have finished"
+		}
+		registration.logger.WarnContext(pollContext, message,
 			"worker_id", registration.workerID, "task_queue", registration.taskQueue, "in", wait)
+		if registration.superseded.Load() {
+			// A new registration would hand out its running workflow tasks
+			// again, with the local activities in them.
+			<-current.done
+		}
 		select {
 		case <-time.After(wait):
 		case <-pollContext.Done():
@@ -141,8 +188,8 @@ func (w *Worker) Run(ctx context.Context) error {
 // service is one registration that serves the queue.
 type service struct {
 	registration *Registration
-	// forgotten closes when the Server no longer knows the registration. Its
-	// polls end then, and its running tasks go on.
+	// forgotten closes when the Server no longer knows the registration, or has
+	// superseded it. Its polls end then, and its running tasks go on.
 	forgotten chan struct{}
 	// done closes when no task runs any more. failure is set by then.
 	done    chan struct{}
@@ -165,6 +212,9 @@ func (w *Worker) finish(ctx context.Context, current *service, earlier []*servic
 		// The original callback may still have side effects. Leave the
 		// claim until lease expiry, which fences any replacement attempt.
 		return drainError
+	}
+	if inUse := (*WorkerIDInUseError)(nil); errors.As(current.failure, &inUse) {
+		return drainError // The registration belongs to the other process now.
 	}
 	closeContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), workerDeregisterBudget)
 	defer cancel()
@@ -281,8 +331,8 @@ func (w *Worker) Stop(ctx context.Context) error {
 }
 
 // serve runs until ctx ends or a poll fails for good. If the Server no longer
-// knows the registration, serve calls forgotten, stops only its polls, and
-// returns when the running tasks have ended.
+// knows the registration, or has superseded it, serve calls forgotten, stops
+// only its polls, and returns when the running tasks have ended.
 func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, shutdownTimeout time.Duration, forgotten func()) error {
 	polls, stopPolls := context.WithCancelCause(ctx)
 	defer stopPolls(ErrWorkerShutdown)
@@ -309,7 +359,16 @@ func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, s
 		heartbeatDone := make(chan struct{})
 		go func() {
 			defer close(heartbeatDone)
-			r.runWorkerHeartbeats(heartbeatCtx)
+			switch err := r.runWorkerHeartbeats(heartbeatCtx); {
+			case errors.Is(err, errRegistrationSuperseded):
+				r.superseded.Store(true)
+				forgotten()
+				stopPolls(err)
+			case err != nil:
+				// As at any stop, running activities may finish: the Server
+				// still takes their results, but none of a workflow task.
+				stop(err)
+			}
 		}()
 		defer func() {
 			cancelHeartbeat()
@@ -349,6 +408,9 @@ func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, s
 	}
 	if refused := refusedTokenCause(ctx); refused != nil {
 		return refused
+	}
+	if inUse := workerIDInUse(ctx); inUse != nil {
+		return inUse
 	}
 	if failure == nil && ctx.Err() == nil && polls.Err() == nil {
 		return errors.New("worker has no remaining task slots")
@@ -440,6 +502,10 @@ func (r *Registration) poll(pollContext, taskContext context.Context, gate *toke
 		}
 		if worked {
 			attrs := append([]any{"worker_id", r.workerID}, task.attrs()...)
+			if task.ended {
+				r.logger.WarnContext(pollContext, "Go workflow ended with an error", append(attrs, failureAttrs(err)...)...)
+				continue
+			}
 			level := slog.LevelWarn
 			if task.workflow != nil {
 				// The run makes no progress until a task succeeds.

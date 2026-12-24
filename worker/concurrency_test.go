@@ -33,7 +33,7 @@ type concurrentActivityServer struct {
 func (s *concurrentActivityServer) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 	switch path := request.URL.Path; {
 	case path == "/api/cluster/info":
-		_, _ = io.WriteString(w, `{"worker_protocol":{"version":"1.20","server_capabilities":{"worker_deregistration_fencing":{"supported":true}}}}`)
+		_, _ = io.WriteString(w, clusterInfo)
 	case path == "/api/worker/register":
 		var declaration struct {
 			Slots int32 `json:"max_concurrent_activity_tasks"`
@@ -49,6 +49,9 @@ func (s *concurrentActivityServer) ServeHTTP(w http.ResponseWriter, request *htt
 		s.completed.Store(id, true)
 		_, _ = fmt.Fprintf(w, `{"task_id":%q,"activity_attempt_id":%q,"recorded":true,"outcome":"completed"}`,
 			id, strings.Replace(id, "task", "attempt", 1))
+	case strings.HasPrefix(path, "/api/worker/activity-tasks/") && strings.HasSuffix(path, "/status"):
+		id := strings.TrimSuffix(strings.TrimPrefix(path, "/api/worker/activity-tasks/"), "/status")
+		continueActivity(w, id, strings.Replace(id, "task", "attempt", 1))
 	case path == "/api/worker/registrations/owner/deregister":
 		_, _ = io.WriteString(w, `{"worker_id":"owner","outcome":"deregistered","registration_token":"`+fixtureFence+`","recovered_workflow_task_count":0}`)
 	default:

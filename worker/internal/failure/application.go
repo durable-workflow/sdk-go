@@ -34,12 +34,12 @@ func ReportApplication(err error) (Application, bool, error) {
 	if classified == nil {
 		return Application{}, false, nil
 	}
-	if classified.Type == "" || classified.Message == "" {
-		return Application{NonRetryable: nonRetryable}, true, errors.New("application failure requires a type and message")
+	if Blank(classified.Type) {
+		return Application{NonRetryable: nonRetryable}, true, errors.New("application failure requires a type")
 	}
 	report := Application{
 		Type:         classified.Type,
-		Message:      classified.Message,
+		Message:      Message(classified.Message, classified.Type),
 		NonRetryable: nonRetryable,
 	}
 	if classified.Details != nil {
@@ -54,6 +54,15 @@ func ReportApplication(err error) (Application, bool, error) {
 		report.Details = &Details{Codec: "avro", Blob: blob}
 	}
 	return report, true, nil
+}
+
+// Message returns message, or a text that names kind if message is blank,
+// which the Server would refuse.
+func Message(message, kind string) string {
+	if Blank(message) {
+		return kind + " was returned without a message."
+	}
+	return message
 }
 
 // ClassifyApplication finds the innermost classified error and preserves the

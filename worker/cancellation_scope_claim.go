@@ -29,7 +29,7 @@ type scopeReceipt struct {
 	Reason    string `json:"reason"`
 	Refresh   string `json:"history_refresh_page_token"`
 	// Waits are the deliver route's receipts for the scope's signal and
-	// condition waits (Native 3.63.0).
+	// condition waits.
 	Waits []scopeWaitReceipt `json:"wait_cancellations"`
 }
 
@@ -126,13 +126,11 @@ func (r *Registration) replayScopes(ctx context.Context, path string, claim *wor
 }
 
 // scopeRunNotActive reports the Server's refusal of a new scope in a run that
-// is being cancelled or is past its deadline. Native up to 3.74.0 also refuses
-// to commit the turn's earlier commands before the scope, with
-// cancellation_requested.
+// is being cancelled or is past its deadline.
 func scopeRunNotActive(err error) bool {
 	var refusal *transport.Error
 	return errors.As(err, &refusal) && refusal.StatusCode == http.StatusConflict &&
-		(refusal.Code == workflow.CancellationScopeRunNotActive || refusal.Code == "cancellation_requested")
+		refusal.Code == workflow.CancellationScopeRunNotActive
 }
 
 // callScopeRoute returns the history after the call. When the Server refuses
@@ -265,6 +263,15 @@ func checkWaitReceipts(receipts []scopeWaitReceipt, history []historyEvent) erro
 	return nil
 }
 
+// checkpoint commits commands under the claim. They can hold the outcome of a
+// local activity, which a new claim would run again, so it is repeated like a
+// report. Native knows a repeated checkpoint by its ID.
+func (r *Registration) checkpoint(ctx context.Context, claim *workflowClaim, operation, route string, body, receipt any) error {
+	return r.deliverReport(ctx, operation, (&claimedTask{workflow: claim}).attrs(), func(ctx context.Context, _ bool) error {
+		return r.http.Request(ctx, operation, http.MethodPost, route, protocolHeader, protocolVersion, body, receipt)
+	})
+}
+
 func (r *Registration) checkpointScopePrefix(ctx context.Context, path string, claim *workflowClaim, history workflowHistoryPage,
 	intent *scopeIntent,
 ) (workflowHistoryPage, error) {
@@ -282,8 +289,7 @@ func (r *Registration) checkpointScopePrefix(ctx context.Context, path string, c
 		Commands []workflowCommand `json:"commands"`
 	}{claim.workflowFence, fmt.Sprintf("%s:%d:%d", claim.TaskID, claim.Attempt, intent.start), intent.start, commands}
 	var receipt scopeCheckpointReceipt
-	if err := r.http.Request(ctx, "checkpoint cancellation scope prefix", http.MethodPost, path+"/cancellation-scopes/checkpoint",
-		protocolHeader, protocolVersion, body, &receipt); err != nil {
+	if err := r.checkpoint(ctx, claim, "checkpoint cancellation scope prefix", path+"/cancellation-scopes/checkpoint", body, &receipt); err != nil {
 		return workflowHistoryPage{}, err
 	}
 	if !receipt.Checkpointed || receipt.TaskID != claim.TaskID || receipt.Start != intent.start {

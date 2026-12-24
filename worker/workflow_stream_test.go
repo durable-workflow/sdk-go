@@ -116,10 +116,6 @@ func TestWorkflowStreamNeedsADurableIdentityAndRefusesBadInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, _ := runWorkflowReplay(t.Context(), history, start, input, emit, replayOptions{runID: "run-1"})
-	if !errors.Is(result.err, errStreamDirectivesUnavailable) {
-		t.Errorf("emit without the Server capability = %v", result.err)
-	}
-	result, _ = runWorkflowReplay(t.Context(), history, start, input, emit, replayOptions{runID: "run-1", streamDirectives: true})
 	if !errors.Is(result.err, errStreamIdentityMissing) {
 		t.Errorf("emit without identity = %v", result.err)
 	}
@@ -136,7 +132,7 @@ func TestWorkflowStreamNeedsADurableIdentityAndRefusesBadInput(t *testing.T) {
 		"long reason":  func(ctx workflow.Context) error { return workflow.FailStream(ctx, "t", strings.Repeat("x", 192), 0) },
 	} {
 		result := replayLocal(t, history, start, func(ctx workflow.Context) (string, error) {
-			if err := invalid(ctx); err == nil || errors.Is(err, errStreamIdentityMissing) || errors.Is(err, errStreamDirectivesUnavailable) {
+			if err := invalid(ctx); err == nil || errors.Is(err, errStreamIdentityMissing) {
 				return "", errors.New("accepted invalid stream input")
 			}
 			return "refused", nil
@@ -144,14 +140,5 @@ func TestWorkflowStreamNeedsADurableIdentityAndRefusesBadInput(t *testing.T) {
 		if result.err != nil {
 			t.Errorf("%s: %v", name, result.err)
 		}
-	}
-}
-
-func TestWorkflowStreamRefusesAServerThatWouldDropIt(t *testing.T) {
-	server, err := runLocalWorkflow(t, &localServer{dropsStreams: true}, false, func(ctx workflow.Context) (string, error) {
-		return "", workflow.AppendStream(ctx, "tokens", workflow.StreamItem{Payload: "a"})
-	}, nil)
-	if !errors.Is(err, errStreamDirectivesUnavailable) || server.completion != nil || server.failure == nil {
-		t.Fatalf("error = %v, completion = %v, failure = %v", err, server.completion, server.failure)
 	}
 }

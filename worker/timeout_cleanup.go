@@ -19,16 +19,6 @@ const (
 	timeoutCleanupStartedEvent = "WorkflowTimeoutCleanupStarted"
 )
 
-// timeoutCleanupAdvertised reads the Server's timeout_cleanup descriptor,
-// {"supported": true, "version": 1}.
-func timeoutCleanupAdvertised(raw json.RawMessage) bool {
-	var descriptor struct {
-		Supported bool `json:"supported"`
-		Version   int  `json:"version"`
-	}
-	return json.Unmarshal(raw, &descriptor) == nil && descriptor.Supported && descriptor.Version == timeoutCleanupVersion
-}
-
 // checkTimeoutCleanupStart confirms that a timeout-cleanup request follows
 // its WorkflowTimeoutCleanupStarted event under the same command, and that
 // the event starts no other request.
@@ -105,7 +95,7 @@ func readTimeoutCleanupReplay(bundle *exportedHistoryBundle, history []historyEv
 func matchTimeoutCleanupReplay(replayed replayResult, cancel *cancellationReplay, outcome string, sequence int, source workflowcontext.Source) error {
 	failed := replayed.err != nil && replayed.workflowReturnedError && !errors.Is(replayed.err, cancel.cause)
 	if outcome == timeoutCleanupFailed {
-		if failed {
+		if replayed.workflowReturnedError && !onlyCancelled(replayed.err) {
 			return nil
 		}
 		if replayed.err != nil && !replayed.workflowReturnedError {

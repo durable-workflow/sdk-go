@@ -1,7 +1,9 @@
 package durableworkflow
 
 // ChildWorkflowError is a child workflow's recorded terminal failure.
-// ClosedReason distinguishes failure, cancellation, termination and timeout.
+// ClosedReason distinguishes failure, cancellation, termination and timeout. A
+// cancelled child whose cleanup failed or took too long has
+// [ClosedReasonCleanupFailed] or [ClosedReasonCleanupTimedOut].
 type ChildWorkflowError struct {
 	WorkflowType string
 	InstanceID   string

@@ -60,11 +60,7 @@ func (server *stickyServer) ServeHTTP(w http.ResponseWriter, request *http.Reque
 	defer server.mu.Unlock()
 	switch request.URL.Path {
 	case "/api/cluster/info":
-		capabilities := `"worker_deregistration_fencing":{"supported":true}`
-		if server.advertise {
-			capabilities += `,"sticky_execution":{"supported":true,"default_cache_capacity":100},"sticky_history_suffix":{"supported":true,"version":1}`
-		}
-		_, _ = io.WriteString(w, `{"worker_protocol":{"version":"1.20","server_capabilities":{`+capabilities+`}}}`)
+		_, _ = io.WriteString(w, clusterInfo)
 	case "/api/worker/register":
 		if err := json.Unmarshal(body, &server.registration); err != nil {
 			server.t.Errorf("registration %s: %v", body, err)
@@ -412,22 +408,6 @@ func TestStickyClaimFallsBackToTheFullHistory(t *testing.T) {
 	}
 }
 
-func TestStickyExecutionNeedsTheServerAndTheReply(t *testing.T) {
-	server := newStickyServer(t, false)
-	worker := runStickyWorkflow(t, server, Config{StickyExecution: true}, nil)
-	listed, _ := server.registration["capabilities"].([]any)
-	manifest, _ := server.registration["capability_manifest"].(map[string]any)
-	execution, _ := manifest[stickyCapability].(map[string]any)
-	if worker.sticky != nil || slices.Contains(listed, any(stickyCapability)) || execution["supported"] != false ||
-		manifest[stickySuffixCapability] != nil || slices.ContainsFunc(server.stickyClaims(), func(claim map[string]any) bool { return claim != nil }) {
-		t.Fatalf("sticky execution without the Server's support: registration %v", server.registration)
-	}
-	if _, err := Register(t.Context(), &Registry{}, Config{Endpoint: "http://127.0.0.1:1", WorkerID: "w", TaskQueue: "q", StickyCacheSize: -1}); err == nil ||
-		!strings.Contains(err.Error(), "sticky cache size") {
-		t.Fatalf("negative sticky cache size: %v", err)
-	}
-}
-
 func TestStickyBuildIDKeysTheCacheAndClaim(t *testing.T) {
 	server := newStickyServer(t, true)
 	worker := runStickyWorkflow(t, server, Config{StickyExecution: true, StickyCacheSize: 7, BuildID: "build-7"}, nil)
@@ -738,7 +718,7 @@ func TestStickyTurnClaimJoinsEventsAndKeepsTheDeliveredTurns(t *testing.T) {
 				"task_id": "task-1", "workflow_task_attempt": 2, "last_history_sequence": 5, "history_events": events,
 				"workflow_task_turns": turns, "workflow_task_turn_inputs": inputs, "next_history_page_token": nil,
 			})
-		}, workflowTurnsProtocol)
+		})
 	worker.sticky, worker.stickyBuild = newStickyHistoryCache(4, nil), "build"
 	key := stickyKey{"workflow-1", "run-1", "build"}
 

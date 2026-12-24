@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"go.durable-workflow.com/sdk"
-	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/tracewire"
 	"go.durable-workflow.com/sdk/internal/transport"
 	"go.durable-workflow.com/sdk/payload"
@@ -68,12 +67,11 @@ type avroEnvelope struct {
 // RunOneActivity polls for one activity and records its result. It returns
 // false when the poll is empty.
 //
-// When the registration negotiated provisional delivery
-// (activity_delivery_release_v1), the Server reserves the activity for this
-// worker and the callback runs only after the worker admits it. If ctx ends
-// before the reply arrives, the worker releases the delivery and returns an
-// error wrapping ErrActivityDeliveryAbandoned, and the activity goes back to
-// its queue without an attempt or a retry.
+// The Server reserves the activity for this worker, and the callback runs only
+// after the worker admits it. If ctx ends before the reply arrives, the worker
+// releases the delivery and returns an error wrapping
+// ErrActivityDeliveryAbandoned, and the activity goes back to its queue without
+// an attempt or a retry.
 //
 // While the Server can't be reached, RunOneActivity sends the result again
 // until the activity's lease ends. If ctx ends, it gives up within 5 seconds.
@@ -111,7 +109,7 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 		headers = append(headers, transport.Header{Name: tracewire.PollHeader, Value: tracewire.PollValue})
 	}
 	if r.avroJSONArguments {
-		// The token proves the registration that negotiated Avro JSON
+		// The token names the registration that asked for Avro JSON
 		// arguments; the transport converts them back to binary.
 		poll.RegistrationToken = r.token
 	}
@@ -140,14 +138,12 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	if claim.TaskID == "" || claim.AttemptID == "" || claim.LeaseOwner != r.workerID || claim.LeaseExpires.IsZero() {
 		return true, &transport.Error{Operation: "poll activity", Endpoint: r.http.Endpoint(), Code: "invalid_activity_claim"}
 	}
-	var resume *activityHeartbeatResume
-	if r.heartbeatResume {
-		// An inconsistent checkpoint refuses the attempt before its callback
-		// runs, as in the PHP, Python and Rust SDKs. Its lease expires and
-		// the Server offers it again.
-		if resume, err = claim.heartbeatResume(r.http.Namespace(), r.taskQueue); err != nil {
-			return true, &transport.Error{Operation: "poll activity", Endpoint: r.http.Endpoint(), Code: "invalid_activity_heartbeat_resume"}
-		}
+	// An inconsistent checkpoint refuses the attempt before its callback
+	// runs, as in the PHP, Python and Rust SDKs. Its lease expires and the
+	// Server offers it again.
+	resume, err := claim.heartbeatResume(r.http.Namespace(), r.taskQueue)
+	if err != nil {
+		return true, &transport.Error{Operation: "poll activity", Endpoint: r.http.Endpoint(), Code: "invalid_activity_heartbeat_resume"}
 	}
 	if claim.AdmissionRequired {
 		// A provisional delivery runs only after admission. A stopping
@@ -175,7 +171,7 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	}()
 
 	handler, registered := r.activities[claim.Type]
-	executionContext, endExecution := claim.executionContext(taskContext, r.renewActivity)
+	executionContext, endExecution := claim.executionContext(taskContext)
 	defer endExecution()
 	activityContext, cancelActivity := context.WithCancelCause(executionContext)
 	defer cancelActivity(nil)
@@ -209,26 +205,17 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 		if resume != nil {
 			activityContext = context.WithValue(activityContext, activityHeartbeatResumeKey{}, resume)
 		}
-		var heartbeats chan activityHeartbeatRequest
-		if r.renewActivity {
-			heartbeats = make(chan activityHeartbeatRequest)
-			activityContext = context.WithValue(activityContext, activityHeartbeatKey{}, activityHeartbeats{
-				activity: activityContext, fence: claim.fence(), requests: heartbeats,
-				maxBytes: r.payloadLimits.payload(), protected: r.payloadCodec.Protector != nil,
-			})
-		}
-		var stopObservation func() activityLifetime
-		if r.observeActivity || r.renewActivity {
-			stopObservation = r.watchActivity(activityContext, claim, cancelActivity, heartbeats)
-		}
+		heartbeats := make(chan activityHeartbeatRequest)
+		activityContext = context.WithValue(activityContext, activityHeartbeatKey{}, activityHeartbeats{
+			activity: activityContext, fence: claim.fence(), requests: heartbeats,
+			maxBytes: r.payloadLimits.payload(), protected: r.payloadCodec.Protector != nil, detailsLeftOut: r.leaveOutHeartbeatDetails,
+		})
+		stopObservation := r.watchActivity(activityContext, claim, cancelActivity, heartbeats)
 		var stopped bool
 		result, failed, stopped = waitForActivityCallback(activityContext, handler, claim, r.payloadReader(), abandon, r.interceptors, r.activityAttemptInfo(claim))
-		var observed activityStop
-		if stopObservation != nil {
-			watch := stopObservation()
-			leaseExpires = watch.leaseExpires
-			observed = watch.stop
-		}
+		watch := stopObservation()
+		leaseExpires = watch.leaseExpires
+		observed := watch.stop
 		if !stopped {
 			retired = true
 			r.activityRetired.Store(true)
@@ -268,18 +255,11 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	if err := report.Err(); err != nil {
 		return true, fmt.Errorf("%w: %w", errActivityLeaseExpiredBeforeReport, errors.Join(err, failed))
 	}
-	var reported error
 	if failed != nil {
 		outcome = "failed"
-		reported = r.failActivity(report, claim, failed, activityContext.Err() != nil)
-	} else {
-		reported = r.completeActivity(report, claim, result)
+		return true, r.failActivity(report, claim, failed, activityContext.Err() != nil)
 	}
-	if stop := r.stopBehindRefusal(taskContext, claim, reported); stop.requestID != "" {
-		outcome = "cancelled"
-		return true, r.acknowledgeActivityStop(taskContext, claim, stop)
-	}
-	return true, reported
+	return true, r.completeActivity(report, claim, result)
 }
 
 func (r *Registration) completeActivity(ctx context.Context, claim *activityClaim, result []byte) error {
@@ -434,11 +414,7 @@ func classifyActivityFailure(failed error) (report failure.Application, classifi
 	}
 	report, classified, err := failure.ReportApplication(failed)
 	if err != nil || !classified {
-		message := failed.Error()
-		if strings.TrimSpace(message) == "" {
-			message = "Go activity failed"
-		}
-		report.Type, report.Message = "GoActivityFailure", message
+		report.Type, report.Message = "GoActivityFailure", failure.Message(failed.Error(), fmt.Sprintf("%T", failed))
 		return report, classified, false
 	}
 	return report, classified, true
@@ -446,13 +422,11 @@ func classifyActivityFailure(failed error) (report failure.Application, classifi
 
 func (r *Registration) failActivity(ctx context.Context, claim *activityClaim, failed error, interrupted bool) error {
 	protected := r.payloadCodec.Protector != nil
-	if protected {
-		classified, _ := failure.ClassifyApplication(failed)
-		if classified != nil && classified.Details != nil {
-			return &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported, Message: "protected activity failure does not support details"}
-		}
-	}
 	report, classified, applicationReport := classifyActivityFailure(failed)
+	if protected && report.Details != nil {
+		report.Details = nil
+		r.leaveOutDetails()
+	}
 	if interrupted && !classified {
 		lost := &durableworkflow.ApplicationError{
 			Type: "worker_lost", Message: "The worker stopped before the activity produced an outcome",
@@ -474,19 +448,23 @@ func (r *Registration) failActivity(ctx context.Context, claim *activityClaim, f
 		LeaseOwner string              `json:"lease_owner"`
 		Failure    failure.Application `json:"failure"`
 	}{AttemptID: claim.AttemptID, LeaseOwner: claim.LeaseOwner, Failure: report}
-	var refusal activityReceiptRefusal
-	err := r.recordActivityWithRefusal(ctx, claim, "fail", "failed", request, &refusal)
-	if request.Failure.Causes != nil && r.resendWithoutCauses(ctx, claim, err, refusal) {
+	receipt := activityReceipt{refusal: &activityReceiptRefusal{}}
+	err := r.recordActivityReceipt(ctx, claim, "fail", "failed", request, &receipt)
+	if request.Failure.Causes != nil && r.resendWithoutCauses(ctx, claim, err, *receipt.refusal) {
 		// The Server recorded nothing. Report the same failure without
 		// the list; the top-level values alone decide retry.
 		request.Failure.Causes = nil
-		err = r.recordActivity(ctx, claim, "fail", "failed", request)
+		err = r.recordActivityReceipt(ctx, claim, "fail", "failed", request, &receipt)
 	}
 	if err == nil && !interrupted && r.logger != nil {
 		attrs := append((&claimedTask{activity: claim}).attrs(), "worker_id", r.workerID, "attempt", claim.AttemptNumber)
-		message := "Go activity failed; its retry policy decides whether it runs again"
-		if report.NonRetryable {
-			message = "Go activity failed and isn't retried"
+		message := "Go activity failed and isn't retried"
+		if receipt.NextAttemptAt != nil {
+			message = "Go activity failed and runs again"
+			attrs = append(attrs, "next_attempt_at", *receipt.NextAttemptAt)
+			if receipt.MaxAttempts != nil {
+				attrs = append(attrs, "max_attempts", *receipt.MaxAttempts)
+			}
 		}
 		r.logger.WarnContext(ctx, message, append(attrs, failureAttrs(failed)...)...)
 	}
@@ -505,8 +483,12 @@ type activityReceipt struct {
 	AttemptID string `json:"activity_attempt_id"`
 	Outcome   string `json:"outcome"`
 	Recorded  bool   `json:"recorded"`
-	refusal   *activityReceiptRefusal
-	closed    closedActivityAttempt
+	// NextAttemptAt is set when a failed activity runs again, and MaxAttempts
+	// when its attempts have a limit.
+	NextAttemptAt *time.Time `json:"next_attempt_at"`
+	MaxAttempts   *int       `json:"max_attempts"`
+	refusal       *activityReceiptRefusal
+	closed        closedActivityAttempt
 }
 
 // closedActivityAttempt is what a stale_attempt refusal says about the
@@ -567,15 +549,15 @@ func (r *Registration) resendWithoutCauses(ctx context.Context, claim *activityC
 }
 
 func (r *Registration) recordActivity(ctx context.Context, claim *activityClaim, action, outcome string, request any) error {
-	return r.recordActivityWithRefusal(ctx, claim, action, outcome, request, nil)
+	return r.recordActivityReceipt(ctx, claim, action, outcome, request, &activityReceipt{})
 }
 
-func (r *Registration) recordActivityWithRefusal(ctx context.Context, claim *activityClaim, action, outcome string, request any, causeRefusal *activityReceiptRefusal) error {
+func (r *Registration) recordActivityReceipt(ctx context.Context, claim *activityClaim, action, outcome string, request any, receipt *activityReceipt) error {
 	operation := action + " activity"
 	path := "/api/worker/activity-tasks/" + url.PathEscape(claim.TaskID) + "/" + action
 	return r.deliverReport(ctx, operation, (&claimedTask{activity: claim}).attrs(), func(ctx context.Context, repeated bool) error {
-		receipt := activityReceipt{refusal: causeRefusal}
-		err := r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, protocolVersion, request, &receipt)
+		*receipt = activityReceipt{refusal: receipt.refusal}
+		err := r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, protocolVersion, request, receipt)
 		if repeated && outcome == "completed" && receipt.alreadyCompleted(claim, err) {
 			return nil
 		}

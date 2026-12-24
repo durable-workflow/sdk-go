@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,39 +19,32 @@ import (
 type stepEvent struct {
 	workflowPatchMarker
 	parallelGroup
-	ConditionClock json.RawMessage `json:"condition_wait_resolution_clock"`
-
 	signalPayload
 	conditionFields
 	childHistory
-	ConditionID          string          `json:"condition_wait_id"`
-	ConditionClockPolicy string          `json:"condition_wait_resolution_clock_policy"`
-	ConditionInputOrder  string          `json:"condition_wait_input_order"`
-	ConditionReopened    bool            `json:"condition_wait_reopened"`
-	ConditionSignalID    string          `json:"workflow_signal_id"`
-	InputReceiptSequence int             `json:"input_receipt_sequence"`
-	UpdateID             string          `json:"update_id"`
-	GroupInputRequired   bool            `json:"grouped_workflow_turn_inputs_required"`
-	TimerKind            string          `json:"timer_kind"`
-	FireAt               time.Time       `json:"fire_at"`
-	Index                int             `json:"sequence"`
-	TimerID              string          `json:"timer_id"`
-	Delay                int64           `json:"delay_seconds"`
-	ActivityID           string          `json:"activity_execution_id"`
-	Activity             string          `json:"activity_type"`
-	AttemptID            string          `json:"activity_attempt_id"`
-	LocalActivity        bool            `json:"local_activity"`
-	ExecutionMode        string          `json:"execution_mode"`
-	Result               json.RawMessage `json:"result"`
-	FailureID            string          `json:"failure_id"`
-	FailureReason        string          `json:"failure_reason"`
-	ExceptionType        string          `json:"exception_type"`
-	ExceptionClass       string          `json:"exception_class"`
-	Message              string          `json:"message"`
-	NonRetryable         bool            `json:"non_retryable"`
-	TimeoutKind          string          `json:"timeout_kind"`
-	CancellationReason   string          `json:"cancellation_reason"`
-	Exception            struct {
+	ConditionID        string          `json:"condition_wait_id"`
+	Occurrence         string          `json:"condition_wait_occurrence_id"`
+	ConditionSignalID  string          `json:"workflow_signal_id"`
+	TimerKind          string          `json:"timer_kind"`
+	FireAt             time.Time       `json:"fire_at"`
+	Index              int             `json:"sequence"`
+	TimerID            string          `json:"timer_id"`
+	Delay              int64           `json:"delay_seconds"`
+	ActivityID         string          `json:"activity_execution_id"`
+	Activity           string          `json:"activity_type"`
+	AttemptID          string          `json:"activity_attempt_id"`
+	LocalActivity      bool            `json:"local_activity"`
+	ExecutionMode      string          `json:"execution_mode"`
+	Result             json.RawMessage `json:"result"`
+	FailureID          string          `json:"failure_id"`
+	FailureReason      string          `json:"failure_reason"`
+	ExceptionType      string          `json:"exception_type"`
+	ExceptionClass     string          `json:"exception_class"`
+	Message            string          `json:"message"`
+	NonRetryable       bool            `json:"non_retryable"`
+	TimeoutKind        string          `json:"timeout_kind"`
+	CancellationReason string          `json:"cancellation_reason"`
+	Exception          struct {
 		Details json.RawMessage `json:"details"`
 		Causes  json.RawMessage `json:"causes"`
 	} `json:"exception"`
@@ -105,12 +97,11 @@ func collectWorkflowSteps(ctx context.Context, history []historyEvent, options r
 }
 
 // recordedWorkflowHistory is the replay projection of a run's history: its
-// authored commands and the signals Native applied while no wait could take
-// them.
+// authored commands, and its signals and updates.
 type recordedWorkflowHistory struct {
-	steps      []replayStep
-	deliveries []*signalDelivery
-	scopes     *scopeHistory
+	steps  []replayStep
+	log    *messageLog
+	scopes *scopeHistory
 }
 
 func collectWorkflowHistory(ctx context.Context, history []historyEvent, options replayOptions) (recordedWorkflowHistory, error) {
@@ -119,14 +110,14 @@ func collectWorkflowHistory(ctx context.Context, history []historyEvent, options
 		return recordedWorkflowHistory{}, err
 	}
 	options.scopeHistory = scopes
-	steps, deliveries, err := collectHistory(ctx, history, options)
+	steps, log, err := collectHistory(ctx, history, options)
 	if err != nil {
 		return recordedWorkflowHistory{}, err
 	}
-	return recordedWorkflowHistory{steps: steps, deliveries: deliveries, scopes: scopes}, nil
+	return recordedWorkflowHistory{steps: steps, log: log, scopes: scopes}, nil
 }
 
-func collectHistory(ctx context.Context, history []historyEvent, options replayOptions) ([]replayStep, []*signalDelivery, error) {
+func collectHistory(ctx context.Context, history []historyEvent, options replayOptions) ([]replayStep, *messageLog, error) {
 	start, err := workflowStartLength(history)
 	if err != nil {
 		return nil, nil, err
@@ -136,25 +127,10 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 		return nil, nil, err
 	}
 	var steps []replayStep
-	var deliveries []*signalDelivery
-	deliveryCursor := 0
+	log := newMessageLog()
 	var timerCancelled bool
 	groupTimers := make(map[int]bool)
-	conditionSignals := make(map[string]*conditionSignal)
-	var buffered []bufferedSignal
-	var conditionGroup *conditionGroupHistory
-	var groupInputRequired bool
-	var embeddedUpdateAdmissions map[string]int
 	closeCleanup := runCloseCleanupStart(history, options.closingTask)
-	barrierCleanup := closeCleanup
-	if options.closedFailure {
-		// Older failed exports can lack a terminal task identity.
-		legacyCleanup := len(history)
-		for legacyCleanup > start && history[legacyCleanup-1].Kind == "ActivityCancelled" {
-			legacyCleanup--
-		}
-		barrierCleanup = min(barrierCleanup, legacyCleanup)
-	}
 	flagPositions := make(map[int]struct{})
 	if flags := options.behaviorFlags; flags != nil {
 		for _, activation := range flags.activations {
@@ -168,9 +144,11 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 		if event.Sequence != i+1 {
 			return nil, nil, errors.New("workflow history sequence is incomplete or reordered")
 		}
-		if i < start {
-			continue
-		}
+	}
+	order := newReplayOrder(history, start)
+	for order.more() {
+		i := order.next()
+		event := history[i]
 		var payload stepEvent
 		if err := json.Unmarshal(event.Payload, &payload); err != nil {
 			return nil, nil, errors.New("invalid workflow history payload")
@@ -181,6 +159,9 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			}
 			event.Recorded = payload.ReusedRecordedAt
 		}
+		if event.Kind == "CancellationScopeOpened" && awaitsSignal(steps) && order.signalFirst(i, steps) {
+			continue
+		}
 		if len(heldRequests) != 0 && payload.Index > len(steps) {
 			steps, heldRequests = append(steps, heldRequests...), nil
 		}
@@ -188,15 +169,11 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			if err != nil {
 				return nil, nil, err
 			}
+			log.keepUnread(steps)
 			continue
 		}
 		if settledByScope(event, steps) || settledByRunCancellation(event, steps) {
 			continue
-		}
-		if event.Kind == "ConditionWaitSatisfied" && !options.readConditionClock {
-			if clock := bytes.TrimSpace(payload.ConditionClock); len(clock) != 0 && !bytes.Equal(clock, []byte("null")) {
-				return nil, nil, &UnsupportedConditionClockError{Sequence: event.Sequence}
-			}
 		}
 		if cancellation := options.cancellation; cancellation != nil {
 			switch event.Sequence {
@@ -207,14 +184,24 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 				if err != nil {
 					return nil, nil, err
 				}
+				log.keepUnread(steps)
 				continue
 			}
 			underRequest := event.CommandID == cancellation.cause.RequestID
+			if underRequest && cancellation.delivery != 0 && event.Sequence > cancellation.delivery && !cancellation.covers(payload.Index) &&
+				(event.Kind == "TimerCancelled" || event.Kind == "ActivityCancelled") {
+				// The cleanup stopped this step. The Server names the request on it all the same.
+				event.CommandID, underRequest = "", false
+			}
 			if event.Kind == "TimerCancelled" && payload.TimerKind == "" && underRequest && cancellation.Kind == "parallel" {
 				if err := cancellation.checkGroupTimer(event, payload, steps, groupTimers); err != nil {
 					return nil, nil, err
 				}
 				groupTimers[payload.Index] = true
+				continue
+			}
+			if event.Kind == "TimerCancelled" && payload.TimerKind == "condition_timeout" && underRequest && cancellation.Kind == "parallel" {
+				// The delivery at the group ends its conditions.
 				continue
 			}
 			if event.Kind == "TimerFired" && groupTimers[payload.Index] {
@@ -235,32 +222,7 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			}
 		}
 		if payload.TimerKind == "condition_timeout" {
-			if conditionGroup != nil {
-				step, err := conditionGroup.match(steps, payload)
-				if err != nil {
-					return nil, nil, err
-				}
-				if err := step.recordConditionTimer(event, payload); err != nil {
-					return nil, nil, err
-				}
-				continue
-			}
-			if payload.Index >= 1 && payload.Index <= len(steps) && steps[payload.Index-1].selectionHistory != nil {
-				if err := steps[payload.Index-1].recordSelectionConditionTimer(event, payload); err != nil {
-					return nil, nil, err
-				}
-				continue
-			}
-			// An update handler can request the wait's scope cancellation
-			// before its timeout fires. The request step follows the wait's.
-			wait := lastOperation(steps)
-			if wait == 0 || payload.Index != wait {
-				return nil, nil, errors.New("condition timer event has no matching wait sequence")
-			}
-			if err := checkTimeoutScope(event, steps[wait-1]); err != nil {
-				return nil, nil, err
-			}
-			if err := steps[wait-1].recordConditionTimer(event, payload); err != nil {
+			if err := recordConditionEvent(event, payload, steps, log); err != nil {
 				return nil, nil, err
 			}
 			continue
@@ -308,21 +270,24 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			if err := recordSelectionCancellation(event, steps); err != nil {
 				return nil, nil, err
 			}
-		case "SelectionCandidateReady":
-			// Native records a candidate only for a selection whose condition
-			// member reads inputs in durable receipt order. Go conditions
-			// don't request that order, so no Go selection reaches it.
-			return nil, nil, errors.New("selection candidate needs a condition_wait_input_order condition, which Go workflows don't author")
-		case "UpdateAccepted", "UpdateApplied", "UpdateCompleted", "UpdateRejected":
-			// The update projection handles outcomes independently of authored
-			// workflow commands.
-			if options.embeddedHistory && event.Kind == "UpdateAccepted" {
-				if embeddedUpdateAdmissions == nil {
-					embeddedUpdateAdmissions = make(map[string]int)
-				}
-				embeddedUpdateAdmissions[payload.UpdateID] = event.Sequence
-			}
+		case "MessageCursorAdvanced", "UpdateRejected":
 			continue
+		case "SignalReceived":
+			if err := log.receiveSignal(event, payload.signalPayload); err != nil {
+				return nil, nil, err
+			}
+		case "SignalApplied":
+			if err := log.applySignal(event, payload.signalPayload, steps); err != nil {
+				return nil, nil, err
+			}
+		case "UpdateAccepted", "UpdateApplied", "UpdateCompleted":
+			if err := log.recordUpdate(event, steps); err != nil {
+				return nil, nil, err
+			}
+		case "ConditionWaitSatisfied":
+			if err := recordConditionEvent(event, payload, steps, log); err != nil {
+				return nil, nil, err
+			}
 		case "ExternalSignalDelivered", "ExternalSignalFailed":
 			if len(steps) == 0 {
 				return nil, nil, errors.New("external signal outcome has no recorded request")
@@ -355,51 +320,21 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 				if err != nil {
 					return nil, nil, err
 				}
-				if selected.base != 0 && payload.ConditionInputOrder != "" {
-					return nil, nil, errors.New("selection condition replay requires unordered wait outcomes")
-				}
-			}
-			if selected.reopen {
-				if payload.Index != len(steps)+1 {
-					return nil, nil, errors.New("reopened selection condition has an unexpected physical wait sequence")
-				}
-				step, err := recordedStep(ctx, event, payload, options.readConditionClock, options.reader)
+				step, err := newConditionStep(payload)
 				if err != nil {
 					return nil, nil, err
 				}
-				step.openedAt = event.Sequence
-				if err := reopenSelectionCondition(steps, selected, &step); err != nil {
+				if continues, err := continueCondition(steps, &step, selected, conditionMember); err != nil {
 					return nil, nil, err
+				} else if continues && payload.Index == len(steps)+1 {
+					step.openedAt = event.Sequence
+					steps = append(steps, step)
+					continue
 				}
-				steps = append(steps, step)
-				continue
+				if conditionMember.base != 0 && !acceptsCondition(steps, conditionMember) {
+					return nil, nil, errors.New("condition group members are outside sequential replay order")
+				}
 			}
-			if conditionMember.base != 0 {
-				if payload.ConditionInputOrder != "" {
-					return nil, nil, errors.New("grouped condition replay requires legacy wait outcomes")
-				}
-				if payload.Index != len(steps)+1 {
-					return nil, nil, errors.New("grouped condition has an unexpected physical wait sequence")
-				}
-				conditionGroup, err = startGroupedCondition(steps, conditionMember, conditionGroup)
-				if err != nil {
-					return nil, nil, err
-				}
-				step, err := recordedStep(ctx, event, payload, options.readConditionClock, options.reader)
-				if err != nil {
-					return nil, nil, err
-				}
-				step.openedAt, step.parallelCondition = event.Sequence, conditionMember
-				if err := conditionGroup.add(steps, step); err != nil {
-					return nil, nil, err
-				}
-				steps = append(steps, step)
-				continue
-			}
-			if conditionGroup != nil && !conditionGroup.complete(steps) {
-				return nil, nil, errors.New("new workflow command precedes the condition group outcome")
-			}
-			conditionGroup = nil
 			var member parallelBarrierMember
 			if event.Kind == "ChildWorkflowScheduled" || event.Kind == "SignalWaitOpened" {
 				kind := "signal"
@@ -433,35 +368,21 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 					}
 				}
 			}
-			if len(steps) != 0 {
-				previous := &steps[len(steps)-1]
-				// A cancelled wait can be followed by durable cleanup work.
-				// Keep the wait open until then to validate a coalesced signal.
-				if previous.cancellation != nil && previous.resolved.IsZero() &&
-					previous.parallelBarrier.base == 0 && previous.selectionHistory == nil {
-					previous.resolved, previous.resolvedAt = previous.cancellation.at, previous.cancellation.delivery
-				}
-			}
+			closeCancelledWait(steps)
 			group, selectionSchedule := nextSelection(steps, selected)
 			if payload.Index != len(steps)+1 || !selectionSchedule ||
-				(selected.base == 0 && !acceptsNextSchedule(steps, member)) {
+				(selected.base == 0 && conditionMember.base == 0 && !acceptsNextSchedule(steps, member)) {
 				return nil, nil, errors.New("commands are outside sequential replay order")
 			}
-			step, err := recordedStep(ctx, event, payload, options.readConditionClock, options.reader)
+			step, err := recordedStep(ctx, event, payload, options.reader)
 			if err != nil {
 				return nil, nil, err
-			}
-			if options.embeddedHistory && step.condition != nil {
-				step.condition.keepTimeoutClock = payload.ConditionInputOrder == "durable_receipt_order"
 			}
 			if step.patch != nil {
 				step.numericVersion = hasNumericVersionFields(event.Payload)
 			}
 			if step.signal != nil {
-				buffered, err = step.takeBufferedSignal(ctx, event, buffered, conditionSignals, options.reader)
-				if err != nil {
-					return nil, nil, err
-				}
+				step.signal.opened, step.signal.openedSequence = event.Recorded, event.Sequence
 			}
 			step.openedAt = event.Sequence
 			if event.Kind == "ActivityScheduled" || event.Kind == "TimerScheduled" || event.Kind == "ChildWorkflowScheduled" ||
@@ -485,9 +406,7 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			if selected.kind == "condition" {
 				group.condition = len(steps) + 1
 			}
-			step.parallelBarrier = member
-			groupInputRequired = groupInputRequired || payload.GroupInputRequired
-			step.requiresGroupInput = groupInputRequired
+			step.parallelBarrier, step.parallelCondition = member, conditionMember
 			if !step.resolved.IsZero() {
 				step.resolvedAt = event.Sequence
 			}
@@ -518,7 +437,7 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			}
 			fallthrough
 		case "ActivityCancellationAcknowledged":
-			if i >= barrierCleanup && payload.CancellationReason == "run_closed" {
+			if i >= closeCleanup && event.Kind == "ActivityCancelled" {
 				if abandoned, err := recordAbandonedCloseCleanup(event, payload, steps); abandoned {
 					if err != nil {
 						return nil, nil, err
@@ -634,156 +553,6 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			if err := steps[payload.Index-1].recordChild(ctx, event, payload, options.reader); err != nil {
 				return nil, nil, err
 			}
-		case "FailureHandled":
-			if !options.embeddedHistory {
-				return nil, nil, fmt.Errorf("workflow history event %q is unsupported by sequential replay", event.Kind)
-			}
-			if len(steps) == 0 || payload.Index != len(steps) {
-				return nil, nil, errors.New("embedded handled failure has no matching child command")
-			}
-			if err := steps[len(steps)-1].recordEmbeddedChildFailureHandled(event, payload.FailureID); err != nil {
-				return nil, nil, err
-			}
-		case "ConditionWaitTimedOut":
-			if !options.embeddedHistory {
-				return nil, nil, fmt.Errorf("workflow history event %q is unsupported by sequential replay", event.Kind)
-			}
-			if len(steps) == 0 || payload.Index != len(steps) {
-				return nil, nil, errors.New("embedded condition timeout has no matching wait sequence")
-			}
-			if err := steps[len(steps)-1].recordEmbeddedConditionTimeout(event, payload); err != nil {
-				return nil, nil, err
-			}
-		case "SignalReceived", "MessageCursorAdvanced", "SignalApplied", "ConditionWaitSatisfied":
-			if cursor, err := streamCursorEvent(event, payload); cursor {
-				// A completion moved a message stream cursor.
-				if err != nil {
-					return nil, nil, err
-				}
-				continue
-			}
-			if event.Kind == "MessageCursorAdvanced" && history[i-1].Kind == "UpdateCompleted" {
-				continue
-			}
-			if conditionGroup != nil && conditionGroup.complete(steps) {
-				// Every member has its outcome, so no wait of the group can
-				// take this signal.
-				conditionGroup = nil
-			}
-			if conditionGroup == nil && event.Kind == "MessageCursorAdvanced" && i+1 < len(history) &&
-				deliveredWithoutWait(steps, history[i+1], conditionSignals) {
-				if err := checkDeliveryCursor(payload, history[i+1], conditionSignals); err != nil {
-					return nil, nil, err
-				}
-				deliveryCursor = event.Sequence
-				continue
-			}
-			if conditionGroup == nil && event.Kind == "SignalApplied" && deliveredWithoutWait(steps, event, conditionSignals) {
-				if deliveryCursor != event.Sequence-1 {
-					return nil, nil, errors.New("signal applied without a wait has no input cursor")
-				}
-				delivery, err := recordSignalDelivery(ctx, event, payload, conditionSignals, options.reader)
-				if err != nil {
-					return nil, nil, err
-				}
-				deliveries = append(deliveries, delivery)
-				buffered = slices.DeleteFunc(buffered, func(receipt bufferedSignal) bool {
-					return receipt.payload.SignalID == payload.SignalID
-				})
-				continue
-			}
-			if event.Kind == "SignalReceived" && conditionGroup == nil && bufferedSignalReceipt(steps, payload.signalPayload) {
-				receipt, err := bufferSignal(event, payload, conditionSignals)
-				if err != nil {
-					return nil, nil, err
-				}
-				buffered = append(buffered, receipt)
-				continue
-			}
-			var next *historyEvent
-			if i+1 < len(history) {
-				next = &history[i+1]
-			}
-			if target := keptSignalStep(steps, event, payload, next); conditionGroup == nil && target >= 0 {
-				if err := steps[target].recordKeptSignal(ctx, event, payload, options.reader); err != nil {
-					return nil, nil, err
-				}
-				if event.Kind == "SignalApplied" {
-					deliveries = append(deliveries, steps[target].signal.keptDelivery(event.Sequence))
-				}
-				continue
-			}
-			if target := selectionSignalStep(steps, event.Kind, payload); conditionGroup == nil && target >= 0 {
-				if err := steps[target].recordSignal(ctx, event, payload, options.reader); err != nil {
-					return nil, nil, err
-				}
-				if event.Kind == "SignalApplied" && steps[target].lostSelection() {
-					// Native applied a signal to a wait that already lost
-					// its selection. The next AwaitSignal of its name takes it.
-					deliveries = append(deliveries, steps[target].signal.delivery(event.Sequence))
-					continue
-				}
-				if !steps[target].resolved.IsZero() {
-					steps[target].resolvedAt = event.Sequence
-				}
-				continue
-			}
-			if len(steps) == 0 {
-				return nil, nil, errors.New("signal event does not have an open wait")
-			}
-			if conditionGroup != nil {
-				if err := conditionGroup.recordSignal(ctx, steps, event, payload, conditionSignals, options.reader); err != nil {
-					return nil, nil, err
-				}
-				continue
-			}
-			if event.Kind == "ConditionWaitSatisfied" && payload.Index >= 1 && payload.Index <= len(steps) &&
-				steps[payload.Index-1].lostSelection() && steps[payload.Index-1].condition != nil {
-				// Native satisfies its latest open condition wait with each
-				// applied signal, including a condition that lost its
-				// selection. The workflow no longer evaluates that condition:
-				// the signal's own application delivers it.
-				if err := steps[payload.Index-1].recordLostConditionWake(payload); err != nil {
-					return nil, nil, err
-				}
-				continue
-			}
-			// An update handler can request a scope's cancellation while
-			// the signal wait is open. The request step follows the wait's.
-			at := lastOperation(steps)
-			if at == 0 {
-				return nil, nil, errors.New("signal event does not have an open wait")
-			}
-			if open := openConditionStep(steps); open >= 0 {
-				at = open + 1
-			}
-			step := &steps[at-1]
-			if step.condition != nil {
-				if event.Kind == "ConditionWaitSatisfied" && payload.Index != at {
-					return nil, nil, errors.New("condition satisfaction has no matching wait sequence")
-				}
-				if options.embeddedHistory && event.Kind == "ConditionWaitSatisfied" &&
-					payload.InputReceiptSequence == 0 && payload.ConditionSignalID == "" && payload.SignalName == "" {
-					receipt, err := embeddedConditionUpdateReceipt(history[:i], embeddedUpdateAdmissions)
-					if err != nil {
-						return nil, nil, err
-					}
-					payload.InputReceiptSequence = receipt
-				}
-				if err := step.recordConditionSignal(ctx, event, payload, conditionSignals, options.reader); err != nil {
-					return nil, nil, err
-				}
-				continue
-			}
-			if event.Kind == "ConditionWaitSatisfied" {
-				return nil, nil, errors.New("condition satisfaction has no matching wait")
-			}
-			if err := step.recordSignal(ctx, event, payload, options.reader); err != nil {
-				return nil, nil, err
-			}
-			if !step.resolved.IsZero() {
-				step.resolvedAt = event.Sequence
-			}
 		default:
 			return nil, nil, fmt.Errorf("workflow history event %q is unsupported by sequential replay", event.Kind)
 		}
@@ -792,71 +561,13 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 	if err := checkSelectionHistory(steps); err != nil {
 		return nil, nil, err
 	}
-	if conditionGroup != nil && (conditionGroup.initial != len(conditionGroup.latest) || conditionGroup.stream != "") {
-		return nil, nil, errors.New("condition group history ends inside a schedule or signal application")
-	}
 	if len(steps) != 0 {
 		group := steps[len(steps)-1].parallelBarrier
 		if group.base != 0 && group.index != group.size-1 {
 			return nil, nil, errors.New("workflow history is missing a scheduled parallel barrier member")
 		}
 	}
-	for _, step := range steps {
-		if step.condition != nil && step.condition.Timeout != nil && step.condition.timerID == "" {
-			return nil, nil, errors.New("recorded timed condition is missing its timer schedule")
-		}
-	}
-	if receipt := options.signal; receipt != nil {
-		if conditionGroup != nil && !conditionGroup.complete(steps) {
-			return steps, deliveries, conditionGroup.bindSignal(steps, receipt, conditionSignals)
-		}
-		if len(steps) == 0 && options.cancellation != nil {
-			return steps, deliveries, nil
-		}
-		for index := range steps {
-			step := &steps[index]
-			if step.selectionHistory != nil && step.signal != nil && step.resolved.IsZero() &&
-				step.signal.event.SignalID == receipt.ID {
-				if !step.lostSelection() {
-					return steps, deliveries, step.acceptClaimedSignal(receipt)
-				}
-				matches, err := sameSignalEnvelope(step.signal.event.Arguments, receipt.Arguments)
-				if err != nil || !matches || step.signal.event.RunID != receipt.Run || step.signal.event.CommandID != receipt.Command {
-					return nil, nil, errors.New("signal claim does not match the received input for its wait")
-				}
-				return steps, append(deliveries, step.signal.delivery(0)), nil
-			}
-		}
-		if delivery, err := claimKeptSignal(steps, receipt); err != nil || delivery != nil {
-			if err != nil {
-				return nil, nil, err
-			}
-			return steps, append(deliveries, delivery), nil
-		}
-		if options.cancellation == nil && !claimHasWait(steps, receipt) {
-			delivery, err := claimSignalDelivery(receipt, conditionSignals)
-			if err != nil {
-				return nil, nil, err
-			}
-			return steps, append(deliveries, delivery), nil
-		}
-		step := &steps[len(steps)-1]
-		if open := openConditionStep(steps); open >= 0 {
-			step = &steps[open]
-		}
-		if step.condition != nil {
-			cancel := options.cancellation
-			resolvesWait := cancel == nil || (cancel.delivery != 0 && step.cancellation == nil)
-			return steps, deliveries, step.acceptConditionSignal(receipt, conditionSignals, resolvesWait)
-		}
-		if options.cancellation != nil {
-			return steps, deliveries, nil
-		}
-		if err := step.acceptClaimedSignal(receipt); err != nil {
-			return nil, nil, err
-		}
-	}
-	return steps, deliveries, nil
+	return steps, log, nil
 }
 
 func workflowStartLength(history []historyEvent) (int, error) {
@@ -910,23 +621,19 @@ func readRedriveStart(event historyEvent) (*redriveStart, error) {
 	return &start, nil
 }
 
-func recordedStep(ctx context.Context, event historyEvent, payload stepEvent, readConditionClock bool, reader replayPayloadReader) (replayStep, error) {
+func recordedStep(ctx context.Context, event historyEvent, payload stepEvent, reader replayPayloadReader) (replayStep, error) {
 	kind := event.Kind
 	if kind == "VersionMarkerRecorded" {
 		return recordedPatchMarker(event, &payload.workflowPatchMarker)
 	}
 	if kind == "ConditionWaitOpened" {
-		if payload.ConditionClockPolicy != "" &&
-			(!readConditionClock || payload.ConditionClockPolicy != "task_start_v1" || payload.Occurrence == "") {
-			return replayStep{}, &UnsupportedConditionClockError{Sequence: event.Sequence}
-		}
 		return newConditionStep(payload)
 	}
 	if kind == "SignalWaitOpened" {
 		if payload.WaitID == "" || payload.SignalName == "" {
 			return replayStep{}, errors.New("invalid recorded signal wait")
 		}
-		return replayStep{id: payload.WaitID, signal: &signalStep{index: payload.Index, name: payload.SignalName}}, nil
+		return replayStep{id: payload.WaitID, signal: &signalStep{name: payload.SignalName}}, nil
 	}
 	if kind == "SideEffectRecorded" {
 		return recordedSideEffect(ctx, event, payload.Result, reader)
@@ -961,7 +668,7 @@ func recordedStep(ctx context.Context, event historyEvent, payload stepEvent, re
 	}
 	protected := reader.codec.Protector != nil
 	if protected {
-		if err := checkProtectedActivityMode(event, payload); err != nil {
+		if err := reader.checkProtectedActivityMode(event, payload); err != nil {
 			return replayStep{}, err
 		}
 	}
@@ -1006,7 +713,7 @@ func (step *replayStep) record(ctx context.Context, event historyEvent, payload 
 		return errors.New("activity lifecycle event differs from its schedule")
 	}
 	if reader.codec.Protector != nil {
-		if err := checkProtectedActivityMode(event, payload); err != nil {
+		if err := reader.checkProtectedActivityMode(event, payload); err != nil {
 			return err
 		}
 	}
@@ -1065,7 +772,13 @@ func (step *replayStep) record(ctx context.Context, event historyEvent, payload 
 	return nil
 }
 
-func checkProtectedActivityMode(event historyEvent, payload stepEvent) error {
+// checkProtectedActivityMode refuses a recorded local activity, which a
+// protected worker never runs. With AllowPlainRead, it can come from before
+// protection was turned on.
+func (reader replayPayloadReader) checkProtectedActivityMode(event historyEvent, payload stepEvent) error {
+	if reader.codec.AllowPlainRead {
+		return nil
+	}
 	if payload.LocalActivity || (payload.ExecutionMode != "" && payload.ExecutionMode != "remote") {
 		return &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence,
 			cause: &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported, Message: "protected replay requires an ordinary remote activity"}}
@@ -1111,7 +824,7 @@ func recordedApplicationFailure(event historyEvent, payload stepEvent, operation
 	}
 	var details any
 	if raw := payload.Exception.Details; len(raw) != 0 && !bytes.Equal(raw, []byte("null")) {
-		if reader.codec.Protector != nil {
+		if reader.codec.Protector != nil && !reader.codec.AllowPlainRead {
 			return nil, &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence, cause: unsupportedFailureDetails()}
 		}
 		var envelope avroEnvelope
@@ -1140,7 +853,7 @@ func reusedActivityStep(ctx context.Context, event historyEvent, payload stepEve
 		return replayStep{}, errors.New("reused activity is outside sequential replay order")
 	}
 	if reader.codec.Protector != nil {
-		if err := checkProtectedActivityMode(event, payload); err != nil {
+		if err := reader.checkProtectedActivityMode(event, payload); err != nil {
 			return replayStep{}, err
 		}
 	}

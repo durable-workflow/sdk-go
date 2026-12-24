@@ -28,13 +28,11 @@ var (
 
 type avroJSONWorkerServer struct {
 	t *testing.T
-	// advertise lists the v1 responses descriptor in discovery; confirm lists
-	// it in the registration reply, and listFlag echoes the offered flags in
-	// the reply's capabilities. advertiseV2 and confirmV2 do the same for
-	// the v2 descriptor, with v2Version as its version (2 when zero).
+	// advertise lists the responses descriptor in discovery, with version (2
+	// when zero). confirm lists it in the registration reply, and listFlag
+	// echoes the offered flags in the reply's capabilities.
 	advertise, confirm, listFlag bool
-	advertiseV2, confirmV2       bool
-	v2Version                    int
+	version                      int
 	ingress                      bool
 
 	mu       sync.Mutex
@@ -63,12 +61,9 @@ func (s *avroJSONWorkerServer) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	s.record(r.URL.Path, body)
 	switch r.URL.Path {
 	case "/api/cluster/info":
-		serverCapabilities := map[string]any{"worker_deregistration_fencing": map[string]bool{"supported": true}}
+		serverCapabilities := map[string]any{}
 		if s.advertise {
-			serverCapabilities[transport.AvroJSONWorkflowTaskResponses] = avroJSONDescriptor
-		}
-		if s.advertiseV2 {
-			serverCapabilities[transport.AvroJSONWorkflowTaskResponsesV2] = s.descriptorV2()
+			serverCapabilities[transport.AvroJSONWorkflowTaskResponsesV2] = s.descriptor()
 		}
 		capabilities := map[string]any{}
 		if s.ingress {
@@ -76,6 +71,7 @@ func (s *avroJSONWorkerServer) ServeHTTP(w http.ResponseWriter, r *http.Request)
 			capabilities[transport.AvroJSONWorkflowWorkerInput] = avroJSONDescriptor
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
+			"version":         minimumServerVersion,
 			"capabilities":    capabilities,
 			"worker_protocol": map[string]any{"version": protocolVersion, "server_capabilities": serverCapabilities},
 		})
@@ -94,10 +90,7 @@ func (s *avroJSONWorkerServer) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		receipt["worker_id"] = offer.WorkerID
 		reply := map[string]any{}
 		if s.confirm {
-			reply[transport.AvroJSONWorkflowTaskResponses] = avroJSONDescriptor
-		}
-		if s.confirmV2 {
-			reply[transport.AvroJSONWorkflowTaskResponsesV2] = s.descriptorV2()
+			reply[transport.AvroJSONWorkflowTaskResponsesV2] = s.descriptor()
 		}
 		receipt["server_capabilities"] = reply
 		if s.listFlag {
@@ -115,11 +108,11 @@ func (s *avroJSONWorkerServer) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	}
 }
 
-func (s *avroJSONWorkerServer) descriptorV2() map[string]any {
-	if s.v2Version == 0 {
+func (s *avroJSONWorkerServer) descriptor() map[string]any {
+	if s.version == 0 {
 		return avroJSONDescriptorV2
 	}
-	return map[string]any{"supported": true, "version": s.v2Version}
+	return map[string]any{"supported": true, "version": s.version}
 }
 
 func avroJSONWorkflowRegistry(t *testing.T, withActivity bool) *Registry {
@@ -141,40 +134,29 @@ func avroJSONWorkflowRegistry(t *testing.T, withActivity bool) *Registry {
 }
 
 func TestAvroJSONWorkflowTaskResponsesNegotiation(t *testing.T) {
-	const v1, v2 = transport.AvroJSONWorkflowTaskResponses, transport.AvroJSONWorkflowTaskResponsesV2
+	const flag = transport.AvroJSONWorkflowTaskResponsesV2
 	for _, test := range []struct {
 		name                        string
 		optIn, workflows, protected bool
 		server                      *avroJSONWorkerServer
-		offered                     string
-		kept                        bool
+		offered, kept               bool
 	}{
-		{name: "v2 confirmed", optIn: true, workflows: true, offered: v2, kept: true,
-			server: &avroJSONWorkerServer{advertise: true, confirm: true, advertiseV2: true, confirmV2: true, listFlag: true}},
-		{name: "v2 only", optIn: true, workflows: true, offered: v2, kept: true,
-			server: &avroJSONWorkerServer{advertiseV2: true, confirmV2: true, listFlag: true}},
-		{name: "v2 reply without the v2 descriptor", optIn: true, workflows: true, offered: v2,
-			server: &avroJSONWorkerServer{advertise: true, confirm: true, advertiseV2: true, listFlag: true}},
-		{name: "v2 reply without the flag", optIn: true, workflows: true, offered: v2,
-			server: &avroJSONWorkerServer{advertise: true, confirm: true, advertiseV2: true, confirmV2: true}},
-		{name: "v2 descriptor with version 1", optIn: true, workflows: true, offered: v1, kept: true,
-			server: &avroJSONWorkerServer{advertise: true, confirm: true, advertiseV2: true, confirmV2: true, v2Version: 1, listFlag: true}},
-		{name: "v2 descriptor with version 3", optIn: true, workflows: true,
-			server: &avroJSONWorkerServer{advertiseV2: true, confirmV2: true, v2Version: 3, listFlag: true}},
-		{name: "v1 confirmed", optIn: true, workflows: true, offered: v1, kept: true,
+		{name: "confirmed", optIn: true, workflows: true, offered: true, kept: true,
 			server: &avroJSONWorkerServer{advertise: true, confirm: true, listFlag: true}},
-		{name: "v1 reply without the descriptor", optIn: true, workflows: true, offered: v1,
-			server: &avroJSONWorkerServer{advertise: true, confirmV2: true, listFlag: true}},
-		{name: "v1 reply without the flag", optIn: true, workflows: true, offered: v1,
+		{name: "reply without the descriptor", optIn: true, workflows: true, offered: true,
+			server: &avroJSONWorkerServer{advertise: true, listFlag: true}},
+		{name: "reply without the flag", optIn: true, workflows: true, offered: true,
 			server: &avroJSONWorkerServer{advertise: true, confirm: true}},
+		{name: "another version", optIn: true, workflows: true,
+			server: &avroJSONWorkerServer{advertise: true, confirm: true, version: 3, listFlag: true}},
 		{name: "not advertised", optIn: true, workflows: true,
-			server: &avroJSONWorkerServer{confirm: true, confirmV2: true, listFlag: true}},
+			server: &avroJSONWorkerServer{confirm: true, listFlag: true}},
 		{name: "not opted in", workflows: true,
-			server: &avroJSONWorkerServer{advertise: true, confirm: true, advertiseV2: true, confirmV2: true, listFlag: true}},
+			server: &avroJSONWorkerServer{advertise: true, confirm: true, listFlag: true}},
 		{name: "activity worker", optIn: true,
-			server: &avroJSONWorkerServer{advertise: true, confirm: true, advertiseV2: true, confirmV2: true, listFlag: true}},
+			server: &avroJSONWorkerServer{advertise: true, confirm: true, listFlag: true}},
 		{name: "payload protection", optIn: true, workflows: true, protected: true,
-			server: &avroJSONWorkerServer{advertise: true, confirm: true, advertiseV2: true, confirmV2: true, listFlag: true}},
+			server: &avroJSONWorkerServer{advertise: true, confirm: true, listFlag: true}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			fake := test.server
@@ -206,15 +188,8 @@ func TestAvroJSONWorkflowTaskResponsesNegotiation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// At most one responses flag, and only the one expected.
-			var offered []string
-			for _, flag := range fake.offered {
-				if flag == v1 || flag == v2 {
-					offered = append(offered, flag)
-				}
-			}
-			if want := []string{test.offered}; (test.offered == "" && len(offered) != 0) || (test.offered != "" && !slices.Equal(offered, want)) {
-				t.Fatalf("offered %v, want %q (%v)", offered, test.offered, fake.offered)
+			if slices.Contains(fake.offered, flag) != test.offered {
+				t.Fatalf("offered %v, want the flag %t", fake.offered, test.offered)
 			}
 			pollPath := workflowTaskPath + "/poll"
 			if test.workflows {
@@ -275,7 +250,7 @@ func readAvroJSON(t *testing.T, raw json.RawMessage) string {
 }
 
 func TestAvroJSONWorkerRunsAWorkflowAndAnActivity(t *testing.T) {
-	fake := &avroJSONWorkerServer{t: t, advertise: true, confirm: true, advertiseV2: true, confirmV2: true, listFlag: true, ingress: true}
+	fake := &avroJSONWorkerServer{t: t, advertise: true, confirm: true, listFlag: true, ingress: true}
 	claim := newWorkflowClaimFixture(t)
 	claim.LeaseOwner = "fixture-worker"
 	// The Server projects the bare start input as an Avro JSON envelope.
@@ -451,8 +426,5 @@ func TestActivityScheduleMatchesEqualArgumentsInAnyMapOrder(t *testing.T) {
 	}
 	if check(encodeHistoryValue(t, []any{map[string]int64{"a": 1, "b": 3}})) == nil {
 		t.Fatal("different arguments matched")
-	}
-	if recorded.matches("example.other", workflowcontext.ActivityOptions{}) {
-		t.Fatal("a different activity matched")
 	}
 }

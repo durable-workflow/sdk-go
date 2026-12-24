@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -19,7 +20,7 @@ func TestWorkerSessionOptionsDefaultsAndCanonicalForm(t *testing.T) {
 		ID: "render:1", Requirements: []string{"codec:av1", "gpu:l4"}, LeaseSeconds: 120, TTLSeconds: 1800,
 		MaxConcurrentActivities: 1, CreateIfMissing: true, AllowReacquireAfterFailure: true,
 	}
-	if !prepared.WorkerSession.Equal(want) {
+	if !reflect.DeepEqual(prepared.WorkerSession, want) {
 		t.Fatalf("prepared session = %+v", prepared.WorkerSession)
 	}
 	prepared, err = ActivityOptions{TaskQueue: "gpu", WorkerSession: &WorkerSessionOptions{
@@ -56,33 +57,6 @@ func TestWorkerSessionOptionsAreValidated(t *testing.T) {
 	} {
 		if _, err := options.prepare(); err == nil || !strings.Contains(err.Error(), "worker session") {
 			t.Errorf("%s: prepare = %v", name, err)
-		}
-	}
-}
-
-func TestWorkerSessionEquality(t *testing.T) {
-	base := workflowcontext.WorkerSession{ID: "s", Requirements: []string{"a"}, LeaseSeconds: 1, TTLSeconds: 2, MaxConcurrentActivities: 1}
-	same := base
-	same.Requirements = []string{"a"}
-	if !base.Equal(&same) || (*workflowcontext.WorkerSession)(nil).Equal(&base) || !(*workflowcontext.WorkerSession)(nil).Equal(nil) {
-		t.Fatal("session equality")
-	}
-	for _, change := range []func(*workflowcontext.WorkerSession){
-		func(s *workflowcontext.WorkerSession) { s.ID = "t" },
-		func(s *workflowcontext.WorkerSession) { s.Queue = "q" },
-		func(s *workflowcontext.WorkerSession) { s.Requirements = []string{"b"} },
-		func(s *workflowcontext.WorkerSession) { s.Requirements = nil },
-		func(s *workflowcontext.WorkerSession) { s.LeaseSeconds = 3 },
-		func(s *workflowcontext.WorkerSession) { s.TTLSeconds = 3 },
-		func(s *workflowcontext.WorkerSession) { s.MaxConcurrentActivities = 3 },
-		func(s *workflowcontext.WorkerSession) { s.CreateIfMissing = true },
-		func(s *workflowcontext.WorkerSession) { s.AllowReacquireAfterFailure = true },
-	} {
-		changed := base
-		changed.Requirements = []string{"a"}
-		change(&changed)
-		if base.Equal(&changed) {
-			t.Fatalf("changed session %+v equals %+v", changed, base)
 		}
 	}
 }

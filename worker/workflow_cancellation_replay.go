@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"time"
 
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
@@ -65,6 +66,7 @@ type cancellationReplay struct {
 	at           time.Time
 	deliveryID   string
 	deliveryTask cancellationTask
+	outcome      string // of the cleanup, in an export of a closed run
 	// scopeRefused is the sequence at which the Server refused this claim a
 	// new scope because of the request.
 	scopeRefused int
@@ -106,26 +108,85 @@ func readCancellationReplay(bundle *exportedHistoryBundle, history []historyEven
 		(len(output.Data) != 0 && string(output.Data) != "null") {
 		return nil, errors.New("cancelled workflow export has an unexpected output")
 	}
-	cancel, err := readCancellationHistory(history, bundle.Workflow.RunID)
-	if err != nil {
-		return nil, err
-	}
-	if cancel == nil || cancel.delivery == 0 || terminal.Sequence <= cancel.delivery || terminal.Recorded.Before(cancel.at) {
-		return nil, errors.New("cancelled workflow history is missing its recorded delivery")
-	}
 	closed, err := decodeCancellationEvent(terminal, bundle.Workflow.RunID)
 	if err != nil {
 		return nil, err
 	}
+	if stopped, found := closed.closedByServer(); found {
+		return nil, stopped
+	}
+	cancel, err := readCancellationHistory(history, bundle.Workflow.RunID)
+	if err != nil {
+		return nil, err
+	}
+	if cancel == nil {
+		return nil, errors.New("cancelled workflow history is missing its recorded delivery")
+	}
 	cleanup := closed.Cleanup
 	cause := cancel.cause
-	if closed.CommandID != cause.RequestID || cleanup.Outcome != "completed" || cleanup.ID != cause.RequestID ||
-		cleanup.Delivery != cancel.deliveryID || cleanup.Operation != cancel.Operation ||
-		!cleanup.Deadline.Equal(cause.CleanupDeadline) || cleanup.FinishedAt.Before(cancel.at) ||
+	cancel.outcome = cleanup.Outcome
+	delivery, deliveryID, operation, at := cancel.delivery, cancel.deliveryID, cancel.Operation, cancel.at
+	if delivery == 0 {
+		delivery, deliveryID, operation, at = deliveryInScope(history, cause.RequestID)
+	}
+	if delivery == 0 || terminal.Sequence <= delivery || terminal.Recorded.Before(at) {
+		return nil, errors.New("cancelled workflow history is missing its recorded delivery")
+	}
+	if cleanup.Outcome == "" || closed.CommandID != cause.RequestID || cleanup.ID != cause.RequestID ||
+		cleanup.Delivery != deliveryID || cleanup.Operation != operation ||
+		!cleanup.Deadline.Equal(cause.CleanupDeadline) || cleanup.FinishedAt.Before(at) ||
 		!cleanup.FinishedAt.Before(cause.CleanupDeadline) || terminal.Recorded.Before(cleanup.FinishedAt) {
 		return nil, errors.New("workflow cancellation outcome does not confirm the recorded delivery")
 	}
 	return cancel, nil
+}
+
+// deliveryInScope finds where a workflow that waited in a scope got the run's
+// cancellation: the sequence, ID, operation and time of that event.
+func deliveryInScope(history []historyEvent, requestID string) (int, string, int, time.Time) {
+	for _, event := range history {
+		if event.Kind != scopeDeliveredEvent {
+			continue
+		}
+		var payload scopeEventPayload
+		var context scopedContext
+		if json.Unmarshal(event.Payload, &payload) != nil || json.Unmarshal(payload.Cancellation, &context) != nil {
+			continue // readScopeHistory refuses it.
+		}
+		for _, entry := range context.Lineage {
+			if entry.ScopeID == rootScope && entry.RequestID == requestID {
+				return event.Sequence, event.ID, payload.Sequence, event.Recorded
+			}
+		}
+	}
+	return 0, "", 0, time.Time{}
+}
+
+// cleanupFailed is the outcome of a cleanup that returned an error.
+const cleanupFailed = "failed"
+
+// cancelledByServer says that the Server closed a cancelled run, for example
+// when the time for the cleanup was over, so there is no workflow outcome to
+// compare. An outcome that this SDK doesn't know is treated in the same way.
+type cancelledByServer struct{ at time.Time }
+
+// closedByServer reports whether event, a WorkflowCancelled, is such a close.
+func (event cancellationHistoryEvent) closedByServer() (cancelledByServer, bool) {
+	outcome := event.Cleanup.Outcome
+	return cancelledByServer{event.Cleanup.FinishedAt}, outcome != "" && outcome != "completed" && outcome != cleanupFailed
+}
+
+func (cancelledByServer) Error() string { return "workflow cancelled without a workflow outcome" }
+
+// before drops the stops of the run's open work, which the Server recorded
+// when it closed the run.
+func (closed cancelledByServer) before(history []historyEvent) []historyEvent {
+	end := len(history)
+	for end > 0 && !closed.at.IsZero() && !history[end-1].Recorded.Before(closed.at) &&
+		(history[end-1].Kind == "TimerCancelled" || history[end-1].Kind == "ActivityCancelled") {
+		end--
+	}
+	return history[:end]
 }
 
 func readCancellationHistory(history []historyEvent, runID string) (*cancellationReplay, error) {
@@ -260,7 +321,7 @@ func (cancel *cancellationReplay) bind(steps []replayStep, timerCancelled bool, 
 		return nil, errors.New("workflow cancellation cancelled a timer outside its recorded boundary")
 	}
 	if len(steps)+1 == cancel.Operation && !timerCancelled {
-		if len(steps) != 0 && steps[len(steps)-1].resolved.IsZero() {
+		if len(steps) != 0 && !settledBeforeNext(steps) {
 			return nil, errors.New("workflow cancellation skipped an earlier pending operation")
 		}
 		return append(steps, replayStep{
@@ -278,7 +339,7 @@ func (cancel *cancellationReplay) bind(steps []replayStep, timerCancelled bool, 
 	if cancel.Kind == "timer" && !timerCancelled && step.resolvedAt == 0 {
 		return nil, errors.New("workflow cancellation did not settle its recorded timer")
 	}
-	if wait := step.condition; wait != nil && wait.Timeout != nil && !timerCancelled && !wait.fired && !wait.cancelled {
+	if wait := step.condition; wait != nil && wait.Timeout != nil && wait.timerID != "" && !timerCancelled && !wait.fired && !wait.timerCancelled {
 		return nil, errors.New("workflow cancellation did not settle its recorded condition timeout")
 	}
 	if step.activity != nil {
@@ -300,7 +361,7 @@ func (cancel *cancellationReplay) bind(steps []replayStep, timerCancelled bool, 
 // records the delivery, and the group's wait returns the cancellation.
 func (cancel *cancellationReplay) bindGroup(steps []replayStep, groupTimers map[int]bool) ([]replayStep, error) {
 	if len(steps)+1 == cancel.Operation {
-		if len(groupTimers) != 0 || (len(steps) != 0 && !settledBeforeGroup(steps)) {
+		if len(groupTimers) != 0 || (len(steps) != 0 && !settledBeforeNext(steps)) {
 			return nil, errors.New("workflow cancellation skipped an earlier pending operation")
 		}
 		return append(steps, replayStep{
@@ -308,27 +369,28 @@ func (cancel *cancellationReplay) bindGroup(steps []replayStep, groupTimers map[
 			openedAt: cancel.delivery, resolvedAt: cancel.delivery, resolved: cancel.at,
 		}), nil
 	}
-	end := cancel.Operation + cancel.Span - 1
-	if len(steps) != end {
+	first := cancel.Operation - 1
+	if first >= len(steps) || first+groupSpan(steps, first, cancel.Span) != len(steps) {
 		return nil, errors.New("workflow cancellation does not follow the recorded command order")
 	}
-	members := steps[cancel.Operation-1 : end]
-	first := members[0]
-	group := first.selectionHistory
+	members := steps[first:]
+	group := members[0].selectionHistory
 	allResolved := true
 	for index := range members {
 		step := &members[index]
 		member := step.parallelBarrier
 		inGroup := member.base == cancel.Operation && member.size == cancel.Span && member.index == index
 		if group != nil {
-			inGroup = cancel.Span == selectionSize && step.selectionHistory == group &&
-				step.selection.base == cancel.Operation && step.selection.index == index
+			inGroup = step.selectionHistory == group && step.selection.base == cancel.Operation && step.selection.size == cancel.Span
+		} else if condition := step.parallelCondition; condition.base != 0 {
+			inGroup = condition.base == cancel.Operation && condition.size == cancel.Span
 		}
 		if !inGroup || step.cancellation != nil {
 			return nil, errors.New("workflow cancellation delivery does not match its pending group")
 		}
 		before := step.resolvedAt != 0 && step.resolvedAt < cancel.request
-		allResolved = allResolved && before
+		// A wait that Server 3.76.0 opened again goes on in a later step.
+		allResolved = allResolved && (before || step.condition != nil && step.condition.next != 0)
 		if before && step.activity != nil && step.activity.failure != nil {
 			return nil, errors.New("workflow cancellation was delivered to a group that had already failed")
 		}
@@ -345,6 +407,7 @@ func (cancel *cancellationReplay) bindGroup(steps []replayStep, groupTimers map[
 			if err := step.validateChildCancellation(); err != nil {
 				return nil, err
 			}
+		case step.condition != nil || step.signal != nil:
 		case !groupTimers[cancel.Operation+index]:
 			return nil, errors.New("workflow cancellation did not settle its recorded group timer")
 		}
@@ -358,18 +421,32 @@ func (cancel *cancellationReplay) bindGroup(steps []replayStep, groupTimers map[
 	return steps, nil
 }
 
-// settledBeforeGroup reports whether the last recorded operation finished
-// before a group that a cancellation delivery stopped before it scheduled.
-func settledBeforeGroup(steps []replayStep) bool {
+// groupSpan is the number of steps of the group that starts at the index
+// first, with the waits that Server 3.76.0 opened again.
+func groupSpan(steps []replayStep, first, size int) int {
+	switch {
+	case steps[first].selectionHistory != nil && first+size <= len(steps):
+		return selectionSpan(steps, first)
+	case steps[first].parallelCondition.base != 0:
+		return conditionGroupEnd(steps, first) - first
+	}
+	return size
+}
+
+// settledBeforeNext reports whether the last recorded operation finished
+// before the one that a cancellation delivery stopped before it scheduled. A
+// race has finished once it's decided, also if its loser is still open.
+func settledBeforeNext(steps []replayStep) bool {
 	return acceptsNextSchedule(steps, parallelBarrierMember{})
 }
 
 // checkGroupTimer validates a timer member that Native cancelled under the
 // request while delivering at its parallel group or selection.
 func (cancel *cancellationReplay) checkGroupTimer(event historyEvent, payload stepEvent, steps []replayStep, cancelled map[int]bool) error {
+	first := cancel.Operation - 1
 	if event.Sequence <= cancel.request || cancel.delivery == 0 || event.Sequence >= cancel.delivery ||
 		event.CommandID != cancel.cause.RequestID || !cancel.covers(payload.Index) ||
-		len(steps) != cancel.Operation+cancel.Span-1 || cancelled[payload.Index] ||
+		first >= len(steps) || len(steps) != first+groupSpan(steps, first, cancel.Span) || cancelled[payload.Index] ||
 		event.Recorded.IsZero() || event.Recorded.After(cancel.at) {
 		return errors.New("group timer cancellation is outside its recorded delivery boundary")
 	}
@@ -395,7 +472,10 @@ func (cancel *cancellationReplay) checkTimer(event historyEvent, payload stepEve
 	}
 	step := &steps[len(steps)-1]
 	if cancel.Kind == "condition" && payload.TimerKind == "condition_timeout" {
-		return step.validateCancelledConditionTimeout(payload)
+		if step.condition == nil || step.id != payload.ConditionID || step.condition.timerID != payload.TimerID || step.resolvedAt != 0 {
+			return errors.New("workflow timer cancellation differs from its recorded condition timeout")
+		}
+		return nil
 	}
 	if cancel.Kind != "timer" || payload.TimerKind != "" || step.kind() != "timer" || step.id != payload.TimerID || step.delay != payload.Delay ||
 		step.timerFireAt.IsZero() || !step.timerFireAt.Equal(payload.FireAt) || step.resolvedAt != 0 {
@@ -438,20 +518,47 @@ func (r *workflowReplay) cancellationAtWait(step replayStep) error {
 	if step.cancellation != nil {
 		return r.replayCancellation(step.cancellation)
 	}
-	if r.observedRequest != 0 && r.cursor == len(r.steps)-1 && step.resolvedAt >= r.observedRequest {
+	if r.observedRequest != 0 && r.cursor == len(r.steps)-1 && step.resolvedAt != 0 && !step.passed(r.observedRequest) {
 		// The operation ended after the request, so the workflow gets the
 		// cancellation there and not the outcome.
 		return r.yield(nil)
 	}
-	if r.cancellation != nil && (step.resolvedAt == 0 || step.resolvedAt >= r.cancellation.request) {
+	if r.cancellation != nil && !step.passed(r.cancellation.request) && !r.wentOn() {
 		return r.requestCancellation(step.cancellationKind())
 	}
 	return nil
 }
 
+// passed reports whether the workflow has left the step, for a cancellation
+// that was requested at the given place in history. That's so when the step
+// ended before. A condition and a local activity end in the workflow's own
+// task, which goes on from there, also when the request arrives during that
+// task.
+func (step replayStep) passed(request int) bool {
+	if step.resolvedAt == 0 || step.resolvedAt < request {
+		return step.resolvedAt != 0
+	}
+	if step.activity != nil {
+		return step.activity.local && (step.activity.resultSequence != 0 || step.activity.failure != nil)
+	}
+	return step.condition != nil && !step.condition.fired && step.waitStop == nil
+}
+
+// wentOn reports whether a later step is recorded, so that the workflow has
+// left the one at the cursor. A Server before 3.77.0 applied a signal at the
+// end of a task, and so could record it after a request that the workflow had
+// yet to see. A scope's cancel request doesn't count: an update handler can
+// record it while the workflow waits.
+func (r *workflowReplay) wentOn() bool {
+	return slices.ContainsFunc(r.steps[r.cursor+1:], func(step replayStep) bool { return step.scopeStep == nil || !step.scopeStep.request })
+}
+
 func (r *workflowReplay) requestCancellation(kind string) error {
 	if r.cancellation == nil || r.cancellation.delivery != 0 {
 		return nil
+	}
+	if err := r.runMessages(len(r.steps)-r.cursor, 0); err != nil {
+		return err
 	}
 	// A newly authored prefix must commit before the Server can acknowledge
 	// a cancellation at a later operation. The next claim can replay it.
@@ -466,6 +573,9 @@ func (r *workflowReplay) requestCancellation(kind string) error {
 func (r *workflowReplay) requestGroupCancellation(base, span int) error {
 	if r.cancellation == nil || r.cancellation.delivery != 0 {
 		return nil
+	}
+	if err := r.runMessages(len(r.steps)-r.cursor, 0); err != nil {
+		return err
 	}
 	if len(r.prefix) == 0 {
 		r.cancellationIntent = &cancellationBoundary{Operation: base, Kind: "parallel", Span: span}
@@ -522,14 +632,12 @@ func (r *workflowReplay) groupCancellation(base, span int, source workflowcontex
 		r.fault = mismatch
 		return true, mismatch
 	}
-	steps := span
-	if r.steps[r.cursor].cancelledBeforeSchedule {
-		steps = 1
+	steps := 1
+	if !r.steps[r.cursor].cancelledBeforeSchedule {
+		steps = groupSpan(r.steps, r.cursor, span)
 	}
-	for range steps {
-		if err := r.advance(cancel.at); err != nil {
-			return true, err
-		}
+	if err := r.advanceBy(steps, cancel.at); err != nil {
+		return true, err
 	}
 	r.cancellationApplied = true
 	return true, cancel.cause
@@ -545,14 +653,51 @@ func (r *workflowReplay) replayCancellation(cancel *cancellationReplay) error {
 
 func matchCancelledReplay(replayed replayResult, cancelled *cancellationReplay, sequence int, source workflowcontext.Source) error {
 	if replayed.err != nil {
-		if replayed.workflowReturnedError && errors.Is(replayed.err, cancelled.cause) {
+		clean := onlyCancelled(replayed.err)
+		if cancelled.outcome != cleanupFailed {
+			// Server 3.76.0 records an error that joins the cancellation as completed.
+			clean = clean || errors.Is(replayed.err, cancelled.cause)
+		}
+		if !replayed.workflowReturnedError || !clean && cancelled.outcome != cleanupFailed {
+			return replayed.err
+		}
+		if !clean || cancelled.outcome != cleanupFailed {
 			return nil
 		}
-		return replayed.err
 	}
-	if replayed.command == nil || replayed.command.Type != "complete_workflow" {
+	if cancelled.outcome == cleanupFailed {
+		return shapeMismatch(sequence, "workflow cancellation cleanup", "different workflow outcome",
+			"recorded_command_mismatch", "workflow finished the cleanup that its history records as failed", source)
+	}
+	// The Server closes a cancelled run that continues as new as cancelled.
+	if replayed.command == nil || (replayed.command.Type != "complete_workflow" && replayed.command.Type != "continue_as_new") {
 		return shapeMismatch(sequence, "workflow cancellation cleanup", "different workflow outcome",
 			"recorded_command_mismatch", "workflow did not finish its recorded cancellation cleanup", source)
 	}
 	return nil
+}
+
+// onlyCancelled reports whether err is the cancellation of the run or of a
+// scope, also when it's wrapped. An error that joins it with another one, such
+// as a refund that failed, is a failed cleanup, and so is a saga whose
+// compensation failed.
+func onlyCancelled(err error) bool {
+	for err != nil {
+		if _, found := err.(*workflow.CancellationError); found {
+			return true
+		}
+		if _, found := err.(*workflow.SagaCompensationError); found {
+			return false
+		}
+		if joined, found := err.(interface{ Unwrap() []error }); found {
+			for _, member := range joined.Unwrap() {
+				if !onlyCancelled(member) {
+					return false
+				}
+			}
+			return len(joined.Unwrap()) != 0
+		}
+		err = errors.Unwrap(err)
+	}
+	return false
 }

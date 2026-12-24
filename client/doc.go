@@ -21,14 +21,21 @@
 //
 // # Stop a run
 //
-// [Handle.RequestCancellation] asks the workflow to stop and lets it clean up.
-// [Handle.Cancel] and [Handle.Terminate] end the run at once, without cleanup.
+// [Handle.Cancel] asks the workflow to stop and lets it clean up.
+// [Handle.Terminate] ends the run at once, without cleanup.
 //
 // # Look at runs
 //
 // [Handle.Describe] returns the state of a run, and [Handle.HistoryEvents] its
 // history. [Client.ListWorkflows] finds runs. [Handle.Repair] wakes a run whose
-// workflow task has failed, after you fixed the worker.
+// workflow task has failed, after you fixed the worker. [Handle.Archive] keeps a
+// closed run when the retention time of its namespace ends.
+//
+// # Look at workers
+//
+// [Client.ListWorkers] and [Client.DescribeWorker] show which workers are
+// registered and what they can run. [Client.DescribeTaskQueue] and
+// [Client.ListTaskQueues] show how many tasks wait and how many workers take them.
 //
 // # When a request fails
 //

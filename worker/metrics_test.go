@@ -60,8 +60,8 @@ func TestClientAndWorkerEmitTheSharedInstruments(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
 		case "/api/cluster/info":
-			_, _ = io.WriteString(w, `{"worker_protocol":{"version":"1.20","server_capabilities":{
-				"claimed_task_ready_age":true,"worker_deregistration_fencing":{"supported":true}}}}`)
+			_, _ = io.WriteString(w, `{"version":"3.77.0","worker_protocol":{"version":"1.20","server_capabilities":{
+				}}}`)
 		case "/api/worker/register":
 			w.WriteHeader(http.StatusCreated)
 			_, _ = io.WriteString(w, `{"registered":true,"worker_id":"owner","task_queue":"queue",
@@ -196,18 +196,16 @@ func readMetricContract(t *testing.T) map[string]metricInstrument {
 	return instruments
 }
 
-func TestReadyAgeRequiresNegotiationAndAnInteger(t *testing.T) {
+func TestReadyAgeMustBeAnInteger(t *testing.T) {
 	recorder := &metricRecorder{}
 	r := &Registration{
 		metrics: recorder, logger: slog.New(slog.NewTextHandler(io.Discard, nil)), taskQueue: "queue",
 	}
-	r.recordReadyAge(t.Context(), "activity", json.RawMessage(`1`))
-	r.readyAge = true
 	for _, invalid := range []string{"", "null", "-1", "1.5", `"1000"`, "true", "9007199254740992"} {
 		r.recordReadyAge(t.Context(), "activity", json.RawMessage(invalid))
 	}
 	if len(recorder.samples) != 0 {
-		t.Fatalf("an unadvertised or invalid age produced metrics: %+v", recorder.samples)
+		t.Fatalf("an invalid age produced metrics: %+v", recorder.samples)
 	}
 	r.recordReadyAge(t.Context(), "activity", json.RawMessage(`0`))
 	if len(recorder.samples) != 1 || recorder.samples[0].value != 0 {

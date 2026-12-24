@@ -103,12 +103,12 @@ func TestConditionBeforeConditionGroupReplays(t *testing.T) {
 // A wait that would have to open still can't stand in for a recorded group.
 func TestOpenConditionBeforeRecordedConditionGroupIsRefused(t *testing.T) {
 	registry := besideGroupRegistry(t)
-	fixture := loadClaimFixture(t, besideGroupExport("after-held-wait"), registry)
+	fixture := loadRecordedRun(t, besideGroupExport("after-held-wait"), registry)
 	fixture.handler = bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ besideGroupInput) ([]bool, error) {
 		ready, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "same", Revision: "r"}, func() bool { return false })
 		return []bool{ready}, err
 	})
-	result := fixture.replay(t, len(fixture.history)-1, nil)
+	result := fixture.replay(t, len(fixture.history)-1)
 	if result.err == nil || !strings.Contains(result.err.Error(), "workflow authored condition wait but history has parallel condition") {
 		t.Fatalf("replay = %+v", result)
 	}
@@ -126,17 +126,6 @@ func TestSignalAfterConditionGroupTimedOut(t *testing.T) {
 			registry := besideGroupRegistry(t)
 			if err := ReplayExport(t.Context(), registry, export); err != nil {
 				t.Fatalf("completed history: %v", err)
-			}
-			fixture := loadClaimFixture(t, besideGroupExport(name), registry)
-			applied := fixture.appliedSignals(t)
-			for application, receipt := range applied {
-				claim := fixture.receipts[receipt]
-				if result := fixture.replay(t, application-2, &claim); result.err != nil {
-					t.Errorf("claim of signal %d: %v", receipt, result.err)
-				}
-			}
-			if len(applied) == 0 {
-				t.Fatal("the export has no signal claim")
 			}
 		})
 	}

@@ -69,6 +69,8 @@ func failReports(t *testing.T, bounds failure.Bounds, failed error, replies ...f
 				return
 			}
 			_, _ = io.WriteString(w, `{"task_id":"task-1","activity_attempt_id":"attempt-1","recorded":true,"outcome":"failed"}`)
+		case "/api/worker/activity-tasks/task-1/status":
+			continueActivity(w, "task-1", "attempt-1")
 		default:
 			t.Errorf("unexpected worker request %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -135,7 +137,7 @@ func TestActivityFailureSendsTheAdvertisedCauseList(t *testing.T) {
 	}{
 		"no descriptor":       {failed: causeFixtureFailure(true)},
 		"unclassified error":  {bounds: v1, failed: fmt.Errorf("wrapped: %w", &dw.FailureCause{Type: "t", Message: "m"})},
-		"invalid application": {bounds: v1, failed: &dw.ApplicationError{Type: "t", Cause: &dw.FailureCause{Type: "t", Message: "m"}}},
+		"invalid application": {bounds: v1, failed: &dw.ApplicationError{Message: "m", Cause: &dw.FailureCause{Type: "t", Message: "m"}}},
 		"blank first cause":   {bounds: v1, failed: &dw.ApplicationError{Type: "t", Message: "m", Cause: &dw.FailureCause{Type: " ", Message: "m"}}},
 	} {
 		bodies, err := failReports(t, test.bounds, test.failed)
@@ -201,8 +203,7 @@ func causeRegistrationServer(t *testing.T, descriptor string, wantReader bool) *
 		switch r.URL.Path {
 		case "/api/cluster/info":
 			// Discovery alone never enables sending.
-			_, _ = io.WriteString(w, `{"worker_protocol":{"version":"1.20","server_capabilities":{
-				"worker_deregistration_fencing":{"supported":true},
+			_, _ = io.WriteString(w, `{"version":"3.77.0","worker_protocol":{"version":"1.20","server_capabilities":{
 				"activity_failure_cause_chain":`+causeDescriptor+`}}}`)
 		case "/api/worker/register":
 			var request struct {

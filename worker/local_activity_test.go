@@ -24,15 +24,12 @@ type localInput struct {
 
 // localServer serves one workflow claim and records the worker's requests.
 type localServer struct {
-	t           *testing.T
-	claim       workflowClaim
-	unsupported bool
-	// dropsStreams answers as a Server before server#1870, which does not
-	// advertise workflow_stream_directives.
-	dropsStreams bool
+	t     *testing.T
+	claim workflowClaim
 	// turns negotiates worker protocol 1.24, as the published image does.
 	turns        bool
 	refuseRenew  atomic.Bool
+	busy         atomic.Bool // answers renewals with 503
 	renewals     atomic.Int32
 	mu           sync.Mutex
 	registration map[string]any
@@ -55,18 +52,7 @@ func (server *localServer) ServeHTTP(w http.ResponseWriter, request *http.Reques
 	}
 	switch request.URL.Path {
 	case "/api/cluster/info":
-		capabilities := `"worker_deregistration_fencing":{"supported":true}`
-		if !server.unsupported {
-			capabilities += `,"local_activities":{"supported":true,"command_type":"record_local_activity"}`
-		}
-		top := `{"workflow_stream_directives":true}`
-		if server.dropsStreams {
-			top = `{"workflow_streams":true}`
-		}
-		if server.turns {
-			capabilities += `,` + localTurnsCapability
-		}
-		_, _ = io.WriteString(w, `{"capabilities":`+top+`,"worker_protocol":{"version":"1.20","server_capabilities":{`+capabilities+`}}}`)
+		_, _ = io.WriteString(w, clusterInfo)
 	case "/api/worker/register":
 		server.mu.Lock()
 		server.registration = decode()
@@ -87,6 +73,11 @@ func (server *localServer) ServeHTTP(w http.ResponseWriter, request *http.Reques
 		fence := decode()
 		if fence["lease_owner"] != "owner" || fence["workflow_task_attempt"] != 2.0 {
 			server.t.Errorf("heartbeat fence = %v", fence)
+		}
+		if server.busy.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, `{"reason":"backend_unavailable"}`)
+			return
 		}
 		if server.refuseRenew.Load() {
 			w.WriteHeader(http.StatusConflict)
@@ -329,15 +320,6 @@ func TestLocalActivityNeedsTheWorkerOptIn(t *testing.T) {
 	}
 }
 
-func TestLocalActivityOptInNeedsTheServerCapability(t *testing.T) {
-	_, err := runLocalWorkflow(t, &localServer{unsupported: true}, true, func(workflow.Context) (string, error) {
-		return "", nil
-	}, nil)
-	if err == nil || !strings.Contains(err.Error(), "local_activities_unavailable") {
-		t.Fatalf("registration error = %v", err)
-	}
-}
-
 func TestLocalActivityReportsNothingWhenItsClaimEnds(t *testing.T) {
 	server := &localServer{}
 	server.refuseRenew.Store(true)
@@ -349,6 +331,34 @@ func TestLocalActivityReportsNothingWhenItsClaimEnds(t *testing.T) {
 	})
 	if !errors.Is(err, errLocalClaimLost) || server.completion != nil || server.failure != nil {
 		t.Fatalf("error = %v, completion = %v, failure = %v", err, server.completion, server.failure)
+	}
+}
+
+// The lease still runs when the Server can't take a renewal, so the activity
+// goes on and its outcome counts. Otherwise it would run a second time.
+func TestLocalActivityGoesOnWhenItsLeaseCannotBeRenewed(t *testing.T) {
+	previous := localLeaseRenewal
+	localLeaseRenewal = 10 * time.Millisecond
+	t.Cleanup(func() { localLeaseRenewal = previous })
+	server := &localServer{}
+	server.busy.Store(true)
+	runs := 0
+	server, err := runLocalWorkflow(t, server, true, func(ctx workflow.Context) (string, error) {
+		return workflow.CallLocalActivity(ctx, localRef, localInput{})
+	}, func(ctx context.Context, _ localInput) (string, error) {
+		runs++
+		select {
+		case <-ctx.Done():
+			return "", context.Cause(ctx)
+		case <-time.After(200 * time.Millisecond):
+			return "done", nil
+		}
+	})
+	if err != nil || runs != 1 || server.renewals.Load() < 2 {
+		t.Fatalf("error = %v after %d runs and %d renewals", err, runs, server.renewals.Load())
+	}
+	if commands := localCommands(t, server.completion); commands[0]["outcome"] != "completed" {
+		t.Fatalf("commands = %v", commands)
 	}
 }
 

@@ -17,15 +17,11 @@ const versionUsagePage = `{"schema_version":1,"namespace":"default","workflow_ty
 	`{"instance_id":"order-2","run_id":"run-b","status":"running","state":"current","recorded_version":2,"unknown_reason":null}],` +
 	`"limit":2,"returned_count":2,"has_more":true,"next_cursor":"cursor-1"}`
 
-func versionUsageServer(t *testing.T, capability, page string, check func(*http.Request)) (*Client, *atomic.Int32) {
+func versionUsageServer(t *testing.T, page string, check func(*http.Request)) (*Client, *atomic.Int32) {
 	t.Helper()
 	var reads atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if request.URL.Path == "/api/cluster/info" {
-			_, _ = io.WriteString(w, `{"capabilities":{"workflow_version_usage":`+capability+`}}`)
-			return
-		}
 		reads.Add(1)
 		if check != nil {
 			check(request)
@@ -41,7 +37,7 @@ func versionUsageServer(t *testing.T, capability, page string, check func(*http.
 }
 
 func TestWorkflowVersionUsageReadsAPage(t *testing.T) {
-	sdk, _ := versionUsageServer(t, "true", versionUsagePage, func(request *http.Request) {
+	sdk, _ := versionUsageServer(t, versionUsagePage, func(request *http.Request) {
 		query := request.URL.Query()
 		if request.Method != http.MethodGet || request.URL.Path != "/api/workflow-version-usage" ||
 			query.Get("workflow_type") != "orders.flow" || query.Get("change_id") != "pricing" ||
@@ -72,7 +68,7 @@ func TestWorkflowVersionUsageContinuesAFilteredReport(t *testing.T) {
 		`"counts":{"total":3,"legacy":1,"current":1,"unknown":1},"runs":[` +
 		`{"instance_id":"order-3","run_id":"run-c","status":"pending","state":"unknown","recorded_version":null,"unknown_reason":"marker_absent"}],` +
 		`"limit":50,"returned_count":1,"has_more":false,"next_cursor":null}`
-	sdk, _ := versionUsageServer(t, "true", last, func(request *http.Request) {
+	sdk, _ := versionUsageServer(t, last, func(request *http.Request) {
 		query := request.URL.Query()
 		if query.Get("state") != "unknown" || query.Get("cursor") != "cursor-1" || query.Get("limit") != "50" {
 			t.Errorf("version usage request = %s", request.URL)
@@ -87,17 +83,6 @@ func TestWorkflowVersionUsageContinuesAFilteredReport(t *testing.T) {
 	if page.NextPageToken != "" || len(page.Runs) != 1 || page.Runs[0].RecordedVersion != nil ||
 		page.Runs[0].UnknownReason != "marker_absent" {
 		t.Fatalf("page = %+v", page)
-	}
-}
-
-func TestWorkflowVersionUsageNeedsTheCapability(t *testing.T) {
-	for _, capability := range []string{"false", "null", `"true"`, "1"} {
-		sdk, reads := versionUsageServer(t, capability, versionUsagePage, nil)
-		_, err := sdk.WorkflowVersionUsage(t.Context(), VersionUsageOptions{WorkflowType: "orders.flow", ChangeID: "pricing"})
-		var failure *Error
-		if !errors.As(err, &failure) || failure.Code != "workflow_version_usage_unavailable" || reads.Load() != 0 {
-			t.Fatalf("capability %s: %v after %d reads", capability, err, reads.Load())
-		}
 	}
 }
 
@@ -127,7 +112,7 @@ func TestWorkflowVersionUsageRefusesAnInconsistentPage(t *testing.T) {
 			if changed == versionUsagePage {
 				t.Fatalf("edit %q did not apply", edit[0])
 			}
-			sdk, _ := versionUsageServer(t, "true", changed, nil)
+			sdk, _ := versionUsageServer(t, changed, nil)
 			_, err := sdk.WorkflowVersionUsage(t.Context(), VersionUsageOptions{
 				WorkflowType: "orders.flow", ChangeID: "pricing", MinVersion: 2, PageSize: 2,
 			})
@@ -140,7 +125,7 @@ func TestWorkflowVersionUsageRefusesAnInconsistentPage(t *testing.T) {
 }
 
 func TestWorkflowVersionUsageChecksOptionsBeforeSending(t *testing.T) {
-	sdk, reads := versionUsageServer(t, "true", versionUsagePage, nil)
+	sdk, reads := versionUsageServer(t, versionUsagePage, nil)
 	for name, options := range map[string]VersionUsageOptions{
 		"no type":        {ChangeID: "pricing"},
 		"blank change":   {WorkflowType: "orders.flow", ChangeID: "  "},

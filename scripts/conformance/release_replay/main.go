@@ -1,7 +1,8 @@
+// The fixture leaves runs open and ends them, once built with the previous
+// release of the SDK and once with the next one. replay.py runs both.
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,8 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"strings"
-	"sync/atomic"
+	"path/filepath"
 	"time"
 
 	dw "go.durable-workflow.com/sdk"
@@ -23,902 +23,531 @@ import (
 
 type input struct{ Value string }
 
-var greeting = dw.Activity[input, string]("qualification.release-replay.greet")
-var answer = dw.Signal[input]("qualification.release-replay.answer")
-var decide = dw.Update[input, string]("qualification.release-replay.decide")
-var first = dw.Activity[input, bool]("fixture.first")
-var second = dw.Activity[input, bool]("fixture.second")
+const (
+	patchID     = "qualification.replay.version-marker"
+	swapped     = "reorder-after-restart"
+	sagaFailure = "ReleaseReplayChildFailure"
+)
 
-type updateState struct{}
+var (
+	greeting   = dw.Activity[input, string]("qualification.release-replay.greet")
+	compensate = dw.Activity[input, string]("qualification.release-replay.compensate")
+	first      = dw.Activity[input, bool]("fixture.first")
+	second     = dw.Activity[input, bool]("fixture.second")
+	child      = dw.Workflow[input, string]("qualification.release-replay.saga-child")
+	answer     = dw.Signal[input]("qualification.release-replay.answer")
+	other      = dw.Signal[input]("qualification.release-replay.other")
+	decide     = dw.Update[input, string]("qualification.release-replay.decide")
+)
 
-const updateRequestID = "recorded-replay-update"
-const releasePatchID = "qualification.replay.version-marker"
-const sagaFailureType = "ReleaseReplayChildFailure"
+type stateKey struct{}
 
-type scenario struct {
-	ref             dw.WorkflowRef[input, string]
-	registry        *worker.Registry
-	checkpointEvent string
-	result          string
-	requiredEvents  []string
-	activityTurns   int
-	resumeTurns     int
-	patchID         string
-	legacyPatch     bool
-	compensates     bool
-	continuation    *atomic.Int32
-	activityJoin    joinOutcome
-	selection       selectionWinner
-	parallelWait    bool
-	parallelTimer   bool
-	tracked         bool
+type state struct{ answered, updated string }
+
+// fixture is one run: what a worker does with it before it stops, and how it
+// ends under the next worker.
+type fixture struct {
+	name string
+	// tasks are the tasks that the first worker does: w for a workflow task,
+	// a for an activity.
+	tasks string
+	// checkpoint is the last event before the worker stops.
+	checkpoint string
+	// message goes to the run while no worker runs, or to the next worker.
+	message string
+	early   bool
+	result  string
+	handler func(workflow.Context, input) (string, error)
 }
 
-func loadScenario(name, mode string) (scenario, error) {
-	fixture := scenario{
-		ref:         dw.Workflow[input, string]("qualification.release-replay." + name),
-		registry:    &worker.Registry{},
-		resumeTurns: 1,
+func (f fixture) ref() dw.WorkflowRef[input, string] {
+	if f.name == swapped || f.name == "ordered" {
+		return dw.Workflow[input, string]("fixture.ordered")
 	}
-	var handler func(workflow.Context, input) (string, error)
-	switch name {
-	case "single-activity":
-		fixture.tracked = true
-		fixture.checkpointEvent = "ActivityCompleted"
-		fixture.result = "Hello, replay!"
-		fixture.requiredEvents = []string{"ActivityScheduled"}
-		fixture.activityTurns = 1
-		handler = func(ctx workflow.Context, arg input) (string, error) {
+	return dw.Workflow[input, string]("qualification.release-replay." + f.name)
+}
+
+// The first six are the shared cases of durable-workflow/.github,
+// conformance/cross-release-replay. Their recorded histories hold these names.
+var fixtures = []fixture{
+	{name: "single-activity", tasks: "wa", checkpoint: "ActivityCompleted", result: "Hello, replay!",
+		handler: func(ctx workflow.Context, arg input) (string, error) {
 			return workflow.CallActivity(ctx, greeting, arg)
-		}
-		if err := worker.RegisterActivity(fixture.registry, greeting, func(_ context.Context, arg input) (string, error) {
-			return "Hello, " + arg.Value + "!", nil
-		}); err != nil {
-			return scenario{}, err
-		}
-	case "reordered-activity-results":
-		fixture.tracked = true
-		// This is the workflow behind the shared reorder-after-checkpoint case.
-		// The untouched control records both activities before its timer.
-		fixture.ref = dw.Workflow[input, string]("fixture.ordered")
-		fixture.checkpointEvent = "ActivityCompleted"
-		fixture.result = "recorded result order"
-		fixture.requiredEvents = []string{"TimerScheduled", "TimerFired"}
-		fixture.activityTurns, fixture.resumeTurns = 2, 2
-		handler = func(ctx workflow.Context, arg input) (string, error) {
-			firstResult, err := workflow.CallActivity(ctx, first, arg)
-			if err != nil {
-				return "", err
-			}
-			if !firstResult {
-				return "reordered results", workflow.Sleep(ctx, time.Second)
-			}
-			secondResult, err := workflow.CallActivity(ctx, second, arg)
-			if err != nil {
-				return "", err
-			}
-			if secondResult {
-				return "", errors.New("unexpected second activity result")
-			}
-			return "recorded result order", workflow.Sleep(ctx, time.Second)
-		}
-		if err := worker.RegisterActivity(fixture.registry, first, func(context.Context, input) (bool, error) {
-			return true, nil
-		}); err != nil {
-			return scenario{}, err
-		}
-		if err := worker.RegisterActivity(fixture.registry, second, func(context.Context, input) (bool, error) {
-			return false, nil
-		}); err != nil {
-			return scenario{}, err
-		}
-	case "signal-wait":
-		fixture.tracked = true
-		fixture.checkpointEvent = "SignalWaitOpened"
-		fixture.result = "replay signal"
-		fixture.requiredEvents = []string{"SignalReceived", "SignalApplied"}
-		handler = func(ctx workflow.Context, _ input) (string, error) {
+		}},
+	{name: "signal-wait", tasks: "w", checkpoint: "SignalWaitOpened", message: "signal", result: "replay signal",
+		handler: func(ctx workflow.Context, _ input) (string, error) {
 			value, err := workflow.AwaitSignal(ctx, answer)
 			return value.Value, err
-		}
-	case "condition-timeout":
-		fixture.tracked = true
-		fixture.checkpointEvent = "ConditionWaitOpened"
-		fixture.result = "timed out"
-		fixture.requiredEvents = []string{"TimerScheduled", "TimerFired"}
-		handler = func(ctx workflow.Context, _ input) (string, error) {
-			options := workflow.ConditionOptions{Key: "fixture.ready", Revision: "v1", Timeout: time.Second}
-			ready, err := workflow.AwaitCondition(ctx, options, func() bool { return false })
+		}},
+	{name: "condition-timeout", tasks: "w", checkpoint: "ConditionWaitOpened", result: "timed out",
+		handler: func(ctx workflow.Context, _ input) (string, error) {
+			ready, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "fixture.ready", Revision: "v1", Timeout: time.Second},
+				func() bool { return false })
 			if ready {
-				return "", errors.New("the fixture condition unexpectedly became true")
+				return "", errors.New("the condition became true")
 			}
 			return "timed out", err
-		}
-	case "update-wait":
-		fixture.tracked = true
-		fixture.checkpointEvent = "UpdateAccepted"
-		fixture.result = "replay update"
-		fixture.requiredEvents = []string{"SignalWaitOpened", "SignalApplied", "UpdateApplied", "UpdateCompleted"}
-		handler = func(ctx workflow.Context, _ input) (string, error) {
-			value := new(input)
-			ctx = workflow.WithValue(ctx, updateState{}, value)
+		}},
+	{name: "update-wait", tasks: "w", checkpoint: "UpdateAccepted", message: "update", early: true, result: "replay update",
+		handler: func(ctx workflow.Context, _ input) (string, error) {
 			_, err := workflow.AwaitSignal(ctx, answer)
-			return value.Value, err
-		}
-	case "version-marker", "staged-patch-legacy", "deprecated-patch":
-		fixture.tracked = true
-		fixture.checkpointEvent = "VersionMarkerRecorded"
-		fixture.requiredEvents = []string{"SignalWaitOpened", "SignalApplied"}
-		fixture.result = "patched"
-		fixture.patchID = releasePatchID
-		if name == "staged-patch-legacy" {
-			fixture.legacyPatch = true
-			fixture.checkpointEvent = "SignalWaitOpened"
-			fixture.requiredEvents = []string{"SignalApplied"}
-			fixture.result = "legacy"
-		}
-		handler = versionMarkerHandler
-		if name == "deprecated-patch" && mode != "write" {
-			handler = deprecatedPatchHandler
-		}
-	case "saga-compensation":
-		fixture.tracked = true
-		fixture.checkpointEvent = "ChildRunFailed"
-		fixture.requiredEvents = []string{"ChildWorkflowScheduled", "ChildRunStarted", "ActivityScheduled", "ActivityCompleted"}
-		fixture.result = "compensated: replay"
-		fixture.resumeTurns = 2
-		fixture.compensates = true
-		child := dw.Workflow[input, string]("qualification.release-replay.saga-child")
-		compensate := dw.Activity[input, string]("qualification.release-replay.compensate")
-		if err := worker.RegisterWorkflow(fixture.registry, child, func(workflow.Context, input) (string, error) {
-			return "", &dw.ApplicationError{Type: sagaFailureType, Message: "fixture child failed", NonRetryable: true}
-		}); err != nil {
-			return scenario{}, err
-		}
-		if err := worker.RegisterActivity(fixture.registry, compensate, func(_ context.Context, arg input) (string, error) {
-			return "compensated: " + arg.Value, nil
-		}); err != nil {
-			return scenario{}, err
-		}
-		handler = func(ctx workflow.Context, arg input) (string, error) {
+			return ctx.Value(stateKey{}).(*state).updated, err
+		}},
+	{name: "version-marker", tasks: "w", checkpoint: "VersionMarkerRecorded", message: "signal", result: "patched",
+		handler: func(ctx workflow.Context, _ input) (string, error) {
+			version, err := workflow.GetVersion(ctx, patchID, workflow.DefaultVersion, 1)
+			if err != nil {
+				return "", err
+			}
+			if _, err := workflow.AwaitSignal(ctx, answer); err != nil {
+				return "", err
+			}
+			if again, err := workflow.GetVersion(ctx, patchID, workflow.DefaultVersion, 1); err != nil || again != version || version != 1 {
+				return "", errors.Join(err, fmt.Errorf("the version was %d and is %d", version, again))
+			}
+			return "patched", nil
+		}},
+	{name: "saga-compensation", tasks: "ww", checkpoint: "ChildRunFailed", result: "compensated: replay",
+		handler: func(ctx workflow.Context, arg input) (string, error) {
 			_, err := workflow.CallChildWorkflow(ctx, child, arg)
-			var childFailure *dw.ChildWorkflowError
 			var cause *dw.ApplicationError
-			if !errors.As(err, &childFailure) || !errors.As(err, &cause) || cause.Type != sagaFailureType {
-				return "", fmt.Errorf("expected the recorded child application failure, got %v", err)
+			if !errors.As(err, &cause) || cause.Type != sagaFailure {
+				return "", fmt.Errorf("expected the child's failure, got %v", err)
 			}
 			return workflow.CallActivity(ctx, compensate, arg)
-		}
-	case continuationFamily:
-		fixture.tracked = true
-		fixture.checkpointEvent = "SignalWaitOpened"
-		fixture.requiredEvents = []string{"SideEffectRecorded", "SignalReceived", "SignalApplied"}
-		fixture.result = continuationResult
-		fixture.continuation = new(atomic.Int32)
-		handler = continuationHandler(fixture.continuation)
-	case "activity-future-join", "activity-future-join-untracked",
-		"activity-future-retry", "activity-future-retry-untracked",
-		"activity-future-failure", "activity-future-failure-untracked":
-		route, untracked := strings.CutSuffix(name, "-untracked")
-		fixture.tracked = !untracked
-		fixture.activityJoin = joinSuccess
-		fixture.result = activityJoinResult
-		switch route {
-		case "activity-future-retry":
-			fixture.activityJoin = joinRetry
-		case "activity-future-failure":
-			fixture.activityJoin = joinFailure
-			fixture.result = activityJoinFailureResult
-		}
-		handler = activityJoinHandler(fixture.activityJoin)
-	case "select-activity", "select-activity-untracked", "select-timer", "select-timer-untracked":
-		route, untracked := strings.CutSuffix(name, "-untracked")
-		fixture.tracked = !untracked
-		fixture.selection = selectionWinner(strings.TrimPrefix(route, "select-"))
-		fixture.result = string(fixture.selection)
-		handler = selectionHandler(fixture.selection)
-		if err := worker.RegisterActivity(fixture.registry, selectionActivity, func(context.Context, input) (string, error) {
-			return string(activityWins), nil
-		}); err != nil {
-			return scenario{}, err
-		}
-	case "parallel-condition", "parallel-condition-untracked":
-		fixture.tracked = name == "parallel-condition"
-		fixture.parallelWait = true
-		fixture.result = parallelConditionResult
-		handler = parallelConditionHandler
-	case "parallel-timer", "parallel-timer-untracked":
-		fixture.tracked = name == "parallel-timer"
-		fixture.parallelTimer = true
-		fixture.result = parallelTimerResult
-		handler = parallelTimerHandler
-	default:
-		return scenario{}, fmt.Errorf("unknown replay family %q", name)
+		}},
+	{name: "early-signal", tasks: "w", checkpoint: "SignalWaitOpened", message: "signal", early: true, result: "replay signal",
+		handler: func(ctx workflow.Context, _ input) (string, error) {
+			value, err := workflow.AwaitSignal(ctx, answer)
+			return value.Value, err
+		}},
+	{name: "continue-as-new", tasks: "ww", checkpoint: "SignalWaitOpened", message: "signal", result: "continued: replay signal",
+		handler: func(ctx workflow.Context, arg input) (string, error) {
+			if arg.Value == "replay" {
+				return "", workflow.ContinueAsNew(ctx, input{Value: "continued"})
+			}
+			value, err := workflow.SideEffect(ctx, func() (string, error) { return arg.Value, nil })
+			if err != nil {
+				return "", err
+			}
+			signal, err := workflow.AwaitSignal(ctx, answer)
+			return value + ": " + signal.Value, err
+		}},
+	{name: "activity-group", tasks: "wa", checkpoint: "ActivityCompleted", result: "Hello, left! Hello, right!",
+		handler: func(ctx workflow.Context, _ input) (string, error) {
+			call := func(value string) func(workflow.Context) (string, error) {
+				return func(ctx workflow.Context) (string, error) {
+					return workflow.CallActivity(ctx, greeting, input{Value: value})
+				}
+			}
+			values, err := workflow.Parallel(ctx, call("left"), call("right"))
+			if err != nil {
+				return "", err
+			}
+			return values[0] + " " + values[1], nil
+		}},
+	{name: "condition-group", tasks: "w", checkpoint: "ConditionWaitOpened", message: "signal", result: "true true",
+		handler: func(ctx workflow.Context, _ input) (string, error) {
+			wait := func(key string) func(workflow.Context) (bool, error) {
+				return func(ctx workflow.Context) (bool, error) {
+					return workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: key, Revision: "v1", Timeout: time.Minute}, answered(ctx))
+				}
+			}
+			values, err := workflow.Parallel(ctx, wait("left"), wait("right"))
+			if err != nil {
+				return "", err
+			}
+			return fmt.Sprint(values[0], " ", values[1]), nil
+		}},
+	{name: "timer-group", tasks: "w", checkpoint: "TimerScheduled", result: "slow fast",
+		handler: func(ctx workflow.Context, _ input) (string, error) {
+			sleep := func(name string, delay time.Duration) func(workflow.Context) (string, error) {
+				return func(ctx workflow.Context) (string, error) { return name, workflow.Sleep(ctx, delay) }
+			}
+			names, err := workflow.Parallel(ctx, sleep("slow", 3*time.Second), sleep("fast", time.Second))
+			if err != nil {
+				return "", err
+			}
+			return names[0] + " " + names[1], nil
+		}},
+	{name: "race-activity", tasks: "wa", checkpoint: "SelectionResolved", result: "Hello, replay!",
+		handler: func(ctx workflow.Context, arg input) (string, error) {
+			call, err := workflow.PrepareActivity(greeting, arg)
+			if err != nil {
+				return "", err
+			}
+			race, err := workflow.Select(ctx, call, workflow.PrepareTimer(time.Hour))
+			if err != nil {
+				return "", err
+			}
+			if err := race.CancelLosers(); err != nil {
+				return "", err
+			}
+			return call.Get(ctx)
+		}},
+	{name: "race-signal", tasks: "w", checkpoint: "SignalWaitOpened", message: "signal", early: true, result: "0",
+		handler: func(ctx workflow.Context, _ input) (string, error) {
+			one, err := workflow.PrepareSignal(answer)
+			if err != nil {
+				return "", err
+			}
+			two, err := workflow.PrepareSignal(other)
+			if err != nil {
+				return "", err
+			}
+			race, err := workflow.Select(ctx, one, two)
+			return fmt.Sprint(race.Index()), err
+		}},
+	{name: "race-condition", tasks: "w", checkpoint: "ConditionWaitOpened", message: "signal", result: "1",
+		handler: func(ctx workflow.Context, _ input) (string, error) {
+			condition, err := workflow.PrepareCondition(workflow.ConditionOptions{Key: "answered", Revision: "v1"}, answered(ctx))
+			if err != nil {
+				return "", err
+			}
+			race, err := workflow.Select(ctx, workflow.PrepareTimer(time.Hour), condition)
+			return fmt.Sprint(race.Index()), err
+		}},
+	{name: "scope", tasks: "w", checkpoint: "TimerScheduled", result: "left the scope",
+		handler: func(ctx workflow.Context, _ input) (string, error) {
+			return "left the scope", workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{},
+				func(ctx workflow.Context, _ *workflow.CancellationScope) error {
+					return workflow.Sleep(ctx, time.Second)
+				})
+		}},
+	{name: "ordered", tasks: "wawa", checkpoint: "ActivityCompleted", result: "in order", handler: ordered},
+	// replay.py swaps the two recorded results of this run while no worker
+	// runs. The next worker has to notice it.
+	{name: swapped, tasks: "wawa", checkpoint: "ActivityCompleted", handler: ordered},
+}
+
+func ordered(ctx workflow.Context, arg input) (string, error) {
+	if ok, err := workflow.CallActivity(ctx, first, arg); err != nil || !ok {
+		return "swapped", errors.Join(err, workflow.Sleep(ctx, time.Second))
 	}
-	if err := worker.RegisterWorkflow(fixture.registry, fixture.ref, handler); err != nil {
-		return scenario{}, err
-	}
-	if fixture.parallelWait {
-		if err := worker.RegisterSignal(fixture.registry, fixture.ref, conditionApproval, applyConditionApproval); err != nil {
-			return scenario{}, err
-		}
-	}
-	if fixture.checkpointEvent == "SignalWaitOpened" || fixture.checkpointEvent == "UpdateAccepted" || fixture.patchID != "" {
-		if err := worker.RegisterSignal(fixture.registry, fixture.ref, answer, func(workflow.Context, input) error {
+	_, err := workflow.CallActivity(ctx, second, arg)
+	return "in order", errors.Join(err, workflow.Sleep(ctx, time.Second))
+}
+
+func answered(ctx workflow.Context) func() bool {
+	return func() bool { return ctx.Value(stateKey{}).(*state).answered != "" }
+}
+
+func (f fixture) registry() (*worker.Registry, error) {
+	var registry worker.Registry
+	ref := f.ref()
+	err := errors.Join(
+		worker.RegisterWorkflow(&registry, ref, func(ctx workflow.Context, arg input) (string, error) {
+			return f.handler(workflow.WithValue(ctx, stateKey{}, new(state)), arg)
+		}),
+		worker.RegisterWorkflow(&registry, child, func(workflow.Context, input) (string, error) {
+			return "", &dw.ApplicationError{Type: sagaFailure, Message: "the child failed", NonRetryable: true}
+		}),
+		worker.RegisterSignal(&registry, ref, answer, func(ctx workflow.Context, arg input) error {
+			ctx.Value(stateKey{}).(*state).answered = arg.Value
 			return nil
-		}); err != nil {
-			return scenario{}, err
-		}
+		}),
+		worker.RegisterSignal(&registry, ref, other, func(workflow.Context, input) error { return nil }),
+		worker.RegisterActivity(&registry, greeting, func(_ context.Context, arg input) (string, error) { return "Hello, " + arg.Value + "!", nil }),
+		worker.RegisterActivity(&registry, compensate, func(_ context.Context, arg input) (string, error) { return "compensated: " + arg.Value, nil }),
+		worker.RegisterActivity(&registry, first, func(context.Context, input) (bool, error) { return true, nil }),
+		worker.RegisterActivity(&registry, second, func(context.Context, input) (bool, error) { return false, nil }),
+	)
+	// Go 1.26 refuses a group of conditions in a workflow with an update.
+	if f.message == "update" {
+		err = errors.Join(err, worker.RegisterUpdate(&registry, ref, decide, func(ctx workflow.Context, arg input) (string, error) {
+			ctx.Value(stateKey{}).(*state).updated += arg.Value
+			return arg.Value, nil
+		}))
 	}
-	if fixture.checkpointEvent == "UpdateAccepted" {
-		if err := worker.RegisterUpdate(fixture.registry, fixture.ref, decide, func(ctx workflow.Context, arg input) (string, error) {
-			value := ctx.Value(updateState{}).(*input)
-			value.Value += arg.Value
-			return value.Value, nil
-		}); err != nil {
-			return scenario{}, err
-		}
-	}
-	return fixture, nil
+	return &registry, err
 }
 
-type checkpoint struct {
-	WorkflowID string `json:"workflow_id"`
-	RunID      string `json:"run_id"`
-	Sequence   int64  `json:"checkpoint_history_sequence"`
-	UpdateID   string `json:"update_id,omitempty"`
-	Original   string `json:"original_run_id,omitempty"`
-	LinkID     string `json:"workflow_link_id,omitempty"`
+type server struct {
+	endpoint, token string
+	sdk             *client.Client
 }
 
-type event struct {
-	ID       string `json:"id"`
-	Kind     string `json:"type"`
-	Sequence int64  `json:"sequence"`
-	Payload  struct {
-		ConditionWaitID string `json:"condition_wait_id"`
-		TimerID         string `json:"timer_id"`
-		TimerKind       string `json:"timer_kind"`
-		DelaySeconds    int    `json:"delay_seconds"`
-		FireAt          string `json:"fire_at"`
-		FiredAt         string `json:"fired_at"`
-		UpdateID        string `json:"update_id"`
-		ChangeID        string `json:"change_id"`
-		Version         int    `json:"version"`
-		StagedPatch     bool   `json:"staged_workflow_patch"`
-		ChildCallID     string `json:"child_call_id"`
-		ChildWorkflowID string `json:"child_workflow_instance_id"`
-		ChildRunID      string `json:"child_workflow_run_id"`
-		ExceptionType   string `json:"exception_type"`
-		ActivityID      string `json:"activity_execution_id"`
-		ContinuedFrom   string `json:"continued_from_run_id"`
-		ContinuedTo     string `json:"continued_to_run_id"`
-		WorkflowLinkID  string `json:"workflow_link_id"`
-		GroupID         string `json:"parallel_group_id"`
-		GroupKind       string `json:"parallel_group_kind"`
-		GroupIndex      *int   `json:"parallel_group_index"`
-		GroupSize       int    `json:"parallel_group_size"`
-		AttemptID       string `json:"activity_attempt_id"`
-		AttemptNumber   int    `json:"attempt_number"`
-		RetryTaskID     string `json:"retry_task_id"`
-		RetryAfter      int    `json:"retry_after_attempt"`
-		NonRetryable    bool   `json:"non_retryable"`
-		CancelReason    string `json:"cancellation_reason"`
-		GroupMode       string `json:"parallel_group_mode"`
-		SelectionGroup  string `json:"selection_group_id"`
-		MemberKey       string `json:"member_key"`
-		OperationKind   string `json:"operation_kind"`
-		OperationID     string `json:"operation_identity"`
-		ResolutionID    string `json:"resolution_event_id"`
-		ResolutionType  string `json:"resolution_event_type"`
-		Outcome         string `json:"outcome"`
-		ConditionKey    string `json:"condition_key"`
-		Occurrence      string `json:"condition_wait_occurrence_id"`
-		Fingerprint     string `json:"condition_definition_fingerprint"`
-		Deadline        string `json:"occurrence_deadline_at"`
-		SignalID        string `json:"signal_id"`
-		ConditionSignal string `json:"workflow_signal_id"`
-		SignalName      string `json:"signal_name"`
-		Task            struct {
-			ID string `json:"id"`
-		} `json:"task"`
-	} `json:"payload"`
+func connect() (server, error) {
+	s := server{endpoint: os.Getenv("DW_ENDPOINT"), token: os.Getenv("DW_AUTH_TOKEN")}
+	var err error
+	s.sdk, err = client.New(client.Config{Endpoint: s.endpoint, Token: s.token})
+	return s, err
 }
 
 type history struct {
-	Version  int     `json:"schema_version"`
-	Complete bool    `json:"history_complete"`
-	Events   []event `json:"history_events"`
-	Inputs   []struct {
-		History int64 `json:"history_sequence"`
-		Turn    int64 `json:"turn_sequence"`
-	} `json:"workflow_task_turn_inputs"`
-	Turns []struct {
-		Sequence int64 `json:"turn_sequence"`
-		Start    int64 `json:"history_start_sequence"`
-		End      int64 `json:"history_end_sequence"`
-	} `json:"workflow_task_turns"`
+	Events []struct {
+		Kind     string `json:"type"`
+		Sequence int    `json:"sequence"`
+		Payload  struct {
+			ContinuedTo string `json:"continued_to_run_id"`
+			ChildID     string `json:"child_workflow_instance_id"`
+			ChildRunID  string `json:"child_workflow_run_id"`
+		} `json:"payload"`
+	} `json:"history_events"`
 }
 
-func validateConditionTimeout(events map[string]event) error {
-	opened := events["ConditionWaitOpened"]
-	scheduled := events["TimerScheduled"]
-	fired := events["TimerFired"]
-	completed := events["WorkflowCompleted"]
-	if opened.Payload.ConditionWaitID == "" || scheduled.Payload.TimerID == "" ||
-		scheduled.Payload.ConditionWaitID != opened.Payload.ConditionWaitID ||
-		fired.Payload.ConditionWaitID != opened.Payload.ConditionWaitID ||
-		fired.Payload.TimerID != scheduled.Payload.TimerID ||
-		scheduled.Payload.TimerKind != "condition_timeout" || fired.Payload.TimerKind != "condition_timeout" ||
-		opened.Sequence >= scheduled.Sequence || scheduled.Sequence >= fired.Sequence || fired.Sequence >= completed.Sequence {
-		return errors.New("the recorded condition timeout did not fire for the checkpoint wait before completion")
+// export writes the run's history to a file.
+func (s server) export(ctx context.Context, workflowID, runID, file string) (history, error) {
+	var recorded history
+	path := "/api/workflows/" + url.PathEscape(workflowID) + "/runs/" + url.PathEscape(runID) + "/history/export"
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, s.endpoint+path, nil)
+	if err != nil {
+		return recorded, err
 	}
-	return nil
+	request.Header.Set("Authorization", "Bearer "+s.token)
+	request.Header.Set("X-Namespace", "default")
+	request.Header.Set("X-Durable-Workflow-Control-Plane-Version", "2")
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return recorded, err
+	}
+	defer response.Body.Close()
+	data, err := io.ReadAll(response.Body)
+	if err != nil || response.StatusCode != http.StatusOK {
+		return recorded, errors.Join(err, fmt.Errorf("%s: HTTP %d: %.300s", path, response.StatusCode, data))
+	}
+	return recorded, errors.Join(json.Unmarshal(data, &recorded), os.WriteFile(file, data, 0o600))
 }
 
-func advance(ctx context.Context, step func(context.Context) (bool, error)) error {
-	tick := time.NewTicker(30 * time.Millisecond)
-	defer tick.Stop()
+func (s server) register(ctx context.Context, f fixture, queue string) (*worker.Registration, error) {
+	registry, err := f.registry()
+	if err != nil {
+		return nil, err
+	}
+	return worker.Register(ctx, registry, worker.Config{
+		Endpoint: s.endpoint, Token: s.token, TaskQueue: queue, WorkerID: fmt.Sprint(queue, "-", os.Getpid()),
+		PollTimeout: -1,
+	})
+}
+
+// do polls until the worker has done one task.
+func do(ctx context.Context, step func(context.Context) (bool, error)) error {
 	for {
-		worked, err := step(ctx)
-		if worked || err != nil {
+		if worked, err := step(ctx); worked || err != nil {
 			return err
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-tick.C:
+		case <-time.After(30 * time.Millisecond):
 		}
 	}
 }
 
-func fetchHistory(ctx context.Context, endpoint, token string, selected checkpoint, tracked bool) ([]byte, history, error) {
-	path := "/api/workflows/" + url.PathEscape(selected.WorkflowID) + "/runs/" + url.PathEscape(selected.RunID) + "/history/export"
-	if tracked {
-		path += "?schema_version=3"
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(endpoint, "/")+path, nil)
-	if err != nil {
-		return nil, history{}, err
-	}
-	request.Header.Set("Authorization", "Bearer "+token)
-	request.Header.Set("X-Namespace", "default")
-	request.Header.Set("X-Durable-Workflow-Control-Plane-Version", "2")
-	response, err := http.DefaultClient.Do(request)
-	if err != nil {
-		return nil, history{}, err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return nil, history{}, fmt.Errorf("history export returned HTTP %d", response.StatusCode)
-	}
-	data, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
-	if err != nil {
-		return nil, history{}, err
-	}
-	var export history
-	if err := json.Unmarshal(data, &export); err != nil {
-		return nil, history{}, err
-	}
-	if tracked && export.Version != 3 {
-		return nil, history{}, errors.New("the tracked fixture did not export schema version 3")
-	}
-	return data, export, nil
+type left struct {
+	WorkflowID string `json:"workflow_id"`
+	RunID      string `json:"run_id"`
+	Checkpoint int    `json:"checkpoint_history_sequence"`
 }
 
-func waitForHistoryEvent(ctx context.Context, endpoint, token string, selected checkpoint, tracked bool, kind string) ([]byte, history, error) {
-	var wire []byte
-	var export history
-	err := advance(ctx, func(ctx context.Context) (bool, error) {
-		var err error
-		wire, export, err = fetchHistory(ctx, endpoint, token, selected, tracked)
-		if err != nil {
-			return false, err
+func (f fixture) send(ctx context.Context, s server, run left) error {
+	handle, err := client.SelectRun[string](s.sdk, run.WorkflowID, run.RunID)
+	if err != nil {
+		return err
+	}
+	if f.message == "signal" {
+		return client.Signal(ctx, handle, answer, input{Value: "replay signal"})
+	}
+	_, err = client.StartUpdate(ctx, handle, decide, input{Value: "replay update"}, client.UpdateOptions{RequestID: "replay-update"})
+	return err
+}
+
+// leave starts the run, does its first tasks and stops the worker.
+func (f fixture) leave(ctx context.Context, s server, workflowID, file string) error {
+	registration, err := s.register(ctx, f, workflowID)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = registration.Deregister(context.WithoutCancel(ctx)) }()
+	handle, err := client.Start(ctx, s.sdk, f.ref(), client.StartOptions{WorkflowID: workflowID, TaskQueue: workflowID}, input{Value: "replay"})
+	if err != nil {
+		return err
+	}
+	for _, task := range f.tasks {
+		step := registration.RunOneWorkflow
+		if task == 'a' {
+			step = registration.RunOneActivity
 		}
-		for _, event := range export.Events {
-			if event.Kind == kind {
-				return true, nil
-			}
-		}
-		return false, nil
-	})
-	return wire, export, err
-}
-
-func rawHistoryEvents(wire []byte) ([]json.RawMessage, error) {
-	var export struct {
-		Events []json.RawMessage `json:"history_events"`
-	}
-	err := json.Unmarshal(wire, &export)
-	return export.Events, err
-}
-
-func writeHistoryPrefix(path string, wire []byte) error {
-	events, err := rawHistoryEvents(wire)
-	if err != nil {
-		return err
-	}
-	prefix, err := json.Marshal(events)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(path+".prefix.json", prefix, 0600)
-}
-
-func verifyHistoryPrefix(path string, wire []byte) error {
-	recorded, err := os.ReadFile(path + ".prefix.json")
-	if err != nil {
-		return err
-	}
-	var prefix []json.RawMessage
-	if err := json.Unmarshal(recorded, &prefix); err != nil {
-		return err
-	}
-	events, err := rawHistoryEvents(wire)
-	if err != nil {
-		return err
-	}
-	if len(prefix) == 0 || len(prefix) >= len(events) {
-		return errors.New("completed history did not extend the writer's prefix")
-	}
-	continued, err := json.Marshal(events[:len(prefix)])
-	if err != nil {
-		return err
-	}
-	if !bytes.Equal(recorded, continued) {
-		return errors.New("the replacement worker changed the recorded history prefix")
-	}
-	return nil
-}
-
-func live(ctx context.Context, mode, key, path string, fixture scenario) (err error) {
-	endpoint, token := os.Getenv("DW_ENDPOINT"), os.Getenv("DW_AUTH_TOKEN")
-	if endpoint == "" || token == "" {
-		return errors.New("the fixture endpoint and runtime token are required")
-	}
-	sdk, err := client.New(client.Config{Endpoint: endpoint, Token: token})
-	if err != nil {
-		return err
-	}
-	config := workerConfig{
-		Endpoint: endpoint, Token: token, TaskQueue: key, WorkerID: key + "-" + mode,
-	}
-	if fixture.patchID != "" {
-		config.SupportedPatchIDs = []string{fixture.patchID}
-	}
-	if fixture.activityJoin != "" || fixture.selection != "" || fixture.parallelTimer {
-		pollImmediately(&config)
-	}
-	registration, err := worker.Register(ctx, fixture.registry, config)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		err = errors.Join(err, registration.Deregister(cleanup))
-	}()
-
-	if mode == "write" {
-		if fixture.patchID != "" {
-			if err := configureFixturePatch(ctx, endpoint, token, key, fixture.patchID, ""); err != nil {
-				return err
-			}
-			if !fixture.legacyPatch {
-				if err := configureFixturePatch(ctx, endpoint, token, key, fixture.patchID, "/activate"); err != nil {
-					return err
-				}
-			}
-		}
-		return writeCheckpoint(ctx, sdk, registration, endpoint, token, key, path, fixture)
-	}
-	if mode == "mismatch-live" {
-		return mismatchCheckpoint(ctx, registration, endpoint, token, key, path, fixture.tracked)
-	}
-	return resumeCheckpoint(ctx, sdk, registration, endpoint, token, key, path, fixture)
-}
-
-func configureFixturePatch(ctx context.Context, endpoint, token, queue, patchID, action string) error {
-	path := "/api/task-queues/" + url.PathEscape(queue) + "/staged-workflow-patches" + action
-	body, err := json.Marshal(map[string]string{"change_id": patchID})
-	if err != nil {
-		return err
-	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(endpoint, "/")+path, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	request.Header.Set("Authorization", "Bearer "+token)
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("X-Namespace", "default")
-	request.Header.Set("X-Durable-Workflow-Control-Plane-Version", "2")
-	response, err := http.DefaultClient.Do(request)
-	if err != nil {
-		return err
-	}
-	response.Body.Close()
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return fmt.Errorf("staged patch setup %s returned HTTP %d", path, response.StatusCode)
-	}
-	return nil
-}
-
-func writeCheckpoint(ctx context.Context, sdk *client.Client, registration *worker.Registration, endpoint, token, key, path string, fixture scenario) error {
-	arg := input{Value: "replay"}
-	if fixture.activityJoin != "" {
-		arg.Value = key
-	}
-	handle, err := client.Start(ctx, sdk, fixture.ref, client.StartOptions{WorkflowID: key, TaskQueue: key}, arg)
-	if err != nil {
-		return err
-	}
-	if err := advance(ctx, registration.RunOneWorkflow); err != nil {
-		return err
-	}
-	selected := checkpoint{WorkflowID: handle.WorkflowID, RunID: handle.RunID}
-	if fixture.continuation != nil {
-		return writeContinuation(ctx, registration, endpoint, token, path, fixture, selected)
-	}
-	if fixture.activityJoin != "" {
-		return writeActivityJoin(ctx, endpoint, token, path, selected, fixture)
-	}
-	if fixture.selection != "" {
-		return writeSelection(ctx, registration, endpoint, token, path, selected, fixture)
-	}
-	if fixture.parallelWait {
-		return writeParallelCondition(ctx, handle, registration, endpoint, token, path, selected, fixture.tracked)
-	}
-	if fixture.parallelTimer {
-		return writeParallelTimer(ctx, registration, endpoint, token, path, selected, fixture.tracked)
-	}
-	if fixture.compensates {
-		childErr := advance(ctx, registration.RunOneWorkflow)
-		var joined interface{ Unwrap() []error }
-		var application *dw.ApplicationError
-		if errors.As(childErr, &joined) && len(joined.Unwrap()) != 1 {
-			return childErr
-		}
-		if !errors.As(childErr, &application) || application.Type != sagaFailureType || !application.NonRetryable {
-			return fmt.Errorf("expected the child worker to record its application failure, got %v", childErr)
-		}
-	}
-	for turn := 0; turn < fixture.activityTurns; turn++ {
-		if turn != 0 {
-			if err := advance(ctx, registration.RunOneWorkflow); err != nil {
-				return err
-			}
-		}
-		if err := advance(ctx, registration.RunOneActivity); err != nil {
+		var failed *dw.ApplicationError
+		if err := do(ctx, step); err != nil && (!errors.As(err, &failed) || failed.Type != sagaFailure) {
 			return err
 		}
 	}
-	if fixture.checkpointEvent == "UpdateAccepted" {
-		update, err := client.StartUpdate(ctx, handle, decide, input{Value: fixture.result}, client.UpdateOptions{RequestID: updateRequestID})
+	run := left{WorkflowID: workflowID, RunID: handle.RunID}
+	if f.name == "continue-as-new" {
+		recorded, err := s.export(ctx, workflowID, run.RunID, file+".original.json")
 		if err != nil {
 			return err
 		}
-		if update.Retained {
-			return errors.New("the writer must admit a new update")
-		}
-		selected.UpdateID = update.UpdateID
+		run.RunID = recorded.Events[len(recorded.Events)-1].Payload.ContinuedTo
 	}
-	wire, export, err := fetchHistory(ctx, endpoint, token, selected, fixture.tracked)
+	if f.message == "update" {
+		if err := f.send(ctx, s, run); err != nil {
+			return err
+		}
+	}
+	recorded, err := s.export(ctx, workflowID, run.RunID, file+".left.json")
 	if err != nil {
 		return err
 	}
-	for _, event := range export.Events {
-		if selected.UpdateID != "" && (event.Kind == "UpdateApplied" || event.Kind == "UpdateCompleted") {
-			return errors.New("the writer applied the update before the worker restart")
-		}
-		if fixture.compensates && event.Kind == "ActivityScheduled" {
-			return errors.New("the writer scheduled compensation before the worker restart")
-		}
-		if event.Kind == fixture.checkpointEvent {
-			if selected.UpdateID != "" && selected.UpdateID != event.Payload.UpdateID {
-				return errors.New("the accepted update differs from the writer receipt")
-			}
-			selected.Sequence = event.Sequence
+	for _, event := range recorded.Events {
+		if event.Kind == f.checkpoint {
+			run.Checkpoint = event.Sequence
 		}
 	}
-	if selected.Sequence <= 0 {
-		return fmt.Errorf("history does not contain the persisted %s checkpoint", fixture.checkpointEvent)
+	if run.Checkpoint == 0 {
+		return fmt.Errorf("the run was left without %s", f.checkpoint)
 	}
-	if fixture.patchID != "" {
-		if err := verifyStagedPatchHistory(export, fixture.patchID, fixture.patchVersion(), false); err != nil {
-			return err
-		}
-		if err := writeHistoryPrefix(path, wire); err != nil {
+	if f.message == "signal" && f.early {
+		if err := f.send(ctx, s, run); err != nil {
 			return err
 		}
 	}
-	return saveCheckpoint(path, selected)
+	data, err := json.Marshal(run)
+	return errors.Join(err, os.WriteFile(file+".run.json", data, 0o600))
 }
 
-func saveCheckpoint(path string, selected checkpoint) error {
-	encoded, err := json.Marshal(selected)
-	if err != nil {
-		return err
+func readRun(file string) (run left, err error) {
+	data, err := os.ReadFile(file + ".run.json")
+	if err == nil {
+		err = json.Unmarshal(data, &run)
 	}
-	return os.WriteFile(path+".checkpoint.json", encoded, 0600)
+	return run, err
 }
 
-func readCheckpoint(key, path string) (checkpoint, error) {
-	encoded, err := os.ReadFile(path + ".checkpoint.json")
-	if err != nil {
-		return checkpoint{}, err
-	}
-	var selected checkpoint
-	if err := json.Unmarshal(encoded, &selected); err != nil {
-		return checkpoint{}, err
-	}
-	if selected.WorkflowID != key || selected.RunID == "" || selected.Sequence <= 0 {
-		return checkpoint{}, errors.New("checkpoint does not match the selected fixture run")
-	}
-	return selected, nil
-}
-
-func resumeCheckpoint(ctx context.Context, sdk *client.Client, registration *worker.Registration, endpoint, token, key, path string, fixture scenario) error {
-	selected, err := readCheckpoint(key, path)
+// finish ends a run that another worker has left.
+func (f fixture) finish(ctx context.Context, s server, file string) error {
+	run, err := readRun(file)
 	if err != nil {
 		return err
 	}
-	handle, err := client.SelectRun[string](sdk, selected.WorkflowID, selected.RunID)
+	registration, err := s.register(ctx, f, run.WorkflowID)
 	if err != nil {
 		return err
 	}
-	if fixture.legacyPatch {
-		if err := configureFixturePatch(ctx, endpoint, token, key, fixture.patchID, "/activate"); err != nil {
+	if f.message != "" && !f.early {
+		if err := f.send(ctx, s, run); err != nil {
 			return err
 		}
 	}
-	if fixture.activityJoin != "" {
-		if err := resumeActivityJoin(ctx, registration, endpoint, token, key, fixture.activityJoin); err != nil {
-			return err
-		}
+	handle, err := client.SelectRun[string](s.sdk, run.WorkflowID, run.RunID)
+	if err != nil {
+		return err
 	}
-	if fixture.checkpointEvent == "UpdateAccepted" {
-		if err := advance(ctx, registration.RunOneWorkflow); err != nil {
+	if f.message == "update" {
+		// The update is answered before the signal ends the run.
+		if err := do(ctx, registration.RunOneWorkflow); err != nil {
 			return err
 		}
-		update, err := client.StartUpdate(ctx, handle, decide, input{Value: fixture.result}, client.UpdateOptions{RequestID: updateRequestID})
-		if err != nil {
-			return err
-		}
-		if !update.Retained || update.UpdateID != selected.UpdateID {
-			return errors.New("the reader did not receive the writer's admitted update")
-		}
-		value, err := update.Result(ctx)
-		if err != nil {
-			return err
-		}
-		if value != fixture.result {
-			return fmt.Errorf("the admitted update returned %q, want %q", value, fixture.result)
-		}
-	}
-	if fixture.checkpointEvent == "SignalWaitOpened" || fixture.checkpointEvent == "UpdateAccepted" || fixture.patchID != "" {
 		if err := client.Signal(ctx, handle, answer, input{Value: "replay signal"}); err != nil {
 			return err
 		}
 	}
-	for turn := range fixture.resumeTurns {
-		if err := advance(ctx, registration.RunOneWorkflow); err != nil {
-			return err
+	working, stop := context.WithCancel(ctx)
+	stopped := make(chan error, 1)
+	go func() {
+		stopped <- do(working, func(ctx context.Context) (bool, error) {
+			_, failed := registration.RunOneWorkflow(ctx)
+			_, err := registration.RunOneActivity(ctx)
+			return false, errors.Join(failed, err)
+		})
+		stop()
+	}()
+	result, err := handle.Result(working)
+	stop()
+	if failed := <-stopped; err != nil {
+		return errors.Join(err, failed)
+	}
+	if err := registration.Deregister(ctx); err != nil {
+		return err
+	}
+	if result != f.result {
+		return fmt.Errorf("the run returned %q, want %q", result, f.result)
+	}
+	recorded, err := s.export(ctx, run.WorkflowID, run.RunID, file+".history.json")
+	if err != nil {
+		return err
+	}
+	for _, event := range recorded.Events {
+		if event.Kind == "ChildWorkflowScheduled" {
+			_, err = s.export(ctx, event.Payload.ChildID, event.Payload.ChildRunID, file+".child.json")
 		}
-		if fixture.compensates && turn == 0 {
-			if err := advance(ctx, registration.RunOneActivity); err != nil {
-				return err
+	}
+	return err
+}
+
+func (f fixture) replay(ctx context.Context, file string) error {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	registry, err := f.registry()
+	if err != nil {
+		return err
+	}
+	return worker.ReplayExport(ctx, registry, data)
+}
+
+// mismatch prints what a worker says about the run whose results were swapped.
+func (f fixture) mismatch(ctx context.Context, s server, file string) error {
+	run, err := readRun(file)
+	if err != nil {
+		return err
+	}
+	registration, err := s.register(ctx, f, run.WorkflowID)
+	if err != nil {
+		return err
+	}
+	return errors.Join(report(do(ctx, registration.RunOneWorkflow)), registration.Deregister(ctx))
+}
+
+func report(err error) error {
+	var mismatch *worker.ShapeMismatch
+	if errors.As(err, &mismatch) {
+		if report, ok := mismatch.ConformanceReport(); ok {
+			return json.NewEncoder(os.Stdout).Encode(report)
+		}
+	}
+	return fmt.Errorf("expected a shape mismatch, got %v", err)
+}
+
+func run(ctx context.Context, args []string) error {
+	if len(args) == 3 && args[0] == "replay" {
+		for _, f := range fixtures {
+			if f.name == args[1] && f.name == swapped {
+				return report(f.replay(ctx, args[2]))
+			} else if f.name == args[1] {
+				return f.replay(ctx, args[2])
 			}
 		}
+		return fmt.Errorf("unknown case %q", args[1])
 	}
-	result, err := handle.Result(ctx)
+	if len(args) != 2 {
+		return errors.New("usage: fixture leave|finish DIRECTORY, or fixture replay CASE FILE")
+	}
+	s, err := connect()
 	if err != nil {
 		return err
 	}
-	if result != fixture.result {
-		return fmt.Errorf("fixture result %q differs from %q", result, fixture.result)
-	}
-	data, export, err := fetchHistory(ctx, endpoint, token, selected, fixture.tracked)
-	if err != nil {
-		return err
-	}
-	if fixture.activityJoin != "" {
-		if err := verifyActivityJoin(path, selected, data, export, fixture); err != nil {
-			return err
+	for _, f := range fixtures {
+		file := filepath.Join(args[1], f.name)
+		switch {
+		case args[0] == "leave":
+			err = f.leave(ctx, s, filepath.Base(args[1])+"-"+f.name, file)
+		case args[0] == "finish" && f.name == swapped:
+			err = f.mismatch(ctx, s, file)
+		case args[0] == "finish":
+			err = f.finish(ctx, s, file)
 		}
-	} else if fixture.selection != "" {
-		if err := verifySelection(ctx, registration, path, selected, data, export, fixture); err != nil {
-			return err
-		}
-	} else if fixture.parallelWait {
-		if err := verifyParallelCondition(path, selected, data, export, fixture.tracked); err != nil {
-			return err
-		}
-	} else if fixture.parallelTimer {
-		if err := verifyParallelTimer(path, selected, data, export, fixture.tracked); err != nil {
-			return err
-		}
-	} else if err := validateResumedHistory(export, selected, fixture); err != nil {
-		return err
-	}
-	if fixture.continuation != nil {
-		if err := verifyContinuation(path, selected, data, export, fixture); err != nil {
-			return err
-		}
-	}
-	if fixture.patchID != "" {
-		if err := verifyHistoryPrefix(path, data); err != nil {
-			return err
-		}
-	}
-	if fixture.legacyPatch {
-		if err := runActivePatchControl(ctx, sdk, registration, endpoint, token, key, path, fixture); err != nil {
-			return err
-		}
-	}
-	if fixture.compensates {
-		if err := writeChildHistory(ctx, endpoint, token, path, export, fixture.tracked); err != nil {
-			return err
-		}
-	}
-	if err := os.WriteFile(path+".history.json", data, 0600); err != nil {
-		return err
-	}
-	return json.NewEncoder(os.Stdout).Encode(struct {
-		Result string `json:"result"`
-		Events int    `json:"events"`
-	}{result, len(export.Events)})
-}
-
-// writeChildHistory keeps the child's export so the corpus set can record the
-// arguments the parent authored for it.
-func writeChildHistory(ctx context.Context, endpoint, token, path string, export history, tracked bool) error {
-	for _, recorded := range export.Events {
-		if recorded.Kind != "ChildWorkflowScheduled" {
-			continue
-		}
-		child := checkpoint{WorkflowID: recorded.Payload.ChildWorkflowID, RunID: recorded.Payload.ChildRunID}
-		if child.WorkflowID == "" || child.RunID == "" {
-			return errors.New("the scheduled child has no workflow or run ID")
-		}
-		data, _, err := fetchHistory(ctx, endpoint, token, child, tracked)
 		if err != nil {
-			return err
-		}
-		return os.WriteFile(path+".child.history.json", data, 0600)
-	}
-	return errors.New("the compensating fixture scheduled no child workflow")
-}
-
-func validateResumedHistory(export history, selected checkpoint, fixture scenario) error {
-	if !export.Complete {
-		return errors.New("terminal fixture history export is incomplete")
-	}
-	counts := make(map[string]int)
-	events := make(map[string]event)
-	var sameCheckpoint bool
-	for _, event := range export.Events {
-		counts[event.Kind]++
-		events[event.Kind] = event
-		if event.Kind == fixture.checkpointEvent && event.Sequence == selected.Sequence {
-			sameCheckpoint = true
-		}
-	}
-	checkpointCount := 1
-	if fixture.activityTurns > 0 {
-		checkpointCount = fixture.activityTurns
-	}
-	if !sameCheckpoint || counts["WorkflowCompleted"] != 1 || counts[fixture.checkpointEvent] != checkpointCount {
-		return errors.New("resumed history changed its checkpoint or terminal outcome")
-	}
-	for _, kind := range fixture.requiredEvents {
-		if counts[kind] != 1 {
-			return fmt.Errorf("expected one %s event, got %d", kind, counts[kind])
-		}
-	}
-	if fixture.checkpointEvent == "ConditionWaitOpened" {
-		return validateConditionTimeout(events)
-	}
-	if fixture.checkpointEvent == "UpdateAccepted" {
-		accepted, applied, completed := events["UpdateAccepted"], events["UpdateApplied"], events["UpdateCompleted"]
-		if selected.UpdateID == "" || accepted.Payload.UpdateID != selected.UpdateID || applied.Payload.UpdateID != selected.UpdateID ||
-			completed.Payload.UpdateID != selected.UpdateID || accepted.Sequence >= applied.Sequence || applied.Sequence >= completed.Sequence {
-			return errors.New("the resumed history did not apply and complete the original admitted update")
-		}
-	}
-	if fixture.patchID != "" {
-		return verifyStagedPatchHistory(export, fixture.patchID, fixture.patchVersion(), true)
-	}
-	if fixture.compensates {
-		child, started, failed := events["ChildWorkflowScheduled"], events["ChildRunStarted"], events["ChildRunFailed"]
-		activity, completed := events["ActivityScheduled"], events["ActivityCompleted"]
-		if child.Payload.ChildCallID == "" || child.Payload.ChildCallID != started.Payload.ChildCallID ||
-			child.Payload.ChildCallID != failed.Payload.ChildCallID || failed.Payload.ExceptionType != sagaFailureType ||
-			activity.Payload.ActivityID == "" || activity.Payload.ActivityID != completed.Payload.ActivityID ||
-			child.Sequence >= started.Sequence || started.Sequence >= failed.Sequence || failed.Sequence >= activity.Sequence ||
-			activity.Sequence >= completed.Sequence || completed.Sequence >= events["WorkflowCompleted"].Sequence {
-			return errors.New("compensation did not follow the original recorded child failure")
+			return fmt.Errorf("%s %s: %w", args[0], f.name, err)
 		}
 	}
 	return nil
 }
 
-func mismatchCheckpoint(ctx context.Context, registration *worker.Registration, endpoint, token, key, path string, tracked bool) error {
-	selected, err := readCheckpoint(key, path)
-	if err != nil {
-		return err
-	}
-	var report worker.ShapeMismatchReport
-	err = advance(ctx, registration.RunOneWorkflow)
-	// The worker joins the replay error with any failure-reporting error.
-	// Require the real worker task to have accepted the report.
-	var joined interface{ Unwrap() []error }
-	if errors.As(err, &joined) && len(joined.Unwrap()) != 1 {
-		return err
-	}
-	report, err = conformanceMismatch(err)
-	if err != nil {
-		return err
-	}
-	data, export, err := fetchHistory(ctx, endpoint, token, selected, tracked)
-	if err != nil {
-		return err
-	}
-	if int64(len(export.Events)) != selected.Sequence {
-		return errors.New("replacement worker changed the checkpoint history")
-	}
-	if err := os.WriteFile(path+".live-history.json", data, 0600); err != nil {
-		return err
-	}
-	return json.NewEncoder(os.Stdout).Encode(report)
-}
-
-func conformanceMismatch(err error) (worker.ShapeMismatchReport, error) {
-	var mismatch *worker.ShapeMismatch
-	if errors.As(err, &mismatch) {
-		if report, ok := mismatch.ConformanceReport(); ok {
-			return report, nil
-		}
-	}
-	return worker.ShapeMismatchReport{}, fmt.Errorf("expected a replay shape mismatch, got %v", err)
-}
-
-func run(ctx context.Context, args []string) error {
-	if len(args) != 0 && (args[0] == "flag-live" || args[0] == "flag-replay") {
-		return flagReader(ctx, args)
-	}
-	if len(args) < 3 {
-		return errors.New("usage: fixture replay FAMILY EXPORT, or fixture (write|resume) FAMILY WORKFLOW_ID OUTPUT_PREFIX")
-	}
-	fixture, err := loadScenario(args[1], args[0])
-	if err != nil {
-		return err
-	}
-	if len(args) == 3 && (args[0] == "replay" || args[0] == "mismatch-offline") {
-		content, err := os.ReadFile(args[2])
-		if err != nil {
-			return err
-		}
-		if fixture.continuation != nil {
-			return replayContinuation(ctx, args[2], content, fixture)
-		}
-		err = worker.ReplayExport(ctx, fixture.registry, content)
-		if args[0] == "mismatch-offline" {
-			report, reportErr := conformanceMismatch(err)
-			if reportErr != nil {
-				return reportErr
-			}
-			return json.NewEncoder(os.Stdout).Encode(report)
-		}
-		return err
-	}
-	if len(args) == 4 && (args[0] == "write" || args[0] == "resume" || args[0] == "mismatch-live") {
-		return live(ctx, args[0], args[2], args[3], fixture)
-	}
-	return errors.New("usage: fixture replay FAMILY EXPORT, or fixture (write|resume) FAMILY WORKFLOW_ID OUTPUT_PREFIX")
-}
-
 func main() {
-	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	if err := run(ctx, os.Args[1:]); err != nil {
 		log.Fatal(err)

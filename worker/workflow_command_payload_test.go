@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -234,15 +235,14 @@ func TestPrepareWorkflowCommandsRefusesUnmappedAndOversizedFrames(t *testing.T) 
 	plain := &avroEnvelope{Codec: "avro", Blob: blob}
 	protector := &commandPayloadProtector{}
 	r := Registration{namespace: "Registered.Namespace", payloadCodec: payload.Codec{Protector: protector},
-		payloadLimits: workerPayloadLimits{PayloadBytes: len(blob)}}
-	unsupported := [][]workflowCommand{
-		{{Type: "start_timer", Arguments: plain}},
-		{{Type: "fail_workflow", Exception: &failure.Application{Details: &failure.Details{Codec: "avro", Blob: blob}}}},
+		payloadLimits: workerPayloadLimits{PayloadBytes: len(blob)}, logger: slog.New(slog.DiscardHandler)}
+	if err := r.prepareWorkflowCommands([]workflowCommand{{Type: "start_timer", Arguments: plain}}); !errors.Is(err, &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported}) {
+		t.Errorf("unmapped command payload accepted: %v", err)
 	}
-	for _, commands := range unsupported {
-		if err := r.prepareWorkflowCommands(commands); !errors.Is(err, &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported}) {
-			t.Errorf("unmapped command payload accepted: %v", err)
-		}
+	failed := &failure.Application{Details: &failure.Details{Codec: "avro", Blob: blob}}
+	commands := []workflowCommand{{Type: "fail_workflow", Exception: failed}}
+	if err := r.prepareWorkflowCommands(commands); err != nil || commands[0].Exception.Details != nil || failed.Details == nil {
+		t.Errorf("the failure would leave as %+v, %v", commands[0].Exception, err)
 	}
 	if len(protector.contexts) != 0 {
 		t.Fatal("unmapped payload reached the protector")

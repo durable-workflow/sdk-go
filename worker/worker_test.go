@@ -34,7 +34,7 @@ func testGracefulActivityDrain(t *testing.T, cancelRun bool) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/cluster/info":
-			_, _ = io.WriteString(w, `{"worker_protocol":{"version":"1.20","server_capabilities":{"worker_deregistration_fencing":{"supported":true}}}}`)
+			_, _ = io.WriteString(w, clusterInfo)
 		case "/api/worker/register":
 			_, _ = io.WriteString(w, `{"registered":true,"worker_id":"owner","task_queue":"queue","namespace":"default","runtime":"go","registration_token":"`+fixtureFence+`"}`)
 		case "/api/worker/workflow-tasks/poll":
@@ -77,6 +77,8 @@ func testGracefulActivityDrain(t *testing.T, cancelRun bool) {
 			}
 			deregistrations.Add(1)
 			_, _ = io.WriteString(w, `{"worker_id":"owner","outcome":"deregistered","registration_token":"`+fixtureFence+`","recovered_workflow_task_count":0}`)
+		case "/api/worker/activity-tasks/task-1/status":
+			continueActivity(w, "task-1", "attempt-1")
 		default:
 			t.Errorf("unexpected worker request %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -169,7 +171,7 @@ func TestManagedActivityDrainCancelsOnlyAtTheDeadline(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/cluster/info":
-					serveProtocolDiscovery(w, "1.20", true)
+					_, _ = io.WriteString(w, clusterInfo)
 				case "/api/worker/register":
 					receipt := workerReceipt()
 					receipt["worker_id"] = "owner"
@@ -209,6 +211,8 @@ func TestManagedActivityDrainCancelsOnlyAtTheDeadline(t *testing.T) {
 						t.Error("deregistration preceded the stopped callback report")
 					}
 					_, _ = io.WriteString(w, `{"worker_id":"owner","outcome":"deregistered","registration_token":"`+fixtureFence+`","recovered_workflow_task_count":0}`)
+				case "/api/worker/activity-tasks/task-1/status":
+					continueActivity(w, "task-1", "attempt-1")
 				default:
 					t.Errorf("unexpected worker request %s", r.URL.Path)
 					w.WriteHeader(http.StatusNotFound)
@@ -329,7 +333,7 @@ func TestManagedShutdownBoundsAnUncooperativeWorkflow(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/cluster/info":
-			serveProtocolDiscovery(w, "1.20", true)
+			_, _ = io.WriteString(w, clusterInfo)
 		case "/api/worker/register":
 			receipt := workerReceipt()
 			receipt["worker_id"] = "owner"

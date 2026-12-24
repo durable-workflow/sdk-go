@@ -1,0 +1,568 @@
+package worker_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"errors"
+	"io"
+	"log"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	dw "go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/client"
+	"go.durable-workflow.com/sdk/payload"
+	"go.durable-workflow.com/sdk/worker"
+	"go.durable-workflow.com/sdk/workflow"
+)
+
+// frameProtector has the form of a real protector, without a cipher.
+type frameProtector struct{}
+
+func (frameProtector) Seal(_ payload.Context, frame []byte) (avro.ProtectedValue, error) {
+	return avro.ProtectedValue{KeyID: "k1", Nonce: make([]byte, 24), Ciphertext: append(make([]byte, 16), frame...)}, nil
+}
+
+func (frameProtector) Open(_ payload.Context, value avro.ProtectedValue) ([]byte, error) {
+	return value.Ciphertext[16:], nil
+}
+
+type lockedBuffer struct {
+	lock sync.Mutex
+	text bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.lock.Lock()
+	defer b.lock.Unlock()
+	return b.text.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.lock.Lock()
+	defer b.lock.Unlock()
+	return b.text.String()
+}
+
+// TestPublishedServerWithPayloadProtection runs the steps that payload
+// protection doesn't cover and reads what the worker sends.
+func TestPublishedServerWithPayloadProtection(t *testing.T) {
+	endpoint, token := os.Getenv("DW_TEST_SERVER_URL"), os.Getenv("DW_TEST_SERVER_TOKEN")
+	if endpoint == "" {
+		t.Skip("set DW_TEST_SERVER_URL and DW_TEST_SERVER_TOKEN to run against a published Server image")
+	}
+	target, err := url.Parse(endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type input struct {
+		Case string `json:"case"`
+	}
+	const secret = "refund for Maria Jones"
+	echo := dw.Activity[input, string]("echo")
+	codec := payload.Codec{Protector: frameProtector{}}
+	for name, want := range map[string]string{
+		"scope":  "",
+		"local":  "Payload protection doesn't cover local activities, so this workflow can't run one while protection is on.",
+		"signal": "Payload protection doesn't cover signals to other workflows, so this workflow can't send one while protection is on.",
+		"nexus":  "Payload protection doesn't cover Nexus operations, so this workflow can't start one while protection is on.",
+		"stream": "Payload protection doesn't cover workflow streams, so this workflow can't write to one while protection is on.",
+		"inbox":  "Payload protection doesn't cover message streams, so this workflow can't read from one while protection is on.",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+			defer cancel()
+			var sent, logged lockedBuffer
+			proxy := httputil.NewSingleHostReverseProxy(target)
+			proxy.ErrorLog = log.New(io.Discard, "", 0)
+			wire := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+				body, _ := io.ReadAll(request.Body)
+				_, _ = sent.Write(append(body, '\n'))
+				request.Body = io.NopCloser(bytes.NewReader(body))
+				proxy.ServeHTTP(w, request)
+			}))
+			defer wire.Close()
+			queue := "protected-" + strings.ToLower(rand.Text())
+			flow := dw.Workflow[input, string](queue)
+			var registry worker.Registry
+			if err := errors.Join(
+				worker.RegisterWorkflow(&registry, flow, func(ctx workflow.Context, in input) (string, error) {
+					var err error
+					switch in.Case {
+					case "scope":
+						err = workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, scope *workflow.CancellationScope) error {
+							if err := scope.Cancel(ctx, workflow.ScopeCancelOptions{Reason: secret}); err != nil {
+								return err
+							}
+							return workflow.Sleep(ctx, time.Hour)
+						})
+						var cancelled *workflow.CancellationError
+						if !errors.As(err, &cancelled) {
+							return "", err
+						}
+						text, err := workflow.CallActivity(ctx, echo, in)
+						return text + " reason=" + cancelled.Reason, err
+					case "local":
+						_, err = workflow.CallLocalActivity(ctx, echo, in)
+					case "signal":
+						err = workflow.SignalExternalWorkflow(ctx, "order-42", "", dw.Signal[input]("release"), in)
+					case "nexus":
+						_, err = workflow.CallServiceOperation(ctx, dw.ServiceOperation[input, string]("pay", "invoices", "create"), in, workflow.ServiceOperationOptions{})
+					case "stream":
+						err = workflow.CloseStream(ctx, "progress", time.Hour)
+					case "inbox":
+						_, err = workflow.ReceiveMessages(ctx, dw.MessageStream[input]("notes"), 1)
+					}
+					_ = err
+					return "went on", nil
+				}),
+				worker.RegisterActivity(&registry, echo, func(context.Context, input) (string, error) { return "clean", nil }),
+			); err != nil {
+				t.Fatal(err)
+			}
+			sdk, err := client.New(client.Config{Endpoint: endpoint, Token: token, Namespace: "default", PayloadCodec: codec})
+			if err != nil {
+				t.Fatal(err)
+			}
+			run, err := client.Start(ctx, sdk, flow, client.StartOptions{WorkflowID: queue, TaskQueue: queue}, input{Case: name})
+			if err != nil {
+				t.Fatal(err)
+			}
+			running := worker.New(&registry, worker.Config{Endpoint: wire.URL, Token: token, Namespace: "default", TaskQueue: queue, WorkerID: queue,
+				LocalActivities: true, PayloadCodec: codec, Logger: slog.New(slog.NewTextHandler(&logged, nil))})
+			workerCtx, stop := context.WithCancel(context.Background())
+			stopped := make(chan struct{})
+			go func() { defer close(stopped); _ = running.Run(workerCtx) }()
+			defer func() { stop(); <-stopped }()
+			result, err := run.Result(ctx)
+			if name != "scope" {
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("the run ended with %q, %v\n%s", result, err, logged.String())
+				}
+				return
+			}
+			if err != nil || result != "clean reason=" {
+				t.Fatalf("the run ended with %q, %v\n%s", result, err, logged.String())
+			}
+			if !strings.Contains(sent.String(), "request_scope_cancellation") || strings.Contains(sent.String(), "Maria") {
+				t.Fatalf("the worker sent %s", sent.String())
+			}
+			if text := logged.String(); strings.Count(text, "without its reason") != 1 || strings.Contains(text, "Maria") {
+				t.Fatalf("the worker logged %s", text)
+			}
+		})
+	}
+}
+
+// TestPublishedServerCleanupSignalsAndCallsNexus cancels a run whose cleanup
+// signals another workflow and calls a Nexus operation.
+func TestPublishedServerCleanupSignalsAndCallsNexus(t *testing.T) {
+	endpoint, token := os.Getenv("DW_TEST_SERVER_URL"), os.Getenv("DW_TEST_SERVER_TOKEN")
+	if endpoint == "" {
+		t.Skip("set DW_TEST_SERVER_URL and DW_TEST_SERVER_TOKEN to run against a published Server image")
+	}
+	type input struct {
+		Role string `json:"role"`
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	queue := "cleanup-" + strings.ToLower(rand.Text())
+	flow, release := dw.Workflow[input, string](queue), dw.Signal[input]("release")
+	register := func() *worker.Registry {
+		var registry worker.Registry
+		if err := worker.RegisterWorkflow(&registry, flow, func(ctx workflow.Context, in input) (string, error) {
+			if in.Role == "other" {
+				got, err := workflow.AwaitSignal(ctx, release)
+				return got.Role, err
+			}
+			cancelled := workflow.Sleep(ctx, time.Hour)
+			if err := workflow.SignalExternalWorkflow(ctx, queue+"-other", "", release, input{Role: "released"}); err != nil {
+				return "", err
+			}
+			// No such endpoint exists. The history shows that the Server got the call.
+			_, _ = workflow.CallServiceOperation(ctx, dw.ServiceOperation[input, string]("missing", "invoices", "create"), in, workflow.ServiceOperationOptions{})
+			if err := workflow.Sleep(ctx, time.Second); err != nil {
+				return "", err
+			}
+			return "", cancelled
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return &registry
+	}
+	sdk, err := client.New(client.Config{Endpoint: endpoint, Token: token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := client.Start(ctx, sdk, flow, client.StartOptions{WorkflowID: queue + "-other", TaskQueue: queue}, input{Role: "other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := client.Start(ctx, sdk, flow, client.StartOptions{WorkflowID: queue, TaskQueue: queue}, input{Role: "cancelled"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logged lockedBuffer
+	running := worker.New(register(), worker.Config{Endpoint: endpoint, Token: token, TaskQueue: queue, WorkerID: queue, Logger: slog.New(slog.NewTextHandler(&logged, nil))})
+	workerCtx, stop := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); _ = running.Run(workerCtx) }()
+	defer func() { stop(); <-stopped }()
+	for waiting := false; !waiting; time.Sleep(100 * time.Millisecond) {
+		for event, failed := range run.HistoryEvents(ctx, client.HistoryOptions{}) {
+			if failed != nil {
+				t.Fatal(failed)
+			}
+			waiting = waiting || event.EventType == "TimerScheduled"
+		}
+	}
+	if _, err := run.Cancel(ctx, client.CancelOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := other.Result(ctx); err != nil || got != "released" {
+		t.Fatalf("the other workflow got %q, %v\n%s", got, err, logged.String())
+	}
+	_, err = run.Result(ctx)
+	var closed *client.Error
+	if !errors.As(err, &closed) || closed.Code != "cancelled" {
+		t.Fatalf("the run ended with %v\n%s", err, logged.String())
+	}
+	called := false
+	for event, failed := range run.HistoryEvents(ctx, client.HistoryOptions{}) {
+		if failed != nil {
+			t.Fatal(failed)
+		}
+		called = called || strings.HasPrefix(event.EventType, "ServiceCall")
+	}
+	if !called {
+		t.Fatalf("the Nexus call of the cleanup isn't in history\n%s", logged.String())
+	}
+	history, err := run.ExportPortableHistory(ctx, client.PortableHistoryOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.ReplayExport(ctx, register(), history); err != nil {
+		t.Fatalf("the replay failed: %v", err)
+	}
+}
+
+// TestPublishedServerTurnsProtectionOn starts a run without protection and
+// finishes it on a worker with protection. The first part uses every step
+// that a protected workflow can't.
+func TestPublishedServerTurnsProtectionOn(t *testing.T) {
+	endpoint, token := os.Getenv("DW_TEST_SERVER_URL"), os.Getenv("DW_TEST_SERVER_TOKEN")
+	if endpoint == "" {
+		t.Skip("set DW_TEST_SERVER_URL and DW_TEST_SERVER_TOKEN to run against a published Server image")
+	}
+	type input struct {
+		Text string `json:"text"`
+	}
+	for name, renamed := range map[string]bool{"goes on": false, "with a new stream name": true} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+			defer cancel()
+			var protection atomic.Bool
+			queue := "turned-on-" + strings.ToLower(rand.Text())
+			flow, proceed := dw.Workflow[input, string](queue), dw.Signal[input]("proceed")
+			echo, refuse := dw.Activity[input, string]("echo"), dw.Activity[input, string]("refuse")
+			var registry worker.Registry
+			if err := errors.Join(
+				worker.RegisterWorkflow(&registry, flow, func(ctx workflow.Context, in input) (string, error) {
+					local, err := workflow.CallLocalActivity(ctx, echo, in)
+					if err != nil {
+						return "", err
+					}
+					_, failed := workflow.CallActivity(ctx, refuse, in)
+					signalled := workflow.SignalExternalWorkflow(ctx, "nobody", "", proceed, in)
+					_, called := workflow.CallServiceOperation(ctx, dw.ServiceOperation[input, string]("missing", "invoices", "create"), in, workflow.ServiceOperationOptions{})
+					if failed == nil || signalled == nil || called == nil {
+						return "", errors.New("a step that fails has succeeded")
+					}
+					if err := workflow.CloseStream(ctx, "progress", time.Hour); err != nil {
+						return "", err
+					}
+					stopped := workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, scope *workflow.CancellationScope) error {
+						if err := scope.Cancel(ctx, workflow.ScopeCancelOptions{Reason: "too slow"}); err != nil {
+							return err
+						}
+						return workflow.Sleep(ctx, time.Hour)
+					})
+					var cancelled *workflow.CancellationError
+					if !errors.As(stopped, &cancelled) {
+						return "", stopped
+					}
+					notes, more := dw.MessageStream[input]("notes"), dw.MessageStream[input]("notes")
+					if renamed && protection.Load() {
+						more = dw.MessageStream[input]("letters")
+					}
+					if _, err := workflow.ReceiveMessages(ctx, notes, 1); err != nil {
+						return "", err
+					}
+					if _, err := workflow.ReceiveMessages(ctx, more, 1); err != nil {
+						return "", err
+					}
+					got, err := workflow.AwaitSignal(ctx, proceed)
+					if err != nil {
+						return "", err
+					}
+					last, err := workflow.CallActivity(ctx, echo, got)
+					return local + ", " + cancelled.Reason + ", " + last, err
+				}),
+				worker.RegisterActivity(&registry, echo, func(_ context.Context, in input) (string, error) { return in.Text, nil }),
+				worker.RegisterActivity(&registry, refuse, func(context.Context, input) (string, error) {
+					return "", &dw.ApplicationError{Type: "Refused", Message: "no stock", NonRetryable: true, Details: map[string]any{"left": int64(0)}}
+				}),
+			); err != nil {
+				t.Fatal(err)
+			}
+			run := func(codec payload.Codec, logged *lockedBuffer) (*client.Client, func()) {
+				sdk, err := client.New(client.Config{Endpoint: endpoint, Token: token, Namespace: "default", PayloadCodec: codec})
+				if err != nil {
+					t.Fatal(err)
+				}
+				running := worker.New(&registry, worker.Config{Endpoint: endpoint, Token: token, Namespace: "default", TaskQueue: queue, WorkerID: queue + "-" + rand.Text(),
+					LocalActivities: true, PayloadCodec: codec, Logger: slog.New(slog.NewTextHandler(logged, nil))})
+				workerCtx, stop := context.WithCancel(context.Background())
+				stopped := make(chan struct{})
+				go func() { defer close(stopped); _ = running.Run(workerCtx) }()
+				return sdk, func() { stop(); <-stopped }
+			}
+			var logged lockedBuffer
+			plain, stop := run(payload.Codec{}, &logged)
+			started, err := client.Start(ctx, plain, flow, client.StartOptions{WorkflowID: queue, TaskQueue: queue}, input{Text: "first"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			waited := func(waits int) {
+				for opened := 0; opened < waits; time.Sleep(100 * time.Millisecond) {
+					if ctx.Err() != nil {
+						t.Fatalf("the run never opened wait %d\n%s", waits, logged.String())
+					}
+					opened = 0
+					for event, failed := range started.HistoryEvents(ctx, client.HistoryOptions{}) {
+						if failed != nil {
+							t.Fatalf("%v\n%s", failed, logged.String())
+						}
+						if event.EventType == "SignalWaitOpened" {
+							opened++
+						}
+					}
+				}
+			}
+			send := func(id string) {
+				if _, err := client.AppendMessage(ctx, started, dw.MessageStream[input]("notes"), id, input{Text: id}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			waited(1)
+			send("m-1")
+			waited(2)
+			stop()
+			protection.Store(true)
+			codec := payload.Codec{Protector: frameProtector{}, AllowPlainRead: true}
+			protected, stop := run(codec, &logged)
+			send("m-2")
+			if renamed {
+				defer stop()
+				_, err := started.Result(ctx)
+				if err == nil || !strings.Contains(err.Error(), "Payload protection doesn't cover message streams") {
+					t.Fatalf("the run ended with %v\n%s", err, logged.String())
+				}
+				return
+			}
+			waited(3)
+			stop()
+			_, stop = run(codec, &logged)
+			defer stop()
+			handle, err := client.SelectWorkflow[string](ctx, protected, started.WorkflowID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			prepared, err := client.PrepareSignal(handle, proceed, input{Text: "second"}, "s-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := prepared.Submit(ctx, protected); err != nil {
+				t.Fatal(err)
+			}
+			if result, err := handle.Result(ctx); err != nil || result != "first, too slow, second" {
+				t.Fatalf("the run ended with %q, %v\n%s", result, err, logged.String())
+			}
+		})
+	}
+}
+
+// TestPublishedServerReturnsProtectedAnswers reads a query, two updates and
+// the workflow's result.
+func TestPublishedServerReturnsProtectedAnswers(t *testing.T) {
+	endpoint, token := os.Getenv("DW_TEST_SERVER_URL"), os.Getenv("DW_TEST_SERVER_TOKEN")
+	if endpoint == "" {
+		t.Skip("set DW_TEST_SERVER_URL and DW_TEST_SERVER_TOKEN to run against a published Server image")
+	}
+	type input struct {
+		Text string `json:"text"`
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	queue := "answers-" + strings.ToLower(rand.Text())
+	flow := dw.Workflow[input, string](queue)
+	look, change := dw.Query[input, string]("look"), dw.Update[input, string]("change")
+	type stateKey struct{}
+	var registry worker.Registry
+	if err := errors.Join(
+		worker.RegisterWorkflow(&registry, flow, func(ctx workflow.Context, in input) (string, error) {
+			state := in.Text
+			ctx = workflow.WithValue(ctx, stateKey{}, &state)
+			_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "done", Revision: "v1"}, func() bool { return strings.HasSuffix(state, "c") })
+			return state, err
+		}),
+		worker.RegisterQuery(&registry, flow, look, func(ctx workflow.ReadOnlyContext, in input) (string, error) {
+			return *ctx.Value(stateKey{}).(*string) + in.Text, nil
+		}),
+		worker.RegisterUpdate(&registry, flow, change, func(ctx workflow.Context, in input) (string, error) {
+			state := ctx.Value(stateKey{}).(*string)
+			*state += in.Text
+			return *state, nil
+		}),
+	); err != nil {
+		t.Fatal(err)
+	}
+	codec := payload.Codec{Protector: frameProtector{}}
+	sdk, err := client.New(client.Config{Endpoint: endpoint, Token: token, Namespace: "default", PayloadCodec: codec})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := client.Start(ctx, sdk, flow, client.StartOptions{WorkflowID: queue, TaskQueue: queue}, input{Text: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logged lockedBuffer
+	running := worker.New(&registry, worker.Config{Endpoint: endpoint, Token: token, Namespace: "default", TaskQueue: queue, WorkerID: queue,
+		PayloadCodec: codec, Logger: slog.New(slog.NewTextHandler(&logged, nil))})
+	workerCtx, stop := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); _ = running.Run(workerCtx) }()
+	defer func() { stop(); <-stopped }()
+	for waiting := false; !waiting; time.Sleep(100 * time.Millisecond) {
+		for event, failed := range run.HistoryEvents(ctx, client.HistoryOptions{}) {
+			if failed != nil {
+				t.Fatalf("%v\n%s", failed, logged.String())
+			}
+			waiting = waiting || event.EventType == "ConditionWaitOpened"
+		}
+	}
+	update := func(text string) *client.UpdateHandle[string] {
+		prepared, err := client.PrepareUpdate(run, change, input{Text: text}, client.UpdateOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		handle, err := prepared.Submit(ctx, sdk)
+		if err != nil {
+			t.Fatalf("%v\n%s", err, logged.String())
+		}
+		return handle
+	}
+	if got, err := update("b").Result(ctx); err != nil || got != "ab" {
+		t.Fatalf("the update answered %q, %v\n%s", got, err, logged.String())
+	}
+	if got, err := client.Query(ctx, run, look, input{Text: "?"}); err != nil || got != "ab?" {
+		t.Fatalf("the query answered %q, %v\n%s", got, err, logged.String())
+	}
+	last := update("c")
+	if got, err := run.Result(ctx); err != nil || got != "abc" {
+		t.Fatalf("the run ended with %q, %v\n%s", got, err, logged.String())
+	}
+	if got, err := last.Result(ctx); err != nil || got != "abc" {
+		t.Fatalf("the later read answered %q, %v\n%s", got, err, logged.String())
+	}
+}
+
+// TestPublishedServerLeavesOutProtectedDetails fails activities and a workflow
+// with details that would be readable on the Server.
+func TestPublishedServerLeavesOutProtectedDetails(t *testing.T) {
+	endpoint, token := os.Getenv("DW_TEST_SERVER_URL"), os.Getenv("DW_TEST_SERVER_TOKEN")
+	if endpoint == "" {
+		t.Skip("set DW_TEST_SERVER_URL and DW_TEST_SERVER_TOKEN to run against a published Server image")
+	}
+	type input struct {
+		Case string `json:"case"`
+	}
+	const secret = "card 4111"
+	refused := &dw.ApplicationError{Type: "Refused", Message: "refused", NonRetryable: true, Details: map[string]string{"card": secret}}
+	step := dw.Activity[input, string]("step")
+	codec := payload.Codec{Protector: frameProtector{}}
+	for name, want := range map[string]string{
+		"activity":  "refused",
+		"panic":     "out of paper",
+		"heartbeat": "",
+		"workflow":  "refused",
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			queue := "details-" + strings.ToLower(rand.Text())
+			flow := dw.Workflow[input, string](queue)
+			var registry worker.Registry
+			if err := errors.Join(
+				worker.RegisterWorkflow(&registry, flow, func(ctx workflow.Context, in input) (string, error) {
+					if in.Case == "workflow" {
+						return "", refused
+					}
+					return workflow.CallActivityWithOptions(ctx, step, in, workflow.ActivityOptions{RetryPolicy: &workflow.ActivityRetryPolicy{MaxAttempts: map[string]int{"panic": 1}[in.Case]}})
+				}),
+				worker.RegisterActivity(&registry, step, func(ctx context.Context, in input) (string, error) {
+					switch in.Case {
+					case "panic":
+						panic("out of paper")
+					case "heartbeat":
+						return "went on", worker.RecordActivityHeartbeat(ctx, worker.ActivityProgress{Details: []byte(`{"card":"` + secret + `"}`)})
+					}
+					return "", refused
+				}),
+			); err != nil {
+				t.Fatal(err)
+			}
+			sdk, err := client.New(client.Config{Endpoint: endpoint, Token: token, Namespace: "default", PayloadCodec: codec})
+			if err != nil {
+				t.Fatal(err)
+			}
+			run, err := client.Start(ctx, sdk, flow, client.StartOptions{WorkflowID: queue, TaskQueue: queue}, input{Case: name})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var logged lockedBuffer
+			running := worker.New(&registry, worker.Config{Endpoint: endpoint, Token: token, Namespace: "default", TaskQueue: queue, WorkerID: queue,
+				PayloadCodec: codec, Logger: slog.New(slog.NewTextHandler(&logged, nil))})
+			workerCtx, stop := context.WithCancel(context.Background())
+			stopped := make(chan struct{})
+			go func() { defer close(stopped); _ = running.Run(workerCtx) }()
+			defer func() { stop(); <-stopped }()
+			result, err := run.Result(ctx)
+			if want == "" && (err != nil || result != "went on") || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+				t.Fatalf("the run ended with %q, %v\n%s", result, err, logged.String())
+			}
+			if strings.Count(logged.String(), "without its details") != 1 {
+				t.Fatalf("the worker logged %s", logged.String())
+			}
+			history, err := run.ExportPortableHistory(ctx, client.PortableHistoryOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(history, []byte("4111")) || bytes.Contains(history, []byte("goroutine")) {
+				t.Fatalf("the history has the details: %s", history)
+			}
+		})
+	}
+}

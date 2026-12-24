@@ -30,8 +30,6 @@ type inProcessPlan struct {
 	children map[string]childFake
 	open     map[string]bool
 	external map[string]*workflow.ExternalSignalError
-	// inputClock opens condition waits that move the clock, see conditionOccurrence.
-	inputClock bool
 }
 
 type childFake func(ctx context.Context, arguments *avroEnvelope) (*avroEnvelope, error)
@@ -41,7 +39,6 @@ type inProcessInput struct {
 	after     time.Duration
 	signal    string
 	arguments *avroEnvelope
-	value     *avroEnvelope
 	reason    string
 }
 
@@ -59,13 +56,9 @@ func InProcessSignal[In any](ref dw.SignalRef[In], input In, after time.Duration
 		if err != nil {
 			return fmt.Errorf("encode the input of signal %q: %w", ref.Name(), err)
 		}
-		applied, err := avro.EncodeBlob(value)
-		if err != nil {
-			return fmt.Errorf("encode the input of signal %q: %w", ref.Name(), err)
-		}
 		plan.inputs = append(plan.inputs, inProcessInput{
 			after: max(after, 0), signal: names.TrimWire(ref.Name()),
-			arguments: &avroEnvelope{Codec: "avro", Blob: arguments}, value: &avroEnvelope{Codec: "avro", Blob: applied},
+			arguments: &avroEnvelope{Codec: "avro", Blob: arguments},
 		})
 		return nil
 	}
@@ -161,20 +154,20 @@ type inProcessStep struct {
 
 type inProcessRun struct {
 	inProcessHistory
-	ctx        context.Context
-	registered registryDeclaration
-	plan       inProcessPlan
-	now        time.Time
-	begin      time.Time
-	open       map[int]*inProcessStep
-	deadlines  map[string]time.Time
-	inputs     int // signals received
-	sent       []InProcessSentSignal
-	pending    *receivedSignal
-	reached    map[string]string // the parents of scopes that aren't shielded
-	cancelled  bool
-	delivered  bool
-	cleanupEnd time.Time
+	workflowType string
+	ctx          context.Context
+	registered   registryDeclaration
+	plan         inProcessPlan
+	now          time.Time
+	begin        time.Time
+	open         map[int]*inProcessStep
+	inputs       int // signals received
+	sent         []InProcessSentSignal
+	received     []receivedSignal  // signals that the workflow hasn't taken
+	reached      map[string]string // the parents of scopes that aren't shielded
+	cancelled    bool
+	delivered    bool
+	cleanupEnd   time.Time
 	// cancellation is the recorded context, and delivery the event that
 	// interrupted a step.
 	cancellation     map[string]any
@@ -234,6 +227,9 @@ func (run *inProcessRun) recordCommands(commands []workflowCommand) error {
 			err = run.record("SignalWaitOpened", run.now, fields)
 		case "open_condition_wait":
 			err = run.openCondition(step)
+		case resolveConditionCommand:
+			err = run.resolveCondition(command.Sequence)
+			step = nil
 		case cancelSelectionCommand:
 			err = run.cancelMember(command)
 			step = nil
@@ -283,19 +279,14 @@ func (run *inProcessRun) openCondition(step *inProcessStep) error {
 	if step.never {
 		return run.record("ConditionWaitOpened", run.now, step.fields)
 	}
-	deadline, reopened := run.deadlines[command.Occurrence]
-	if !reopened {
-		deadline = run.now.Add(time.Duration(*command.Timeout) * time.Second)
-		run.deadlines[command.Occurrence] = deadline
-	}
-	step.due = deadline
-	if err := run.record("ConditionWaitOpened", run.now, with(step.fields, map[string]any{"occurrence_deadline_at": deadline})); err != nil {
+	step.due = run.now.Add(time.Duration(*command.Timeout) * time.Second)
+	if err := run.record("ConditionWaitOpened", run.now, step.fields); err != nil {
 		return err
 	}
 	timerID := fmt.Sprintf("timer-%d", command.Sequence)
 	step.timer = map[string]any{
 		"id": timerID, "sequence": command.Sequence, "status": "pending", "delay_seconds": *command.Timeout,
-		"created_at": run.now, "fire_at": deadline, "fired_at": nil,
+		"created_at": run.now, "fire_at": step.due, "fired_at": nil,
 	}
 	run.timers = append(run.timers, step.timer)
 	return run.record("TimerScheduled", run.now, step.conditionTimer())
@@ -376,9 +367,13 @@ func (run *inProcessRun) cancelMember(command workflowCommand) error {
 }
 
 // goOn ends what is due next, until the workflow can go on.
-func (run *inProcessRun) goOn() (*claimedSignal, error) {
+func (run *inProcessRun) goOn() error {
 	if err := run.scopeCancelled(); err != nil {
-		return nil, err
+		return err
+	}
+	// A wait that just opened can take a signal that arrived before it.
+	if taken, err := run.applySignals(); err != nil || taken {
+		return err
 	}
 	for {
 		var next *inProcessStep
@@ -395,23 +390,29 @@ func (run *inProcessRun) goOn() (*claimedSignal, error) {
 					run.now = at
 				}
 				if input.signal == "" {
-					return nil, run.requestCancellation(input.reason)
+					return run.requestCancellation(input.reason)
 				}
-				return run.receive(input)
+				if err := run.receive(input); err != nil {
+					return err
+				}
+				if taken, err := run.applySignals(); err != nil || taken {
+					return err
+				}
+				continue
 			}
 		}
 		if next == nil {
-			return nil, fmt.Errorf("the workflow waits for %s, and nothing in this test ends the wait: send a signal with InProcessSignal", run.waitsFor())
+			return fmt.Errorf("the workflow waits for %s, and nothing in this test ends the wait: send a signal with InProcessSignal", run.waitsFor())
 		}
 		if run.cancelled && next.due.After(run.cleanupEnd) {
-			return nil, fmt.Errorf("the workflow's cleanup didn't end in %s: it still waits for %s", inProcessCleanup, run.waitsFor())
+			return fmt.Errorf("the workflow's cleanup didn't end in %s: it still waits for %s", inProcessCleanup, run.waitsFor())
 		}
 		if next.due.After(run.now) {
 			run.now = next.due
 		}
 		ended, err := run.end(next)
 		if err != nil || ended {
-			return nil, err
+			return err
 		}
 	}
 }
@@ -542,124 +543,102 @@ func (run *inProcessRun) resolveSelection(step *inProcessStep, completed bool) e
 		outcome = "failed"
 	}
 	last := run.events[len(run.events)-1]
-	return run.record("SelectionResolved", run.now, map[string]any{
+	err := run.record("SelectionResolved", run.now, map[string]any{
 		"selection_group_id": frame.ID, "selection_group_base_sequence": frame.Base, "selection_group_size": frame.Size,
 		"member_key": member.Key, "member_index": member.Index, "member_base_sequence": member.Base, "member_size": member.Size,
 		"operation_kind": member.Kind, "operation_identity": identity,
 		"outcome": outcome, "resolution_event_id": last.ID, "resolution_event_type": last.Kind,
 	})
-}
-
-// receive records a signal and returns the claim of the workflow task that
-// delivers it.
-func (run *inProcessRun) receive(input inProcessInput) (*claimedSignal, error) {
-	run.inputs++
-	command := fmt.Sprintf("signal-%d", run.inputs)
-	wait := bufferedSignalWait + command
-	for _, sequence := range slices.Sorted(maps.Keys(run.open)) {
-		if step := run.open[sequence]; step.command.Type == "open_signal_wait" && step.command.SignalName == input.signal {
-			wait = step.id
-			break
+	// The race also ends the waits of its losers. Their other work goes on.
+	for sequence := frame.Base; err == nil && sequence < frame.Base+frame.Size; sequence++ {
+		if loser := run.open[sequence]; loser != nil && (loser.command.Type == "open_signal_wait" || loser.command.Type == "open_condition_wait") {
+			err = run.closeWait(loser)
 		}
 	}
-	arguments, err := json.Marshal(input.arguments)
-	if err != nil {
-		return nil, err
+	return err
+}
+
+// closeWait closes a wait and stops its time limit.
+func (run *inProcessRun) closeWait(step *inProcessStep) error {
+	delete(run.open, step.command.Sequence)
+	if step.timer == nil {
+		return nil
 	}
-	fields := run.signalFields(input, command, wait)
-	fields["workflow_instance_id"], fields["workflow_run_id"], fields["arguments"] = run.workflowID, run.runID, input.arguments
-	if err := run.record("SignalReceived", run.now, fields); err != nil {
-		return nil, err
+	step.timer["status"] = "cancelled"
+	return run.record("TimerCancelled", run.now, with(step.conditionTimer(), map[string]any{"cancelled_at": run.now}))
+}
+
+// resolveCondition ends the wait of a condition that the workflow found true.
+func (run *inProcessRun) resolveCondition(sequence int) error {
+	step := run.open[sequence]
+	if step == nil || step.command.Type != "open_condition_wait" {
+		return errors.New("in-process workflow resolved a condition wait that isn't open")
 	}
-	run.pending = &receivedSignal{input: input, command: command, wait: wait}
-	return &claimedSignal{ResumeKind: "workflow_signal", Name: input.signal, ID: command + "-id", Command: command, Arguments: arguments, Run: run.runID}, nil
+	delete(run.open, sequence)
+	if err := run.record("ConditionWaitSatisfied", run.now, with(step.fields, map[string]any{"resolved_at": run.now})); err != nil {
+		return err
+	}
+	if err := run.resolveSelection(step, true); err != nil {
+		return err
+	}
+	return run.closeWait(step)
+}
+
+// receive records a signal that arrives.
+func (run *inProcessRun) receive(input inProcessInput) error {
+	run.inputs++
+	command := fmt.Sprintf("signal-%d", run.inputs)
+	signal := receivedSignal{name: input.signal, fields: map[string]any{
+		"workflow_command_id": command, "signal_id": command + "-id", "signal_name": input.signal,
+	}}
+	run.received = append(run.received, signal)
+	return run.record("SignalReceived", run.now, with(signal.fields, map[string]any{
+		"workflow_instance_id": run.workflowID, "workflow_run_id": run.runID, "arguments": input.arguments,
+	}))
 }
 
 type receivedSignal struct {
-	input         inProcessInput
-	command, wait string
+	name   string
+	fields map[string]any
 }
 
-func (run *inProcessRun) signalFields(input inProcessInput, command, wait string) map[string]any {
-	return map[string]any{
-		"workflow_command_id": command, "signal_id": command + "-id", "signal_name": input.signal, "signal_wait_id": wait,
-	}
-}
-
-// wokenConditions are the condition waits that a signal closes: the last one,
-// and the others of its group. An older one stays open, for example the loser
-// of a race.
-func (run *inProcessRun) wokenConditions() []*inProcessStep {
-	var woken []*inProcessStep
-	for _, sequence := range slices.Backward(slices.Sorted(maps.Keys(run.open))) {
-		step := run.open[sequence]
-		if step.command.Type != "open_condition_wait" {
+// applySignals gives the workflow the signals that it takes: those with an
+// open wait or a handler, and all of them while a condition is open. The
+// others stay until one of these is there. It reports whether it gave one.
+func (run *inProcessRun) applySignals() (bool, error) {
+	handlers := run.registered.SignalHandlers[run.workflowType]
+	var kept []receivedSignal
+	for _, signal := range run.received {
+		var wait *inProcessStep
+		condition := false
+		for _, sequence := range slices.Sorted(maps.Keys(run.open)) {
+			step := run.open[sequence]
+			condition = condition || step.command.Type == "open_condition_wait"
+			if wait == nil && step.command.Type == "open_signal_wait" && step.command.SignalName == signal.name {
+				wait = step
+			}
+		}
+		if _, handled := handlers[signal.name]; wait == nil && !condition && !handled {
+			kept = append(kept, signal)
 			continue
 		}
-		if len(woken) != 0 {
-			last, path := woken[0].command.Path, step.command.Path
-			if len(last) == 0 || len(path) == 0 || last[0].Mode == "select" || last[0].ID != path[0].ID {
-				continue
-			}
+		fields := signal.fields
+		if wait != nil {
+			fields = with(fields, map[string]any{"signal_wait_id": wait.id, "sequence": wait.command.Sequence})
 		}
-		woken = append(woken, step)
-	}
-	slices.Reverse(woken)
-	return woken
-}
-
-// apply records that the workflow task delivered a signal, before the task's
-// commands. If the workflow waits on, its commands open the wait again.
-func (run *inProcessRun) apply(signal *receivedSignal, commands []workflowCommand) error {
-	if err := run.record("MessageCursorAdvanced", run.now, map[string]any{
-		"stream_key": "instance:" + run.workflowID, "previous_position": run.inputs - 1, "new_position": run.inputs,
-	}); err != nil {
-		return err
-	}
-	fields := run.signalFields(signal.input, signal.command, signal.wait)
-	fields["value"] = signal.input.value
-	var taken *inProcessStep
-	for _, step := range run.open {
-		if step.command.Type == "open_signal_wait" && step.id == signal.wait {
-			taken = step
-			fields["sequence"] = step.command.Sequence
+		if err := run.record("SignalApplied", run.now, fields); err != nil {
+			return false, err
 		}
-	}
-	if err := run.record("SignalApplied", run.now, fields); err != nil {
-		return err
-	}
-	if taken != nil {
-		delete(run.open, taken.command.Sequence)
-		return run.resolveSelection(taken, true)
-	}
-	for _, step := range run.wokenConditions() {
-		delete(run.open, step.command.Sequence)
-		reopened := slices.ContainsFunc(commands, func(command workflowCommand) bool {
-			return command.Type == "open_condition_wait" && command.Occurrence == step.command.Occurrence
-		})
-		satisfied := with(step.fields, map[string]any{
-			"workflow_signal_id": signal.command + "-id", "signal_name": signal.input.signal, "signal_wait_id": signal.wait,
-			"condition_wait_reopened": reopened,
-		})
-		if step.timer != nil {
-			satisfied["timer_id"] = step.timer["id"]
-		}
-		if err := run.record("ConditionWaitSatisfied", run.now, satisfied); err != nil {
-			return err
-		}
-		if !reopened {
-			if err := run.resolveSelection(step, true); err != nil {
-				return err
-			}
-		}
-		if step.timer != nil {
-			step.timer["status"] = "cancelled"
-			if err := run.record("TimerCancelled", run.now, with(step.conditionTimer(), map[string]any{"cancelled_at": run.now})); err != nil {
-				return err
+		if wait != nil {
+			delete(run.open, wait.command.Sequence)
+			if err := run.resolveSelection(wait, true); err != nil {
+				return false, err
 			}
 		}
 	}
-	return nil
+	taken := len(kept) < len(run.received)
+	run.received = kept
+	return taken, nil
 }
 
 func (run *inProcessRun) openChild(step *inProcessStep) error {
@@ -747,6 +726,9 @@ func (run *inProcessRun) openActivity(step *inProcessStep) error {
 	step.id = fmt.Sprintf("activity-%d", command.Sequence)
 	maps.Copy(step.fields, map[string]any{"activity_type": name, "activity_execution_id": step.id})
 	schedule := map[string]any{"arguments": command.Arguments}
+	if command.Type != preparedLocalGroupCommand {
+		command.RetryPolicy = activityRetries(command.RetryPolicy)
+	}
 	if command.Type == preparedLocalGroupCommand {
 		// From here on it differs from other activities only in the history.
 		command.Type = "schedule_activity"
@@ -825,5 +807,37 @@ func (run *inProcessRun) attemptActivity(step *inProcessStep) (string, map[strin
 	if step.due.Year() > 9999 {
 		return "", nil, errors.New("in-process workflow retry exceeded the history timestamp range")
 	}
+	if run.failsForever(step) {
+		return "", nil, fmt.Errorf("activity fake %q: %w. It failed %d times in a row, and nothing limits its attempts: "+
+			"set MaxAttempts in its retry policy, or return an ApplicationError with NonRetryable",
+			command.ActivityType, failed, step.attempt)
+	}
 	return "", nil, run.record("ActivityRetryScheduled", run.now, fields)
+}
+
+// activityRetries is the policy that the Server gives an activity.
+func activityRetries(authored *workflowcontext.ActivityRetryPolicy) *workflowcontext.ActivityRetryPolicy {
+	var policy workflowcontext.ActivityRetryPolicy
+	if authored != nil {
+		policy = *authored
+	}
+	if policy.BackoffSeconds == nil {
+		policy.BackoffSeconds = []int64{1, 2, 4, 8, 16, 32, 64, 100}
+	}
+	return &policy
+}
+
+// failsForever reports whether an activity without a limit keeps failing, and
+// the workflow waits for nothing else that could end.
+func (run *inProcessRun) failsForever(step *inProcessStep) bool {
+	if step.command.RetryPolicy.MaxAttempts != 0 || step.attempt < 100 || len(run.plan.inputs) != 0 {
+		return false
+	}
+	for _, other := range run.open {
+		failing := other.command.Type == "schedule_activity" && other.attempt != 0 && other.command.RetryPolicy.MaxAttempts == 0
+		if !other.never && !failing {
+			return false
+		}
+	}
+	return true
 }

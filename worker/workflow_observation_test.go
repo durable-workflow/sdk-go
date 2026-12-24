@@ -114,7 +114,6 @@ func TestObservationStopsAtASideEffectPastTheProcessedHistory(t *testing.T) {
 		{name: "enrollment on", worker: &Registration{
 			queries: decl.QueryHandlers, workflows: decl.WorkflowHandlers,
 			updates: decl.UpdateHandlers, validators: decl.UpdateValidators,
-			turnHistory: true, flagReader: true, childTurnInputs: true,
 		}},
 	} {
 		turns := enrollment.name == "enrollment on"
@@ -272,7 +271,6 @@ func TestObservationOfARunClosedByTheServerReadsTheStateBeforeTheClose(t *testin
 		{name: "enrollment on", worker: &Registration{
 			queries: decl.QueryHandlers, workflows: decl.WorkflowHandlers,
 			updates: decl.UpdateHandlers, validators: decl.UpdateValidators,
-			turnHistory: true, flagReader: true, childTurnInputs: true,
 		}},
 	} {
 		turns := enrollment.name == "enrollment on"

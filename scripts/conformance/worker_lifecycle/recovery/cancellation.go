@@ -180,7 +180,7 @@ func qualifyCancellation(endpoint, token string) (err error) {
 	case <-ctx.Done():
 		return fmt.Errorf("wait for the activity callback: %w", ctx.Err())
 	}
-	if _, err := handle.RequestCancellation(ctx, client.CancellationOptions{
+	if _, err := handle.Cancel(ctx, client.CancelOptions{
 		Reason: "worker lifecycle cancellation latency", CleanupTimeout: 30 * time.Second,
 	}); err != nil {
 		return err

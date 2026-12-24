@@ -38,6 +38,8 @@ func TestActivityLoggerIncludesTheClaimIdentity(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"task": claim})
 		case "/api/worker/activity-tasks/task-1/complete":
 			_, _ = io.WriteString(w, `{"task_id":"task-1","activity_attempt_id":"attempt-1","outcome":"completed","recorded":true}`)
+		case "/api/worker/activity-tasks/task-1/status":
+			continueActivity(w, "task-1", "attempt-1")
 		default:
 			t.Errorf("unexpected activity request %s", req.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -79,8 +81,8 @@ func TestActivityLoggerUsesNegotiatedOrigin(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				switch req.URL.Path {
 				case "/api/cluster/info":
-					fmt.Fprintf(w, `{"worker_protocol":{"version":"1.20","server_capabilities":{
-						"worker_deregistration_fencing":{"supported":true},"observability_context":%s}}}`, test.profile)
+					fmt.Fprintf(w, `{"version":"3.77.0","worker_protocol":{"version":"1.20","server_capabilities":{
+						"observability_context":%s}}}`, test.profile)
 				case "/api/worker/register":
 					fmt.Fprintf(w, `{"registered":true,"worker_id":"owner","task_queue":"queue","namespace":"default","runtime":"go","registration_token":%q}`, fixtureFence)
 				case "/api/worker/activity-tasks/poll":
@@ -103,6 +105,8 @@ func TestActivityLoggerUsesNegotiatedOrigin(t *testing.T) {
 						t.Errorf("completion carries trace metadata or malformed JSON: %v", err)
 					}
 					_, _ = io.WriteString(w, `{"task_id":"task-1","activity_attempt_id":"attempt-1","outcome":"completed","recorded":true}`)
+				case "/api/worker/activity-tasks/task-1/status":
+					continueActivity(w, "task-1", "attempt-1")
 				default:
 					t.Errorf("unexpected activity request %s", req.URL.Path)
 					w.WriteHeader(http.StatusNotFound)
@@ -159,9 +163,11 @@ func TestActivityLogsAnAcknowledgedFailure(t *testing.T) {
 		name         string
 		nonRetryable bool
 		recorded     bool
+		next         string
 		wantLog      string
 	}{
-		{name: "acknowledged retryable", recorded: true, wantLog: "Go activity failed; its retry policy decides whether it runs again"},
+		{name: "acknowledged retryable", recorded: true, next: `,"max_attempts":5,"next_attempt_at":"2026-12-23T10:00:01Z"`, wantLog: "Go activity failed and runs again"},
+		{name: "last attempt", recorded: true, next: `,"next_attempt_at":null`, wantLog: "Go activity failed and isn't retried"},
 		{name: "acknowledged terminal", nonRetryable: true, recorded: true, wantLog: "Go activity failed and isn't retried"},
 		{name: "unacknowledged failure"},
 	} {
@@ -173,7 +179,9 @@ func TestActivityLogsAnAcknowledgedFailure(t *testing.T) {
 					claim["run_id"], claim["attempt_number"] = "fixture-run", 1
 					_ = json.NewEncoder(w).Encode(map[string]any{"task": claim})
 				case "/api/worker/activity-tasks/task-1/fail":
-					_, _ = fmt.Fprintf(w, `{"task_id":"task-1","activity_attempt_id":"attempt-1","outcome":"failed","recorded":%t}`, test.recorded)
+					_, _ = fmt.Fprintf(w, `{"task_id":"task-1","activity_attempt_id":"attempt-1","outcome":"failed","recorded":%t%s}`, test.recorded, test.next)
+				case "/api/worker/activity-tasks/task-1/status":
+					continueActivity(w, "task-1", "attempt-1")
 				default:
 					t.Errorf("unexpected activity request %s", req.URL.Path)
 					w.WriteHeader(http.StatusNotFound)
@@ -205,6 +213,9 @@ func TestActivityLogsAnAcknowledgedFailure(t *testing.T) {
 				"task_kind": "activity", "activity_type": "example.echo", "activity_task_id": "task-1",
 				"activity_attempt_id": "attempt-1", "workflow_run_id": "fixture-run", "failure_reason": "fixture.retry",
 			})
+			if next := logs.records[0]["next_attempt_at"]; (next != "") != strings.Contains(test.wantLog, "again") {
+				t.Errorf("the failure record says that the next attempt is at %q", next)
+			}
 			if !strings.Contains(logs.records[0]["error"], marker) {
 				t.Errorf("the failure record leaves out the activity's error: %v", logs.records[0])
 			}
@@ -304,6 +315,11 @@ func TestPollLogsAFailedActivityWithoutItsInput(t *testing.T) {
 			claim["run_id"] = "fixture-run"
 			claim["workflow_type"] = "fixture.workflow"
 			_ = json.NewEncoder(w).Encode(map[string]any{"task": claim})
+		case "/api/worker/activity-tasks/task-1/status":
+			continueActivity(w, "task-1", "attempt-1")
+		case "/api/worker/activity-tasks/task-1/renew-lease":
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"reason":"stale_attempt"}`)
 		default:
 			t.Errorf("unexpected activity request %s", req.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -323,8 +339,7 @@ func TestPollLogsAFailedActivityWithoutItsInput(t *testing.T) {
 		"level": "WARN", "worker_id": "owner", "task_kind": "activity",
 		"activity_type": "example.echo", "activity_task_id": "task-1", "activity_attempt_id": "attempt-1",
 		"workflow_run_id": "fixture-run", "workflow_type": "fixture.workflow",
-		"failure_code": "activity_lease_expired_before_report",
-		"error":        "activity lease expired before reporting: context deadline exceeded\ncharge refused",
+		"failure_code": "activity_worker_lost",
 	})
 }
 
@@ -378,6 +393,51 @@ func TestPollLogsAFailedDecodeWithoutPayloadValues(t *testing.T) {
 		"workflow_type": "fixture.workflow", "workflow_task_id": "task-1", "workflow_task_attempt": "2",
 		"workflow_run_id": "run-1", "failure_code": "decode_failure", "failure_reason": "integer_overflow",
 		"error": "the input doesn't fit the handler's Go type",
+	})
+}
+
+func TestPollSaysThatAWorkflowEndedWithItsOwnError(t *testing.T) {
+	claim := newWorkflowClaimFixture(t)
+	pollContext, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	var polls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch req.URL.Path {
+		case workflowTaskPath + "/poll":
+			if polls.Add(1) > 1 {
+				stop()
+				_, _ = io.WriteString(w, `{"task":null}`)
+				return
+			}
+			writeWorkflowClaimFixture(w, claim)
+		case workflowTaskPath + "/task-1/complete":
+			_, _ = io.WriteString(w, `{"task_id":"task-1","workflow_task_attempt":2,"outcome":"completed","recorded":true,"run_id":"run-1","run_status":"failed"}`)
+		default:
+			t.Errorf("unexpected workflow request %s", req.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	client, err := transport.New(transport.Config{Endpoint: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logs capturedRecords
+	registration := &Registration{
+		http: client, workerID: "owner", taskQueue: "queue", token: fixtureFence,
+		activitySlot: make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1), activityPoll: make(chan struct{}, 1), workflowPoll: make(chan struct{}, 1),
+		logger: slog.New(captureHandler{store: &logs}),
+		workflows: map[string]registeredHandler[workflow.Context]{"fixture.workflow": bindHandler(RegistrationSite{},
+			func(workflow.Context, input) (string, error) { return "", errors.New("out of stock") })},
+	}
+	if err := registration.poll(pollContext, t.Context(), &tokenGate{}, registration.runOneWorkflow); err != nil {
+		t.Fatal(err)
+	}
+	if len(logs.records) != 1 {
+		t.Fatalf("log records: %v", logs.records)
+	}
+	expectLogFields(t, logs.records[0], map[string]string{
+		"msg": "Go workflow ended with an error", "level": "WARN", "workflow_run_id": "run-1", "error": "out of stock", "what_happens_now": "",
 	})
 }
 

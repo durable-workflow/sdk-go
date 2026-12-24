@@ -41,8 +41,9 @@ const maxWorkerSessionActivities = 1000
 // timeouts. Give each run its own session ID, for example one derived
 // from the workflow ID.
 //
-// An activity in the session closes it with worker.CloseWorkerSession, and
-// a worker that stops closes the sessions it holds.
+// An activity in the session closes it for good with worker.CloseWorkerSession.
+// A worker that stops leaves its sessions to the next worker that takes one of
+// their activities, as if it had been lost.
 type WorkerSessionOptions struct {
 	// ID names the session in its namespace: 1 to 255 bytes of UTF-8.
 	ID string

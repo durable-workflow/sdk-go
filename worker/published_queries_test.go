@@ -68,7 +68,7 @@ func TestPublishedServerAnswersQueriesOfClosedRuns(t *testing.T) {
 	})
 	sdk, err := client.New(client.Config{Endpoint: endpoint, Token: token})
 	must(err)
-	for _, policy := range []workflow.ParentClosePolicy{workflow.ParentCloseAbandon, workflow.ParentCloseRequestCancel,
+	for _, policy := range []workflow.ParentClosePolicy{workflow.ParentCloseAbandon,
 		workflow.ParentCloseRequestCancellation, workflow.ParentCloseTerminate} {
 		t.Run(string(policy), func(t *testing.T) {
 			t.Parallel()

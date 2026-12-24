@@ -96,12 +96,9 @@ func TestObservationStopsAtScopeStepsThatAreNotRecordedYet(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			capability := scopeCapability()
-			capability.ActivityPolicies = append(capability.ActivityPolicies, "abandon")
-			capability.MemberKinds = append(capability.MemberKinds, signalWaitMember, conditionWaitMember)
 			registration := &Registration{
 				queries: decl.QueryHandlers, workflows: decl.WorkflowHandlers, updates: decl.UpdateHandlers,
-				validators: decl.UpdateValidators, cancellationScopes: capability,
+				validators: decl.UpdateValidators,
 			}
 			arguments := encodeHistoryValue(t, []any{durableworkflow.Unit{}})
 			history := []historyEvent{
@@ -193,7 +190,7 @@ func TestObservationWhileCancelledWorkStops(t *testing.T) {
 	}
 	for _, mode := range []string{"activity", "activity-scope", "child", "child-scope"} {
 		t.Run(mode, func(t *testing.T) {
-			fixture := loadClaimFixture(t, "testdata/native-3.75.0-go-stopping-"+mode+"-export.json", &registry)
+			fixture := loadRecordedRun(t, "testdata/native-3.75.0-go-stopping-"+mode+"-export.json", &registry)
 			for size := 2; size < len(fixture.history); size++ {
 				prefix := fixture.history[:size]
 				cancellation, err := readCancellationHistory(prefix, fixture.options.runID)
@@ -202,7 +199,7 @@ func TestObservationWhileCancelledWorkStops(t *testing.T) {
 				}
 				options := fixture.options
 				options.offline, options.observeContext = true, true
-				options.cancellation, options.cancellationScopes = cancellation, scopeCapability()
+				options.cancellation, options.runOpen = cancellation, true
 				replay, abandoned := runWorkflowReplay(t.Context(), prefix, fixture.start, fixture.input, fixture.handler, options)
 				if replay.err != nil && !replay.workflowReturnedError || abandoned {
 					t.Fatalf("a query after event %d (%s) failed: %v, abandoned=%t", size, prefix[size-1].Kind, replay.err, abandoned)

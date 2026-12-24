@@ -22,6 +22,8 @@ type SagaOptions struct {
 //
 // Register a compensation after its forward step succeeds. Keep the Saga
 // local to the workflow function: registrations are rebuilt on every replay.
+// An activity's error reaches the workflow, and starts the compensation, only if
+// it's final: see ActivityRetryPolicy.
 // The zero value is ready to use with the default options. A Saga is not safe
 // for concurrent use.
 type Saga struct {
@@ -74,6 +76,11 @@ func (saga *Saga) AddCompensation(name string, compensation func(Context) error)
 // When the worker has suspended the workflow at a durable operation, as when
 // cause is a forward step's suspension, Compensate returns that error at once
 // without running anything. Return it promptly.
+//
+// If a forward step runs inside WithCancellationScope, call Compensate in a
+// second scope with Shielded set, as in the example of WithCancellationScope.
+// Otherwise a cancellation of the run interrupts the first compensation before
+// it starts.
 func (saga *Saga) Compensate(ctx Context, cause error) error {
 	if saga.compensating {
 		panic("workflow: Saga.Compensate called from a compensation")
@@ -133,8 +140,9 @@ type SagaCompensationFailure struct {
 // It unwraps to Cause only, so errors.Is and errors.As find the initiating
 // failure. A workflow that returns it fails its run with the type and message
 // of the initiating failure's *durableworkflow.ApplicationError, when it has
-// one. Read the
-// compensation failures from Failures. A *CancellationError returned by a
+// one. After a cancellation, the run closes as cancelled, and names the first
+// compensation failure as the error of its cleanup. Read all of them from
+// Failures. A *CancellationError returned by a
 // compensation is the exception: errors.Is and errors.As also find it, so a
 // cancellation delivered during compensation keeps the run's cancelled
 // outcome.

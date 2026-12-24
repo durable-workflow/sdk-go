@@ -67,11 +67,9 @@ func (err *ExternalSignalError) Error() string {
 // of its runs; otherwise the signal goes to its current run. The target
 // receives an ordinary signal, as if a client had sent it.
 //
-// It needs a Server that advertises the signal_external_workflow command,
-// such as Native 3.56.0. Payload protection doesn't cover it: Native admits
-// external signal arguments as plain Avro, so a worker with a payload
-// protector refuses the command. It can't be called from a parallel branch,
-// a signal or update handler, or a condition predicate.
+// Payload protection doesn't cover its arguments. With a payload protector,
+// the run fails at the call. It can't be called from a parallel branch, a
+// signal or update handler, or a condition predicate.
 func SignalExternalWorkflow[In any](ctx Context, workflowID, runID string, ref durableworkflow.SignalRef[In], input In) error {
 	defer workflowcontext.Pause(ctx.state())()
 	name := names.TrimWire(ref.Name())

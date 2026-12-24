@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
-	"strings"
 	"testing"
 	"time"
 
@@ -96,7 +95,7 @@ func TestActivityOptionsOnWireAndReplay(t *testing.T) {
 	if got := wire(&options); !maps.Equal(got, expected) {
 		t.Fatalf("options on schedule = %v", got)
 	}
-	for _, opts := range []*workflow.ActivityOptions{nil, &options, {TaskQueue: "activity-queue"}} {
+	for _, opts := range []*workflow.ActivityOptions{nil, &options, {TaskQueue: "activity-queue"}, {RetryPolicy: &workflow.ActivityRetryPolicy{MaxAttempts: 9}}} {
 		got := replay(history, opts)
 		if got.err != nil || got.command == nil || got.command.Type != "complete_workflow" || got.command.Result.Blob != result {
 			t.Fatalf("recorded activity did not finish: %+v", got)
@@ -111,19 +110,12 @@ func TestActivityOptionsOnWireAndReplay(t *testing.T) {
 		{"schedule-to-start", func(o *workflow.ActivityOptions) { o.ScheduleToStartTimeout += time.Second }},
 		{"schedule-to-close", func(o *workflow.ActivityOptions) { o.ScheduleToCloseTimeout += time.Second }},
 		{"heartbeat", func(o *workflow.ActivityOptions) { o.HeartbeatTimeout += time.Second }},
-		{"max attempts", func(o *workflow.ActivityOptions) { o.RetryPolicy.MaxAttempts++ }},
-		{"backoff", func(o *workflow.ActivityOptions) { o.RetryPolicy.Backoff = []time.Duration{time.Second} }},
-		{"types", func(o *workflow.ActivityOptions) { o.RetryPolicy.NonRetryableErrorTypes = []string{"other"} }},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			changed := options
-			policy := *options.RetryPolicy
-			changed.RetryPolicy = &policy
 			row.change(&changed)
 			got := replay(history, &changed)
-			var mismatch *ShapeMismatch
-			if got.command != nil || !errors.As(got.err, &mismatch) ||
-				mismatch.Reason != "activity_identity_mismatch" || !strings.HasSuffix(mismatch.File, "workflow_activity_options_test.go") {
+			if got.err != nil || got.command == nil || got.command.Type != "complete_workflow" {
 				t.Fatalf("option change = %+v", got)
 			}
 		})

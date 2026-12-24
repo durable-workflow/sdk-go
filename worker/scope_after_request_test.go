@@ -29,17 +29,17 @@ func TestAScopeAfterTheRunsCancellationRequest(t *testing.T) {
 	t.Parallel()
 	nothing := func(workflow.Context, *workflow.CancellationScope) error { return nil }
 	enabled := func(cancel *cancellationReplay) replayOptions {
-		return replayOptions{cooperativeCancellation: true, cancellationScopes: scopeCapability(), cancellation: cancel}
+		return replayOptions{cancellation: cancel}
 	}
 	for name, test := range map[string]struct {
 		options replayOptions
 		asks    bool
 	}{
 		"before the delivery":        {enabled(pendingCancellation(0, 0)), true},
+		"in the cleanup":             {enabled(pendingCancellation(3, 0)), true},
 		"refused by the Server":      {enabled(pendingCancellation(0, 1)), false},
 		"refused at an earlier step": {enabled(pendingCancellation(0, 7)), true},
-		"on a Server without scopes": {replayOptions{cooperativeCancellation: true, cancellation: pendingCancellation(0, 0)}, false},
-		"on replay without a Server": {replayOptions{cooperativeCancellation: true, cancellationScopes: scopeCapability(), cancellation: pendingCancellation(0, 0), offline: true}, false},
+		"on replay without a Server": {replayOptions{cancellation: pendingCancellation(0, 0), offline: true}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -64,7 +64,7 @@ func TestARefusedScopeIsAskedForOnce(t *testing.T) {
 		checkpoint int
 	}{
 		"the run is not active": {http.StatusConflict, "cancellation_scope_run_not_active", 2, 0},
-		"the checkpoint":        {http.StatusConflict, "cancellation_requested", 2, 1},
+		"the checkpoint":        {http.StatusConflict, "cancellation_scope_run_not_active", 2, 1},
 		"another refusal":       {http.StatusConflict, "cancellation_scope_workflow_claim_mismatch", 1, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -80,7 +80,7 @@ func TestARefusedScopeIsAskedForOnce(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			r := Registration{http: client, cancellationScopes: scopeCapability()}
+			r := Registration{http: client}
 			claim := &workflowClaim{TaskID: "task", RunID: "run", LeaseExpires: time.Now().Add(time.Minute)}
 			replays := 0
 			result, _ := r.replayScopes(context.Background(), "/task", claim, workflowHistoryPage{}, pendingCancellation(0, 0), nil,
@@ -100,14 +100,14 @@ func TestARefusedScopeIsAskedForOnce(t *testing.T) {
 	}
 }
 
-func TestNoScopeIsAskedForAfterTheDelivery(t *testing.T) {
+// Servers before 3.77.0 refused a scope in a cleanup. The step that the
+// workflow took instead is in history.
+func TestAScopeThatWasRefusedStaysRefusedOnReplay(t *testing.T) {
 	t.Parallel()
-	for delivery, asks := range map[int]bool{0: true, 3: false} {
-		r := workflowReplay{
-			cooperativeCancellation: true, cancellationScopes: scopeCapability(), cancellation: pendingCancellation(delivery, 0),
-		}
-		if r.canOpenPendingCancellation() != asks {
-			t.Fatalf("delivery %d: asks = %v", delivery, !asks)
+	for _, delivery := range []int{0, 3} {
+		r := workflowReplay{cancellation: pendingCancellation(delivery, 0), steps: make([]replayStep, 1)}
+		if r.canOpenAfterRequest() {
+			t.Fatalf("delivery %d: the worker asks for a scope before a recorded step", delivery)
 		}
 	}
 }

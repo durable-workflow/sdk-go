@@ -14,7 +14,7 @@ import (
 type activityLoggerKey struct{}
 
 // ActivityLogger returns the worker's logger with the activity identity and
-// any negotiated trace identifiers from its run origin.
+// any trace identifiers from its run origin.
 // Outside an activity callback it returns the process default logger.
 func ActivityLogger(ctx context.Context) *slog.Logger {
 	if logger, ok := ctx.Value(activityLoggerKey{}).(*slog.Logger); ok {
@@ -57,6 +57,9 @@ type claimedTask struct {
 	// retired reports that the task's callback outlived it and its slot
 	// stopped taking work.
 	retired bool
+	// ended reports that the Server recorded the workflow's own error as the
+	// outcome of the run.
+	ended bool
 }
 
 func (task *claimedTask) attrs() []any {
@@ -154,8 +157,7 @@ func classifyFailure(err error) (code, reason string, status int) {
 		request   *transport.Error
 		query     *queryFailure
 		update    *updateHandlerUnavailable
-		signal    *conditionSignalFault
-		clock     *UnsupportedConditionClockError
+		signal    *signalHandlerFault
 	)
 	switch {
 	case err == nil:
@@ -179,9 +181,7 @@ func classifyFailure(err error) (code, reason string, status int) {
 	case errors.Is(err, ErrActivityCancelled):
 		return "activity_cancelled", "", 0
 	case errors.As(err, &signal):
-		return "signal_handler_failure", signal.reason, 0
-	case errors.As(err, &clock):
-		return unsupportedConditionClockReason, "", 0
+		return "signal_handler_failure", "signal_handler_failed", 0
 	case errors.As(err, &mismatch):
 		return "shape_mismatch", mismatch.Reason, 0
 	case errors.As(err, &history):

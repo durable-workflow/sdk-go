@@ -12,12 +12,10 @@ import (
 // AwaitSignal waits for the next input of the given signal. Return any error
 // promptly so the worker can join the coroutine at a task boundary.
 // Declare the signal with worker.RegisterSignal before starting the worker so
-// the Server can admit it. The sequential worker delivers input through this call.
-// A signal the Server delivered earlier, while the workflow waited on an
-// activity, timer or child, returns at once in arrival order without opening
-// a wait. Inside a cancellation scope the wait joins the scope, which needs
-// a Server that lists signal_wait as a scope member (Native 3.63.0 and
-// later). The scope's cancellation returns a *CancellationError. See
+// the Server can admit it.
+// A signal that arrived earlier, while the workflow waited on an activity,
+// timer or child, returns at once in arrival order without opening a wait,
+// unless a condition came in between. Inside a cancellation scope the wait joins the scope. The scope's cancellation returns a *CancellationError. See
 // WithCancellationScope.
 func AwaitSignal[In any](ctx Context, ref durableworkflow.SignalRef[In]) (In, error) {
 	defer workflowcontext.Pause(ctx.state())()

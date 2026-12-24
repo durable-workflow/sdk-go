@@ -299,7 +299,7 @@ func run(ctx context.Context) (resultErr error) {
 	if err := poll(ctx, "start the cancellation timer", runner.RunOneWorkflow); err != nil {
 		return err
 	}
-	if _, err := cancelled.RequestCancellation(ctx, client.CancellationOptions{Reason: "demonstrate cancellation"}); err != nil {
+	if _, err := cancelled.Cancel(ctx, client.CancelOptions{Reason: "demonstrate cancellation"}); err != nil {
 		return err
 	}
 	if err := poll(ctx, "deliver cancellation", runner.RunOneWorkflow); err != nil {

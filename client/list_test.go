@@ -312,7 +312,7 @@ func TestListWorkflowsReportsServerRefusals(t *testing.T) {
 
 	ls := newListServer(t, func(call int, _ *http.Request) (int, any) {
 		if call == 1 {
-			// Native 3.56.0 refuses a page that holds a build-pinned run (server#1791).
+			// The Server refuses the page.
 			return http.StatusConflict, map[string]any{"reason": "unqualified_build_visibility"}
 		}
 		return http.StatusUnprocessableEntity, map[string]any{

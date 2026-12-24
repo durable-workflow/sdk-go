@@ -23,7 +23,10 @@ type ActivityOptions struct {
 	ScheduleToCloseTimeout time.Duration
 	// HeartbeatTimeout limits the time between heartbeats during an attempt.
 	HeartbeatTimeout time.Duration
-	RetryPolicy      *ActivityRetryPolicy
+	// RetryPolicy controls the retries. Nil tries the activity until it
+	// succeeds, with waits of one second, doubled each time up to 100
+	// seconds. A step that must not run twice needs MaxAttempts: 1.
+	RetryPolicy *ActivityRetryPolicy
 	// CancellationPolicy applies when the workflow cancels this activity.
 	// An empty policy uses the Server's default.
 	CancellationPolicy ActivityCancellationPolicy
@@ -46,12 +49,18 @@ const (
 	ActivityCancellationAbandon ActivityCancellationPolicy = "abandon"
 )
 
-// ActivityRetryPolicy controls retries across all attempts. Zero MaxAttempts
-// uses one attempt. Backoff entries are nonnegative whole seconds. The Server
-// reuses the last entry for subsequent retries. An empty list retries immediately.
+// ActivityRetryPolicy controls the retries of an activity. What it leaves out
+// takes the default.
 type ActivityRetryPolicy struct {
-	MaxAttempts            int
-	Backoff                []time.Duration
+	// MaxAttempts limits the attempts. One runs the activity at most once.
+	// Zero sets no limit; a local activity then runs once.
+	MaxAttempts int
+	// Backoff lists the waits between attempts in whole seconds. The last one
+	// is used for all further retries. Nil waits one second, doubled each time
+	// up to 100 seconds. An empty list retries at once, and so does nil for a
+	// local activity.
+	Backoff []time.Duration
+	// NonRetryableErrorTypes lists errors that aren't retried.
 	NonRetryableErrorTypes []string
 }
 
@@ -115,7 +124,10 @@ func (policy ActivityRetryPolicy) prepare() (workflowcontext.ActivityRetryPolicy
 	if len(policy.Backoff) > 1000 || len(policy.NonRetryableErrorTypes) > 1000 {
 		return workflowcontext.ActivityRetryPolicy{}, errors.New("activity retry policy lists are limited to 1000 entries each")
 	}
-	prepared := workflowcontext.ActivityRetryPolicy{MaxAttempts: max(1, policy.MaxAttempts)}
+	prepared := workflowcontext.ActivityRetryPolicy{MaxAttempts: policy.MaxAttempts}
+	if policy.Backoff != nil {
+		prepared.BackoffSeconds = make([]int64, 0, len(policy.Backoff))
+	}
 	for _, interval := range policy.Backoff {
 		if interval < 0 || interval%time.Second != 0 {
 			return workflowcontext.ActivityRetryPolicy{}, errors.New("activity retry backoff must be whole nonnegative seconds")

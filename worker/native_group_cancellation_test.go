@@ -275,7 +275,7 @@ func TestPendingCancellationTargetsTheOpenGroup(t *testing.T) {
 			ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
 			defer stop()
 			result, abandoned := runWorkflowReplay(ctx, history, bundle.Workflow.StartedAt, input, handler,
-				replayOptions{reader: reader, runID: bundle.Workflow.RunID, cancellation: cancel, timerSelection: true})
+				replayOptions{reader: reader, runID: bundle.Workflow.RunID, cancellation: cancel})
 			if abandoned || result.err != nil || result.command != nil || len(result.prefix) != 0 ||
 				result.cancellationIntent == nil || *result.cancellationIntent != want {
 				t.Fatalf("replay = %+v, abandoned %v; want intent %+v", result, abandoned, want)

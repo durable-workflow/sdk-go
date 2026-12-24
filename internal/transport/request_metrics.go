@@ -24,7 +24,7 @@ var metricRoutes = []string{
 	"/workflows/{workflow_id}/runs/{run_id}/signal/{name}",
 	"/workflows/{workflow_id}/runs/{run_id}/query/{name}",
 	"/workflows/{workflow_id}/runs/{run_id}/update/{name}",
-	"/workflows/{workflow_id}/runs/{run_id}/request-cancellation",
+	"/workflows/{workflow_id}/runs/{run_id}/cancel",
 	"/workflows/{workflow_id}/updates/{update_id}",
 	"/worker/register",
 	"/worker/heartbeat",

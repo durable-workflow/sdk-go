@@ -194,7 +194,7 @@ func TestSelectionRefusesUnsupportedPairs(t *testing.T) {
 				_, err = workflow.Select(ctx, members...)
 				return "", err
 			})
-			opened, _ := runWorkflowReplay(t.Context(), turnFixtureHistory("StartAccepted", "WorkflowStarted"), start, input, handler, replayOptions{})
+			opened, _ := runWorkflowReplay(t.Context(), bareHistory("StartAccepted", "WorkflowStarted"), start, input, handler, replayOptions{})
 			if len(opened.prefix) != 0 || opened.command != nil || !opened.workflowReturnedError ||
 				opened.err == nil || !strings.Contains(opened.err.Error(), "workflow selection takes") {
 				t.Fatalf("Select(%s) = %+v (%v)", name, opened, opened.err)
@@ -208,7 +208,7 @@ func TestSelectionRefusesUnsupportedPairs(t *testing.T) {
 		}
 		return workflow.All(ctx, signal)
 	})
-	opened, _ := runWorkflowReplay(t.Context(), turnFixtureHistory("StartAccepted", "WorkflowStarted"), start, input, handler, replayOptions{})
+	opened, _ := runWorkflowReplay(t.Context(), bareHistory("StartAccepted", "WorkflowStarted"), start, input, handler, replayOptions{})
 	if len(opened.prefix) != 0 || opened.command != nil || !opened.workflowReturnedError ||
 		opened.err == nil || !strings.Contains(opened.err.Error(), "signal futures") {
 		t.Fatalf("All over a signal future = %+v (%v)", opened, opened.err)

@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -30,6 +31,13 @@ type forgetfulRuntime struct {
 	staleQueryPolls int
 	polls           int
 	arguments       any
+
+	// superseded refuses heartbeats and hands out nothing, until the worker
+	// registers again. The registration's activities can still report.
+	superseded bool
+	// replaced refuses what another process with the worker's ID makes the
+	// Server refuse.
+	replaced bool
 
 	// forgetAt offers a workflow task, and forgets the worker at the request
 	// for that task that ends so.
@@ -70,15 +78,24 @@ func (runtime *forgetfulRuntime) ServeHTTP(w http.ResponseWriter, request *http.
 			answer(409, `{"reason":"worker_not_registered","message":"worker_not_registered"}`) // As Servers since 3.76.0 answer.
 		}
 	case path == "/cluster/info":
-		answer(200, `{"worker_protocol":{"version":"1.20","server_capabilities":{"query_tasks":true,"worker_deregistration_fencing":{"supported":true}}}}`)
+		answer(200, clusterInfo)
 	case path == "/worker/register" && runtime.refuse:
 		answer(422, `{"reason":"invalid_registration","message":"refused"}`)
 	case path == "/worker/register":
 		runtime.registrations++
-		runtime.known = !runtime.forgetAlways
+		runtime.known, runtime.superseded = !runtime.forgetAlways, false
 		answer(200, `{"registered":true,"worker_id":"owner","task_queue":"queue","namespace":"default","runtime":"go","heartbeat_interval_seconds":1,"capabilities":["query_tasks"],"registration_token":"`+fixtureFence+`"}`)
 	case strings.HasSuffix(path, "/deregister"):
 		answer(200, `{"worker_id":"owner","outcome":"deregistered","recovered_workflow_task_count":0,"registration_token":"`+fixtureFence+`"}`)
+	case path == "/worker/heartbeat" && runtime.superseded:
+		answer(409, `{"reason":"worker_registration_superseded","error":"Worker registration was fenced after its leases were recovered."}`)
+	case (path == "/worker/heartbeat" || strings.HasSuffix(path, "/deregister")) && runtime.replaced:
+		answer(409, `{"reason":"lease_credential_mismatch","message":"lease_credential_mismatch"}`)
+	case strings.HasSuffix(path, "/poll") && runtime.superseded:
+		answer(200, `{"task":null,"poll_status":"stale_worker_registration"}`)
+	case strings.HasSuffix(path, "/complete") && (runtime.superseded || runtime.replaced):
+		runtime.completions++
+		answer(200, `{"task_id":"task-1","activity_attempt_id":"attempt-1","attempt_id":"attempt-1","outcome":"completed","recorded":true}`)
 	case path == "/worker/query-tasks/poll" && (runtime.staleQueries || !runtime.known):
 		runtime.staleQueryPolls++
 		answer(200, `{"task":null,"poll_status":"stale_worker_registration"}`) // As Servers before 3.76.0 answer.
@@ -109,6 +126,8 @@ func (runtime *forgetfulRuntime) ServeHTTP(w http.ResponseWriter, request *http.
 	case strings.HasSuffix(path, "/poll"):
 		runtime.polls++
 		answer(200, `{"task":null}`)
+	case strings.HasSuffix(path, "/status"):
+		continueActivity(w, "task-1", "attempt-1")
 	case strings.Contains(path, "/activity-tasks/"):
 		runtime.completions++
 		answer(404, `{"reason":"task_not_found","message":"Activity task not found."}`)
@@ -175,6 +194,93 @@ func TestAForgottenWorkerRegistersAgainAndItsActivityFinishes(t *testing.T) {
 	}
 	text := logs.String()
 	if strings.Count(text, "registers again") != 1 || strings.Count(text, "took no result") != 1 {
+		t.Fatal(text)
+	}
+}
+
+// Registering again waits until the running tasks have reported.
+func TestASupersededWorkerRegistersAgainAfterItsActivityHasFinished(t *testing.T) {
+	runtime, logs := &forgetfulRuntime{offer: true, arguments: encodeHistoryValue(t, []any{input{}})}, &lockedBuffer{}
+	running, finish := make(chan struct{}), make(chan struct{})
+	w, finished := startForgottenWorker(t, runtime, 2, logs, func(ctx context.Context, _ input) (string, error) {
+		close(running)
+		select {
+		case <-finish:
+			return "done", nil
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	})
+	<-running
+	runtime.locked(func() { runtime.superseded = true })
+	awaitRefusedToken(t, "the refused heartbeat", func() bool { return strings.Contains(logs.String(), "to another one") })
+	// Longer than the shutdown timeout: losing the registration isn't a stop.
+	time.Sleep(1200 * time.Millisecond)
+	runtime.locked(func() {
+		if runtime.registrations != 1 || runtime.completions != 0 {
+			t.Errorf("%d registrations and %d results while the activity runs", runtime.registrations, runtime.completions)
+		}
+	})
+	close(finish)
+	var before int
+	runtime.await(t, "the new registration", func() bool { before = runtime.polls; return runtime.registrations == 2 })
+	runtime.await(t, "polls of the new registration", func() bool { return runtime.polls > before+3 && runtime.completions == 1 })
+	if err := w.Stop(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := awaitRunEnd(t, finished); err != nil {
+		t.Fatal(err)
+	}
+	if text := logs.String(); strings.Count(text, "registers again") != 1 {
+		t.Fatal(text)
+	}
+}
+
+func TestAnIdleSupersededWorkerRegistersAgain(t *testing.T) {
+	runtime, logs := &forgetfulRuntime{}, &lockedBuffer{}
+	w, finished := startForgottenWorker(t, runtime, 2, logs, func(context.Context, input) (string, error) { return "", nil })
+	runtime.await(t, "polls", func() bool { return runtime.polls > 3 })
+	var before int
+	runtime.locked(func() { runtime.superseded, before = true, runtime.polls })
+	runtime.await(t, "polls of the new registration", func() bool { return runtime.registrations == 2 && runtime.polls > before+3 })
+	if err := w.Stop(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := awaitRunEnd(t, finished); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// If both processes registered again, they would take the ID from each other
+// for good. If the replaced one went on, it would take tasks that it can't answer.
+func TestAWorkerStopsWhenAnotherProcessRegistersItsID(t *testing.T) {
+	runtime, logs := &forgetfulRuntime{offer: true, arguments: encodeHistoryValue(t, []any{input{}})}, &lockedBuffer{}
+	running, finish := make(chan struct{}), make(chan struct{})
+	_, finished := startForgottenWorker(t, runtime, 2, logs, func(ctx context.Context, _ input) (string, error) {
+		close(running)
+		select {
+		case <-finish:
+			return "done", nil
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	})
+	<-running
+	runtime.locked(func() { runtime.replaced = true })
+	awaitRefusedToken(t, "the refused heartbeat", func() bool { return strings.Contains(logs.String(), "has registered its worker ID") })
+	close(finish)
+	err := awaitRunEnd(t, finished)
+	var inUse *WorkerIDInUseError
+	if !errors.As(err, &inUse) || inUse.WorkerID != "owner" ||
+		err.Error() != `another process has registered the worker ID "owner", so this worker stops: give each worker process a WorkerID of its own` {
+		t.Fatalf("Run returned %v", err)
+	}
+	runtime.locked(func() {
+		if runtime.registrations != 1 || runtime.completions != 1 {
+			t.Errorf("%d registrations and %d results, want one of each", runtime.registrations, runtime.completions)
+		}
+	})
+	if text := logs.String(); strings.Count(text, "another process has registered its worker ID") != 1 {
 		t.Fatal(text)
 	}
 }

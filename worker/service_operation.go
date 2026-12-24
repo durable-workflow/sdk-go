@@ -255,14 +255,12 @@ func (r *workflowReplay) callServiceOperation(operation workflowcontext.ServiceO
 	if err := r.beforeSchedule(serviceOperationKind, rootScope, source); err != nil {
 		return none, err
 	}
+	if r.refusedInOldCleanup(func(step replayStep) bool { return step.service != nil }) {
+		return none, errors.New("service operations are unavailable while the workflow cleans up after cancellation")
+	}
 	if r.cursor == len(r.steps) {
-		if r.cancellationApplied {
-			// Native refuses the command during cancellation cleanup.
-			return none, errors.New("service operations are unavailable while the workflow cleans up after cancellation")
-		}
-		if !r.serviceOperations && !r.offline {
-			r.fault = &workflow.ServiceOperationsUnavailableError{}
-			return none, r.fault
+		if err := r.refuseUncovered("Nexus operations", "start"); err != nil {
+			return none, err
 		}
 		return none, r.yield(&workflowCommand{
 			Type: serviceOperationCommand, TaskQueue: operation.Queue, source: source,
@@ -309,31 +307,4 @@ func (r *workflowReplay) callServiceOperation(operation workflowcontext.ServiceO
 func emptyStructPointer(destination any) bool {
 	target := reflect.TypeOf(destination)
 	return target != nil && target.Kind() == reflect.Pointer && target.Elem().Kind() == reflect.Struct && target.Elem().NumField() == 0
-}
-
-// bindServiceCall binds a call to the turn that reads its outcome: the first
-// turn that starts at or after the event that resolved the call, which is
-// the next turn for an outcome recorded with the command. Native 3.65.0 and
-// later record that outcome as the turn's input for a worker that negotiates
-// command_outcome_turn_inputs. Older histories have no input, so the turn
-// is inferred, and a recorded input must name the same turn.
-func (projection workflowTurnProjection) bindServiceCall(step *replayStep, applications map[int]int, turnIndex, updateTurn, lastTurn int) (int, error) {
-	resume := -1
-	for index := turnIndex + 1; index <= lastTurn; index++ {
-		if projection.Turns[index].HistoryStart >= step.resolvedAt {
-			resume = index
-			break
-		}
-	}
-	if step.resolvedAt == 0 || resume < 0 || resume < updateTurn {
-		return 0, errors.New("service call outcome has no later workflow turn")
-	}
-	if applied, recorded := applications[step.resolvedAt]; recorded {
-		if applied != resume {
-			return 0, errors.New("service call outcome is applied on a different workflow turn")
-		}
-		delete(applications, step.resolvedAt)
-	}
-	step.resumeTurn = resume
-	return resume, nil
 }

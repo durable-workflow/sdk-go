@@ -22,27 +22,6 @@ import (
 	"go.durable-workflow.com/sdk/workflow"
 )
 
-func TestPreparedLocalOfferNeedsLocalActivitiesAndTheServer(t *testing.T) {
-	if preparedLocalOffer(false, true, true, nil) != nil || preparedLocalOffer(true, false, true, nil) != nil {
-		t.Fatal("prepared local activities offered without eligibility or advertisement")
-	}
-	offer := preparedLocalOffer(true, true, true, []string{"wait_cancellation_completed", "abandon", "try_cancel", "try_cancel"})
-	if offer == nil || !offer.groups || !slices.Equal(offer.policies, []string{"wait_cancellation_completed", "try_cancel"}) {
-		t.Fatalf("offer = %+v", offer)
-	}
-	if offer := preparedLocalOffer(true, true, false, nil); offer == nil || offer.groups || len(offer.policies) != 0 {
-		t.Fatalf("offer without groups or policies = %+v", offer)
-	}
-}
-
-// preparedScopeCapability lists local activities as scope members, as
-// Native 3.62.0 does.
-func preparedScopeCapability() *cancellationScopeCapability {
-	capability := scopeCapability()
-	capability.MemberKinds = append(capability.MemberKinds, localActivityKind)
-	return capability
-}
-
 // unusedLocalRunner stands in for a live claim's inline runner.
 type unusedLocalRunner struct {
 	t    *testing.T
@@ -70,16 +49,12 @@ func mustAvro(t *testing.T, value any) []byte {
 	return encoded
 }
 
-func preparedReplayOptions(t *testing.T, support *preparedLocalSupport) replayOptions {
-	return replayOptions{
-		cooperativeCancellation: true, cancellationScopes: preparedScopeCapability(), scopeDelivery: true,
-		prepared: support, local: &unusedLocalRunner{t: t},
-	}
+func preparedReplayOptions(t *testing.T) replayOptions {
+	return replayOptions{local: &unusedLocalRunner{t: t}}
 }
 
 func TestScopedLocalActivityAsksTheClaimToPrepareIt(t *testing.T) {
 	history := append(scopeTestStart(), scopeOpened(t, 3, 1, "scope-1", rootScope, false))
-	support := &preparedLocalSupport{groups: true, policies: []string{"try_cancel", "wait_cancellation_completed"}}
 	call := func(policy workflow.ActivityCancellationPolicy) func(ctx workflow.Context, _ *workflow.CancellationScope) error {
 		return func(ctx workflow.Context, _ *workflow.CancellationScope) error {
 			_, err := workflow.CallLocalActivityWithOptions(ctx, localRef, localInput{Order: "42"}, workflow.LocalActivityOptions{
@@ -89,7 +64,7 @@ func TestScopedLocalActivityAsksTheClaimToPrepareIt(t *testing.T) {
 			return err
 		}
 	}
-	result := runScopeWorkflow(t, history, preparedReplayOptions(t, support), call(workflow.ActivityCancellationWaitForStop))
+	result := runScopeWorkflow(t, history, preparedReplayOptions(t), call(workflow.ActivityCancellationWaitForStop))
 	intent := result.preparedIntent
 	if result.err != nil || intent == nil || len(intent.checkpoint) != 0 || len(intent.calls) != 1 {
 		t.Fatalf("replay = %+v, %v", result, result.err)
@@ -117,16 +92,6 @@ func TestScopedLocalActivityAsksTheClaimToPrepareIt(t *testing.T) {
 			t.Errorf("descriptor has key %q: %s", key, wire)
 		}
 	}
-
-	unlisted := runScopeWorkflow(t, history, preparedReplayOptions(t, &preparedLocalSupport{}), call(workflow.ActivityCancellationWaitForStop))
-	var refused *workflow.CancellationScopeError
-	if !errors.As(unlisted.err, &refused) || refused.Reason != workflow.CancellationScopePolicyNotSupported {
-		t.Fatalf("unlisted policy = %v", unlisted.err)
-	}
-	without := runScopeWorkflow(t, history, preparedReplayOptions(t, nil), call(""))
-	if !errors.As(without.err, &refused) || refused.Reason != workflow.CancellationScopeMemberNotSupported {
-		t.Fatalf("without prepared local activities = %v", without.err)
-	}
 }
 
 func TestPreparedLocalActivityCannotFollowAnInlineLocalActivity(t *testing.T) {
@@ -143,7 +108,7 @@ func TestPreparedLocalActivityCannotFollowAnInlineLocalActivity(t *testing.T) {
 			return err
 		})
 	})
-	options := preparedReplayOptions(t, &preparedLocalSupport{})
+	options := preparedReplayOptions(t)
 	options.runID = "run-1"
 	result, _ := runWorkflowReplay(t.Context(), scopeTestStart(), time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC), input, handler, options)
 	if result.err == nil || !strings.Contains(result.err.Error(), "cannot follow a local activity outside every scope") {
@@ -169,7 +134,7 @@ func TestParallelLocalActivitiesAskTheClaimToAdmitTheGroup(t *testing.T) {
 	}
 	handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ dw.Unit) (string, error) { return body(ctx) })
 	start := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
-	options := preparedReplayOptions(t, &preparedLocalSupport{groups: true})
+	options := preparedReplayOptions(t)
 	result, _ := runWorkflowReplay(t.Context(), scopeTestStart(), start, input, handler, options)
 	intent := result.preparedIntent
 	if result.err != nil || intent == nil || intent.groupStart != 1 || len(intent.group) != 2 || len(intent.calls) != 0 {
@@ -180,12 +145,6 @@ func TestParallelLocalActivitiesAskTheClaimToAdmitTheGroup(t *testing.T) {
 		local.Base != 1 || local.Size != 2 || *local.Index != 0 ||
 		remote.Type != "schedule_activity" || remote.Sequence != 2 || remote.Base != 1 || *remote.Index != 1 {
 		t.Fatalf("group commands = %+v", intent.group)
-	}
-
-	options = preparedReplayOptions(t, &preparedLocalSupport{})
-	refused, _ := runWorkflowReplay(t.Context(), scopeTestStart(), start, input, handler, options)
-	if refused.err == nil || !strings.Contains(refused.err.Error(), "local activities cannot run inside parallel workflow branches") {
-		t.Fatalf("without groups = %+v, %v", refused, refused.err)
 	}
 }
 
@@ -223,6 +182,8 @@ type preparedServer struct {
 	reports  map[string]map[string]any
 	acks     []string
 	prepared int
+	// busy answers this many control and outcome requests each with 503.
+	busy map[string]int
 	// live refuses this many recoveries while the lost attempt's lease runs.
 	live int
 }
@@ -241,6 +202,12 @@ func (server *preparedServer) ServeHTTP(w http.ResponseWriter, request *http.Req
 	defer server.mu.Unlock()
 	server.requests = append(server.requests, path)
 	lease := time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano)
+	if kind := path[strings.LastIndex(path, "/")+1:]; server.busy[kind] > 0 {
+		server.busy[kind]--
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(w, `{"reason":"backend_unavailable"}`)
+		return
+	}
 	switch {
 	case path == "/local-activities/recover":
 		if fields["sequence"] != 2.0 || fields["descriptor"] == nil {
@@ -320,9 +287,8 @@ func runPreparedAttempts(t *testing.T, server *preparedServer, activity func(con
 	}
 	r := &Registration{
 		http: client, workerID: "owner", taskQueue: "queue", token: fixtureFence,
-		logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
-		activities:    map[string]registeredHandler[context.Context]{"fixture.local": bindHandler(RegistrationSite{}, activity)},
-		preparedLocal: &preparedLocalSupport{groups: true, policies: []string{"try_cancel", "wait_cancellation_completed"}},
+		logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+		activities: map[string]registeredHandler[context.Context]{"fixture.local": bindHandler(RegistrationSite{}, activity)},
 	}
 	claim := newWorkflowClaimFixture(t)
 	ctx, lease, cancel := newWorkflowLease(t.Context(), claim.LeaseExpires)
@@ -363,6 +329,25 @@ func TestPreparedLocalAttemptRecordsHeartbeatsAndItsOutcome(t *testing.T) {
 	result, _ := report["result"].(map[string]any)
 	if result["codec"] != "avro" || result["blob"] != encodeHistoryValue(t, "done 42") || len(result) != 2 {
 		t.Fatalf("result envelope = %v", result)
+	}
+}
+
+// An attempt outlives a Server that can't answer for a while, and its outcome is
+// sent again. Otherwise it would count as interrupted and run a second time.
+func TestPreparedLocalAttemptOutlivesABusyServer(t *testing.T) {
+	server := &preparedServer{busy: map[string]int{"control": 9, "outcome": 9}}
+	runs := 0
+	err := runPreparedAttempts(t, server, func(ctx context.Context, _ localInput) (string, error) {
+		runs++
+		select {
+		case <-ctx.Done():
+			return "", context.Cause(ctx)
+		case <-time.After(400 * time.Millisecond):
+			return "done", nil
+		}
+	}, preparedTestCall(t, 3, "42", ""))
+	if report := server.reports["attempt-3"]; err != nil || runs != 1 || report["outcome"] != "completed" {
+		t.Fatalf("error = %v, runs = %d, report = %v, requests = %v", err, runs, report, server.requests)
 	}
 }
 
@@ -473,6 +458,57 @@ func TestPreparedLocalScopeCancellationFollowsItsPolicy(t *testing.T) {
 			}
 			if !slices.Equal(server.acks, []string{"scope-request"}) {
 				t.Errorf("acknowledgements = %v", server.acks)
+			}
+		})
+	}
+}
+
+// A checkpoint can hold the outcome of a local activity that has run. If it is
+// lost, the next claim runs that activity again.
+func TestCheckpointsOutlastABusyServer(t *testing.T) {
+	t.Parallel()
+	const reached = "history_reached"
+	for route, checkpoint := range map[string]func(*Registration, *workflowClaim, []workflowCommand) error{
+		"/task/cancellation-scopes/checkpoint": func(r *Registration, claim *workflowClaim, commands []workflowCommand) error {
+			_, err := r.checkpointScopePrefix(t.Context(), "/task", claim, workflowHistoryPage{}, &scopeIntent{route: "open", checkpoint: commands, start: 1})
+			return err
+		},
+		"/task/local-activities/checkpoint": func(r *Registration, claim *workflowClaim, commands []workflowCommand) error {
+			_, err := r.checkpointLocal(t.Context(), "/task", claim, workflowHistoryPage{}, "/local-activities/checkpoint", 1, commands, 0)
+			return err
+		},
+	} {
+		t.Run(route, func(t *testing.T) {
+			t.Parallel()
+			var sent []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+				body, _ := io.ReadAll(request.Body)
+				switch {
+				case request.URL.Path != route:
+					w.WriteHeader(http.StatusConflict)
+					_, _ = fmt.Fprintf(w, `{"reason":%q}`, reached)
+				case len(sent) < 2:
+					sent = append(sent, string(body))
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_, _ = fmt.Fprint(w, `{"reason":"a_reason_of_a_later_server"}`)
+				default:
+					sent = append(sent, string(body))
+					_, _ = fmt.Fprint(w, `{"checkpointed":true,"task_id":"task","start_sequence":1}`)
+				}
+			}))
+			defer server.Close()
+			client, err := transport.New(transport.Config{Endpoint: server.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			claim := &workflowClaim{TaskID: "task", RunID: "run", workflowFence: workflowFence{LeaseOwner: "worker", Attempt: 1}}
+			err = checkpoint(&Registration{http: client}, claim, []workflowCommand{{Type: "start_timer"}})
+			var refused *transport.Error
+			if !errors.As(err, &refused) || refused.Code != reached {
+				t.Errorf("the claim did not go on after the checkpoint: %v", err)
+			}
+			if len(sent) != 3 || sent[0] != sent[1] || sent[0] != sent[2] {
+				t.Errorf("the checkpoint was sent as %q, want the same request three times", sent)
 			}
 		})
 	}

@@ -69,7 +69,7 @@ func TestRunOneWorkflowReportsSignalWaitIdentityMismatch(t *testing.T) {
 	assertTaskMetric(t, recorder, "workflow", "failed")
 }
 
-func TestWorkflowSignalNeedsTheClaimOrItsAppliedHistory(t *testing.T) {
+func TestWorkflowTakesASignalOnceItIsApplied(t *testing.T) {
 	type signalInput struct{ Value int64 }
 	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 	receive := start.Add(time.Second)
@@ -115,26 +115,24 @@ func TestWorkflowSignalNeedsTheClaimOrItsAppliedHistory(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	replay := func(events []historyEvent, signal *claimedSignal) replayResult {
-		got, abandoned := runWorkflowReplay(ctx, events, start, wfInput, handler, replayOptions{signal: signal})
+	replay := func(events []historyEvent) replayResult {
+		got, abandoned := runWorkflowReplay(ctx, events, start, wfInput, handler, replayOptions{})
 		if abandoned {
 			t.Fatal("fixture abandoned its coroutine")
 		}
 		return got
 	}
-	opened := replay(history[:2], nil)
+	opened := replay(history[:2])
 	if opened.err != nil || opened.command == nil || opened.command.Type != "open_signal_wait" || opened.command.SignalName != "advance" {
 		t.Fatalf("first wait produced %+v", opened)
 	}
-	unclaimed := replay(history[:4], nil)
-	if unclaimed.err != nil || unclaimed.command != nil {
-		t.Fatalf("received signal without claim advanced the workflow: %+v", unclaimed)
+	received := replay(history[:4])
+	if received.err != nil || received.command != nil {
+		t.Fatalf("a signal that isn't applied advanced the workflow: %+v", received)
 	}
-	claim := &claimedSignal{Run: "run-1", Name: "advance", ID: "signal-1", Command: "command-1", Arguments: args}
-	live := replay(history[:4], claim)
-	offline := replay(history, nil)
-	if live.err != nil || offline.err != nil || live.command == nil || !reflect.DeepEqual(live.command, offline.command) {
-		t.Fatalf("live and offline results differ: %+v and %+v", live, offline)
+	live := replay(history)
+	if live.err != nil || live.command == nil {
+		t.Fatalf("the applied signal didn't advance the workflow: %+v", live)
 	}
 	var got signalInput
 	if err := decodeTestResult(live.command.Result.Blob, &got); err != nil || got != input {
@@ -145,14 +143,10 @@ func TestWorkflowSignalNeedsTheClaimOrItsAppliedHistory(t *testing.T) {
 		_, _ = workflow.AwaitSignal(ctx, wrongRef)
 		return "ignored the conversion failure", nil
 	})
-	refused, abandoned := runWorkflowReplay(ctx, history[:4], start, wfInput, wrong, replayOptions{signal: claim})
+	refused, abandoned := runWorkflowReplay(ctx, history, start, wfInput, wrong, replayOptions{})
 	var fault *workflowHistoryDecodeError
 	if abandoned || refused.command != nil || !errors.As(refused.err, &fault) || fault.reason != "payload_type_mismatch" || fault.sequence != 4 {
 		t.Fatalf("wrong Go signal destination produced %+v, abandoned=%t", refused, abandoned)
-	}
-	claim.ID = "unrelated-signal"
-	if bad := replay(history[:4], claim); bad.err == nil || bad.command != nil {
-		t.Fatalf("mismatched claim advanced the workflow: %+v", bad)
 	}
 }
 
@@ -169,13 +163,6 @@ func TestReferencedSignalWaitReplaysTheRecordedApplication(t *testing.T) {
 	if err := json.Unmarshal(raw, &fixture); err != nil || len(fixture.History) != 6 {
 		t.Fatalf("invalid referenced signal fixture: %v", err)
 	}
-	var received signalPayload
-	if err := json.Unmarshal(fixture.History[3].Payload, &received); err != nil {
-		t.Fatal(err)
-	}
-	claim := &claimedSignal{
-		Run: "run-1", ID: received.SignalID, Name: received.SignalName, Command: received.CommandID, Arguments: received.Arguments,
-	}
 	type signalInput struct{ Value int64 }
 	handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (int64, error) {
 		value, err := workflow.AwaitSignal(ctx, durableworkflow.Signal[signalInput]("input"))
@@ -183,15 +170,12 @@ func TestReferencedSignalWaitReplaysTheRecordedApplication(t *testing.T) {
 	})
 	for _, tc := range []struct {
 		name      string
-		claim     *claimedSignal
-		history   []historyEvent
 		corrupt   string
 		wantFault int
 		wantFetch int
 	}{
-		{name: "live", claim: claim, history: fixture.History[:4], wantFetch: 1},
-		{name: "replay", history: fixture.History, wantFetch: 2},
-		{name: "corrupt application", history: fixture.History, corrupt: "ep_01M6AMBC6WGHS4SECC1QCWFC40", wantFault: 6, wantFetch: 2},
+		{name: "intact", wantFetch: 1},
+		{name: "corrupt", corrupt: "ep_01M6AMBC6WGHS4SECC1QCWFC39", wantFault: 4, wantFetch: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fetches := 0
@@ -203,15 +187,15 @@ func TestReferencedSignalWaitReplaysTheRecordedApplication(t *testing.T) {
 				}
 				return body, ref.Verify(body)
 			}}
-			result, abandoned := runWorkflowReplay(t.Context(), tc.history, tc.history[0].Recorded, workflowUpdateTestInput(t), handler,
-				replayOptions{signal: tc.claim, reader: reader})
+			result, abandoned := runWorkflowReplay(t.Context(), fixture.History, fixture.History[0].Recorded, workflowUpdateTestInput(t), handler,
+				replayOptions{reader: reader})
 			if abandoned || fetches != tc.wantFetch {
 				t.Fatalf("abandoned=%v, fetched %d objects, want %d", abandoned, fetches, tc.wantFetch)
 			}
 			if tc.wantFault != 0 {
 				var fault *workflowHistoryDecodeError
 				if !errors.As(result.err, &fault) || fault.sequence != tc.wantFault || result.command != nil {
-					t.Fatalf("corrupt application became a replay outcome: %+v", result)
+					t.Fatalf("corrupt input became a replay outcome: %+v", result)
 				}
 				return
 			}
@@ -356,14 +340,8 @@ func TestRecordedSignalDecodeFaultIdentifiesOriginalReceipt(t *testing.T) {
 	})
 	t.Run("live workflow claim", func(t *testing.T) {
 		claim := newWorkflowClaimFixture(t)
-		claim.Events, claim.LastSequence = fixture.History[:4], 4
+		claim.Events, claim.LastSequence = fixture.History, len(fixture.History)
 		claim.Clock.Start = fixture.History[1].Recorded
-		var received signalPayload
-		if err := json.Unmarshal(claim.Events[3].Payload, &received); err != nil {
-			t.Fatal(err)
-		}
-		claim.claimedSignal = claimedSignal{ResumeKind: "workflow_signal", ID: received.SignalID,
-			Name: received.SignalName, Command: received.CommandID, Arguments: received.Arguments}
 		var reports atomic.Int32
 		registration := newWorkflowTaskHTTPWorker(t, callback, func(w http.ResponseWriter, request *http.Request) {
 			switch request.URL.Path {

@@ -62,7 +62,7 @@ func (runtime *refusingRuntime) ServeHTTP(w http.ResponseWriter, request *http.R
 		w.WriteHeader(status)
 		_, _ = io.WriteString(w, `{"reason":"unauthorized","message":"refused"}`)
 	case path == "/cluster/info":
-		_, _ = io.WriteString(w, `{"worker_protocol":{"version":"1.20","server_capabilities":{"worker_deregistration_fencing":{"supported":true}}}}`)
+		_, _ = io.WriteString(w, clusterInfo)
 	case path == "/worker/register":
 		_, _ = io.WriteString(w, `{"registered":true,"worker_id":"owner","task_queue":"queue","namespace":"default","runtime":"go","heartbeat_interval_seconds":1,"registration_token":"`+fixtureFence+`"}`)
 	case strings.HasSuffix(path, "/poll"):
@@ -338,7 +338,6 @@ func TestAClaimedActivityOutlastsARefusedToken(t *testing.T) {
 					return "done", nil
 				}
 			}))
-			registration.observeActivity = true
 			registration.followsToken = running
 			registration.logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)

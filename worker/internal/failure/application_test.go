@@ -109,7 +109,7 @@ func TestReportApplicationRefusesInvalidFailureMetadata(t *testing.T) {
 		app  *durableworkflow.ApplicationError
 	}{
 		{name: "missing type", app: &durableworkflow.ApplicationError{Message: "failed"}},
-		{name: "missing message", app: &durableworkflow.ApplicationError{Type: "ledger.failed"}},
+		{name: "blank type", app: &durableworkflow.ApplicationError{Type: " \u200b", Message: "failed"}},
 		{
 			name: "unsupported details",
 			app: &durableworkflow.ApplicationError{
@@ -124,6 +124,18 @@ func TestReportApplicationRefusesInvalidFailureMetadata(t *testing.T) {
 				t.Fatalf("invalid application failure yielded report=%#v classified=%v err=%v", report, classified, err)
 			}
 		})
+	}
+}
+
+// The Server refuses a report without a message, and the activity would run
+// again without an end.
+func TestReportApplicationNamesTheTypeForAMissingMessage(t *testing.T) {
+	for _, message := range []string{"", "   ", "\u200b"} {
+		report, classified, err := ReportApplication(&durableworkflow.ApplicationError{Type: "ledger.failed", Message: message, NonRetryable: true, Details: "kept"})
+		if err != nil || !classified || report.Type != "ledger.failed" || report.Message != "ledger.failed was returned without a message." ||
+			!report.NonRetryable || report.Details == nil {
+			t.Errorf("report for %q = %+v, %v, %v", message, report, classified, err)
+		}
 	}
 }
 

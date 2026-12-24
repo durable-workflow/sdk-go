@@ -18,8 +18,8 @@ package durableworkflow
 // sends each consecutive FailureCause below the reported ApplicationError as
 // one record, immediate cause first. The reported ApplicationError is the
 // innermost one in the error's wrap chain. Workflow code reads the records
-// from ActivityError.Causes. A Server from Native 3.54.0 on does so when it
-// runs with DW_ACTIVITY_FAILURE_CAUSES_ENABLED=true. Upgrade the workflow
+// from ActivityError.Causes. A Server does so when it runs
+// with DW_ACTIVITY_FAILURE_CAUSES_ENABLED=true. Upgrade the workflow
 // workers before you turn it on. A worker with a payload Protector sends no
 // causes.
 //

@@ -135,7 +135,7 @@ func deliveryRegistration(t *testing.T, server *httptest.Server, callbacks *atom
 		callbacks.Add(1)
 		return "received " + in.Value, nil
 	}))
-	registration.token, registration.activityDelivery = fixtureFence, true
+	registration.token = fixtureFence
 	return registration
 }
 
@@ -171,7 +171,6 @@ func TestProvisionalActivityRunsOnlyAfterAdmission(t *testing.T) {
 		}
 		return "received " + in.Value, nil
 	})
-	registration.renewActivity = true
 	worked, err := registration.RunOneActivity(t.Context())
 	if !worked || err != nil || callbacks.Load() != 1 {
 		t.Fatalf("worked=%t err=%v callbacks=%d", worked, err, callbacks.Load())
@@ -299,23 +298,6 @@ func TestAmbiguousReleaseIsRetriedOnce(t *testing.T) {
 	assertSettlementFence(t, fake.bodies(deliveryTaskPath+"/release"), 2)
 }
 
-func TestUnconfirmedRegistrationReleasesAProvisionalDelivery(t *testing.T) {
-	t.Parallel()
-	fake := &deliveryServer{}
-	server := fake.start(t)
-	var callbacks atomic.Int32
-	registration := deliveryRegistration(t, server, &callbacks)
-	registration.activityDelivery = false
-	worked, err := registration.RunOneActivity(t.Context())
-	if !worked || !errors.Is(err, ErrActivityDeliveryAbandoned) || callbacks.Load() != 0 {
-		t.Fatalf("worked=%t err=%v callbacks=%d", worked, err, callbacks.Load())
-	}
-	assertSettlementFence(t, fake.bodies(deliveryTaskPath+"/release"), 1)
-	if len(fake.bodies(deliveryTaskPath+"/admit")) != 0 {
-		t.Fatal("an unconfirmed registration admitted the delivery")
-	}
-}
-
 func TestExpiredReservationIsLeftToTheServer(t *testing.T) {
 	t.Parallel()
 	fake := &deliveryServer{expires: time.Now().Add(-time.Second)}
@@ -436,7 +418,7 @@ func TestAvroJSONActivityArgumentsReachTheActivityAsTheStoredFrame(t *testing.T)
 					return avro.Marshal("ok")
 				},
 			})
-			registration.http, registration.token, registration.activityDelivery = connection, fixtureFence, true
+			registration.http, registration.token = connection, fixtureFence
 			registration.avroJSONArguments = true
 			var task claimedTask
 			worked, err := registration.runOneActivity(t.Context(), t.Context(), nil, &task)
@@ -507,54 +489,37 @@ func TestEveryV2VectorArrivesAsItsFrame(t *testing.T) {
 	}
 }
 
-func TestProvisionalDeliveryAndAvroJSONArgumentsNegotiation(t *testing.T) {
-	const v1, v2 = transport.AvroJSONActivityArguments, transport.AvroJSONActivityArgumentsV2
-	delivery := map[string]any{"supported": true, "version": 1, "receipt_retention_seconds": 600}
+func TestAvroJSONArgumentsNegotiation(t *testing.T) {
+	const flag = transport.AvroJSONActivityArgumentsV2
 	for _, test := range []struct {
-		name                         string
-		optIn, workflowOnly          bool
-		advertise, confirm, listFlag bool
-		argumentsV1, argumentsV2     bool
-		replyArguments               bool
-		offered                      []string
-		delivery, arguments          bool
+		name                            string
+		optIn, workflowOnly             bool
+		advertised, confirmed, listFlag bool
+		offered, arguments              bool
 	}{
-		{name: "binary worker", advertise: true, confirm: true, listFlag: true, argumentsV1: true, argumentsV2: true, replyArguments: true,
-			offered: []string{activityDeliveryCapability}, delivery: true},
-		{name: "v2 arguments", optIn: true, advertise: true, confirm: true, listFlag: true, argumentsV1: true, argumentsV2: true, replyArguments: true,
-			offered: []string{activityDeliveryCapability, v2}, delivery: true, arguments: true},
-		{name: "v1 arguments", optIn: true, advertise: true, confirm: true, listFlag: true, argumentsV1: true, replyArguments: true,
-			offered: []string{activityDeliveryCapability, v1}, delivery: true, arguments: true},
-		{name: "arguments not confirmed", optIn: true, advertise: true, confirm: true, listFlag: true, argumentsV2: true,
-			offered: []string{activityDeliveryCapability, v2}, delivery: true},
-		{name: "arguments not advertised", optIn: true, advertise: true, confirm: true, listFlag: true, replyArguments: true,
-			offered: []string{activityDeliveryCapability}, delivery: true},
-		{name: "delivery not advertised", optIn: true, listFlag: true, argumentsV2: true, replyArguments: true},
-		{name: "delivery not confirmed", optIn: true, advertise: true, listFlag: true, argumentsV2: true, replyArguments: true,
-			offered: []string{activityDeliveryCapability, v2}},
-		{name: "flags not listed", optIn: true, advertise: true, confirm: true, argumentsV2: true, replyArguments: true,
-			offered: []string{activityDeliveryCapability, v2}},
-		{name: "workflow worker", optIn: true, workflowOnly: true, advertise: true, confirm: true, listFlag: true, argumentsV2: true, replyArguments: true},
+		{name: "binary worker", advertised: true, confirmed: true, listFlag: true},
+		{name: "confirmed", optIn: true, advertised: true, confirmed: true, listFlag: true, offered: true, arguments: true},
+		{name: "not confirmed", optIn: true, advertised: true, listFlag: true, offered: true},
+		{name: "not advertised", optIn: true, confirmed: true, listFlag: true},
+		{name: "not listed", optIn: true, advertised: true, confirmed: true, offered: true},
+		{name: "workflow worker", optIn: true, workflowOnly: true, advertised: true, confirmed: true, listFlag: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			var offered []string
 			var polls [][]byte
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				body, _ := io.ReadAll(r.Body)
-				advertised := map[string]any{"worker_deregistration_fencing": map[string]bool{"supported": true}}
-				if test.advertise {
-					advertised[activityDeliveryCapability] = delivery
+				advertised, reply := map[string]any{}, map[string]any{}
+				if test.advertised {
+					advertised[flag] = avroJSONDescriptorV2
 				}
-				if test.argumentsV1 {
-					advertised[v1] = avroJSONDescriptor
-				}
-				if test.argumentsV2 {
-					advertised[v2] = avroJSONDescriptorV2
+				if test.confirmed {
+					reply[flag] = avroJSONDescriptorV2
 				}
 				switch r.URL.Path {
 				case "/api/cluster/info":
 					_ = json.NewEncoder(w).Encode(map[string]any{
-						"worker_protocol": map[string]any{"version": protocolVersion, "server_capabilities": advertised},
+						"version": minimumServerVersion, "worker_protocol": map[string]any{"version": protocolVersion, "server_capabilities": advertised},
 					})
 				case "/api/worker/register":
 					var offer struct {
@@ -562,13 +527,6 @@ func TestProvisionalDeliveryAndAvroJSONArgumentsNegotiation(t *testing.T) {
 					}
 					_ = json.Unmarshal(body, &offer)
 					offered = offer.Capabilities
-					reply := map[string]any{}
-					if test.confirm {
-						reply[activityDeliveryCapability] = delivery
-					}
-					if test.replyArguments {
-						reply[v1], reply[v2] = advertised[v1], advertised[v2]
-					}
 					receipt := workerReceipt()
 					receipt["server_capabilities"] = reply
 					receipt["capabilities"] = []string{}
@@ -580,6 +538,8 @@ func TestProvisionalDeliveryAndAvroJSONArgumentsNegotiation(t *testing.T) {
 				case "/api/worker/activity-tasks/poll", workflowTaskPath + "/poll":
 					polls = append(polls, body)
 					_, _ = io.WriteString(w, `{"task":null}`)
+				case "/api/worker/activity-tasks/task-1/status":
+					continueActivity(w, "task-1", "attempt-1")
 				default:
 					t.Errorf("unexpected worker request %s", r.URL.Path)
 				}
@@ -598,17 +558,11 @@ func TestProvisionalDeliveryAndAvroJSONArgumentsNegotiation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var negotiated []string
-			for _, flag := range offered {
-				if flag == activityDeliveryCapability || flag == v1 || flag == v2 {
-					negotiated = append(negotiated, flag)
-				}
+			if slices.Contains(offered, flag) != test.offered || slices.Contains(offered, activityDeliveryCapability) == test.workflowOnly {
+				t.Fatalf("offered %v", offered)
 			}
-			if !slices.Equal(negotiated, test.offered) {
-				t.Fatalf("offered %v, want %v", negotiated, test.offered)
-			}
-			if registration.activityDelivery != test.delivery || registration.avroJSONArguments != test.arguments {
-				t.Fatalf("delivery=%t arguments=%t", registration.activityDelivery, registration.avroJSONArguments)
+			if registration.avroJSONArguments != test.arguments {
+				t.Fatalf("arguments = %t", registration.avroJSONArguments)
 			}
 			if test.workflowOnly {
 				return

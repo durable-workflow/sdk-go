@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"runtime/debug"
+	"sort"
 	"time"
 
 	"go.durable-workflow.com/sdk"
@@ -34,7 +35,7 @@ type ShapeMismatch struct {
 	Line     int
 	// Reason is a stable code: recorded_command_mismatch,
 	// recorded_command_detail_mismatch, recorded_commands_unconsumed,
-	// timer_delay_mismatch, activity_identity_mismatch, or
+	// activity_identity_mismatch, or
 	// side_effect_result_missing.
 	Reason string
 	detail string
@@ -146,14 +147,12 @@ type workflowCommand struct {
 	ActivityType       string                               `json:"activity_type,omitempty"`
 	WorkflowType       string                               `json:"workflow_type,omitempty"`
 	SignalName         string                               `json:"signal_name,omitempty"`
-	ConditionID        string                               `json:"condition_wait_id,omitempty"`
-	Satisfied          bool                                 `json:"satisfied,omitempty"`
-	InputReceipt       int                                  `json:"input_receipt_sequence,omitempty"`
 	Arguments          *avroEnvelope                        `json:"arguments,omitempty"`
 	TargetWorkflowID   string                               `json:"workflow_id,omitempty"`
 	TargetRunID        string                               `json:"run_id,omitempty"`
 	Result             *avroEnvelope                        `json:"result,omitempty"`
 	Exception          *failure.Application                 `json:"exception,omitempty"`
+	Failure            *interruptedBy                       `json:"failure,omitempty"`
 	// FailedStep and FailedActivity name the activity whose failure a
 	// fail_workflow command reports, so the Server can redrive the run.
 	FailedStep     int    `json:"failed_step_sequence,omitempty"`
@@ -164,22 +163,23 @@ type workflowCommand struct {
 	source workflowcontext.Source
 }
 
+// interruptedBy says that a failure is only the cancellation of the run.
+type interruptedBy struct {
+	Interruption string `json:"interruption"`
+}
+
 type replayStep struct {
 	id                      string
 	selection               selectionMember
 	selectionHistory        *selectionHistory
 	parallelBarrier         parallelBarrierMember
-	requiresGroupInput      bool
 	groupCancelled          bool
 	parallelCondition       parallelConditionMember
-	parallelOpenTurn        int
 	delay                   int64
 	historySeq              int
 	resolved                time.Time
 	openedAt                int
 	resolvedAt              int
-	resumeTurn              int
-	updates                 []*workflowUpdateOutcome
 	activity                *activityStep
 	child                   *childStep
 	sideEffect              *sideEffectStep
@@ -237,6 +237,9 @@ type replayResult struct {
 	prefix                []workflowCommand
 	err                   error
 	workflowReturnedError bool
+	// cancelled says that only the cancellation, which the workflow got in a
+	// scope, ended it.
+	cancelled bool
 	// failedActivity is the step whose activity failure the workflow
 	// returned, when it returned one.
 	failedActivity     *activityFailureBoundary
@@ -262,11 +265,10 @@ type workflowReplay struct {
 	watch               *workflowWatch
 	offline             bool
 	observing           bool
-	awaitsDelivery      map[string]bool // signals received and not yet delivered
+	undelivered         map[string]bool // signals received and not yet applied
 	observedRequest     int             // the pending request for the run's cancellation
 	cancelledSteps      int             // steps ended by stepAfterDelivery at cancelledStepsAt
 	cancelledStepsAt    int
-	embeddedHistory     bool
 	payloadLimits       workerPayloadLimits
 	reader              replayPayloadReader
 	sideEffectBytes     int
@@ -276,20 +278,25 @@ type workflowReplay struct {
 	evaluatingCondition bool
 	runningParallel     bool
 	nextCondition       uint64
-	nextParallel        uint64
 	conditionBindings   []interop.ConditionBinding
-	anchorConditions    bool
-	opensInputClock     bool // new condition waits are v2
-	conditionUpdateWait string
 	prefix              []workflowCommand
 	updateHandlers      map[string]registeredHandler[workflow.Context]
 	signalHandlers      map[string]registeredHandler[workflow.Context]
-	deliveries          []*signalDelivery
-	claimedUpdate       *acceptedWorkflowUpdate
+	// messages holds the signals and updates that the workflow hasn't reached
+	// yet, and arrived the signals that wait for an AwaitSignal.
+	messages []*workflowMessage
+	arrived  []*workflowMessage
+	// nextStep is the index of the recorded step after the current one, while
+	// a handler runs.
+	nextStep              int
+	handlerCancelledScope bool
+	// taskID and taskStarted belong to the claim. A condition that becomes
+	// true in it moves the workflow's clock to its start.
+	taskID              string
+	taskStarted         time.Time
 	operationContext    workflow.ReadOnlyContext
 	identity            workflowcontext.Identity
 	turns               []workflowTaskTurn
-	turnIndex           int
 	behaviorFlags       *replayBehaviorFlags
 	patchStates         map[string]stagedPatchState
 	stagedPatchIDs      map[string]struct{}
@@ -300,102 +307,59 @@ type workflowReplay struct {
 	cancellationIntent  *cancellationBoundary
 	cancelSelections    []*selectionHistory
 
-	cooperativeCancellation bool
-	timerSelection          bool
-	selectionPairs          selectionPairs
-	externalSignals         bool
-	serviceOperations       bool
-
-	scopes             *scopeHistory
-	cancellationScopes *cancellationScopeCapability
-	scopeDelivery      bool
-	scopeIntent        *scopeIntent
-	operationScope     string
-	handlerRequests    map[int]bool
-	updateRequests     []workflowCommand
-	scheduleOrigin     *workflowcontext.ScheduleOrigin
+	scopes          *scopeHistory
+	runOpen         bool
+	scopeIntent     *scopeIntent
+	operationScope  string
+	handlerRequests map[int]bool
+	scheduleOrigin  *workflowcontext.ScheduleOrigin
 	// local runs local activities at the frontier. It is nil when the worker
 	// did not opt in, and in offline and observing replays.
 	local localRunner
 	// prepared is the claim's prepared local support, or nil, and
 	// preparedIntent the prepared local work the claim must do next.
-	prepared       *preparedLocalSupport
 	preparedIntent *preparedIntent
 	// streamIdentity is the claim's durable command identity, from which
 	// stream items derive idempotency keys. streamOrdinal counts the run's
 	// stream directives in this replay.
-	streamIdentity   string
-	streamOrdinal    int
-	streamDirectives bool
-	// metadata records which memo and search attribute upserts the worker
-	// negotiated with the Server.
-	metadata metadataCapabilities
-	// targetBuild is set when the registration may send a continue-as-new
-	// target build.
-	targetBuild bool
-	// inbox holds the run's inbound message streams, and messageStreams
-	// records whether the worker negotiated them.
-	inbox          *streamInbox
-	messageStreams bool
+	streamIdentity string
+	streamOrdinal  int
+	// inbox holds the run's inbound message streams.
+	inbox *streamInbox
 	// historyBudget is the live workflow task's history budget reading.
 	historyBudget *historyBudgetRecord
-	// children records the child workflow options the Server advertises.
-	children childCapabilities
-	// groupPolicies lists the parallel group failure policies the worker
-	// registered.
-	groupPolicies []string
 }
 
 type replayOptions struct {
-	logger              *slog.Logger
-	watch               *workflowWatch
-	offline             bool
-	closedFailure       bool
-	embeddedHistory     bool
-	signal              *claimedSignal
-	payloadLimits       workerPayloadLimits
-	behaviorFlags       *replayBehaviorFlags
-	updateHandlers      map[string]registeredHandler[workflow.Context]
-	signalHandlers      map[string]registeredHandler[workflow.Context]
-	anchorConditions    bool
-	opensInputClock     bool // new condition waits are v2
-	conditionUpdateWait string
-	conditionBindings   []interop.ConditionBinding
-	readConditionClock  bool
-	updateID            string
-	runID               string
-	reader              replayPayloadReader
-	turnPlan            *replayTurnPlan
-	stagedPatchIDs      map[string]struct{} // the worker's SupportedPatchIDs
-	cancellation        *cancellationReplay
-	continuation        *recordedContinuation
-	observeContext      bool
-	closingTask         string
+	logger            *slog.Logger
+	watch             *workflowWatch
+	offline           bool
+	payloadLimits     workerPayloadLimits
+	behaviorFlags     *replayBehaviorFlags
+	updateHandlers    map[string]registeredHandler[workflow.Context]
+	signalHandlers    map[string]registeredHandler[workflow.Context]
+	conditionBindings []interop.ConditionBinding
+	taskID            string
+	taskStarted       time.Time
+	runID             string
+	reader            replayPayloadReader
+	turns             []workflowTaskTurn
+	patchStates       map[string]stagedPatchState
+	stagedPatchIDs    map[string]struct{} // the worker's SupportedPatchIDs
+	cancellation      *cancellationReplay
+	continuation      *recordedContinuation
+	observeContext    bool
+	closingTask       string
 
-	cooperativeCancellation bool
-	timerSelection          bool
-	selectionPairs          selectionPairs
-	externalSignals         bool
-	serviceOperations       bool
-
-	// cancellationScopes is the Server's scope capability, and scopeDelivery
-	// lets a live claim prepare and deliver scope cancellations.
-	cancellationScopes *cancellationScopeCapability
-	scopeDelivery      bool
-	scopeHistory       *scopeHistory
-	local              localRunner
-	prepared           *preparedLocalSupport
-	streamIdentity     string
-	streamDirectives   bool
-	metadata           metadataCapabilities
-	targetBuild        bool
-	historyBudget      *historyBudgetRecord
-	children           childCapabilities
-	groupPolicies      []string
+	// runOpen is set for a query or an update validation of a run that
+	// isn't closed.
+	runOpen        bool
+	scopeHistory   *scopeHistory
+	local          localRunner
+	streamIdentity string
+	historyBudget  *historyBudgetRecord
 	// identity is the run's workflow and run ID that workflow code reads.
 	identity workflowcontext.Identity
-	// messageStreams records whether the worker negotiated message streams.
-	messageStreams bool
 }
 
 func replayWorkflow(ctx context.Context, history []historyEvent, start time.Time, input []byte, handler registeredHandler[workflow.Context], watch *workflowWatch) (replayResult, bool) {
@@ -407,97 +371,46 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		tail := history[len(history)-1]
 		options.closingTask = workflowClosingTask(tail.Kind, tail.TaskID)
 	}
-	commands := history
-	if options.turnPlan != nil && options.turnPlan.readOnly && len(history) != 0 {
-		switch history[len(history)-1].Kind {
-		case "WorkflowCompleted", "WorkflowFailed", "WorkflowContinuedAsNew", "WorkflowTerminated", "WorkflowTimedOut", "WorkflowCancelled":
-			options.closedFailure = history[len(history)-1].Kind == "WorkflowFailed"
-			commands = history[:len(history)-1]
-		}
-	} else if options.turnPlan != nil && options.turnPlan.current == nil {
-		if len(history) == 0 {
-			return replayResult{err: errors.New("tracked workflow replay requires a recorded outcome")}, false
-		}
-		switch history[len(history)-1].Kind {
-		case "WorkflowCompleted", "WorkflowFailed":
-			commands = history[:len(history)-1]
-		case "WorkflowContinuedAsNew":
-			if options.continuation == nil {
-				return replayResult{err: errors.New("tracked workflow replay requires a recorded continuation")}, false
-			}
-			commands = history[:len(history)-1]
-		case "WorkflowCancelled":
-			if options.cancellation == nil {
-				return replayResult{err: errors.New("tracked workflow replay requires a recorded cancellation")}, false
-			}
-			commands = history[:len(history)-1]
-		case "WorkflowTimedOut":
-			// Only a worker's timeout cleanup outcome has a workflow outcome
-			// to compare.
-			if options.cancellation == nil || options.cancellation.cause.Cause != workflow.CancellationTimeout {
-				return replayResult{err: errors.New("tracked workflow replay requires a recorded timeout cleanup")}, false
-			}
-			commands = history[:len(history)-1]
-		default:
-			return replayResult{err: errors.New("tracked workflow replay requires a recorded outcome")}, false
-		}
-	}
-	recorded, err := collectWorkflowHistory(ctx, commands, options)
+	recorded, err := collectWorkflowHistory(ctx, history, options)
 	if err != nil {
 		return replayResult{err: err}, false
 	}
 	steps := recorded.steps
-	update, err := bindWorkflowUpdates(ctx, commands, steps, options.runID, options.updateID, options.reader)
-	if err != nil {
-		return replayResult{err: err}, false
-	}
 	if err := options.behaviorFlags.validate(); err != nil {
 		return replayResult{err: err}, false
 	}
 	r := workflowReplay{
-		taskContext: ctx, steps: steps, now: start, historySize: len(commands),
+		taskContext: ctx, steps: steps, now: start, historySize: len(history),
 		yielded: make(chan *workflowCommand), unwind: make(chan struct{}),
 		watch: options.watch, offline: options.offline, observing: options.observeContext,
 		payloadLimits: options.payloadLimits, reader: options.reader,
-		behaviorFlags:   options.behaviorFlags,
-		embeddedHistory: options.embeddedHistory,
-		updateHandlers:  options.updateHandlers, claimedUpdate: update,
-		signalHandlers: options.signalHandlers, deliveries: recorded.deliveries, anchorConditions: options.anchorConditions, opensInputClock: options.opensInputClock,
-		conditionUpdateWait: options.conditionUpdateWait, conditionBindings: options.conditionBindings,
-		cancellation: options.cancellation, cooperativeCancellation: options.cooperativeCancellation,
-		timerSelection: options.timerSelection, selectionPairs: options.selectionPairs, externalSignals: options.externalSignals,
-		serviceOperations: options.serviceOperations,
-		scopes:            recorded.scopes, cancellationScopes: options.cancellationScopes, scopeDelivery: options.scopeDelivery,
-		local: options.local, prepared: options.prepared, streamIdentity: options.streamIdentity, streamDirectives: options.streamDirectives,
-		awaitsDelivery: undeliveredSignals(commands, options.signal),
-		identity:       options.identity, metadata: options.metadata, targetBuild: options.targetBuild,
+		behaviorFlags:  options.behaviorFlags,
+		updateHandlers: options.updateHandlers, signalHandlers: options.signalHandlers,
+		messages: recorded.log.messages, undelivered: recorded.log.undelivered(),
+		taskID: options.taskID, taskStarted: options.taskStarted,
+		conditionBindings: options.conditionBindings, turns: options.turns, patchStates: options.patchStates,
+		cancellation: options.cancellation,
+		scopes:       recorded.scopes, runOpen: options.runOpen,
+		local: options.local, streamIdentity: options.streamIdentity,
+		identity:      options.identity,
 		historyBudget: options.historyBudget,
-		children:      options.children,
-		groupPolicies: options.groupPolicies,
 	}
 	if r.observing && r.cancellation != nil && r.cancellation.delivery == 0 {
 		// The workflow doesn't know of the request before its delivery, and
 		// an observation can't ask for that. It reads the state at the wait.
 		r.observedRequest, r.cancellation = r.cancellation.request, nil
 	}
-	if origin, ok := scheduleOrigin(commands); ok {
+	if origin, ok := scheduleOrigin(history); ok {
 		r.scheduleOrigin = &origin
 	}
-	r.inbox, r.messageStreams = seedStreamInbox(ctx, options.reader, commands), options.messageStreams
+	r.inbox = seedStreamInbox(ctx, options.reader, history)
 	for _, step := range steps {
 		if step.selection.index == 0 && step.selectionHistory != nil && step.selectionHistory.cancelledAt != 0 {
 			r.cancelSelections = append(r.cancelSelections, step.selectionHistory)
 		}
 	}
 	r.stagedPatchIDs = options.stagedPatchIDs
-	if options.turnPlan != nil {
-		if err := options.turnPlan.bind(history, steps, recorded.deliveries...); err != nil {
-			return replayResult{err: err}, false
-		}
-		r.turns = options.turnPlan.projection.Turns
-		r.patchStates = options.turnPlan.patches
-	}
-	if options.logger != nil && !options.offline && (options.turnPlan == nil || !options.turnPlan.readOnly) {
+	if options.logger != nil && !options.offline {
 		r.logHandler = options.logger.Handler()
 		r.logGate = &workflowLogGate{task: ctx}
 		r.refreshWorkflowLogging()
@@ -510,7 +423,8 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 			value := recover()
 			switch {
 			case r.fault != nil:
-				result = replayResult{err: r.fault}
+				var uncovered *uncoveredStep
+				result = replayResult{err: r.fault, workflowReturnedError: errors.As(r.fault, &uncovered)}
 			case r.suspended:
 				// A durable command has already been selected. The callback's
 				// subsequent unwinding cannot replace it.
@@ -584,18 +498,15 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 	ctx = workflowcontext.WithParallelRuntime(ctx, r.parallel)
 	ctx = workflowcontext.WithSelectionRuntime(ctx, r.selectMembers)
 	ctx = workflowcontext.WithPatchRuntime(ctx, func(id string, source workflowcontext.Source) (bool, error) {
-		var turn workflowTaskTurn
-		if len(r.turns) != 0 {
-			turn = r.turns[r.turnIndex]
-		}
-		return r.stagedPatch(id, turn, r.patchState(id), source)
+		return r.stagedPatch(id, r.currentTurn(), r.patchState(id), source)
 	})
 	ctx = workflowcontext.WithGetVersionRuntime(ctx, r.getVersion)
 	ctx = workflowcontext.WithContinuationRuntime(ctx, r.continueAsNewWith)
 	if r.offline && len(r.turns) == 0 {
 		ctx = workflowcontext.WithVersionReader(ctx, r.readRecordedVersion)
 	}
-	if r.observing || len(r.updateHandlers) != 0 || r.claimedUpdate != nil {
+	if r.observing || len(r.updateHandlers) != 0 || len(r.signalHandlers) != 0 {
+		r.operationContext = workflow.ReadOnlyContext(ctx.ReadOnly())
 		ctx = workflowcontext.ObserveOperations(ctx, func(view workflowcontext.ReadOnlyContext) {
 			// Deferred workflow code may still try to call SDK operations while unwinding.
 			if !r.suspended {
@@ -619,7 +530,7 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 		var inputError *handlerInputError
 		var outputError *handlerOutputError
 		returned := !errors.As(err, &inputError) && !errors.As(err, &outputError)
-		result := replayResult{err: err, workflowReturnedError: returned && r.cursor == len(r.steps) && r.claimedUpdate == nil}
+		result := replayResult{err: err, workflowReturnedError: returned && r.cursor == len(r.steps)}
 		if result.workflowReturnedError {
 			result.failedActivity = r.failedActivity(err)
 		}
@@ -630,8 +541,9 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 		return replayResult{err: shapeMismatch(r.cursor+1, "completion", r.steps[r.cursor].kind(),
 			"recorded_commands_unconsumed", "workflow returned with unmatched command history", site)}
 	}
-	if r.claimedUpdate != nil {
-		return replayResult{err: errors.New("workflow completed before reconstructing the update's wait")}
+	// The Server refuses a completion that leaves an update unanswered.
+	if r.runMessages(0, 0) != nil {
+		return replayResult{}
 	}
 	return replayResult{command: &workflowCommand{
 		Type: "complete_workflow", Result: &avroEnvelope{Codec: "avro", Blob: base64.StdEncoding.EncodeToString(result)},
@@ -673,11 +585,6 @@ func (r *workflowReplay) sleep(duration time.Duration, source workflowcontext.So
 	if err := r.sameScope(step, scope, "timer", source); err != nil {
 		return err
 	}
-	if step.delay != delay {
-		r.fault = shapeMismatch(r.cursor+1, fmt.Sprintf("timer with %ds delay", delay), fmt.Sprintf("timer with %ds delay", step.delay),
-			"timer_delay_mismatch", "workflow changed delay", source)
-		return r.fault
-	}
 	if err := r.atWait(step, "timer", source); err != nil {
 		return err
 	}
@@ -707,17 +614,10 @@ func (r *workflowReplay) callActivity(name, arguments string, options workflowco
 	if err := r.scopeMember(scope, "activity"); err != nil {
 		return err
 	}
-	if err := r.scopePolicy(scope, "activity", options.CancellationPolicy); err != nil {
-		return err
-	}
 	if err := r.beforeSchedule("activity", scope, source); err != nil {
 		return err
 	}
 	if r.cursor == len(r.steps) {
-		if options.CancellationPolicy != "" && !r.cooperativeCancellation && !r.offline {
-			r.fault = errors.New("activity cancellation policy requires a negotiated cooperative worker")
-			return r.fault
-		}
 		command := activityCommand(name, arguments, options, source)
 		command.Sequence = r.nextSequence()
 		command.scopeCommand = memberScope(scope)
@@ -737,9 +637,9 @@ func (r *workflowReplay) callActivity(name, arguments string, options workflowco
 		return err
 	}
 	activity := step.activity
-	if !activity.matches(name, options) {
-		r.fault = shapeMismatch(r.cursor+1, "activity", "activity", "activity_identity_mismatch",
-			"workflow changed the activity type or options", source)
+	if activity.name != name {
+		r.fault = shapeMismatch(r.cursor+1, "activity "+name, "activity "+activity.name, "activity_identity_mismatch",
+			"workflow changed the activity type", source)
 		return r.fault
 	}
 	if err := r.checkArguments(activity, "activity", r.cursor+1, arguments, source); err != nil {
@@ -776,13 +676,6 @@ func activityCommand(name, arguments string, options workflowcontext.ActivityOpt
 	}
 }
 
-func (activity *activityStep) matches(name string, options workflowcontext.ActivityOptions) bool {
-	if activity.reused {
-		return activity.name == name
-	}
-	return activity.name == name && activity.schedule.matches(options)
-}
-
 func (r *workflowReplay) decodeActivityResult(activity *activityStep, destination any) error {
 	if err := activity.result.Decode(destination); err != nil {
 		r.fault = &workflowHistoryDecodeError{
@@ -797,11 +690,25 @@ func (r *workflowReplay) canRun() error {
 	if err := r.canExecute(); err != nil {
 		return err
 	}
-	if next := r.nextSelectionCancellation(); next != nil && next.cancelCursor <= r.cursor &&
-		(len(r.turns) == 0 || next.cancelTurn <= r.turnIndex) {
+	if next := r.nextSelectionCancellation(); next != nil && next.cancelCursor <= r.cursor {
 		r.fault = errors.New("workflow advanced past its recorded selection cancellation")
+		return r.fault
 	}
-	return r.fault
+	return r.runMessages(0, 0)
+}
+
+// currentTurn is the turn in which the workflow's code runs: the one that
+// recorded the next step, or the last one.
+func (r *workflowReplay) currentTurn() workflowTaskTurn {
+	if len(r.turns) == 0 {
+		return workflowTaskTurn{}
+	}
+	index := len(r.turns)
+	if r.cursor < len(r.steps) {
+		opened := r.steps[r.cursor].openedAt
+		index = sort.Search(len(r.turns), func(i int) bool { return r.turns[i].HistoryStart >= opened })
+	}
+	return r.turns[max(index-1, 0)]
 }
 
 func (r *workflowReplay) canExecute() error {
@@ -823,8 +730,10 @@ func (r *workflowReplay) canExecute() error {
 func (r *workflowReplay) nextSequence() int {
 	authored := 0
 	for _, command := range r.prefix {
-		// These commands settle an existing wait without opening a sequence.
-		if command.Type != "resolve_condition_wait" && command.Type != cancelSelectionCommand {
+		switch command.Type {
+		case resolveConditionCommand, cancelSelectionCommand, "complete_update", "fail_update":
+			// These settle something that history already has.
+		default:
 			authored++
 		}
 	}
@@ -841,10 +750,6 @@ func (r *workflowReplay) continueAsNewWith(arguments string, options workflowcon
 	}
 	if r.cursor != len(r.steps) {
 		return r.wrongCommand("continue_as_new", r.steps[r.cursor].kind(), source)
-	}
-	if options.TargetBuild != "" && !r.offline && !r.observing && !r.targetBuild {
-		r.fault = errors.New("a continue-as-new target build requires a registration that the Server acknowledged with continue_as_new_target_build")
-		return r.fault
 	}
 	return r.yield(&workflowCommand{
 		Type: "continue_as_new", Sequence: r.nextSequence(),
@@ -907,55 +812,38 @@ func (step replayStep) kind() string {
 	return "timer"
 }
 
+// advance leaves the current step at the given workflow time.
 func (r *workflowReplay) advance(resolved time.Time) error {
-	if err := r.applyRecordedUpdates(); err != nil {
-		return err
-	}
-	return r.advanceAfterUpdates(resolved)
+	return r.advanceBy(1, resolved)
 }
 
-func (r *workflowReplay) advanceAfterUpdates(resolved time.Time) error {
+// advanceBy leaves the operation that the next count steps recorded. Handlers
+// still see the time before it.
+func (r *workflowReplay) advanceBy(count int, resolved time.Time) error {
+	if err := r.runMessages(count, 0); err != nil {
+		return err
+	}
 	if resolved.Before(r.now) {
 		r.fault = errors.New("command history moved the replay clock backwards")
 		return r.fault
 	}
-	if len(r.turns) != 0 {
-		r.turnIndex = r.steps[r.cursor].resumeTurn
-	}
 	r.now = resolved
-	r.advanceReplayCursor()
+	r.cursor += count
+	r.skipHandlerRequests()
+	r.refreshWorkflowLogging()
 	return nil
 }
 
+// yield ends the workflow's part of the task at an operation that waits. By
+// then the workflow has seen everything applied so far.
 func (r *workflowReplay) yield(command *workflowCommand) error {
-	if err := r.applyRecordedUpdates(); err != nil {
+	if err := r.runMessages(len(r.steps)-r.cursor, 0); err != nil {
 		return err
 	}
-	return r.yieldAfterUpdates(command)
+	return r.suspend(command)
 }
 
-func (r *workflowReplay) yieldAfterUpdates(command *workflowCommand) error {
-	if r.claimedUpdate != nil {
-		if command != nil || r.cursor == len(r.steps) {
-			r.fault = errors.New("workflow update requires a recorded open durable wait")
-			return r.fault
-		}
-		// The input belongs to the caller. Refuse this update on the
-		// original fence while allowing the workflow to continue.
-		result, fault := r.applyWorkflowUpdate(*r.claimedUpdate, r.payloadLimits.payload(), true)
-		var referenceFailure *payloadReferenceReadError
-		if fault != nil && errors.As(fault, &referenceFailure) {
-			r.fault = fault
-			return r.fault
-		}
-		if r.fault != nil {
-			return r.fault
-		}
-		command = result
-		if result != nil && result.Type == "complete_update" {
-			r.prefix = append(r.prefix, r.updateRequests...)
-		}
-	}
+func (r *workflowReplay) suspend(command *workflowCommand) error {
 	r.stopWorkflowLogging()
 	r.suspended = true
 	select {

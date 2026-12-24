@@ -72,9 +72,7 @@ link, err := dwlaravel.SignalURL(ctx, workflowID, runID, approve, input,
 ```
 
 Opening the link displays a confirmation form. Submitting the form twice
-uses the same request ID and records one signal on the selected run. A Server
-that lacks command request keys returns HTTP 501 on submission. Use
-`SignalURLsSupported(ctx)` to check support before generating links.
+uses the same request ID and records one signal on the selected run.
 
 Anyone with the link can read its input and confirm the signal before expiry.
 Use `ExpiresAt` for an absolute deadline. The input is limited to 2 KiB of

@@ -21,10 +21,9 @@ import (
 
 // sessionServer is a fake Native worker plane for session activities.
 type sessionServer struct {
-	t         *testing.T
-	advertise bool
-	echo      bool
-	view      map[string]any
+	t    *testing.T
+	echo bool
+	view map[string]any
 	// refuse answers session heartbeats with this HTTP status.
 	refuse int
 
@@ -37,7 +36,7 @@ type sessionServer struct {
 }
 
 func newSessionServer(t *testing.T) *sessionServer {
-	return &sessionServer{t: t, advertise: true, echo: true, view: map[string]any{
+	return &sessionServer{t: t, echo: true, view: map[string]any{
 		"session_id": "documents:1", "status": "active", "lease_owner": "owner", "lease_seconds": 2,
 		"lease_expires_at": time.Now().Add(2 * time.Second).UTC().Format(time.RFC3339Nano),
 		"ttl_expires_at":   time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano),
@@ -64,11 +63,7 @@ func (server *sessionServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case r.URL.Path == "/api/cluster/info":
-		capabilities := map[string]any{"worker_deregistration_fencing": map[string]bool{"supported": true}}
-		if server.advertise {
-			capabilities["worker_sessions"] = map[string]any{"supported": true, "contract_version": "1.0"}
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"worker_protocol": map[string]any{"version": protocolVersion, "server_capabilities": capabilities}})
+		_, _ = io.WriteString(w, clusterInfo)
 	case r.URL.Path == "/api/worker/register":
 		server.mu.Lock()
 		server.register = body
@@ -146,7 +141,7 @@ func registerSessionWorker(t *testing.T, server *sessionServer, callback func(co
 
 func echoActivity(_ context.Context, in input) (string, error) { return in.Value, nil }
 
-func TestWorkerSessionRegistrationNeedsTheServerAndItsReply(t *testing.T) {
+func TestWorkerSessionRegistration(t *testing.T) {
 	server := newSessionServer(t)
 	registration, err := registerSessionWorker(t, server, echoActivity, Config{
 		WorkerSessions: true, MaxConcurrentWorkerSessions: 3, SessionCapabilities: []string{"fs:documents", "gpu:l4", "fs:documents"},
@@ -180,22 +175,6 @@ func TestWorkerSessionRegistrationNeedsTheServerAndItsReply(t *testing.T) {
 	if err := json.Unmarshal(frame, &offer); err != nil || slices.Contains(offer.Capabilities, "worker_sessions") ||
 		slices.Contains(offer.Capabilities, "gpu:l4") || offer.Manifest["worker_sessions"].Supported || offer.Limit != 0 {
 		t.Fatalf("registration without sessions offered %+v", offer)
-	}
-
-	unsupported := newSessionServer(t)
-	unsupported.advertise = false
-	_, err = registerSessionWorker(t, unsupported, echoActivity, Config{WorkerSessions: true})
-	expectTransportCode(t, err, "worker_sessions_unavailable", 0)
-	if unsupported.register != nil {
-		t.Fatal("an unsupported session opt-in registered")
-	}
-
-	unconfirmed := newSessionServer(t)
-	unconfirmed.echo = false
-	_, err = registerSessionWorker(t, unconfirmed, echoActivity, Config{WorkerSessions: true})
-	expectTransportCode(t, err, "worker_sessions_registration_mismatch", 0)
-	if log := unconfirmed.log(); log[len(log)-1] != "POST /api/worker/registrations/owner/deregister" {
-		t.Fatalf("an unconfirmed session registration was kept: %v", log)
 	}
 }
 

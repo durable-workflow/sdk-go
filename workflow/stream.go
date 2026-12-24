@@ -38,11 +38,6 @@ type StreamAppendOptions struct {
 // replay does not emit it again. Each item's idempotency key derives from
 // the task and the append's position, so a retried task keeps its offsets.
 // An append does not wait and does not advance Now.
-//
-// Emitting needs a Server that advertises workflow_stream_directives
-// (Native 3.62.0 or later). On an earlier Server, which dropped the
-// directive, the call fails the workflow task with
-// workflow_stream_directives_unavailable.
 func AppendStream(ctx Context, name string, items ...StreamItem) error {
 	return appendStream(ctx, workflowcontext.Caller(), name, StreamAppendOptions{}, items)
 }

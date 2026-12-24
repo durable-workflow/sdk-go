@@ -25,15 +25,6 @@ func targetBuildCommand(commands []workflowCommand) (targeted, promoted bool) {
 	return false, false
 }
 
-// completionProtocol is the protocol of a completion that carries commands.
-// Native reads a target build only at protocol 1.21 or later.
-func (r *Registration) completionProtocol(commands []workflowCommand) string {
-	if targeted, _ := targetBuildCommand(commands); targeted && !r.turnHistory {
-		return targetBuildProtocol
-	}
-	return r.workflowProtocol()
-}
-
 // releasePromotedContinuation reports a completion that Native refused
 // because the task queue has no promoted build. Native records the refusal
 // and makes the workflow task available again later. It returns false for
@@ -58,5 +49,5 @@ func (r *Registration) releasePromotedContinuation(ctx context.Context, path str
 		"worker_id", r.workerID, "workflow_task_id", claim.TaskID, "workflow_run_id", claim.RunID)
 	var receipt struct{}
 	return true, r.http.Request(ctx, "fail workflow task", http.MethodPost, path+"/fail", protocolHeader,
-		r.completionProtocol(commands), request, &receipt)
+		workflowTurnsProtocol, request, &receipt)
 }

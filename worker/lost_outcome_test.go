@@ -36,7 +36,7 @@ func stoppingServer(t *testing.T, answers ...reportAnswer) (server *httptest.Ser
 		_, _ = io.Copy(io.Discard, r.Body)
 		switch r.URL.Path {
 		case "/api/cluster/info":
-			_, _ = io.WriteString(w, `{"worker_protocol":{"version":"1.20","server_capabilities":{"worker_deregistration_fencing":{"supported":true}}}}`)
+			_, _ = io.WriteString(w, clusterInfo)
 		case "/api/worker/register":
 			_, _ = io.WriteString(w, `{"registered":true,"worker_id":"owner","task_queue":"queue","namespace":"default","runtime":"go","registration_token":"`+fixtureFence+`"}`)
 		case "/api/worker/activity-tasks/poll":
@@ -54,6 +54,8 @@ func stoppingServer(t *testing.T, answers ...reportAnswer) (server *httptest.Ser
 		case "/api/worker/registrations/owner/deregister":
 			count("deregister")
 			_, _ = io.WriteString(w, `{"worker_id":"owner","outcome":"deregistered","registration_token":"`+fixtureFence+`","recovered_workflow_task_count":0}`)
+		case "/api/worker/activity-tasks/task-1/status":
+			continueActivity(w, "task-1", "attempt-1")
 		default:
 			t.Errorf("unexpected worker request %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)

@@ -169,44 +169,6 @@ jobs:
           go test -p 1 -race -count=1 ./...
       - name: Check the dependency budget
         run: scripts/ci/check-dependency-budget.sh
-      - name: Check out the retained replay histories
-        if: matrix.go == '1.27'
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
-        with:
-          repository: durable-workflow/.github
-          ref: 0bab6b9e35e0af2fc9b24abdd34ff824091b3f32
-          path: .retained-replay-corpus
-          sparse-checkout: |
-            conformance/cross-release-replay/sets/embedded-php/workflow/2.49.0/sqlite
-            conformance/cross-release-replay/sets/php/durable-workflow-sdk/3.47.0/sqlite
-            conformance/cross-release-replay/sets/python/durable-workflow/2.39.0/sqlite
-            conformance/cross-release-replay/sets/rust/durable-workflow/5.6.0/sqlite
-          persist-credentials: false
-      - name: Replay retained embedded PHP histories with the candidate SDK
-        if: matrix.go == '1.27'
-        working-directory: scripts/conformance/embedded_replay
-        env:
-          GOWORK: "off"
-          GOPROXY: "off"
-        run: |
-          cp go.mod "$RUNNER_TEMP/embedded-replay.mod"
-          go mod edit -modfile="$RUNNER_TEMP/embedded-replay.mod" \
-            -replace="go.durable-workflow.com/sdk=$GITHUB_WORKSPACE"
-          go build -buildvcs=false -modfile="$RUNNER_TEMP/embedded-replay.mod" \
-            -trimpath -o "$RUNNER_TEMP/embedded-replay" .
-          go version -m "$RUNNER_TEMP/embedded-replay"
-          "$RUNNER_TEMP/embedded-replay" \
-            "$GITHUB_WORKSPACE/.retained-replay-corpus/conformance/cross-release-replay/sets/embedded-php/workflow/2.49.0/sqlite"
-      - name: Replay retained standalone version markers and Python saga
-        if: matrix.go == '1.27'
-        working-directory: scripts/conformance/embedded_replay
-        env:
-          GOWORK: "off"
-          GOPROXY: "off"
-        run: |
-          go vet -modfile="$RUNNER_TEMP/embedded-replay.mod" ./...
-          go run -buildvcs=false -modfile="$RUNNER_TEMP/embedded-replay.mod" ./cmd/standalone_replay \
-            "$GITHUB_WORKSPACE/.retained-replay-corpus/conformance/cross-release-replay/sets"
 
   published-server:
     name: Published Server
@@ -222,12 +184,19 @@ jobs:
         GOFLAGS: -mod=readonly
     services:
       native:
-        # Native 3.76.0 with its default settings. The CLI's development
+        # Native 3.77.1 with its default settings. The CLI's development
         # server, which the other live tests use, advertises less.
-        image: ghcr.io/durable-workflow/server@sha256:4a7932369462bc6dadf3c3abc1775adda274ad9586e6b401c8ffbffaea41c7a3
+        image: ghcr.io/durable-workflow/server@sha256:a0e0a16f07e90571d69612c1c95263dcded04e0beee32802dc919485889fe418
         env:
           DB_CONNECTION: sqlite
           DW_AUTH_TOKEN: ci-${{ github.run_id }}-${{ github.run_attempt }}
+      staged:
+        # The same Server with staged workflow patches.
+        image: ghcr.io/durable-workflow/server@sha256:a0e0a16f07e90571d69612c1c95263dcded04e0beee32802dc919485889fe418
+        env:
+          DB_CONNECTION: sqlite
+          DW_AUTH_TOKEN: ci-${{ github.run_id }}-${{ github.run_attempt }}
+          DW_WORKFLOW_TURN_ENROLLMENT: "true"
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
         with:
@@ -243,8 +212,17 @@ jobs:
             if (( attempt == 60 )); then echo "the Server did not become ready" >&2; exit 1; fi
             sleep 1
           done
-          go test -count=1 -v -run '^TestPublishedServer' ./worker | tee published-server.log
+          go test -count=1 -v -run '^TestPublishedServer' ./client ./worker | tee published-server.log
           grep -q '^--- PASS: TestPublishedServerRunsLocalActivities ' published-server.log
+      - name: Run staged patches against a Server that allows them
+        shell: bash
+        env:
+          DW_TEST_SERVER_URL: http://staged:8080
+          DW_TEST_SERVER_TOKEN: ci-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          curl -fsS --retry 60 --retry-delay 1 --retry-all-errors --max-time 1 "$DW_TEST_SERVER_URL/api/ready" >/dev/null
+          go test -count=1 -v -run '^TestPublishedServerRunsStepsWithAStagedPatch$' ./worker | tee staged-patches.log
+          grep -q '^    --- PASS: TestPublishedServerRunsStepsWithAStagedPatch/' staged-patches.log
       - name: Compare replay with the Server's current list of event types
         shell: bash
         run: |
@@ -263,6 +241,25 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
         with:
           persist-credentials: false
+      # The README starts the image tag "3" and pulls it. That tag can still name the Server before the one that this
+      # SDK is pinned to, so a mirror on this runner answers the pull with the pinned one. quickstart.yml uses the published tag.
+      - name: Offer the pinned Server under the name in the README
+        run: |
+          set -euo pipefail
+          digest=$(sed -nE 's/^SERVER = \("[0-9.]+", "(sha256:[0-9a-f]{64})"\)$/\1/p' scripts/conformance/release_replay/replay.py)
+          docker run -d --restart always --name mirror -p 127.0.0.1:5000:5000 registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+          curl -fsS --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:5000/v2/ > /dev/null
+          docker buildx imagetools create --tag 127.0.0.1:5000/durableworkflow/server:3 "ghcr.io/durable-workflow/server@$digest"
+          test ! -e /etc/docker/daemon.json || sudo cp /etc/docker/daemon.json "$RUNNER_TEMP/daemon.json"
+          test -e "$RUNNER_TEMP/daemon.json" || echo '{}' > "$RUNNER_TEMP/daemon.json"
+          jq '. + {"registry-mirrors": ["http://127.0.0.1:5000"]}' "$RUNNER_TEMP/daemon.json" | sudo tee /etc/docker/daemon.json > /dev/null
+          sudo systemctl restart docker
+          curl -fsS --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:5000/v2/ > /dev/null
+          offered=$(docker buildx imagetools inspect 127.0.0.1:5000/durableworkflow/server:3 --format 'd {{.Manifest.Digest}}')
+          test "$offered" = "d $digest"
+          published=$(docker buildx imagetools inspect ghcr.io/durable-workflow/server:3 --format 'd {{.Manifest.Digest}}')
+          if [ "$published" = "$offered" ]; then echo "Server:3 is $digest here, as published."
+          else echo "Server:3 is $digest here. The published tag is ${published#d }."; fi
       # quickstart.yml follows the same text with the published module.
       - name: Follow the README's first workflow literally, with this commit's SDK
         run: python3 scripts/ci/quickstart.py --checkout

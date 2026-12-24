@@ -67,7 +67,7 @@ func replayContinuation(ctx context.Context, registry *Registry, original, succe
 	if err != nil {
 		return err
 	}
-	return replayDecodedExport(ctx, registry, original, options, first, false, reader, &continuation)
+	return replayDecodedExport(ctx, registry, options, first, false, reader, &continuation)
 }
 
 func decodeNativeContinuationExport(wire []byte, signingKey string) (*exportedHistoryBundle, error) {

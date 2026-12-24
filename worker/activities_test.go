@@ -50,8 +50,8 @@ func TestActivityCompletionRetriesItsReportWithoutRepeatingTheCallback(t *testin
 			_ = json.NewEncoder(w).Encode(map[string]any{"task": map[string]any{
 				"task_id": "task-1", "activity_attempt_id": "attempt-1", "lease_owner": "owner",
 				"lease_expires_at": expiry, "activity_type": "example.echo", "payload_codec": "avro",
-				"ready_age_ms": 1234,
-				"arguments":    avroEnvelope{Codec: "avro", Blob: argument},
+				"ready_age_ms": 1234, "deadlines": map[string]time.Time{"start_to_close": expiry},
+				"arguments": avroEnvelope{Codec: "avro", Blob: argument},
 			}})
 		case "/api/worker/activity-tasks/task-1/complete":
 			reportTimes <- time.Now()
@@ -70,6 +70,8 @@ func TestActivityCompletionRetriesItsReportWithoutRepeatingTheCallback(t *testin
 				return
 			}
 			_, _ = io.WriteString(w, `{"task_id":"task-1","activity_attempt_id":"attempt-1","recorded":true,"outcome":"completed"}`)
+		case "/api/worker/activity-tasks/task-1/status":
+			continueActivity(w, "task-1", "attempt-1")
 		default:
 			t.Errorf("unexpected worker request %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -90,7 +92,7 @@ func TestActivityCompletionRetriesItsReportWithoutRepeatingTheCallback(t *testin
 	})
 	registration := activityTestRegistration(t, server, handler)
 	recorder := &metricRecorder{}
-	registration.metrics, registration.readyAge = recorder, true
+	registration.metrics = recorder
 	worked, err := registration.RunOneActivity(ctx)
 	if !worked || err != nil || callbacks != 1 || reports.Load() != 2 {
 		t.Fatalf("worked=%v err=%v callbacks=%d reports=%d", worked, err, callbacks, reports.Load())
@@ -157,6 +159,8 @@ func TestProtectedActivityCompletionReusesItsSealedReport(t *testing.T) {
 			default:
 				t.Error("unexpected third activity completion")
 			}
+		case "/api/worker/activity-tasks/task-1/status":
+			continueActivity(w, "task-1", "attempt-1")
 		default:
 			t.Errorf("unexpected worker request %s", request.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -298,6 +302,8 @@ func TestProtectedActivityOffloadKeepsTheClaimAndSealedBytes(t *testing.T) {
 						t.Error("report retry changed the reference or claim identity")
 					}
 					_, _ = io.WriteString(w, `{"task_id":"task-1","activity_attempt_id":"attempt-1","recorded":true,"outcome":"completed"}`)
+				case "/api/worker/activity-tasks/task-1/status":
+					continueActivity(w, "task-1", "attempt-1")
 				default:
 					t.Errorf("unexpected request %s", req.URL.Path)
 					w.WriteHeader(http.StatusNotFound)
@@ -323,21 +329,6 @@ func TestProtectedActivityOffloadKeepsTheClaimAndSealedBytes(t *testing.T) {
 					worked, callbacks, len(protector.contexts), uploads.Load(), reports.Load(), err)
 			}
 		})
-	}
-}
-
-func TestProtectedActivityRefusesUnsupportedDetailsBeforeReporting(t *testing.T) {
-	t.Parallel()
-
-	unsupported := &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported}
-	r := Registration{payloadCodec: payload.Codec{Protector: &commandPayloadProtector{}}}
-	failed := &durableworkflow.ApplicationError{Type: "class", Message: "failed", Details: map[string]string{"secret": "value"}}
-	if err := r.failActivity(t.Context(), &activityClaim{}, failed, false); !errors.Is(err, unsupported) {
-		t.Fatalf("activity failure details returned %v", err)
-	}
-	ctx := context.WithValue(t.Context(), activityHeartbeatKey{}, activityHeartbeats{protected: true})
-	if err := RecordActivityHeartbeat(ctx, ActivityProgress{Details: json.RawMessage(`{"secret":"value"}`)}); !errors.Is(err, unsupported) {
-		t.Fatalf("activity heartbeat details returned %v", err)
 	}
 }
 
@@ -370,6 +361,8 @@ func TestReferencedActivityInputIsVerifiedBeforeCallback(t *testing.T) {
 		case "/api/worker/activity-tasks/task-1/complete":
 			completions.Add(1)
 			_, _ = io.WriteString(w, `{"task_id":"task-1","activity_attempt_id":"attempt-1","recorded":true,"outcome":"completed"}`)
+		case "/api/worker/activity-tasks/task-1/status":
+			continueActivity(w, "task-1", "attempt-1")
 		default:
 			t.Errorf("unexpected request %s", req.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -433,6 +426,8 @@ func TestActivityFailureUsesTheTypedPortableReport(t *testing.T) {
 			}
 			reported <- struct{}{}
 			_, _ = io.WriteString(w, `{"task_id":"task-1","activity_attempt_id":"attempt-1","recorded":true,"outcome":"failed"}`)
+		case "/api/worker/activity-tasks/task-1/status":
+			continueActivity(w, "task-1", "attempt-1")
 		default:
 			t.Errorf("unexpected worker request %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -480,6 +475,8 @@ func TestDeregisterWaitsForTheActivityReport(t *testing.T) {
 				t.Error("deregistration reached the server before activity completion")
 			}
 			_, _ = io.WriteString(w, `{"outcome":"deregistered","worker_id":"owner","registration_token":"`+fixtureFence+`","recovered_workflow_task_count":0}`)
+		case "/api/worker/activity-tasks/task-1/status":
+			continueActivity(w, "task-1", "attempt-1")
 		default:
 			t.Errorf("unexpected worker request %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -572,13 +569,13 @@ func TestActivityFailuresKeepTheirSourceAndFence(t *testing.T) {
 			calls: 1, wantType: "example.declined", wantMessage: "declined", nonRetryable: true,
 		},
 		{
-			name:        "expired lease makes no report",
+			name:        "lost lease makes no report",
 			changeClaim: func(claim map[string]any) { claim["lease_expires_at"] = time.Now().Add(750 * time.Millisecond) },
 			handler: func(ctx context.Context, _ context.CancelFunc) (any, error) {
 				<-ctx.Done()
 				return nil, ctx.Err()
 			},
-			calls: 1, wantError: "activity lease expired before reporting",
+			calls: 1, wantError: "activity worker lost its claim",
 		},
 		{
 			name:        "already expired claim makes no report",
@@ -678,6 +675,11 @@ func TestActivityFailuresKeepTheirSourceAndFence(t *testing.T) {
 					}
 					observed <- body.Failure
 					_, _ = io.WriteString(w, `{"task_id":"task-1","activity_attempt_id":"attempt-1","recorded":true,"outcome":"failed"}`)
+				case "/api/worker/activity-tasks/task-1/status":
+					continueActivity(w, "task-1", "attempt-1")
+				case "/api/worker/activity-tasks/task-1/renew-lease":
+					w.WriteHeader(http.StatusConflict)
+					_, _ = io.WriteString(w, `{"reason":"stale_attempt"}`)
 				default:
 					t.Errorf("unexpected worker request %s", r.URL.Path)
 					w.WriteHeader(http.StatusNotFound)

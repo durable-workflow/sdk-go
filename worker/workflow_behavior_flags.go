@@ -66,7 +66,7 @@ func (r *workflowReplay) hasBehaviorFlag(id string) bool {
 	if r.behaviorFlags == nil || len(r.turns) == 0 {
 		return false
 	}
-	turn := r.turns[r.turnIndex]
+	turn := r.currentTurn()
 	for _, activation := range r.behaviorFlags.activations {
 		if activation.id == id && turn.Sequence > activation.emittingTurn && turn.HistoryStart >= activation.effectiveHistoryFrom {
 			return true

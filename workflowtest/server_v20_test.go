@@ -301,7 +301,7 @@ func TestPublishedDevServerUpsertsTheMemoAndSearchAttributes(t *testing.T) {
 		t.Fatalf("memo after the first upsert = %#v", memo)
 	}
 	if attributes := first.SearchAttributes(); !jsonEqual(attributes, map[string]any{
-		"Stage": "opened", "Note": "first pass", "Tags": []any{"red", "blue"}, "Attempts": 1, "Score": 2.5,
+		"Stage": "opened", "Note": "  first pass  ", "Tags": []any{"red", "blue"}, "Attempts": 1, "Score": 2.5,
 		"Urgent": true, "OpenedAt": "2026-12-20T09:30:00.123456Z",
 	}) {
 		t.Fatalf("search attributes after the first upsert = %#v", attributes)

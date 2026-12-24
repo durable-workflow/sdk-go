@@ -120,8 +120,8 @@ type preparedReturn struct {
 func (r *Registration) runPrepared(ctx context.Context, path string, claim *workflowClaim, history workflowHistoryPage,
 	intent *preparedIntent, local *localActivities,
 ) (workflowHistoryPage, error) {
-	if local == nil || r.preparedLocal == nil {
-		return workflowHistoryPage{}, errors.New("prepared local activities need a worker that negotiated prepared_local_activities")
+	if local == nil {
+		return workflowHistoryPage{}, errors.New("a local activity needs a worker with LocalActivities")
 	}
 	switch {
 	case len(intent.checkpoint) != 0:
@@ -175,7 +175,7 @@ func (r *Registration) checkpointLocal(ctx context.Context, path string, claim *
 	if members != 0 {
 		operation = "admit local activity group"
 	}
-	if err := r.http.Request(ctx, operation, http.MethodPost, path+route, protocolHeader, protocolVersion, body, &receipt); err != nil {
+	if err := r.checkpoint(ctx, claim, operation, path+route, body, &receipt); err != nil {
 		return workflowHistoryPage{}, err
 	}
 	if !receipt.Checkpointed || receipt.TaskID != claim.TaskID || receipt.Start != start || len(receipt.Members) != members {
@@ -246,7 +246,10 @@ func (local *localActivities) waitRenewing(delay time.Duration) error {
 	case <-local.ctx.Done():
 		return errLocalClaimLost
 	}
-	return local.renew()
+	if err := local.renew(); err != nil || !local.requested {
+		return err
+	}
+	return errLocalClaimLost // a new claim delivers the cancellation
 }
 
 // prepareAttempt admits the next attempt of call.
@@ -474,6 +477,9 @@ func (s *preparedSupervisor) observe(attempt *preparedAttempt, reply preparedCon
 	if attempt.state == attemptSettled {
 		return
 	}
+	if err != nil && (transientReportFailure(err) || s.r.ridesOutRefusal(err)) {
+		return // The lease still runs, and the next renewal tries again.
+	}
 	var refusal *transport.Error
 	if err != nil && errors.As(err, &refusal) && refusal.StatusCode != 0 && refusal.Code != "" {
 		reply = preparedControl{Reason: refusal.Code}
@@ -607,8 +613,10 @@ func (s *preparedSupervisor) recordOutcome(attempt *preparedAttempt) {
 		Report map[string]any `json:"report"`
 	}{s.claim.workflowFence, attempt.report}
 	var receipt preparedOutcome
-	err := s.r.http.Request(s.ctx, "record local activity outcome", http.MethodPost, attempt.route+"/outcome",
-		protocolHeader, protocolVersion, body, &receipt)
+	err := s.r.deliverReport(s.ctx, "record local activity outcome", (&claimedTask{workflow: s.claim}).attrs(), func(ctx context.Context, _ bool) error {
+		return s.r.http.Request(ctx, "record local activity outcome", http.MethodPost, attempt.route+"/outcome",
+			protocolHeader, protocolVersion, body, &receipt)
+	})
 	var refusal *transport.Error
 	if errors.As(err, &refusal) && (refusal.Code == "cancellation_requested" || strings.HasPrefix(refusal.Code, "cancellation_scope_")) {
 		// A cancellation fenced the attempt first. Its control answer

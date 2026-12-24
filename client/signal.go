@@ -103,23 +103,6 @@ func (p *PreparedSignal) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-// SupportsCommandRequestKeys checks whether the Server durably retains caller
-// keys for workflow commands.
-func (c *Client) SupportsCommandRequestKeys(ctx context.Context) (bool, error) {
-	if c == nil || c.http == nil {
-		return false, errors.New("discovering command request keys requires a client")
-	}
-	var discovery struct {
-		Capabilities struct {
-			CommandRequestKeys bool `json:"command_request_keys"`
-		} `json:"capabilities"`
-	}
-	if err := c.request(ctx, "discover command request keys", http.MethodGet, "/api/cluster/info", nil, &discovery); err != nil {
-		return false, err
-	}
-	return discovery.Capabilities.CommandRequestKeys, nil
-}
-
 func signalTarget[In, Out any](h *Handle[Out], ref durableworkflow.SignalRef[In]) (string, error) {
 	if h == nil || h.client == nil || h.client.http == nil || !workflowIDPattern.MatchString(h.WorkflowID) || h.RunID == "" {
 		return "", errors.New("signal requires a selected workflow run")
@@ -151,15 +134,6 @@ func sendSignal[In, Out any](ctx context.Context, h *Handle[Out], ref durablewor
 
 func submitSignal(ctx context.Context, c *Client, workflowID, runID, name, requestID string, arguments payloadEnvelope) (SignalReceipt, error) {
 	const operation = "signal workflow"
-	if requestID != "" {
-		supported, err := c.SupportsCommandRequestKeys(ctx)
-		if err != nil {
-			return SignalReceipt{}, err
-		}
-		if !supported {
-			return SignalReceipt{}, &Error{Operation: operation, Endpoint: c.http.Endpoint(), Code: "command_request_keys_unavailable"}
-		}
-	}
 	request := struct {
 		Input     payloadEnvelope     `json:"input"`
 		RequestID string              `json:"request_id,omitempty"`

@@ -232,7 +232,7 @@ func TestPublishedDevServerCancelsParallelGroups(t *testing.T) {
 				t.Fatal(err)
 			}
 			waitForStatus(ctx, t, handle, dw.RunStatusWaiting)
-			if _, err := handle.RequestCancellation(ctx, client.CancellationOptions{Reason: "test"}); err != nil {
+			if _, err := handle.Cancel(ctx, client.CancelOptions{Reason: "test"}); err != nil {
 				t.Fatal(err)
 			}
 			var closed *client.Error

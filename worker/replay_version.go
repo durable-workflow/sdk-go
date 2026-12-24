@@ -112,10 +112,7 @@ func (r *workflowReplay) getVersion(changeID string, minSupported, maxSupported 
 		r.versionDecisions[changeID] = version
 		return version, nil
 	}
-	var turn workflowTaskTurn
-	if len(r.turns) != 0 {
-		turn = r.turns[r.turnIndex]
-	}
+	turn := r.currentTurn()
 	var marker *replayStep
 	if r.cursor < len(r.steps) {
 		step := &r.steps[r.cursor]

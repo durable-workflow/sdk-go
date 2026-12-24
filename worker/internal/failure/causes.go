@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"regexp"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	"go.durable-workflow.com/sdk"
@@ -168,14 +169,12 @@ func representable(text string, maximumBytes int) bool {
 	if len(text) > maximumBytes || !utf8.ValidString(text) {
 		return false
 	}
-	blank := true
-	for _, char := range text {
-		if char == 0 {
-			return false
-		}
-		blank = blank && serverTrimmed(char)
-	}
-	return !blank
+	return !strings.ContainsRune(text, 0) && !Blank(text)
+}
+
+// Blank reports whether the Server takes text for a missing one.
+func Blank(text string) bool {
+	return strings.TrimFunc(text, serverTrimmed) == ""
 }
 
 // serverTrimmed reports whether the Server strips char before deciding that

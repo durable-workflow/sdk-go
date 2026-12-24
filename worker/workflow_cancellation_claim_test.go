@@ -62,7 +62,6 @@ func TestWorkflowCancellationUsesCanonicalDeliveryOnTheClaim(t *testing.T) {
 		refused          bool
 		tracked          bool
 		changedTurn      bool
-		appliedSignal    bool
 		wantError        string
 	}{
 		{name: "durable delivery"},
@@ -74,7 +73,6 @@ func TestWorkflowCancellationUsesCanonicalDeliveryOnTheClaim(t *testing.T) {
 		{name: "tracked signal preserves its pending input", tracked: true},
 		{name: "tracked replacement recovers the same delivery", tracked: true, alreadyDelivered: true, replacedAttempt: true},
 		{name: "refresh cannot rewrite a closed turn", tracked: true, changedTurn: true, wantError: "changed the claimed turns"},
-		{name: "refresh cannot apply the pending signal", tracked: true, appliedSignal: true, wantError: "changed the claimed turns"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -139,9 +137,6 @@ func TestWorkflowCancellationUsesCanonicalDeliveryOnTheClaim(t *testing.T) {
 								changedEnd := 2
 								snapshot.Turns[0].HistoryEnd = &changedEnd
 							}
-							if deliveries.Load() != 0 && test.appliedSignal {
-								snapshot.Inputs = []workflowTaskTurnInput{*claim.PendingInput}
-							}
 						case "events":
 							snapshot.Events = snapshot.Events[2:]
 							snapshot.Turns = []workflowTaskTurn{}
@@ -203,8 +198,7 @@ func TestWorkflowCancellationUsesCanonicalDeliveryOnTheClaim(t *testing.T) {
 					t.Errorf("unexpected cancellation workflow request %s", r.URL.Path)
 					w.WriteHeader(http.StatusNotFound)
 				}
-			}, workflowTurnsProtocol)
-			worker.workflowCancellation = true
+			})
 			worked, err := worker.RunOneWorkflow(t.Context())
 			if !worked {
 				t.Fatal("worker did not process the cancellation claim")
@@ -249,7 +243,6 @@ func TestTrackedCancellationContinuesAfterACommittedPrefix(t *testing.T) {
 	previousEnd := 4
 	claim.Turn = &workflowTaskTurn{Sequence: 2, HistoryStart: previousEnd}
 	claim.ResumeKind = "cancellation_request"
-	claim.ResumeSourceID = observation.ID
 	history := workflowHistoryPage{Events: events, workflowTurnProjection: workflowTurnProjection{
 		Turns: []workflowTaskTurn{{Sequence: 1, HistoryStart: 3, HistoryEnd: &previousEnd}, *claim.Turn},
 	}}
@@ -277,11 +270,6 @@ func TestTrackedCancellationContinuesAfterACommittedPrefix(t *testing.T) {
 		*got.cancellationIntent != (cancellationBoundary{Operation: 2, Kind: "timer"}) ||
 		len(got.prefix) != 0 || got.command != nil {
 		t.Fatalf("did not reach cancellation on the successor: %+v", got)
-	}
-
-	claim.ResumeSourceID = "different-request"
-	if _, err := reg.claimReplayOptions(&claim, history, cancellation); err == nil {
-		t.Fatal("accepted a tracked wake for a different cancellation")
 	}
 }
 
@@ -357,7 +345,6 @@ func cancellationClaimFixture(t *testing.T, alreadyDelivered, wrongTask, tracked
 		claim.Turn = &claim.Turns[len(claim.Turns)-1]
 		claim.Turn.HistoryEnd = nil
 		claim.Inputs = []workflowTaskTurnInput{}
-		claim.PendingInput = &workflowTaskTurnInput{HistorySequence: 4, TurnSequence: claim.Turn.Sequence}
 		claim.ResumeKind = "workflow_signal"
 	}
 	claim.Events = pending

@@ -44,9 +44,8 @@ type MessageAppend struct {
 // position with Duplicate set, and with other input fails with code
 // message_identity_conflict. A closed run fails with run_not_active.
 //
-// It needs a Server that advertises message_streams (Native 3.71.0 and
-// later), and a client without a payload Protector, since the Server
-// delivers message input to workflow code unprotected.
+// The client can't have a payload Protector, since the Server delivers message
+// input to workflow code unprotected.
 func AppendMessage[In, Out any](ctx context.Context, h *Handle[Out], ref durableworkflow.MessageStreamRef[In], messageID string, input In) (MessageAppend, error) {
 	const operation = "append message"
 	if h == nil || h.client == nil || h.client.http == nil || !workflowIDPattern.MatchString(h.WorkflowID) {
@@ -65,9 +64,6 @@ func AppendMessage[In, Out any](ctx context.Context, h *Handle[Out], ref durable
 	c := h.client
 	if c.payloadCodec.Protector != nil {
 		return MessageAppend{}, &Error{Operation: operation, Endpoint: c.http.Endpoint(), Code: "message_stream_payload_unprotected"}
-	}
-	if err := c.requireMessageStreams(ctx, operation); err != nil {
-		return MessageAppend{}, err
 	}
 	arguments, err := c.encodeArguments(payload.SignalInput, []any{input})
 	if err != nil {
@@ -97,27 +93,4 @@ func AppendMessage[In, Out any](ctx context.Context, h *Handle[Out], ref durable
 		return MessageAppend{}, &Error{Operation: operation, Endpoint: c.http.Endpoint(), Code: "invalid_message_receipt"}
 	}
 	return MessageAppend{RunID: receipt.RunID, Position: receipt.Position, CursorPosition: receipt.CursorPosition, Duplicate: receipt.Duplicate}, nil
-}
-
-// requireMessageStreams checks discovery for message_streams, once per
-// client that finds it.
-func (c *Client) requireMessageStreams(ctx context.Context, operation string) error {
-	if c.messageStreams != nil && c.messageStreams.Load() {
-		return nil
-	}
-	var discovery struct {
-		Capabilities struct {
-			MessageStreams bool `json:"message_streams"`
-		} `json:"capabilities"`
-	}
-	if err := c.request(ctx, "discover message streams", http.MethodGet, "/api/cluster/info", nil, &discovery); err != nil {
-		return err
-	}
-	if !discovery.Capabilities.MessageStreams {
-		return &Error{Operation: operation, Endpoint: c.http.Endpoint(), Code: "message_streams_unavailable"}
-	}
-	if c.messageStreams != nil {
-		c.messageStreams.Store(true)
-	}
-	return nil
 }

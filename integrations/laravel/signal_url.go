@@ -106,18 +106,6 @@ func SignalURL[In any](ctx context.Context, workflowID, runID string, ref dw.Sig
 	return urls.TemporarySignedRouteUntil(ctx, signalRouteName, until, signalIntentKey, base64.RawURLEncoding.EncodeToString(data))
 }
 
-// SignalURLsSupported checks whether the configured Server retains signal request IDs.
-func SignalURLsSupported(ctx context.Context) (bool, error) {
-	control, err := Client(ctx)
-	if err != nil {
-		return false, err
-	}
-	if !urls.Has(ctx, signalRouteName) {
-		return false, nil
-	}
-	return control.SupportsCommandRequestKeys(ctx)
-}
-
 func registerSignalRoutes(app *laravel.Registrar) error {
 	if slices.Contains(app.Config().App.SignedURLIgnore, signalIntentKey) {
 		return errors.New("Laravel must include the Durable Workflow signal intent in signed URL verification")
@@ -177,9 +165,6 @@ func submitSignalURL(r *web.Request, intent signalIntent) *web.Response {
 	if _, err := client.SignalWithRequestID(r, run, dw.Signal[avro.Value](intent.Name), input, intent.RequestID); err != nil {
 		var sdkError *client.Error
 		if errors.As(err, &sdkError) {
-			if sdkError.Code == "command_request_keys_unavailable" {
-				return web.Abort(http.StatusNotImplemented)
-			}
 			if sdkError.StatusCode == http.StatusConflict || sdkError.StatusCode == http.StatusNotFound {
 				return web.Abort(sdkError.StatusCode)
 			}

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/transport"
+	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	"go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/workflow"
 )
@@ -181,8 +183,9 @@ func TestQueryReadsWorkflowContextAtItsHistoryCut(t *testing.T) {
 		claim := *task
 		requireBuildMatch := true
 		fingerprint := "revision:v1:observation"
+		contract := goQueryContract(query.Name())
 		claim.Protected = &protectedQuery{
-			Contract: goQueryContract(query.Name()), RequireBuildMatch: &requireBuildMatch, Fingerprint: &fingerprint,
+			Contract: &contract, RequireBuildMatch: &requireBuildMatch, Fingerprint: &fingerprint,
 		}
 		var envelope avroEnvelope
 		if err := json.Unmarshal(claim.QueryArguments, &envelope); err != nil {
@@ -207,6 +210,14 @@ func TestQueryReadsWorkflowContextAtItsHistoryCut(t *testing.T) {
 		}
 
 		claim.QueryArguments = wire
+		// The run started before a worker registered.
+		claim.Protected.Contract = nil
+		frame, fault, abandoned = protectedWorker.executeQuery(ctx, &claim)
+		if fault != nil || abandoned {
+			t.Fatalf("protected query without a recorded contract failed: %v, abandoned=%t", fault, abandoned)
+		}
+		checkObservation(t, frame, wake, "resumed")
+
 		fingerprint = "revision:v1:different"
 		_, fault, abandoned = protectedWorker.executeQuery(ctx, &claim)
 		if fault == nil || fault.Reason != "query_rejected" || abandoned {
@@ -217,8 +228,7 @@ func TestQueryReadsWorkflowContextAtItsHistoryCut(t *testing.T) {
 		// #334: Native projects turns onto queries for any flag reader once
 		// the run has a turn row. Workflow tasks replay this history without
 		// a turn plan, so the query must too, and not refuse it.
-		reader := Registration{queries: decl.QueryHandlers, workflows: decl.WorkflowHandlers,
-			turnHistory: true, flagReader: true, childTurnInputs: true}
+		reader := Registration{queries: decl.QueryHandlers, workflows: decl.WorkflowHandlers}
 		end := 3
 		for _, terminal := range []string{"", "WorkflowCompleted"} {
 			claim := *task
@@ -234,18 +244,6 @@ func TestQueryReadsWorkflowContextAtItsHistoryCut(t *testing.T) {
 			}
 			checkObservation(t, frame, wake, "resumed")
 		}
-	})
-	t.Run("tracked timer receipt awaiting application", func(t *testing.T) {
-		claim := *task
-		end := 3
-		claim.Turns = []workflowTaskTurn{{Sequence: 1, HistoryStart: 2, HistoryEnd: &end}}
-		claim.Inputs = []workflowTaskTurnInput{}
-		worker.stagedPatches = true
-		frame, fault, abandoned := worker.executeQuery(ctx, &claim)
-		if fault != nil || abandoned {
-			t.Fatalf("query replay failed: %v, abandoned=%t", fault, abandoned)
-		}
-		checkObservation(t, frame, start, "waiting")
 	})
 }
 
@@ -271,7 +269,7 @@ func TestQueryUsesTheBehaviorFlagsOfItsSnapshotTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	worker := Registration{queries: decl.QueryHandlers, workflows: decl.WorkflowHandlers, flagReader: true}
+	worker := Registration{queries: decl.QueryHandlers, workflows: decl.WorkflowHandlers}
 	arguments, err := json.Marshal(avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, []any{durableworkflow.Unit{}})})
 	if err != nil {
 		t.Fatal(err)
@@ -458,14 +456,9 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 
 			wantComplete := tc.reason == "" && tc.name != "wrong owner" || tc.name == "server limit"
 			wantFail := tc.reason != ""
-			flagReader := tc.name == "negotiated flag reader"
-			version := protocolVersion
-			if flagReader {
-				version = workflowTurnsProtocol
-			}
 			var complete, failed atomic.Bool
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-				if request.Method != http.MethodPost || request.Header.Get(protocolHeader) != version {
+				if request.Method != http.MethodPost || request.Header.Get(protocolHeader) != workflowTurnsProtocol {
 					t.Error("query request did not use the worker protocol")
 				}
 				switch request.URL.Path {
@@ -549,9 +542,8 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 			recorder := &metricRecorder{}
 			registration = Registration{
 				http: client, workerID: "owner", taskQueue: "queue", querySlot: make(chan struct{}, 1),
-				flagReader: flagReader,
-				metrics:    recorder,
-				queries:    map[string]map[string]registeredHandler[workflow.ReadOnlyContext]{base.Type: {queryName: handler}},
+				metrics: recorder,
+				queries: map[string]map[string]registeredHandler[workflow.ReadOnlyContext]{base.Type: {queryName: handler}},
 				workflows: map[string]registeredHandler[workflow.Context]{base.Type: bindHandler(RegistrationSite{},
 					func(workflow.Context, durableworkflow.Unit) (durableworkflow.Unit, error) {
 						return durableworkflow.Unit{}, nil
@@ -716,4 +708,20 @@ func TestUnitQueryAcceptsTheArgumentListsAUnitSignalAccepts(t *testing.T) {
 			t.Fatalf("struct query result = %q, %v", got, fault)
 		}
 	})
+}
+
+// The caller of a query sees which step of the workflow's code no longer fits.
+// With protected payloads, the answer names no detail.
+func TestQueryReplayFailureNamesTheChangedStep(t *testing.T) {
+	fault := shapeMismatch(1, "side effect", "timer", "recorded_command_mismatch",
+		"workflow authored side effect but history has timer", workflowcontext.Source{File: "/app/flow.go", Line: 12})
+	message := queryReplayFailure(fmt.Errorf("replay: %w", fault), false).Message
+	for _, part := range []string{"Go query could not replay workflow history: ", "flow.go:12", "history has timer", "workflow.GetVersion"} {
+		if !strings.Contains(message, part) {
+			t.Errorf("message %q lacks %q", message, part)
+		}
+	}
+	if message := queryReplayFailure(fault, true).Message; message != "Go query could not replay workflow history" {
+		t.Errorf("protected message = %q", message)
+	}
 }

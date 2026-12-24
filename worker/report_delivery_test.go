@@ -83,6 +83,8 @@ func newReportServer(t *testing.T, lease time.Duration, answers ...reportAnswer)
 			answer := answers[min(len(server.reports), len(answers))-1]
 			server.mu.Unlock()
 			answer(w)
+		case "/api/worker/activity-tasks/task-1/status":
+			continueActivity(w, "task-1", "attempt-1")
 		default:
 			t.Errorf("unexpected worker request %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
