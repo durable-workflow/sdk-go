@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"regexp"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -24,7 +23,7 @@ var (
 const maxMetadataKeys = 100
 
 // The Server's fixed limits on one memo value and on all of an upsert's
-// values, as Avro bytes, and on trimmed search attribute strings and list
+// values, as Avro bytes, and on search attribute strings and list
 // items, in characters.
 const (
 	maxMemoValueBytes  = 10_240
@@ -177,13 +176,12 @@ func RemoveSearchAttribute(key string) SearchAttributeUpdate {
 	return SearchAttributeUpdate{key: key, removal: true}
 }
 
-// validText checks a string the way the Server's upsert normalizer does,
-// on the value with PHP's trim applied.
+// validText checks a string the way the Server does, which counts spaces too.
 func validText(key, value string, limit int) error {
 	if !utf8.ValidString(value) {
 		return fmt.Errorf("search attribute %q must be valid UTF-8", key)
 	}
-	if utf8.RuneCountInString(strings.Trim(value, " \t\n\r\x00\x0b")) > limit {
+	if utf8.RuneCountInString(value) > limit {
 		return fmt.Errorf("search attribute %q must be up to %d characters", key, limit)
 	}
 	return nil

@@ -101,10 +101,14 @@ func TestUpsertSearchAttributesRefusesWhatTheServerRefuses(t *testing.T) {
 			}
 		})
 	}
-	// The Server measures trimmed strings.
-	var upserts []workflowcontext.MetadataUpsert
-	padded := "  " + strings.Repeat("x", maxAttributeItem) + "\t"
-	if err := UpsertSearchAttributes(metadataContext(&upserts), SearchAttributeKeywordList("A", padded)); err != nil {
-		t.Fatal(err)
+	// The Server counts the spaces, too.
+	for _, update := range []SearchAttributeUpdate{
+		SearchAttributeKeywordList("A", strings.Repeat("x", maxAttributeItem)+"  "),
+		SearchAttributeString("A", strings.Repeat("x", maxAttributeString)+"  "),
+	} {
+		var upserts []workflowcontext.MetadataUpsert
+		if err := UpsertSearchAttributes(metadataContext(&upserts), update); err == nil || len(upserts) != 0 {
+			t.Errorf("UpsertSearchAttributes = %v with %d upserts", err, len(upserts))
+		}
 	}
 }
