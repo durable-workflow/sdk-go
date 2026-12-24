@@ -7,7 +7,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"go.durable-workflow.com/sdk/internal/names"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	"go.durable-workflow.com/sdk/workflow"
 )
@@ -29,10 +28,8 @@ type conditionWait struct {
 	satisfied, ended bool
 }
 
-// newConditionWait returns an error for options that can never be accepted. It's the workflow's to handle, like one of an
-// activity's options, and a workflow that returns it fails. Every replay comes to the same error, so nothing is recorded.
 func newConditionWait(options workflowcontext.Condition, predicate func() bool, source workflowcontext.Source) (*conditionWait, error) {
-	if options.Key == "" || names.Edged(options.Key) || !utf8.ValidString(options.Key) ||
+	if options.Key == "" || strings.TrimSpace(options.Key) != options.Key || !utf8.ValidString(options.Key) ||
 		utf8.RuneCountInString(options.Key) > 191 || strings.ContainsRune(options.Key, 0) {
 		return nil, errors.New("condition key must be 1 to 191 characters of UTF-8, without a space at its start or end and without NUL")
 	}
@@ -78,6 +75,7 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 	scope := r.takeScope()
 	wait, err := newConditionWait(options, predicate, source)
 	if err != nil {
+		r.fault = err
 		return false, err
 	}
 	r.beginCondition()
