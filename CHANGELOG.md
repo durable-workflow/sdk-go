@@ -4,7 +4,7 @@ All notable changes to the Durable Workflow Go SDK are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.27.0] - 2026-12-24
 
 **This release needs Server 3.77.1. Stop all workers, update the Server, then start the workers
 with this release.** Open runs wait in between, keep their history, and go on with the new
@@ -27,9 +27,9 @@ got the chance to refund a payment; `Terminate` still does that. A cancelled wor
 `*workflow.CancellationError` from the call that it waits in and closes as cancelled when it has
 returned. It has ten minutes, or what you set as `CleanupTimeout`. A run with more than 10,000
 history events closes at once as well, without a cleanup, and the receipt has no `RequestID`; let
-long workflows continue as new before that. Programs that cancel workflows
-are updated together with the workers, because Server 3.77.0 answers `Cancel` differently and no
-longer has the route of `RequestCancellation`.
+long workflows continue as new before that. Update programs that cancel workflows together with the
+workers, because the new Server answers `Cancel` differently and no longer has the route of
+`RequestCancellation`.
 
 **After `WithCancellationScope`, run the cleanup in a second scope with `Shielded: true`,** also
 `Saga.Compensate`. If the workflow is cancelled inside the first scope, the next step after it gets
