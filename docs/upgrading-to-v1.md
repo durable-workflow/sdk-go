@@ -72,7 +72,7 @@ unchanged; update the calls below. The compiler reports each one.
 | `s.CancelLoser()` | `s.CancelLosers()` |
 | `workflow.ErrSelectionTimerWon` | `workflow.ErrSelectionLost`, returned by the losing future's `Get` |
 | `worker.ReplayActivity`, `worker.ReplayChildWorkflow`, `worker.RecordedVersion` | `interop.ReplayActivity`, `interop.ReplayChildWorkflow`, `interop.RecordedVersion` from `go.durable-workflow.com/sdk/worker/interop` |
-| `worker.ReplayConditionBinding` | `interop.ConditionBinding` |
+| `worker.ReplayConditionBinding` | nothing; `interop.ConditionBinding` was removed after v1.27.0 |
 | `string` status, close reason and timeout kind fields | `dw.RunStatus`, `dw.ClosedReason` and `dw.TimeoutKind`; compare with the constants or convert with `string(...)` |
 
 `workflow.Context` is now a defined type. Code that converted it to or from an
