@@ -138,15 +138,15 @@ func TestNative367SelectionPairReplayRefusesChangedHistory(t *testing.T) {
 	}
 }
 
-// Native 3.67.0 records a scoped abandon activity (#424). Its delivery
+// The Server records a scoped abandon activity (#424). Its delivery
 // writes nothing for it. In before its result is recorded before the
 // delivery and the await returns it; in after it is recorded later and the
 // await returns the scope's cancellation; in open the run closes first and
 // Native settles the activity with a run_closed ActivityCancelled.
-func TestNative367ScopedAbandonExportsReplay(t *testing.T) {
+func TestScopedAbandonExportsReplay(t *testing.T) {
 	for _, name := range abandonCases {
 		t.Run(name, func(t *testing.T) {
-			export := native367Export(t, "scope-abandon-"+name)
+			export := recordedExport(t, "scope-abandon-"+name)
 			if err := ReplayExport(t.Context(), abandonRegistry(t, abandonScoped), export); err != nil {
 				t.Fatalf("replay: %v", err)
 			}
@@ -175,11 +175,11 @@ func TestNative367ScopedAbandonExportsReplay(t *testing.T) {
 // before the claim delivers at the activity after its result is recorded,
 // and then continues with that result. In after the result recorded after
 // the delivery wakes the run, and its task finds nothing new to do.
-func TestNative367ScopedAbandonClaims(t *testing.T) {
+func TestScopedAbandonClaims(t *testing.T) {
 	claim := func(name string) (recordedRun, []map[string]any) {
-		path := "testdata/native-3.67.0-scope-abandon-" + name + "-export.json"
+		path := recordedPath("scope-abandon-" + name)
 		fixture := loadRecordedRun(t, path, abandonRegistry(t, abandonScoped))
-		return fixture, exportEvents(t, native367Export(t, "scope-abandon-"+name))
+		return fixture, exportEvents(t, recordedExport(t, "scope-abandon-"+name))
 	}
 	at := func(events []map[string]any, kind string) int {
 		return int(exportNumber(exportEventsOf(events, kind)[0]["sequence"]))
@@ -205,13 +205,13 @@ func TestNative367ScopedAbandonClaims(t *testing.T) {
 }
 
 // The activity keeps its recorded policy, so that it ends as it did.
-func TestNative367ScopedAbandonReplaysWithAChangedPolicy(t *testing.T) {
+func TestScopedAbandonReplaysWithAChangedPolicy(t *testing.T) {
 	tryCancel := func(ctx workflow.Context, in abandonInput) (string, error) {
 		return abandonScopedWith(ctx, in, workflow.ActivityCancellationTryCancel)
 	}
 	for _, name := range abandonCases {
 		t.Run(name, func(t *testing.T) {
-			if err := ReplayExport(t.Context(), abandonRegistry(t, tryCancel), native367Export(t, "scope-abandon-"+name)); err != nil {
+			if err := ReplayExport(t.Context(), abandonRegistry(t, tryCancel), recordedExport(t, "scope-abandon-"+name)); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -235,7 +235,7 @@ func swapEvents(first, second string) func(map[string]any) {
 	}
 }
 
-func TestNative367ScopedAbandonReplayRefusesChangedHistory(t *testing.T) {
+func TestScopedAbandonReplayRefusesChangedHistory(t *testing.T) {
 	for name, test := range map[string]struct {
 		export string
 		edit   func(map[string]any)
@@ -256,7 +256,7 @@ func TestNative367ScopedAbandonReplayRefusesChangedHistory(t *testing.T) {
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			changed := editScopeExport(t, native367Export(t, "scope-abandon-"+test.export), test.edit)
+			changed := editScopeExport(t, recordedExport(t, "scope-abandon-"+test.export), test.edit)
 			err := ReplayExport(t.Context(), abandonRegistry(t, abandonScoped), changed)
 			if err == nil {
 				t.Fatal("replay accepted the changed scope history")

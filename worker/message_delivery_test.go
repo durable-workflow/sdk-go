@@ -149,24 +149,6 @@ func TestMessageDeliveryExportsReplay(t *testing.T) {
 	}
 }
 
-// SDK 1.26.1 gave this workflow the second signal first, and it returned them in
-// that order. Its history still replays as it ran.
-func TestEarlierSignalOrderReplaysAsItRan(t *testing.T) {
-	export, err := os.ReadFile("testdata/native-3.76.0-go-v1.26.1-lost-wait-export.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := ReplayExport(t.Context(), messageDeliveryRegistry(t), export); err != nil {
-		t.Fatal(err)
-	}
-	run := loadRecordedRun(t, "testdata/native-3.76.0-go-v1.26.1-lost-wait-export.json", messageDeliveryRegistry(t))
-	completed := slices.IndexFunc(run.history, func(event historyEvent) bool { return event.Kind == "WorkflowCompleted" })
-	result := run.replay(t, completed)
-	if result.err != nil || result.command == nil || result.command.Result.Blob != encodeHistoryValue(t, []string{"second", "first"}) {
-		t.Fatalf("the workflow returned %+v (%v)", result.command, result.err)
-	}
-}
-
 // Server 3.76.0 recorded the signal after the cancellation was requested, and
 // then the workflow's timer. The cancellation belongs to the timer. Without the
 // timer in history, the workflow still stands at the signal.

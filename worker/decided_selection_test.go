@@ -135,7 +135,7 @@ func TestDecidedRacesReplayAsRecorded(t *testing.T) {
 	}
 	for name, path := range map[string]string{
 		"a signal decides the first of two races":                      "testdata/native-3.75.0-go-decided-race-signals-export.json",
-		"a condition decides the first of two races":                   "testdata/native-3.75.0-go-decided-race-conditions-export.json",
+		"a condition decides the first of two races":                   recordedPath("go-decided-race-conditions"),
 		"a step follows a race that a condition decided":               "testdata/native-3.75.0-go-decided-race-then-step-export.json",
 		"v1.23.0 started the first race although the signal was there": "testdata/native-3.75.0-go-v1.23.0-race-signals-export.json",
 	} {

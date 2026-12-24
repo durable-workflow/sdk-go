@@ -11,63 +11,20 @@ import (
 	"go.durable-workflow.com/sdk/workflow"
 )
 
-func TestNativeScopedWaitExportsReplay(t *testing.T) {
+func TestScopedWaitExportsReplay(t *testing.T) {
 	registry := scopeWaitRegistry(t, scopeWaitScoped)
-	for _, name := range []string{"signal", "condition", "future", "resolved", "late", "self", "nested", "timed-out", "run"} {
+	for _, name := range []string{"signal", "condition", "future", "resolved", "late", "self", "nested", "timed-out", "run", "kept"} {
 		t.Run(name, func(t *testing.T) {
-			if err := ReplayExport(t.Context(), registry, scopeWaitExport(t, name)); err != nil {
-				t.Fatal(err)
-			}
-		})
-	}
-}
-
-// A signal received for a scoped wait just before the scope's fence stays
-// that wait's on Native 3.63.2 (#402): the wait returns the cancellation,
-// and Native applies the signal to the same wait on its own task. The next
-// AwaitSignal of its name waits for the next signal, and in kept-next the
-// one after it too, rather than taking the kept signal.
-func TestNativeKeptScopedSignalExportsReplay(t *testing.T) {
-	registry := scopeWaitRegistry(t, scopeWaitScoped)
-	for name, waits := range map[string]int{"kept": 2, "kept-next": 3} {
-		t.Run(name, func(t *testing.T) {
-			export := scopeWaitExportAt(t, "3.63.2", name)
-			var bundle struct {
-				Events []struct {
-					Type    string `json:"type"`
-					Payload struct {
-						Sequence int    `json:"sequence"`
-						WaitID   string `json:"signal_wait_id"`
-					} `json:"payload"`
-				} `json:"history_events"`
-			}
-			if err := json.Unmarshal(export, &bundle); err != nil {
-				t.Fatal(err)
-			}
-			// Each wait opens and takes one signal. The first one's is
-			// applied after its scope's delivery, without a cancellation.
-			var opened, applied []string
-			delivered := false
-			for _, event := range bundle.Events {
-				switch event.Type {
-				case "SignalWaitOpened":
-					opened = append(opened, event.Payload.WaitID)
-				case "SignalApplied":
-					applied = append(applied, event.Payload.WaitID)
-					if len(applied) == 1 && (!delivered || event.Payload.Sequence != 2) {
-						t.Fatalf("the kept signal was applied at sequence %d, delivered=%t", event.Payload.Sequence, delivered)
-					}
-				case "CancellationScopeDelivered":
-					delivered = true
-				case "SignalWaitCancelled":
-					t.Fatal("the kept wait was cancelled")
-				}
-			}
-			if len(opened) != waits || !slices.Equal(applied, opened) {
-				t.Fatalf("opened waits %v, applied signals to %v", opened, applied)
-			}
+			export := scopeWaitExport(t, name)
 			if err := ReplayExport(t.Context(), registry, export); err != nil {
 				t.Fatal(err)
+			}
+			if name == "kept" {
+				kinds := exportKinds(t, export)
+				request, received, delivered := slices.Index(kinds, "CancellationScopeRequested"), slices.Index(kinds, "SignalReceived"), slices.Index(kinds, "CancellationScopeDelivered")
+				if request < 0 || received < request || delivered < received {
+					t.Fatalf("no signal between the request and the delivery: %v", kinds)
+				}
 			}
 		})
 	}

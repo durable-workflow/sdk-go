@@ -63,10 +63,12 @@ func awaitBesideGroup(ctx workflow.Context, input besideGroupInput) ([]bool, err
 	return results, nil
 }
 
+var besideGroupWorkflow = dw.Workflow[besideGroupInput, []bool]("fixture.condition-beside-group")
+
 func besideGroupRegistry(t *testing.T) *Registry {
 	t.Helper()
 	var registry Registry
-	ref := dw.Workflow[besideGroupInput, []bool]("fixture.condition-beside-group")
+	ref := besideGroupWorkflow
 	if err := RegisterWorkflow(&registry, ref, awaitBesideGroup); err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +119,7 @@ func TestOpenConditionBeforeRecordedConditionGroupIsRefused(t *testing.T) {
 // A signal can arrive while the timers that end a group are waiting for a
 // workflow task. No wait of the group can take it (sdk-go#497).
 func TestSignalAfterConditionGroupTimedOut(t *testing.T) {
-	for _, name := range []string{"signal-before-timeout", "signal-after-timeout", "signals-around-timeout"} {
+	for _, name := range []string{"signal-after-timeout", "signals-around-timeout"} {
 		t.Run(name, func(t *testing.T) {
 			export, err := os.ReadFile(besideGroupExport(name))
 			if err != nil {

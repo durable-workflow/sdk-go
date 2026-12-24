@@ -31,6 +31,7 @@ var (
 	leftBehindFlow = dw.Workflow[leftBehindInput, string]("late")
 	leftBehindKid  = dw.Workflow[leftBehindWork, string]("kid")
 	leftBehindStep = dw.Activity[leftBehindWork, string]("step")
+	leftBehindStop = dw.Update[leftBehindWork, string]("stop")
 )
 
 // leftBehindWorkflow waits for a child or an activity. When its cancellation
@@ -71,7 +72,10 @@ func leftBehindWorkflow(ctx workflow.Context, in leftBehindInput) (string, error
 	return "cleaned", err
 }
 
-func leftBehindRegistry(t *testing.T) *Registry {
+func leftBehindRegistry(t *testing.T) *Registry { return leftBehindRegistryWith(t, 0) }
+
+// leftBehindRegistryWith has a child that takes a while, and fails if it is told to.
+func leftBehindRegistryWith(t *testing.T, while time.Duration) *Registry {
 	t.Helper()
 	var registry Registry
 	stop := func(ctx workflow.Context, _ leftBehindWork) (string, error) {
@@ -80,9 +84,17 @@ func leftBehindRegistry(t *testing.T) *Registry {
 	}
 	for _, err := range []error{
 		RegisterWorkflow(&registry, leftBehindFlow, leftBehindWorkflow),
-		RegisterWorkflow(&registry, leftBehindKid, func(workflow.Context, leftBehindWork) (string, error) { return "", nil }),
+		RegisterWorkflow(&registry, leftBehindKid, func(ctx workflow.Context, in leftBehindWork) (string, error) {
+			if while == 0 {
+				return "", nil
+			}
+			if err := workflow.Sleep(ctx, while); err != nil || !in.Fail {
+				return "", err
+			}
+			return "", errors.New("the child fails")
+		}),
 		RegisterActivity(&registry, leftBehindStep, func(context.Context, leftBehindWork) (string, error) { return "", nil }),
-		RegisterUpdate(&registry, leftBehindFlow, dw.Update[leftBehindWork, string]("stop"), stop),
+		RegisterUpdate(&registry, leftBehindFlow, leftBehindStop, stop),
 	} {
 		if err != nil {
 			t.Fatal(err)
@@ -106,7 +118,11 @@ func TestWorkLeftBehindByACancellationDoesNotStopReplay(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			export, err := os.ReadFile("testdata/native-3.74.0-left-behind-" + name + "-export.json")
+			path := "testdata/native-3.74.0-left-behind-" + name + "-export.json"
+			if name == "scope-child-retried" {
+				path = recordedPath("left-behind-" + name)
+			}
+			export, err := os.ReadFile(path)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -711,11 +711,10 @@ func TestInProcessCleanupThatFails(t *testing.T) {
 					t.Errorf("the replay of the outcome %s failed: %v", recorded, err)
 				}
 			}
-			// Server 3.76.0 recorded the errors that carry the cancellation as completed.
 			other := map[string]string{"completed": "failed", "failed": "completed"}[test.outcome]
 			err = worker.ReplayExport(t.Context(), registry, []byte(strings.Replace(string(run.History), outcome, `"outcome":"`+other+`"`, 1)))
-			if (err == nil) != (name == "joins both" || name == "fails to compensate") {
-				t.Errorf("the replay of the outcome %s returned %v", other, err)
+			if err == nil {
+				t.Errorf("the replay accepted the outcome %s", other)
 			}
 		})
 	}

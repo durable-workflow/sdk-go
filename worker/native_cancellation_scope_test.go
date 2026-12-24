@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
@@ -125,13 +124,10 @@ func scopeLiveScoped(ctx workflow.Context, in scopeLiveInput) (string, error) {
 		if !errors.As(err, &cancelled) || cancelled.ScopeID != "" {
 			return "", fmt.Errorf("run: root wait returned %v", err)
 		}
-		// The Server of this recorded run refused a scope in the cleanup.
-		refused := workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{Shielded: true}, func(workflow.Context, *workflow.CancellationScope) error { return nil })
-		var notActive *workflow.CancellationScopeError
-		if !errors.As(refused, &notActive) || notActive.Reason != workflow.CancellationScopeRunNotActive {
-			return "", fmt.Errorf("run: late scope returned %v", refused)
-		}
-		if _, err := workflow.CallActivity(ctx, scopeLiveEcho, scopeLiveInput{Case: "cleanup"}); err != nil {
+		if err := workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{Shielded: true}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
+			_, err := workflow.CallActivity(ctx, scopeLiveEcho, scopeLiveInput{Case: "cleanup"})
+			return err
+		}); err != nil {
 			return "", err
 		}
 		return "", cancelled
@@ -202,14 +198,10 @@ var scopeLiveExports = []string{"child", "activity", "timer", "self", "nested", 
 
 func scopeLiveExport(t *testing.T, name string) []byte {
 	t.Helper()
-	export, err := os.ReadFile("testdata/native-e36ddb448-scope-" + name + "-export.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return export
+	return recordedExport(t, "scope-"+name)
 }
 
-func TestNativeCancellationScopeExportsReplay(t *testing.T) {
+func TestCancellationScopeExportsReplay(t *testing.T) {
 	registry := scopeLiveRegistry(t, scopeLiveScoped)
 	for _, name := range scopeLiveExports {
 		t.Run(name, func(t *testing.T) {
