@@ -23,9 +23,9 @@ type CancelOptions struct {
 	CleanupTimeout time.Duration
 }
 
-// CancelReceipt says what the Server recorded. If the run had nothing to clean
-// up because no worker ever took it, it closed at once, and RequestID,
-// RequestedAt and CleanupDeadline are empty.
+// CancelReceipt says what the Server recorded. If the run closed at once,
+// without a cleanup, RequestID, RequestedAt and CleanupDeadline are empty: no
+// worker ever took it, or it had more than 10,000 history events.
 type CancelReceipt struct {
 	RequestID       string
 	RequestedAt     time.Time
@@ -39,6 +39,9 @@ type CancelReceipt struct {
 // *workflow.CancellationError, so that it can clean up, and the run then closes
 // as cancelled. Result returns an *Error with Code "cancelled" once the run has
 // closed. Terminate closes a run at once, without cleanup.
+//
+// A run with more than 10,000 history events closes at once here too, without a
+// cleanup. Let long workflows continue as new before that.
 //
 // The run must still be current and open. A run that already closed is refused
 // with Code "run_not_active", and a run that is no longer the workflow's

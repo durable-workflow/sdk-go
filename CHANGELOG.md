@@ -6,7 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-**This release needs Server 3.77.0. Stop all workers, update the Server, then start the workers
+**This release needs Server 3.77.1. Stop all workers, update the Server, then start the workers
 with this release.** Open runs wait in between, keep their history, and go on with the new
 workers. The updated Server refuses workers with an older SDK. A worker
 of this release doesn't start with an older Server and says which version it found:
@@ -25,7 +25,9 @@ go get go.durable-workflow.com/sdk@v1.27.0 go.durable-workflow.com/sdk/integrati
 **`Cancel` now lets the workflow clean up.** Until now it closed the run at once, and its code never
 got the chance to refund a payment; `Terminate` still does that. A cancelled workflow gets a
 `*workflow.CancellationError` from the call that it waits in and closes as cancelled when it has
-returned. It has ten minutes, or what you set as `CleanupTimeout`. Programs that cancel workflows
+returned. It has ten minutes, or what you set as `CleanupTimeout`. A run with more than 10,000
+history events closes at once as well, without a cleanup, and the receipt has no `RequestID`; let
+long workflows continue as new before that. Programs that cancel workflows
 are updated together with the workers, because Server 3.77.0 answers `Cancel` differently and no
 longer has the route of `RequestCancellation`.
 
@@ -136,6 +138,9 @@ no repair.
 - **You cancelled a run while its worker was busy with a signal.** The cancellation went to the wait
   that the workflow had already left, and the log said "workflow cancellation does not follow the
   recorded command order". A run that already stands still like this doesn't go on; terminate it.
+  In one of about 1,000 upgraded test runs, 1.26.1 had recorded the condition that the run waited for
+  as true, although it was false. Such a run stops with "the condition is recorded as true, and now
+  it is false"; terminate it as well.
 - **Somebody sent a signal without an argument** to a workflow that waits for a
   `Signal[durableworkflow.Unit]`. The log said "Go signals require exactly one input argument".
 

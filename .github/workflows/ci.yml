@@ -184,15 +184,15 @@ jobs:
         GOFLAGS: -mod=readonly
     services:
       native:
-        # Native 3.76.0 with its default settings. The CLI's development
+        # Native 3.77.1 with its default settings. The CLI's development
         # server, which the other live tests use, advertises less.
-        image: ghcr.io/durable-workflow/server@sha256:4a7932369462bc6dadf3c3abc1775adda274ad9586e6b401c8ffbffaea41c7a3
+        image: ghcr.io/durable-workflow/server@sha256:a0e0a16f07e90571d69612c1c95263dcded04e0beee32802dc919485889fe418
         env:
           DB_CONNECTION: sqlite
           DW_AUTH_TOKEN: ci-${{ github.run_id }}-${{ github.run_attempt }}
       staged:
         # The same Server with staged workflow patches.
-        image: ghcr.io/durable-workflow/server@sha256:4a7932369462bc6dadf3c3abc1775adda274ad9586e6b401c8ffbffaea41c7a3
+        image: ghcr.io/durable-workflow/server@sha256:a0e0a16f07e90571d69612c1c95263dcded04e0beee32802dc919485889fe418
         env:
           DB_CONNECTION: sqlite
           DW_AUTH_TOKEN: ci-${{ github.run_id }}-${{ github.run_attempt }}

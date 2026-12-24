@@ -40,7 +40,7 @@ request that changes these drivers runs them on its own commit: with `source` in
 place of the tag, `run-lifecycle.sh` serves the checkout to Go as
 `v1.999.0-source.g<commit>` and records it as `source-<commit>`. It retains `go-worker-lifecycle.json` after the shared checker
 accepts all seven cases. The receipt identifies the public module ZIP, the
-compiled SDK dependency and the published image of Server 3.77.0,
+compiled SDK dependency and the published image of Server 3.77.1,
 which runs with its default lease credential setting and a 4-second activity
 lease so the recovery cases wait out one lease.
 
