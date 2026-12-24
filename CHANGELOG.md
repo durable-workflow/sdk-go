@@ -6,9 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-**This release needs Server 3.77.0. Update the Server first, then all workers.** From the moment
-the Server is updated, workers with an older SDK get no workflow tasks and their runs wait.
-They go on as soon as the workers are updated; a run that is open keeps its history. A worker
+**This release needs Server 3.77.0. Stop all workers, update the Server, then start the workers
+with this release.** Open runs wait in between, keep their history, and go on with the new
+workers. The updated Server refuses workers with an older SDK. A worker
 of this release doesn't start with an older Server and says which version it found:
 
 ```text
