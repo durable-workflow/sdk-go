@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A change ID of `Patched` or `GetVersion`, also an empty one, and a version range that is empty: the run fails at
     this line. `GetVersion` ends the run, too, instead of returning the error, because a workflow that handles it would take
     another path on replay. A run that has already passed the line isn't affected.
+  - **Correct such names before you update.** With v1.27.0, a run with an invisible space at the end of a condition key or change
+    ID still ended if no other step followed. That run fails now, too.
 
 ### Removed
 
