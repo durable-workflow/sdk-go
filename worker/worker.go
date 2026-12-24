@@ -38,7 +38,7 @@ func registrationSuperseded(err error) bool {
 }
 
 // WorkerIDInUseError says that another process has registered this worker's ID.
-// The Server then refuses every result of this worker, so Run stops with it.
+// The Server gives the tasks to that process then, so Run stops with it.
 type WorkerIDInUseError struct {
 	// WorkerID is the ID that both processes use.
 	WorkerID string
@@ -102,8 +102,8 @@ func New(registry *Registry, config Config) *Worker {
 // slept, and gave one of its tasks to another worker. Then its running tasks
 // finish first.
 //
-// If another process registers the same worker ID, Run cancels the running
-// activities, stops and returns a *WorkerIDInUseError.
+// If another process registers the same worker ID, Run stops as after Stop and
+// returns a *WorkerIDInUseError.
 //
 // While it stops, it repeats the report of a finished activity until the
 // shutdown timeout ends, and for at least 5 seconds. If the Server never takes
@@ -174,8 +174,8 @@ func (w *Worker) Run(ctx context.Context) error {
 		registration.logger.WarnContext(pollContext, message,
 			"worker_id", registration.workerID, "task_queue", registration.taskQueue, "in", wait)
 		if registration.superseded.Load() {
-			// The Server still takes the results of its running activities. A
-			// new registration would hand those activities out again.
+			// A new registration would hand out its running workflow tasks
+			// again, with the local activities in them.
 			<-current.done
 		}
 		select {
@@ -365,8 +365,8 @@ func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, s
 				forgotten()
 				stopPolls(err)
 			case err != nil:
-				// The Server takes no result of a running task any more.
-				cancelTasks(err)
+				// As at any stop, running activities may finish: the Server
+				// still takes their results, but none of a workflow task.
 				stop(err)
 			}
 		}()

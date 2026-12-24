@@ -150,10 +150,10 @@ Also fixed:
   the warning `Go worker heartbeat failed` with `worker_registration_superseded` showed it. Now it
   finishes its running tasks and registers again. Restart workers of earlier releases that log this.
 - **Two worker processes with the same `WorkerID` kept most runs waiting.** The one that registered
-  first went on taking tasks, but the Server refused its results (`lease_credential_mismatch` in the
-  log), and each task waited a minute for the other process. Now the first one stops, and `Run`
-  returns a `*WorkerIDInUseError`. Give each process an ID of its own, also each replica of a
-  deployment: `"orders-" + rand.Text()`.
+  first went on taking workflow tasks, but the Server refused their results
+  (`lease_credential_mismatch` in the log), and each task waited a minute for the other process.
+  Now the first one stops, and `Run` returns a `*WorkerIDInUseError`. Give each process an ID of
+  its own, also each replica of a deployment: `"orders-" + rand.Text()`.
 - With a payload `Protector`, a query of a run that started before any worker had registered was
   always refused with `query_rejected`. It is answered now.
 - `worker.ReplayExport` refused the history of a cancelled run whose cleanup used a race, left an
