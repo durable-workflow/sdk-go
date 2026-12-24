@@ -18,6 +18,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   two minor versions earlier may stop with an error. Before you upgrade, read
   [Workflows that wait for months](https://durable-workflow.com/docs/deployment#long-waits).
 
+### Changed
+
+- **A timer or a condition that can never work now returns an error to the workflow.** This covers a timer that is zero,
+  negative or not in whole seconds, and a condition with such a time limit, with spaces around its key, or
+  without a valid key or revision. The error names the value and the rule. A workflow that returns it fails, as with the
+  options of an activity. Until now the worker refused the task again and again, and the run stood still. A run that
+  stands still for this reason goes on with this version: it fails, or your workflow handles the error.
+
 ### Removed
 
 - `worker.ReplayOptions.ConditionBindings` and `interop.ConditionBinding`. They applied only to the conditions of

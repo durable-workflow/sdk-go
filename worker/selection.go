@@ -80,7 +80,6 @@ func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, v
 			waits = true
 			wait, err := newConditionWait(member.Condition, member.Predicate, source)
 			if err != nil {
-				r.fault = err
 				return result, err
 			}
 			condition = &selectionCondition{conditionWait: wait, member: index, position: len(leaves) - 1}
@@ -94,7 +93,6 @@ func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, v
 		if leaf.Kind == "timer" {
 			delay, err := r.timerDelay(leaf.Delay)
 			if err != nil {
-				r.fault = err
 				return result, err
 			}
 			delays[index] = delay
@@ -283,17 +281,7 @@ func (r *workflowReplay) selectionWinnerOutcome(result *workflowcontext.Selectio
 			result.Failure = winner.child.failure
 			return winner.resolved, nil
 		}
-		offset := 0
-		for _, step := range block {
-			if step.selection.member != history.winner {
-				continue
-			}
-			if err := r.decodeChildResult(step.child, member.Group[offset].Destination); err != nil {
-				return time.Time{}, err
-			}
-			offset++
-		}
-		return winner.resolved, nil
+		return winner.resolved, r.decodeWinningGroup(member, block, history.winner)
 	case "condition":
 		condition.step = history.terminal
 		err := r.endCondition(condition.conditionWait, span)
@@ -319,6 +307,20 @@ func (r *workflowReplay) selectionWinnerOutcome(result *workflowcontext.Selectio
 		}
 	}
 	return winner.resolved, nil
+}
+
+func (r *workflowReplay) decodeWinningGroup(member workflowcontext.SelectMember, block []replayStep, winner int) error {
+	offset := 0
+	for _, step := range block {
+		if step.selection.member != winner {
+			continue
+		}
+		if err := r.decodeChildResult(step.child, member.Group[offset].Destination); err != nil {
+			return err
+		}
+		offset++
+	}
+	return nil
 }
 
 func (r *workflowReplay) nextSelectionCancellation() *selectionHistory {

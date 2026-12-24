@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -162,8 +163,8 @@ func TestTimerCeilingRequiresTheRecordedSuccessorTurn(t *testing.T) {
 		return durableworkflow.Unit{}, workflow.Sleep(ctx, 1500*time.Millisecond)
 	})
 	result, abandoned = runWorkflowReplay(t.Context(), history, start, frame, first, replayOptions{turns: projection.Turns, behaviorFlags: flags})
-	if abandoned || result.command != nil || result.err == nil || result.err.Error() != "workflow timer requires a positive whole-second duration" {
-		t.Fatalf("the activation must preserve the emitting turn's timer validation: %#v, abandoned=%t", result, abandoned)
+	if abandoned || result.command != nil || result.err == nil || !strings.Contains(result.err.Error(), "whole seconds from 1s, not 1.5s") {
+		t.Fatalf("the activation must preserve the emitting turn's timer validation: %v, abandoned=%t", result.err, abandoned)
 	}
 }
 

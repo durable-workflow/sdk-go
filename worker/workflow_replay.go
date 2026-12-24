@@ -400,11 +400,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		r.scheduleOrigin = &origin
 	}
 	r.inbox = seedStreamInbox(ctx, options.reader, history)
-	for _, step := range steps {
-		if step.selection.index == 0 && step.selectionHistory != nil && step.selectionHistory.cancelledAt != 0 {
-			r.cancelSelections = append(r.cancelSelections, step.selectionHistory)
-		}
-	}
+	r.cancelSelections = cancelledSelections(steps)
 	r.stagedPatchIDs = options.stagedPatchIDs
 	if options.logger != nil && !options.offline {
 		r.logHandler = options.logger.Handler()
@@ -461,6 +457,17 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		close(r.unwind)
 		return replayResult{err: ctx.Err()}, true
 	}
+}
+
+// cancelledSelections are the races whose losers the workflow cancelled.
+func cancelledSelections(steps []replayStep) []*selectionHistory {
+	var cancelled []*selectionHistory
+	for _, step := range steps {
+		if step.selection.index == 0 && step.selectionHistory != nil && step.selectionHistory.cancelledAt != 0 {
+			cancelled = append(cancelled, step.selectionHistory)
+		}
+	}
+	return cancelled
 }
 
 // observationView is the state a query or update validator observes: the
@@ -553,7 +560,6 @@ func (r *workflowReplay) sleep(duration time.Duration, source workflowcontext.So
 	scope := r.takeScope()
 	delay, err := r.timerDelay(duration)
 	if err != nil {
-		r.fault = err
 		return err
 	}
 	if err := r.scopeMember(scope, "timer"); err != nil {
@@ -590,10 +596,11 @@ func (r *workflowReplay) sleep(duration time.Duration, source workflowcontext.So
 	return r.advance(step.resolved)
 }
 
+// timerDelay returns an error for a duration that no timer can have, as newConditionWait does for its options.
 func (r *workflowReplay) timerDelay(duration time.Duration) (int64, error) {
 	remainder := duration % time.Second
 	if duration <= 0 || (remainder != 0 && !r.hasBehaviorFlag(timerCeilBehaviorFlag)) {
-		return 0, errors.New("workflow timer requires a positive whole-second duration")
+		return 0, fmt.Errorf("timer duration must be whole seconds from 1s, not %s", duration)
 	}
 	seconds := int64(duration / time.Second)
 	if remainder != 0 {

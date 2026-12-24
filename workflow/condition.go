@@ -8,7 +8,7 @@ import (
 
 // ConditionOptions names a durable condition and its predicate revision.
 type ConditionOptions struct {
-	// Key is a stable label of at most 191 characters.
+	// Key is a stable label of at most 191 characters, without a space at its start or end.
 	Key string
 	// Revision uses the same spelling as an authored workflow revision.
 	// Change it when the predicate's replay behavior changes.
@@ -22,6 +22,8 @@ type ConditionOptions struct {
 // after the handlers of the signals and updates that have arrived, in their
 // order of arrival. Return its error from the workflow, so the worker can
 // suspend it.
+//
+// Options that can never work, such as a Timeout of 1.5 seconds, return an error at once.
 //
 // Predicate must be deterministic and read only workflow state. Inside a
 // cancellation scope the wait and its timeout join the scope, and the scope's
