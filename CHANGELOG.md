@@ -23,6 +23,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The error for a timer or a condition with an impossible option names the value, for example "timer duration must be whole
   seconds from 1s, not 1.5s". As before, the run waits until the workflow's code is corrected.
 
+### Added
+
+- **`CancellationError.CleanupDeadline` is right for a scope with Server 3.79.0, too.** That Server still accepts a scope's
+  cancellation if it arrives late, for example after a deployment, and gives the workflow its whole cleanup time from then
+  on. The worker asks for the end of that time and reads it. With an earlier Server, nothing changes.
+  **Update all workers of a task queue together:** an earlier SDK takes a date up to one year away for the deadline when it
+  replays such a run. That replay fails if the workflow started a timer with the remaining time.
+
 ### Fixed
 
 - **A run says rightly whether its cleanup worked.** A run that reached its time limit inside a cancellation scope closed
