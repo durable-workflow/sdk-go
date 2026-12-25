@@ -46,7 +46,8 @@ var localLeaseRenewal = time.Second
 var errLocalClaimLost = errors.New("the workflow task claim ended while a local activity ran")
 
 // errLocalCancelled says that the run's cancellation arrived before a local
-// activity had an outcome. A new claim delivers the cancellation there.
+// activity had an outcome. The claim goes on as a cancellation claim, which
+// delivers the cancellation there.
 var errLocalCancelled = errors.New("the run was cancelled before the local activity ended")
 
 var errLocalAttemptClosed = errors.New("local activity attempt is closed")
@@ -183,8 +184,8 @@ type localActivities struct {
 	lease        *workflowLease
 	claim        *workflowClaim
 	path         string
-	// requested says that the run's cancellation arrived during this claim.
-	requested bool
+	// request is the run's cancellation that arrived during this claim.
+	request json.RawMessage
 }
 
 type localOutcome struct {
@@ -219,7 +220,7 @@ func (local *localActivities) renew() error {
 	}
 	if requested := len(response.Cancellation) != 0 && string(response.Cancellation) != "null"; requested &&
 		(len(local.claim.Cancellation) == 0 || string(local.claim.Cancellation) == "null") {
-		local.requested = true
+		local.request = response.Cancellation
 	}
 	local.lease.extend(response.LeaseExpires)
 	local.claim.LeaseExpires = response.LeaseExpires
@@ -296,7 +297,7 @@ func (local *localActivities) run(name, arguments string, options workflowcontex
 		if err := local.renew(); err != nil {
 			return localOutcome{}, err
 		}
-		if local.requested {
+		if local.request != nil {
 			return localOutcome{}, errLocalCancelled
 		}
 		attemptStart := time.Now()
@@ -320,7 +321,7 @@ func (local *localActivities) run(name, arguments string, options workflowcontex
 			if err != nil {
 				return localOutcome{}, err
 			}
-			if local.requested && (errors.Is(failed, context.Canceled) || errors.Is(failed, ErrActivityCancelled)) {
+			if local.request != nil && (errors.Is(failed, context.Canceled) || errors.Is(failed, ErrActivityCancelled)) {
 				// It stopped because it was told to. Any other outcome is kept.
 				return localOutcome{}, errLocalCancelled
 			}
@@ -459,7 +460,7 @@ func (local *localActivities) attempt(handler registeredHandler[context.Context]
 				cancel(err)
 				return nil, nil, "", err
 			}
-			if local.requested {
+			if local.request != nil {
 				cancel(ErrActivityCancelled)
 			}
 		case <-local.ctx.Done():
@@ -506,7 +507,7 @@ func (local *localActivities) wait(backoff time.Duration, total time.Time) error
 			timer.Stop()
 			return errLocalClaimLost
 		}
-		if err := local.renew(); err != nil || local.requested {
+		if err := local.renew(); err != nil || local.request != nil {
 			return err
 		}
 	}

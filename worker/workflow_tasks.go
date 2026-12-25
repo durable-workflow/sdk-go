@@ -145,7 +145,8 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 		headers = append(headers, transport.Header{Name: tracewire.PollHeader, Value: tracewire.PollValue})
 	}
 	var response struct {
-		Task *workflowClaim `json:"task"`
+		Task   *workflowClaim `json:"task"`
+		Status string         `json:"poll_status"`
 	}
 	// Each family keeps one poll open. A claimed task frees the poll for
 	// the next free slot while it runs.
@@ -157,7 +158,7 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 	request, answered := r.pollRequest(pollContext)
 	err = r.pollTransport().Request(request, "poll workflow", http.MethodPost, workflowTaskPath+"/poll", protocolHeader, workflowTurnsProtocol, poll, &response, headers...)
 	answered()
-	r.workflowPollRequest.answered(err)
+	r.workflowPollRequest.answered(err, response.Status)
 	<-r.workflowPoll
 	r.recordPoll(pollContext, "workflow", pollStart, response.Task != nil, err)
 	if err != nil {
@@ -165,6 +166,7 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 	}
 	claim := response.Task
 	if claim == nil {
+		waitWhileStale(pollContext, response.Status)
 		return false, nil
 	}
 	defer r.polls.taken()()
@@ -351,7 +353,7 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 			options.local = local
 		}
 		result, abandoned := runWorkflowReplay(ctx, history.Events, clock.Start, input, handler, options)
-		if errors.Is(result.err, errLocalClaimLost) || errors.Is(result.err, errLocalCancelled) {
+		if errors.Is(result.err, errLocalClaimLost) {
 			// The Server's repair reclaims the task; report nothing.
 			result.skipReport = true
 		}

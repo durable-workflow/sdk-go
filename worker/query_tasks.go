@@ -15,10 +15,6 @@ import (
 
 const queryTaskPath = "/api/worker/query-tasks"
 
-// staleQueryPollDelay passes before the next query poll of a worker whose
-// registration doesn't count any more.
-const staleQueryPollDelay = time.Second
-
 var errQuerySlotRetired = errors.New("query execution slot is retired")
 var errQueryResultTooLarge = errors.New("query result exceeds payload limit")
 
@@ -90,21 +86,14 @@ func (r *Registration) runOneQuery(pollContext, taskParent context.Context, clai
 	poll, answered := r.pollRequest(pollContext)
 	err = r.pollTransport().Request(poll, "poll query", http.MethodPost, queryTaskPath+"/poll", protocolHeader, workflowTurnsProtocol, request, &response)
 	answered()
-	r.queryPollRequest.answered(err)
+	r.queryPollRequest.answered(err, response.Status)
 	r.recordPoll(pollContext, "query", pollStart, response.Task != nil, err)
 	if err != nil {
 		return false, err
 	}
 	task := response.Task
 	if task == nil {
-		if response.Status == "stale_worker_registration" {
-			// Servers before 3.76.0 say this at once and also of a worker that they
-			// don't know. The other polls or a heartbeat find out what is the case.
-			select {
-			case <-time.After(staleQueryPollDelay):
-			case <-pollContext.Done():
-			}
-		}
+		waitWhileStale(pollContext, response.Status)
 		return false, nil
 	}
 	defer r.polls.taken()()
