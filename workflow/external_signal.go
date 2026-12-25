@@ -80,7 +80,7 @@ func SignalExternalWorkflow[In any](ctx Context, workflowID, runID string, ref d
 		return errors.New("signal name " + name + " is reserved by the workflow runtime")
 	}
 	if !validExternalID(workflowID) || (runID != "" && !validExternalID(runID)) {
-		return errors.New("external signal target requires a workflow ID and optional run ID of 1 to 191 characters, without a space at the start or end")
+		return errors.New("external signal target requires a workflow ID and optional run ID of 1 to 191 characters")
 	}
 	arguments, err := avro.ValueOf([]any{input})
 	if err != nil {
@@ -106,7 +106,7 @@ func SignalExternalWorkflow[In any](ctx Context, workflowID, runID string, ref d
 }
 
 func validExternalID(id string) bool {
-	return utf8.ValidString(id) && id != "" && !names.Edged(id) && utf8.RuneCountInString(id) <= 191 && !hasControl(id)
+	return utf8.ValidString(id) && strings.TrimSpace(id) != "" && utf8.RuneCountInString(id) <= 191 && !hasControl(id)
 }
 
 func hasControl(text string) bool {

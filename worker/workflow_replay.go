@@ -415,8 +415,8 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 			value := recover()
 			switch {
 			case r.fault != nil:
-				var end endsRun
-				result = replayResult{err: r.fault, workflowReturnedError: errors.As(r.fault, &end)}
+				var uncovered *uncoveredStep
+				result = replayResult{err: r.fault, workflowReturnedError: errors.As(r.fault, &uncovered)}
 			case r.suspended:
 				// A durable command has already been selected. The callback's
 				// subsequent unwinding cannot replace it.
@@ -560,6 +560,7 @@ func (r *workflowReplay) sleep(duration time.Duration, source workflowcontext.So
 	scope := r.takeScope()
 	delay, err := r.timerDelay(duration)
 	if err != nil {
+		r.fault = err
 		return err
 	}
 	if err := r.scopeMember(scope, "timer"); err != nil {
@@ -596,7 +597,6 @@ func (r *workflowReplay) sleep(duration time.Duration, source workflowcontext.So
 	return r.advance(step.resolved)
 }
 
-// timerDelay returns an error for a duration that no timer can have, as newConditionWait does for its options.
 func (r *workflowReplay) timerDelay(duration time.Duration) (int64, error) {
 	remainder := duration % time.Second
 	if duration <= 0 || (remainder != 0 && !r.hasBehaviorFlag(timerCeilBehaviorFlag)) {

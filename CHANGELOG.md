@@ -20,21 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **A timer or a condition that can never work now returns an error to the workflow.** This covers a timer that is zero,
-  negative or not in whole seconds, and a condition with such a time limit, with spaces around its key, or
-  without a valid key or revision. The error names the value and the rule. A workflow that returns it fails, as with the
-  options of an activity. Until now the worker refused the task again and again, and the run stood still. A run that
-  stands still for this reason goes on with this version: it fails, or your workflow handles the error.
-
-- **A name that the Server would change no longer leaves a run standing.** The Server removes spaces at the ends of a name,
-  also ones that you can't see, such as a zero-width space. The next replay then found another name.
-  - A condition key, the workflow or run ID of `SignalExternalWorkflow`, and the names of a service operation: the call
-    returns an error.
-  - A change ID of `Patched` or `GetVersion`, also an empty one, and a version range that is empty: the run fails at
-    this line. `GetVersion` ends the run, too, instead of returning the error, because a workflow that handles it would take
-    another path on replay. A run that has already passed the line isn't affected.
-  - **Correct such names before you update.** With v1.27.0, a run with an invisible space at the end of a condition key or change
-    ID still ended if no other step followed. That run fails now, too.
+- The error for a timer or a condition with an impossible option names the value, for example "timer duration must be whole
+  seconds from 1s, not 1.5s". As before, the run waits until the workflow's code is corrected.
 
 ### Removed
 

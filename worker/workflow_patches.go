@@ -7,7 +7,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"go.durable-workflow.com/sdk/internal/names"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
@@ -148,16 +147,6 @@ func (r *workflowReplay) patchState(changeID string) stagedPatchState {
 	return stagedPatchActive
 }
 
-// newStep reports whether the workflow has reached the end of its history, where a
-// call records a new step.
-func (r *workflowReplay) newStep(turn workflowTaskTurn) bool {
-	return r.cursor == len(r.steps) && turn.HistoryEnd == nil && !r.offline
-}
-
-func invalidChangeID(changeID string) string {
-	return fmt.Sprintf("change ID %q must not be empty or have a space at its start or end", changeID)
-}
-
 // stagedPatch makes a decision in the logical turn selected by the caller.
 // A committed turn can have more code after its final recorded command.
 func (r *workflowReplay) stagedPatch(changeID string, turn workflowTaskTurn, state stagedPatchState, source workflowcontext.Source) (bool, error) {
@@ -165,10 +154,7 @@ func (r *workflowReplay) stagedPatch(changeID string, turn workflowTaskTurn, sta
 		return false, err
 	}
 	if !validStagedPatchID(changeID) {
-		if r.newStep(turn) {
-			return false, r.refuseImpossible(invalidChangeID(changeID))
-		}
-		r.fault = errors.New(invalidChangeID(changeID))
+		r.fault = errors.New("a staged workflow patch requires a nonempty change ID without surrounding whitespace or NUL characters")
 		return false, r.fault
 	}
 	if active, known := r.patchDecisions[changeID]; known {
@@ -188,9 +174,6 @@ func (r *workflowReplay) stagedPatch(changeID string, turn workflowTaskTurn, sta
 	}
 	if turn.HistoryEnd != nil || state == stagedPatchUnready {
 		return r.rememberPatch(changeID, false), nil
-	}
-	if names.Edged(changeID) {
-		return false, r.refuseImpossible(invalidChangeID(changeID))
 	}
 	version := legacyPatchVersion
 	if state == stagedPatchActive {
