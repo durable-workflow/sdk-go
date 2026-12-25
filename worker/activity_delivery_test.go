@@ -103,6 +103,8 @@ func (s *deliveryServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_, _ = io.WriteString(w, `{"task_id":"task-1","activity_attempt_id":"`+deliveryAttempt+`","lease_owner":"owner","outcome":"released"}`)
+	case deliveryTaskPath + "/status":
+		continueActivity(w, "task-1", deliveryAttempt)
 	case deliveryTaskPath + "/complete":
 		_, _ = io.WriteString(w, `{"task_id":"task-1","activity_attempt_id":"`+deliveryAttempt+`","recorded":true,"outcome":"completed"}`)
 	default:
