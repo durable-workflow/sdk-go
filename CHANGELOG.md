@@ -23,6 +23,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The error for a timer or a condition with an impossible option names the value, for example "timer duration must be whole
   seconds from 1s, not 1.5s". As before, the run waits until the workflow's code is corrected.
 
+### Fixed
+
+- **A run says rightly whether its cleanup worked.** A run that reached its time limit inside a cancellation scope closed
+  with `timeout_cleanup.outcome: "failed"`, even if its cleanup finished. A cancelled run counted as cleaned up even if the
+  cleanup gave up: it cancelled a scope of its own, and the workflow ended with that error. Now the cleanup counts as
+  finished if the workflow returns the error that it got for the run's cancellation or time limit, also wrapped with `%w`.
+  **The cancellation of a scope that the workflow cancelled itself counts as a failed cleanup,** and so does a second error
+  next to the run's own, for example with `errors.Join`.
+- **A query answers after a run's cleanup didn't end before the run's time limit.** It got an error.
+- **`worker.ReplayExport` replays a run that reached its time limit inside a cancellation scope.** It refused the export.
+
 ### Removed
 
 - `worker.ReplayOptions.ConditionBindings` and `interop.ConditionBinding`. They applied only to the conditions of

@@ -640,12 +640,19 @@ func (r *workflowReplay) replayCancellation(cancel *cancellationReplay) error {
 
 func matchCancelledReplay(replayed replayResult, cancelled *cancellationReplay, sequence int, source workflowcontext.Source) error {
 	if replayed.err != nil {
-		clean := onlyCancelled(replayed.err)
-		if !replayed.workflowReturnedError || !clean && cancelled.outcome != cleanupFailed {
+		if !replayed.workflowReturnedError {
 			return replayed.err
 		}
-		if !clean || cancelled.outcome != cleanupFailed {
+		if cancelled.outcome == cleanupFailed && !replayed.interrupted {
 			return nil
+		}
+		// SDK v1.27.0 also reported a cleanup as completed that ended with the
+		// cancellation of its own scope.
+		if cancelled.outcome != cleanupFailed {
+			if onlyCancelled(replayed.err, anyCancellation) {
+				return nil
+			}
+			return replayed.err
 		}
 	}
 	if cancelled.outcome == cleanupFailed {
@@ -660,21 +667,22 @@ func matchCancelledReplay(replayed replayResult, cancelled *cancellationReplay, 
 	return nil
 }
 
-// onlyCancelled reports whether err is the cancellation of the run or of a
-// scope, also when it's wrapped. An error that joins it with another one, such
-// as a refund that failed, is a failed cleanup, and so is a saga whose
-// compensation failed.
-func onlyCancelled(err error) bool {
+// onlyCancelled reports whether err is a cancellation that counts, and nothing
+// else. %w is how Go code passes an error on, so a wrapped cancellation is
+// still that cancellation, at any depth. An error that joins it with another
+// one, such as a refund that failed, is a failed cleanup, and so is a saga
+// whose compensation failed (.github#985).
+func onlyCancelled(err error, counts func(*workflow.CancellationError) bool) bool {
 	for err != nil {
-		if _, found := err.(*workflow.CancellationError); found {
-			return true
+		if cancelled, found := err.(*workflow.CancellationError); found {
+			return counts(cancelled)
 		}
 		if _, found := err.(*workflow.SagaCompensationError); found {
 			return false
 		}
 		if joined, found := err.(interface{ Unwrap() []error }); found {
 			for _, member := range joined.Unwrap() {
-				if !onlyCancelled(member) {
+				if !onlyCancelled(member, counts) {
 					return false
 				}
 			}
@@ -683,4 +691,22 @@ func onlyCancelled(err error) bool {
 		err = errors.Unwrap(err)
 	}
 	return false
+}
+
+func anyCancellation(*workflow.CancellationError) bool { return true }
+
+// raisedForTheRun reports whether this replay gave err to the workflow for the
+// run's own cancellation or time limit. The cancellation of a scope that the
+// workflow cancelled itself doesn't count: a cleanup that gives up on a step
+// ends with it.
+func (r *workflowReplay) raisedForTheRun(err *workflow.CancellationError) bool {
+	if r.cancellation == nil {
+		return false
+	}
+	if err.ScopeID == "" {
+		return r.cancellationApplied && *err == *r.cancellation.cause
+	}
+	scope := r.scopes.scope(err.ScopeID)
+	return scope != nil && scope.request != nil && *err == scope.request.cause &&
+		slices.Contains(scope.request.runs, r.cancellation.cause.RequestID)
 }

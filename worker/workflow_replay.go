@@ -236,9 +236,11 @@ type replayResult struct {
 	prefix                []workflowCommand
 	err                   error
 	workflowReturnedError bool
-	// cancelled says that only the cancellation, which the workflow got in a
-	// scope, ended it.
-	cancelled bool
+	// interrupted says that the workflow ended with the run's cancellation or
+	// time limit, and with no other error.
+	interrupted bool
+	// interruption is the marker for that on fail_workflow.
+	interruption string
 	// failedActivity is the step whose activity failure the workflow
 	// returned, when it returned one.
 	failedActivity     *activityFailureBoundary
@@ -536,6 +538,7 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 		result := replayResult{err: err, workflowReturnedError: returned && r.cursor == len(r.steps)}
 		if result.workflowReturnedError {
 			result.failedActivity = r.failedActivity(err)
+			result.interrupted = onlyCancelled(err, r.raisedForTheRun)
 		}
 		return result
 	}
