@@ -111,7 +111,12 @@ func (r *Registration) replayCancellationClaim(ctx context.Context, path string,
 		result, abandoned := replay(history, cancel)
 		if abandoned || result.cancellationIntent == nil {
 			// The workflow can have got the cancellation in a scope.
-			result.cancelled = cancel.cause.Cause != workflow.CancellationTimeout && result.workflowReturnedError && onlyCancelled(result.err)
+			if result.interrupted {
+				result.interruption = "cancellation"
+				if cancel.cause.Cause == workflow.CancellationTimeout {
+					result.interruption = timeoutCleanupCapability
+				}
+			}
 			return result, abandoned
 		}
 		if result.command != nil || len(result.prefix) != 0 || result.err != nil {
@@ -124,12 +129,12 @@ func (r *Registration) replayCancellationClaim(ctx context.Context, path string,
 		}
 	}
 	result, abandoned := replay(history, cancel)
-	if result.workflowReturnedError && onlyCancelled(result.err) {
+	if result.interrupted {
 		encoded, err := avro.EncodeValue(avro.Null())
 		if err != nil {
 			return refuse(err)
 		}
-		result.err, result.workflowReturnedError = nil, false
+		result.err, result.workflowReturnedError, result.interrupted = nil, false, false
 		result.command = &workflowCommand{
 			Type:   "complete_workflow",
 			Result: &avroEnvelope{Codec: "avro", Blob: base64.StdEncoding.EncodeToString(encoded)},

@@ -66,6 +66,9 @@ func (r *Registration) replayObservation(ctx context.Context, task *workflowObse
 			}
 		}
 	}
+	if tail.Kind == "WorkflowTimedOut" && !endedTimeoutCleanup(tail.Payload) {
+		prefix = withoutTimeoutClose(prefix)
+	}
 	cancellation, err := readCancellationHistory(prefix, task.Run)
 	if err != nil {
 		return workflow.ReadOnlyContext{}, err, false

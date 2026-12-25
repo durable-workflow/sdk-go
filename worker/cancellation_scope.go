@@ -56,6 +56,10 @@ type scopeRequestRecord struct {
 	id    string
 	event int
 	cause workflow.CancellationError
+	// runs are the requests of whole runs that this one comes from: of this
+	// run, and before that of its parents. A scope that the workflow cancelled
+	// itself has none.
+	runs []string
 }
 
 type scopeBoundaryRecord struct {
@@ -210,8 +214,14 @@ func readScopeRequest(payload scopeEventPayload, event historyEvent) (*scopeRequ
 	if deadline.IsZero() {
 		deadline = context.Root.Deadline
 	}
+	var runs []string
+	for _, entry := range context.Lineage {
+		if entry.ScopeID == rootScope {
+			runs = append(runs, entry.RequestID)
+		}
+	}
 	return &scopeRequestRecord{
-		id: payload.RequestID, event: event.Sequence,
+		id: payload.RequestID, event: event.Sequence, runs: runs,
 		cause: workflow.CancellationError{
 			ScopeID: payload.ScopeID, RequestID: context.Root.RequestID, Reason: context.Root.Reason,
 			RequestedAt: context.Root.RequestedAt, CleanupDeadline: deadline, Cause: workflow.CancellationRequested,

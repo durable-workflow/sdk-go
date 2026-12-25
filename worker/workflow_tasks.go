@@ -268,9 +268,9 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 				Exception:     &failure,
 				updateCommand: updateCommand{NonRetryable: &failure.NonRetryable},
 			}
-			if replay.cancelled {
+			if replay.interruption != "" {
 				// Without the marker, the Server takes the error for a failed cleanup.
-				replay.command.Failure, replay.err = &interruptedBy{Interruption: "cancellation"}, nil
+				replay.command.Failure, replay.err = &interruptedBy{Interruption: replay.interruption}, nil
 			}
 			if boundary := replay.failedActivity; boundary != nil {
 				replay.command.FailedStep, replay.command.FailedActivity = boundary.sequence, boundary.executionID
@@ -490,7 +490,7 @@ const workflowFailureType = "GoWorkflowFailure"
 // to undo a cancelled run closes it with the error of that compensation.
 func workflowRunFailure(err error) failure.Application {
 	var saga *workflow.SagaCompensationError
-	if errors.As(err, &saga) && len(saga.Failures) != 0 && onlyCancelled(saga.Cause) {
+	if errors.As(err, &saga) && len(saga.Failures) != 0 && onlyCancelled(saga.Cause, anyCancellation) {
 		return workflowRunFailure(saga.Failures[0].Err)
 	}
 	// The Server trims these characters when it commits the failure.

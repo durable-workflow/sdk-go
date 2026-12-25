@@ -48,7 +48,9 @@
 // # Cancellation
 //
 // When a run is asked to stop, the step it waits for returns a
-// [CancellationError]. Clean up, then return the error. With
+// [CancellationError]. Clean up, then return the error, also wrapped with %w.
+// Any other error says that the cleanup failed, and so does the cancellation of a
+// scope that the workflow cancelled itself. With
 // [WithCancellationScope] you can cancel some steps and go on with others.
 //
 // Put the cleanup after a scope, also [Saga.Compensate], into a second scope with
