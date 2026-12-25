@@ -27,7 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **What stays:** a child that already runs keeps the policy it was started with. A parent that completes, fails or is
     terminated leaves its children running, unless you set a `ParentClosePolicy`.
   - **Update all workers of a task queue before you cancel a workflow that waits for several children or in a race.** A
-    worker with v1.27.0 can't read that a child in a group was cancelled. Such a run waits for a worker with this version.
+    worker with v1.27.0 can't read that a child in a group was cancelled. Such a run waits until a worker with this version
+    takes it, also after you go back to v1.27.0. Nothing is lost.
   - **With Server 3.78.0, one case stands still:** a scope is cancelled whose child somebody else is already cancelling,
     and the child's cleanup takes longer than the scope's. Server 3.79.0 fixes it.
 - The error for a timer or a condition with an impossible option names the value, for example "timer duration must be whole
