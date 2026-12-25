@@ -105,6 +105,8 @@ type scopeEventPayload struct {
 	} `json:"descendant_members"`
 	Waits       json.RawMessage `json:"wait_members"`
 	Preparation string          `json:"preparation_history_event_id"`
+	// CleanupEnds is when the scope's cleanup time ends. Only a delivery always has it, and only from Server 3.79.0 on.
+	CleanupEnds *time.Time `json:"cleanup_ends_at"`
 }
 
 type scopedContext struct {
@@ -269,6 +271,10 @@ func (scopes *scopeHistory) boundary(scope *scopeRecord, payload scopeEventPaylo
 	if scope.prepared == nil || scope.delivered != nil || scope.prepared.cancellationBoundary != boundary ||
 		payload.Preparation != scope.prepared.eventID || event.Sequence <= scope.prepared.event {
 		return invalidScopeHistory("a scope delivery does not follow its preparation")
+	}
+	if payload.CleanupEnds != nil {
+		// The request's deadline is then far away, so that a late delivery is still accepted.
+		scope.request.cause.CleanupDeadline = *payload.CleanupEnds
 	}
 	scope.delivered = record
 	return nil
