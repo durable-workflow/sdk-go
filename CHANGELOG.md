@@ -13,11 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [upgrade guide](https://github.com/laravel/go-framework/blob/v0.5.0/docs/upgrade.md#mailables-and-notifications-receive-the-context)
   shows the change.
 
+## [1.28.1] - 2026-12-26
+
 ### Fixed
 
 - **A cancelled run no longer stands still at `ParallelSettled` after a member has failed** while another one is still
-  open. The worker didn't accept the delivery of the run's cancellation there. The Server has to allow it as well
-  ([server#2252](https://github.com/durable-workflow/server/issues/2252)).
+  open. The worker didn't accept the delivery of the run's cancellation there. The fix needs Server 3.80.0, because older
+  Servers refuse that delivery ([server#2252](https://github.com/durable-workflow/server/issues/2252)).
 
 ## [1.28.0] - 2026-12-25
 
@@ -3936,7 +3938,8 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.28.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.28.1...HEAD
+[1.28.1]: https://github.com/durable-workflow/sdk-go/compare/v1.28.0...v1.28.1
 [1.28.0]: https://github.com/durable-workflow/sdk-go/compare/v1.27.0...v1.28.0
 [1.26.0]: https://github.com/durable-workflow/sdk-go/compare/v1.25.0...v1.26.0
 [analyzer 0.3.0]: https://github.com/durable-workflow/sdk-go/compare/analyzer/v0.2.0...analyzer/v0.3.0
