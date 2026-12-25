@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The Laravel Go integration requires Laravel Go v0.5.0** (`go.laravel.com`, was v0.4.0). Two method signatures change
+  there: `Mailable.Build` and `Notification.Messages` now take a `ctx`. Its
+  [upgrade guide](https://github.com/laravel/go-framework/blob/v0.5.0/docs/upgrade.md#mailables-and-notifications-receive-the-context)
+  shows the change.
+
+## [1.28.0] - 2026-12-26
+
 **Let runs that began before Server 3.77.1 end before you update.** This SDK no longer reads what older Servers recorded.
 
 - **What happens to such a run:** it isn't failed. The worker refuses its tasks with an error that says why, and the log
@@ -33,10 +42,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     and the child's cleanup takes longer than the scope's. Server 3.79.0 fixes it.
 - The error for a timer or a condition with an impossible option names the value, for example "timer duration must be whole
   seconds from 1s, not 1.5s". As before, the run waits until the workflow's code is corrected.
-- **The Laravel Go integration requires Laravel Go v0.5.0** (`go.laravel.com`, was v0.4.0). Two method signatures change
-  there: `Mailable.Build` and `Notification.Messages` now take a `ctx`. Its
-  [upgrade guide](https://github.com/laravel/go-framework/blob/v0.5.0/docs/upgrade.md#mailables-and-notifications-receive-the-context)
-  shows the change.
 
 ### Added
 
@@ -3916,7 +3921,8 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.27.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.28.0...HEAD
+[1.28.0]: https://github.com/durable-workflow/sdk-go/compare/v1.27.0...v1.28.0
 [1.26.0]: https://github.com/durable-workflow/sdk-go/compare/v1.25.0...v1.26.0
 [analyzer 0.3.0]: https://github.com/durable-workflow/sdk-go/compare/analyzer/v0.2.0...analyzer/v0.3.0
 [1.25.0]: https://github.com/durable-workflow/sdk-go/compare/v1.24.0...v1.25.0
