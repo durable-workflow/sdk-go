@@ -18,7 +18,7 @@ workspace=$(mktemp -d)
 cd "$workspace"
 composer create-project 'laravel/laravel:^12.0' billing
 cd billing
-composer require 'durable-workflow/sdk:3.47.0'
+composer require durable-workflow/sdk
 php artisan vendor:publish --tag=durable-workflow-config
 mkdir -p app/Activities
 cp "$example/InvoiceActivities.php" app/Activities/
@@ -28,7 +28,7 @@ mkdir shop
 cd shop
 cp "$example/main.go" .
 go mod init example.com/shop
-go get go.durable-workflow.com/sdk/integrations/laravel@v0.4.0
+go get go.durable-workflow.com/sdk/integrations/laravel@latest
 go mod tidy
 go build -o shop .
 ```
