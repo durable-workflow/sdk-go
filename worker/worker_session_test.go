@@ -93,6 +93,8 @@ func (server *sessionServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"lease_expires_at": time.Now().Add(time.Minute), "activity_type": "example.echo", "payload_codec": "avro",
 			"arguments": avroEnvelope{Codec: "avro", Blob: argument}, "worker_session": server.view,
 		}})
+	case r.URL.Path == "/api/worker/activity-tasks/task-1/status": // only if the activity isn't done at once
+		continueActivity(w, "task-1", "attempt-1")
 	case r.URL.Path == "/api/worker/activity-tasks/task-1/complete":
 		_, _ = io.WriteString(w, `{"task_id":"task-1","activity_attempt_id":"attempt-1","recorded":true,"outcome":"completed"}`)
 	case r.URL.Path == "/api/worker/sessions/documents:1/heartbeat" && r.Method == http.MethodPost:
