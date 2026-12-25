@@ -101,25 +101,26 @@ func (run *inProcessRun) stop(step *inProcessStep) error {
 			"cleanup_deadline_at": run.cleanupEnd, "callback_state": "stopped", "acknowledged_at": run.now,
 		}))
 	case "start_child_workflow":
-		return run.stopChild(step)
+		return run.stopChild(step, run.requestID(), run.cleanupEnd, run.recordUnderRequest)
 	}
 	return nil
 }
 
-// stopChild cancels a child, which ends at once.
-func (run *inProcessRun) stopChild(step *inProcessStep) error {
+// stopChild cancels a child, which ends at once, under the request of the run
+// or of a group whose first member has failed.
+func (run *inProcessRun) stopChild(step *inProcessStep, parent string, deadline time.Time, record func(string, map[string]any) error) error {
 	policy := childPolicy(step.command.CancellationPolicy)
 	if policy == "abandon" {
 		return nil
 	}
 	request := step.id + "-cancellation"
 	marker := map[string]any{
-		"sequence": step.command.Sequence, "policy": policy, "parent_request_id": run.requestID(), "root_request_id": run.requestID(),
-		"cleanup_deadline_at": run.cleanupEnd, "child_workflow_instance_id": step.fields["child_workflow_instance_id"],
-		"child_workflow_run_id": step.id, "child_request_id": request, "child_root_request_id": run.requestID(),
-		"child_cleanup_deadline_at": run.cleanupEnd,
+		"sequence": step.command.Sequence, "policy": policy, "parent_request_id": parent, "root_request_id": parent,
+		"cleanup_deadline_at": deadline, "child_workflow_instance_id": step.fields["child_workflow_instance_id"],
+		"child_workflow_run_id": step.id, "child_request_id": request, "child_root_request_id": parent,
+		"child_cleanup_deadline_at": deadline,
 	}
-	if err := run.recordUnderRequest("ChildCancellationRequested", with(marker, map[string]any{"request_outcome": "accepted"})); err != nil {
+	if err := record("ChildCancellationRequested", with(marker, map[string]any{"request_outcome": "accepted"})); err != nil {
 		return err
 	}
 	if policy != "wait_cancellation_completed" {
@@ -132,7 +133,7 @@ func (run *inProcessRun) stopChild(step *inProcessStep) error {
 	})); err != nil {
 		return err
 	}
-	return run.recordUnderRequest("ChildCancellationResolved", with(marker, map[string]any{
+	return record("ChildCancellationResolved", with(marker, map[string]any{
 		"child_status": "cancelled", "child_terminal_history_event_id": step.id + "-closed", "child_terminal_event_type": "WorkflowCancelled",
 	}))
 }

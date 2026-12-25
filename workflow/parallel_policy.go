@@ -17,8 +17,8 @@ const (
 	// but records the policy with the group.
 	ParallelPropagate ParallelFailurePolicy = "propagate"
 	// ParallelCancelRemaining makes the Server cancel the group's open
-	// activities and timers at the first failure, then return that failure.
-	// Grouped children take no cancellation policy, so they keep running.
+	// activities, timers and child workflows at the first failure, then
+	// return that failure. A child with ChildCancellationAbandon goes on.
 	ParallelCancelRemaining ParallelFailurePolicy = "cancel_remaining"
 	// ParallelSettle waits until every member has an outcome. Use
 	// ParallelSettled or AllSettled, which return each member's result or

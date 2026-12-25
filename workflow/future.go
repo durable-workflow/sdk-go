@@ -116,8 +116,8 @@ func PrepareChildWorkflow[In, Out any](ref durableworkflow.WorkflowRef[In, Out],
 }
 
 // PrepareChildWorkflowWithOptions snapshots a child workflow's input and
-// policies. The first Get or All call starts the child. In an All group, a
-// child takes no explicit cancellation policy.
+// policies. The first Get, All or Select call starts the child. In a group or
+// a race, a child can't have ChildCancellationWaitForCompletion.
 func PrepareChildWorkflowWithOptions[In, Out any](ref durableworkflow.WorkflowRef[In, Out], input In, options ChildWorkflowOptions) (*Future[Out], error) {
 	name, arguments, prepared, err := childCall(ref, input, options)
 	if err != nil {
@@ -164,8 +164,7 @@ func PrepareCondition(options ConditionOptions, predicate func() bool) (*Future[
 // first child failure, which the group and each of its children return.
 //
 // The futures must be distinct child workflow futures that have not
-// started, without an explicit cancellation policy. All does not take
-// child group futures.
+// started. All does not take child group futures.
 func PrepareChildGroup[T any](futures ...*Future[T]) (*Future[[]T], error) {
 	if len(futures) == 0 {
 		return nil, errors.New("child group requires at least one child workflow future")
@@ -177,9 +176,6 @@ func PrepareChildGroup[T any](futures ...*Future[T]) (*Future[[]T], error) {
 		}
 		if _, repeated := seen[future]; repeated {
 			return nil, errors.New("child group takes each child workflow future once")
-		}
-		if future.operation.child.CancellationPolicy != "" {
-			return nil, errors.New("a grouped child takes no explicit cancellation policy")
 		}
 		seen[future] = struct{}{}
 	}

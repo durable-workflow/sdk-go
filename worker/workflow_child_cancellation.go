@@ -24,28 +24,58 @@ type childCancellationEvent struct {
 }
 
 func recordChildCancellation(event historyEvent, operation int, steps []replayStep, cancel *cancellationReplay) error {
-	if cancel == nil || operation < 1 || operation != len(steps) || event.Sequence <= cancel.request ||
-		event.CommandID != cancel.cause.RequestID || event.ID == "" || event.Recorded.IsZero() ||
-		(cancel.delivery != 0 && (cancel.Kind != "child" || operation != cancel.Operation ||
+	if cancel == nil || operation < 1 || operation > len(steps) || steps[operation-1].lastOfItsWait(operation) != len(steps) ||
+		event.Sequence <= cancel.request || event.CommandID != cancel.cause.RequestID || event.ID == "" || event.Recorded.IsZero() ||
+		(cancel.delivery != 0 && (!cancel.covers(operation) && (cancel.Kind != "child" || operation != cancel.Operation) ||
 			event.Sequence >= cancel.delivery || event.Recorded.After(cancel.at))) {
 		return errors.New("child cancellation event is outside its recorded request")
 	}
 	step := &steps[operation-1]
-	child := step.child
-	if child == nil || child.identity.RunNumber == 0 {
-		return errors.New("child cancellation event has no active child")
-	}
-	if _, err := decodeHistoryJSON(event.Payload); err != nil {
+	marker, err := step.childCancellation(event)
+	if err != nil {
 		return err
 	}
-	var marker childCancellationEvent
-	if err := json.Unmarshal(event.Payload, &marker); err != nil ||
-		marker.Policy != child.identity.Cancellation || (marker.Policy != "try_cancel" && marker.Policy != "wait_cancellation_completed") ||
-		marker.ParentRequest != cancel.cause.RequestID || cancel.rootID == "" || marker.RootRequest != cancel.rootID ||
-		!marker.Deadline.Equal(cancel.cause.CleanupDeadline) ||
-		marker.ChildInstance != child.identity.InstanceID || marker.ChildRun != child.identity.ChildRunID {
+	if marker.ParentRequest != cancel.cause.RequestID || cancel.rootID == "" || marker.RootRequest != cancel.rootID ||
+		!marker.Deadline.Equal(cancel.cause.CleanupDeadline) {
 		return errors.New("child cancellation event does not match its recorded call")
 	}
+	return step.recordChildStop(event, marker, cancel.request)
+}
+
+// lastOfItsWait is the sequence of the last member of the group or race that
+// the operation belongs to, or the operation itself.
+func (step replayStep) lastOfItsWait(operation int) int {
+	if group := step.parallelBarrier; group.base != 0 {
+		return group.base + group.size - 1
+	}
+	if step.selectionHistory != nil {
+		return step.selection.base + step.selection.size - 1
+	}
+	return operation
+}
+
+// childCancellation reads the cancellation of the step's active child.
+func (step replayStep) childCancellation(event historyEvent) (childCancellationEvent, error) {
+	var marker childCancellationEvent
+	child := step.child
+	if child == nil || child.identity.RunNumber == 0 {
+		return marker, errors.New("child cancellation event has no active child")
+	}
+	if _, err := decodeHistoryJSON(event.Payload); err != nil {
+		return marker, err
+	}
+	if err := json.Unmarshal(event.Payload, &marker); err != nil ||
+		marker.Policy != child.identity.Cancellation || (marker.Policy != "try_cancel" && marker.Policy != "wait_cancellation_completed") ||
+		marker.ChildInstance != child.identity.InstanceID || marker.ChildRun != child.identity.ChildRunID {
+		return marker, errors.New("child cancellation event does not match its recorded call")
+	}
+	return marker, nil
+}
+
+// recordChildStop keeps the request to an open child, or that the child has
+// ended after the request, which history has at the given sequence.
+func (step *replayStep) recordChildStop(event historyEvent, marker childCancellationEvent, request int) error {
+	child := step.child
 	if event.Kind == "ChildCancellationRequested" {
 		if child.requestedStop != nil || child.terminalKind != "" || marker.RequestOutcome == "" ||
 			(marker.RequestOutcome == "accepted" && (marker.ChildRequest == "" || marker.ChildRoot != marker.RootRequest ||
@@ -56,7 +86,7 @@ func recordChildCancellation(event historyEvent, operation int, steps []replaySt
 		return nil
 	}
 	terminal := strings.TrimPrefix(child.terminalKind, "ChildRun")
-	if child.resolvedStop || step.resolvedAt <= cancel.request || marker.TerminalID == "" ||
+	if child.resolvedStop || step.resolvedAt <= request || marker.TerminalID == "" ||
 		marker.TerminalKind != "Workflow"+terminal || marker.ChildStatus != strings.ToLower(terminal) {
 		return errors.New("child cancellation resolution does not match its recorded terminal outcome")
 	}

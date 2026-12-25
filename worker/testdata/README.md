@@ -2,7 +2,8 @@
 
 `native-3.77.1/` has the histories that `TestRecordHistories` in `record_live_test.go` records. Its table says how each
 one comes about: which workflow runs, what it's sent, and which request of the worker waits meanwhile. Record them again
-on a new Server with `DW_RECORD_SERVER` and `DW_RECORD_TOKEN`, after changing `recordedVersion`.
+on a new Server with `DW_RECORD_SERVER` and `DW_RECORD_TOKEN`, after changing `recordedVersion`. `native-3.78.0/` has
+those of `native_child_cancellation_test.go`: a cancelled run, scope or group, with children that stop or go on.
 
 The other files are older. Runs from before Server 3.77.1 don't go on with this SDK (see `earlier_release.go`), but these
 histories still test the offline replay. If one of them no longer replays, ask whether its fault could come back in a new run: if so,

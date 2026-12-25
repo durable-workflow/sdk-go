@@ -14,10 +14,14 @@ import (
 
 // ChildWorkflowOptions controls cancellation while the parent waits, what
 // happens to the child when the parent closes, and the child's ID, task
-// queue, retries and timeouts. Zero policies leave the child running
-// independently, and zero options start it on the parent's task queue with a
-// Server-assigned ID.
+// queue, retries and timeouts. With zero options, the child is cancelled with
+// the call that waits for it, goes on if the parent closes, and runs on the
+// parent's task queue with a Server-assigned ID.
 type ChildWorkflowOptions struct {
+	// CancellationPolicy says what happens to the child if the parent, the
+	// cancellation scope or the group that waits for it is cancelled. Empty
+	// is ChildCancellationTryCancel. To let the child go on, set
+	// ChildCancellationAbandon.
 	CancellationPolicy ChildCancellationPolicy
 	// ParentClosePolicy applies when the parent run closes, by completing,
 	// failing, being cancelled, terminated or timing out, while the child is
@@ -140,15 +144,19 @@ type ChildCancellationPolicy string
 const (
 	// ChildCancellationAbandon leaves the child running independently.
 	ChildCancellationAbandon ChildCancellationPolicy = "abandon"
-	// ChildCancellationTryCancel asks the child to stop and resumes the parent.
+	// ChildCancellationTryCancel asks the child to stop and resumes the
+	// parent. The child can clean up. It is the default.
 	ChildCancellationTryCancel ChildCancellationPolicy = "try_cancel"
-	// ChildCancellationWaitForCompletion resumes the parent after the child closes.
+	// ChildCancellationWaitForCompletion resumes the parent after the child
+	// closes. A child in a group or a race can't have it.
 	ChildCancellationWaitForCompletion ChildCancellationPolicy = "wait_cancellation_completed"
 )
 
 // CallChildWorkflow starts a child on the parent's task queue and waits for its
-// terminal result. Closing the parent leaves the child running; use
-// CallChildWorkflowWithOptions to choose a ParentClosePolicy. A recorded
+// terminal result. If the parent is cancelled while it waits, the child is
+// cancelled too; use CallChildWorkflowWithOptions with ChildCancellationAbandon
+// to let it go on. Closing the parent in another way leaves the child running,
+// unless you choose a ParentClosePolicy. A recorded
 // child failure returns a *durableworkflow.ChildWorkflowError.
 // Replay uses the child identity and outcome in parent history. The child
 // run's export contains its input arguments.

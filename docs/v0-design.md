@@ -72,9 +72,10 @@ suspension errors to the worker. [Activity future fixture](../worker/parallel_ac
 
 ### Child cancellation
 
-By default, `abandon` lets the parent enter cancellation cleanup while the child continues.
-`try_cancel` requests cancellation of an active child and lets the parent resume cleanup once
-the request is recorded. `wait_cancellation_completed` waits for the recorded child resolution
+By default, `try_cancel` requests cancellation of an active child and lets the parent resume cleanup
+once the request is recorded. `abandon` lets the parent enter cancellation cleanup while the child
+continues. The command always names the policy, because a Server takes a missing one for `abandon`.
+Both also apply to a child in a group or a race. `wait_cancellation_completed` waits for the recorded child resolution
 before delivering cancellation at the parent's call. Replay binds the resolution to the child run
 and the parent cancellation request. If the child finishes while the parent cancellation request
 is pending, the child's result stays recorded and the parent still enters cancellation cleanup.

@@ -22,8 +22,9 @@ import (
 // When the run is cancelled while the group waits, the Server cancels every
 // open member and Parallel returns the *CancellationError without continuing
 // the parked branches. A group that finished before the request returns its
-// results, and the cancellation reaches the next wait. A grouped child takes no
-// explicit cancellation policy.
+// results, and the cancellation reaches the next wait. A child with
+// ChildCancellationAbandon goes on, and ChildCancellationWaitForCompletion
+// isn't allowed in a group.
 //
 // An update that arrives while the group waits runs at the group: its handler
 // sees the workflow state from before the group returns, and the branches

@@ -247,10 +247,16 @@ func (r *workflowReplay) scheduleSelection(leaves []selectionLeaf, delays []int6
 	}
 	explicitPolicy := false
 	for _, leaf := range leaves {
-		explicitPolicy = explicitPolicy || leaf.Activity.CancellationPolicy != "" || leaf.Child.CancellationPolicy != ""
+		if leaf.Child.CancellationPolicy == "wait_cancellation_completed" {
+			r.fault = errGroupedChildWait
+			return r.fault
+		}
+	}
+	for _, leaf := range leaves {
+		explicitPolicy = explicitPolicy || leaf.Activity.CancellationPolicy != ""
 	}
 	if len(r.prefix)+len(leaves) > parallelBatchLimit || explicitPolicy {
-		r.fault = errors.New("workflow selection has too many members, or one with a cancellation policy")
+		r.fault = errors.New("workflow selection has too many members, or an activity with a cancellation policy")
 		return r.fault
 	}
 	for index, leaf := range leaves {

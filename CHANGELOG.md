@@ -20,11 +20,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **If a workflow is cancelled, the child workflow that it waits for is cancelled too.** Until now the child went on,
+  unless you set a policy. The same happens if the cancellation scope around the child is cancelled, or a group with
+  `ParallelCancelRemaining` at its first failure. The child can clean up, as after `Cancel`.
+  - **To let a child go on,** set `CancellationPolicy: workflow.ChildCancellationAbandon`.
+  - **What stays:** a child that already runs keeps the policy it was started with. A parent that completes, fails or is
+    terminated leaves its children running, unless you set a `ParentClosePolicy`.
+  - **Update all workers of a task queue before you cancel a workflow that waits for several children or in a race.** A
+    worker with v1.27.0 can't read that a child in a group was cancelled. Such a run waits for a worker with this version.
+  - **With Server 3.78.0, one case stands still:** a scope is cancelled whose child somebody else is already cancelling,
+    and the child's cleanup takes longer than the scope's. Server 3.79.0 fixes it.
 - The error for a timer or a condition with an impossible option names the value, for example "timer duration must be whole
   seconds from 1s, not 1.5s". As before, the run waits until the workflow's code is corrected.
 
 ### Added
 
+- **A child workflow in `Parallel`, `All`, `AllSettled`, `PrepareChildGroup` or `Select` can have the policy
+  `ChildCancellationTryCancel` or `ChildCancellationAbandon`.** Any policy was an error there.
 - **`CancellationError.CleanupDeadline` is right for a scope with Server 3.79.0, too.** That Server still accepts a scope's
   cancellation if it arrives late, for example after a deployment, and gives the workflow its whole cleanup time from then
   on. The worker asks for the end of that time and reads it. With an earlier Server, nothing changes.
