@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -263,7 +264,7 @@ func TestPublishedDevServerAppliesTheStartOptions(t *testing.T) {
 		code    string
 	}{
 		"integer memo key":     {client.StartOptions{Memo: map[string]any{"1": "x"}}, "workflow_memo_validation_failed"},
-		"long memo key":        {client.StartOptions{Memo: map[string]any{string(make([]byte, 65)): "x"}}, "workflow_memo_validation_failed"},
+		"long memo key":        {client.StartOptions{Memo: map[string]any{strings.Repeat("a", 65): "x"}}, "workflow_memo_validation_failed"},
 		"search attribute key": {client.StartOptions{SearchAttributes: map[string]any{"1region": "eu"}}, "validation_failed"},
 		"search attribute map": {client.StartOptions{SearchAttributes: map[string]any{"Region": map[string]any{"a": 1}}}, "validation_failed"},
 	} {
