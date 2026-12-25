@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [upgrade guide](https://github.com/laravel/go-framework/blob/v0.5.0/docs/upgrade.md#mailables-and-notifications-receive-the-context)
   shows the change.
 
+### Fixed
+
+- **A cancelled run no longer stands still at `ParallelSettled` after a member has failed** while another one is still
+  open. The worker didn't accept the delivery of the run's cancellation there. The Server has to allow it as well
+  ([server#2252](https://github.com/durable-workflow/server/issues/2252)).
+
 ## [1.28.0] - 2026-12-25
 
 **Let runs that began before Server 3.77.1 end before you update.** This SDK no longer reads what older Servers recorded.

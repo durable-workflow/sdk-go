@@ -292,3 +292,44 @@ func offlineRedriveLikeReader(t *testing.T) replayPayloadReader {
 	}
 	return reader
 }
+
+// A settled group waits on after a member has failed, so it still takes a
+// cancellation (server#2252). Other groups have returned the failure.
+func TestSettledGroupTakesACancellationAfterAFailure(t *testing.T) {
+	registry := groupCancelRegistry(t, map[string]func(workflow.Context, groupCancelInput) (string, error){
+		"par-partial": func(ctx workflow.Context, _ groupCancelInput) (string, error) {
+			_, err := workflow.ParallelSettled(ctx, groupCancelActivity(0), groupCancelActivity(30))
+			return groupCancelFinish(ctx, err)
+		},
+	})
+	for policy, accepted := range map[string]bool{groupPolicySettle: true, groupPolicyPropagate: false} {
+		history := editPortableEvents(t, groupCancelExport(t, "par-partial"), func(events []map[string]any) {
+			failed := false
+			for _, event := range events {
+				member := event["payload"].(map[string]any)
+				if member["parallel_group_id"] == nil {
+					continue
+				}
+				member["parallel_group_policy"] = policy
+				for _, frame := range member["parallel_group_path"].([]any) {
+					frame.(map[string]any)["parallel_group_policy"] = policy
+				}
+				if event["type"] == "ActivityCompleted" && !failed {
+					failed = true
+					event["type"] = "ActivityFailed"
+					member["failure_id"], member["exception_type"], member["message"] = "failure-1", "refused", "refused"
+					member["exception"] = map[string]any{"type": "refused", "message": "refused"}
+					delete(member, "result")
+				}
+			}
+			if !failed {
+				t.Fatal("no member to fail")
+			}
+		})
+		if err := ReplayExport(t.Context(), registry, history); (err == nil) != accepted {
+			t.Errorf("%s: replay = %v", policy, err)
+		} else {
+			t.Log(policy, err)
+		}
+	}
+}
