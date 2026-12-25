@@ -87,7 +87,9 @@ func (r *Registration) runOneQuery(pollContext, taskParent context.Context, clai
 		Status string      `json:"poll_status"`
 	}
 	pollStart := time.Now()
-	err = r.pollTransport().Request(pollContext, "poll query", http.MethodPost, queryTaskPath+"/poll", protocolHeader, workflowTurnsProtocol, request, &response)
+	poll, answered := r.pollRequest(pollContext)
+	err = r.pollTransport().Request(poll, "poll query", http.MethodPost, queryTaskPath+"/poll", protocolHeader, workflowTurnsProtocol, request, &response)
+	answered()
 	r.queryPollRequest.answered(err)
 	r.recordPoll(pollContext, "query", pollStart, response.Task != nil, err)
 	if err != nil {
@@ -105,6 +107,7 @@ func (r *Registration) runOneQuery(pollContext, taskParent context.Context, clai
 		}
 		return false, nil
 	}
+	defer r.polls.taken()()
 	r.queryBusy.Store(true)
 	defer func() { r.queryBusy.Store(r.queryRetired) }()
 	if claimed != nil {
@@ -117,7 +120,7 @@ func (r *Registration) runOneQuery(pollContext, taskParent context.Context, clai
 		task.Namespace != r.namespace || task.Queue != r.taskQueue) {
 		return true, r.http.WrapError("poll protected query", "invalid_protected_query_claim", nil)
 	}
-	if err := pollContext.Err(); err != nil {
+	if err := r.mayStart(pollContext, taskParent); err != nil {
 		return true, err
 	}
 	deadline := task.Deadline

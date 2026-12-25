@@ -121,7 +121,9 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	}
 	poll.PollRequestID = r.activityPollRequest.current()
 	pollStart := time.Now()
-	err = r.pollTransport().Request(pollContext, "poll activity", http.MethodPost, "/api/worker/activity-tasks/poll", protocolHeader, protocolVersion, poll, &response, headers...)
+	request, answered := r.pollRequest(pollContext)
+	err = r.pollTransport().Request(request, "poll activity", http.MethodPost, "/api/worker/activity-tasks/poll", protocolHeader, protocolVersion, poll, &response, headers...)
+	answered()
 	r.activityPollRequest.answered(err)
 	<-r.activityPoll
 	r.recordPoll(pollContext, "activity", pollStart, response.Task != nil, err)
@@ -132,6 +134,7 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	if claim == nil {
 		return false, nil
 	}
+	defer r.polls.taken()()
 	if task != nil {
 		task.activity = claim
 	}
@@ -152,7 +155,7 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 		if err := r.settleActivityDelivery(pollContext, taskContext, claim); err != nil {
 			return true, err
 		}
-	} else if err := pollContext.Err(); err != nil {
+	} else if err := r.mayStart(pollContext, taskContext); err != nil {
 		return true, err
 	}
 	if !time.Now().Before(claim.LeaseExpires) {

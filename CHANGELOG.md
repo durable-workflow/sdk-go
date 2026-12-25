@@ -27,7 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **What stays:** a child that already runs keeps the policy it was started with. A parent that completes, fails or is
     terminated leaves its children running, unless you set a `ParentClosePolicy`.
   - **Update all workers of a task queue before you cancel a workflow that waits for several children or in a race.** A
-    worker with v1.27.0 can't read that a child in a group was cancelled. Such a run waits for a worker with this version.
+    worker with v1.27.0 can't read that a child in a group was cancelled. Such a run waits until a worker with this version
+    takes it, also after you go back to v1.27.0. Nothing is lost.
   - **With Server 3.78.0, one case stands still:** a scope is cancelled whose child somebody else is already cancelling,
     and the child's cleanup takes longer than the scope's. Server 3.79.0 fixes it.
 - The error for a timer or a condition with an impossible option names the value, for example "timer duration must be whole
@@ -46,6 +47,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A stopping worker no longer loses a task that is on its way to it.** The run stood still until the worker had finished
+  its last activity, up to `ShutdownTimeout`, although another worker was ready. Now a stopping worker keeps its open polls
+  while a task still runs. It does what they bring, or gives an activity back at once. When nothing runs any more, it stops
+  as fast as before.
 - **A run says rightly whether its cleanup worked.** A run that reached its time limit inside a cancellation scope closed
   with `timeout_cleanup.outcome: "failed"`, even if its cleanup finished. A cancelled run counted as cleaned up even if the
   cleanup gave up: it cancelled a scope of its own, and the workflow ended with that error. Now the cleanup counts as
