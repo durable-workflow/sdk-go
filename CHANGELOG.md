@@ -50,6 +50,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The replay of an export from Server 3.76 or earlier whose arguments, memo or results hold an empty map, or a map with the
   keys 0, 1 and so on. Those Servers gave it a wrong checksum. Use v1.27.0 for them.
 
+## [workflowtest 1.19.24] - 2026-12-25
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.24,
+tagged `workflowtest/v1.19.24`.
+
+### Changed
+
+- `StartDevServer` runs CLI 2.44.0 with Server 3.78.0 (was CLI 2.43.0 with Server 3.77.1). It still
+  works with Go SDK v1.27.0.
+
 ## [Laravel Go integration 0.15.0] - 2026-12-24
 
 These entries ship in `go.durable-workflow.com/sdk/integrations/laravel`
