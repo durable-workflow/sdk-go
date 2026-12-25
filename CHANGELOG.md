@@ -51,6 +51,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A run goes on when a scope and the scope around it are cancelled and another worker takes over.** The same holds if
+  the whole run is cancelled shortly after the scope. Before, the new worker asked for the wrong cancellation. The run
+  then stood still, or it ended without its cleanup.
+  A run that already stands still goes on with Server 3.79.0.
 - **A stopping worker no longer loses a task that is on its way to it.** The run stood still until the worker had finished
   its last activity, up to `ShutdownTimeout`, although another worker was ready. Now a stopping worker keeps its open polls
   while a task still runs. It does what they bring, or gives an activity back at once. When nothing runs any more, it stops

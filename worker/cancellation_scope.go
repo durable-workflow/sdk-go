@@ -300,13 +300,19 @@ func (scope *scopeRecord) settled() bool {
 	return scope.delivered != nil || (scope.coveredBy != nil && scope.coveredBy.delivered != nil)
 }
 
-// pending returns the outermost scope enclosing an operation in scope id
-// whose accepted request has not been delivered. A shielded scope stops
-// the search: its parent's cancellation does not reach it.
-func (scopes *scopeHistory) pending(id string) *scopeRecord {
+// pending returns the outermost scope enclosing the operation at sequence in
+// scope id whose accepted request has not been delivered. step is nil before
+// the operation is scheduled. A delivery that was prepared at the operation
+// comes first, because the Server keeps the operation for it: another scope
+// around it can have been cancelled since then. A shielded scope stops the
+// search: its parent's cancellation does not reach it.
+func (scopes *scopeHistory) pending(id string, sequence int, step *replayStep) *scopeRecord {
 	var target *scopeRecord
 	for current := scopes.scope(id); current != nil; current = scopes.byID[current.parent] {
-		if current.request != nil && !current.settled() {
+		if current.request != nil && !current.settled() && (step == nil || !step.passed(current.request.event)) {
+			if current.prepared != nil && current.prepared.Operation == sequence {
+				return current
+			}
 			target = current
 		}
 		if current.shielded {
@@ -810,11 +816,8 @@ func (r *workflowReplay) raiseScope(step replayStep, scope string, source workfl
 // requestScopeDelivery asks the claim to prepare or deliver a pending
 // request of a scope enclosing the operation at sequence.
 func (r *workflowReplay) requestScopeDelivery(kind, scope string, sequence int, step *replayStep) error {
-	target := r.scopes.pending(scope)
-	if target == nil {
-		return nil
-	}
-	if step != nil && (step.passed(target.request.event) || r.wentOn()) {
+	target := r.scopes.pending(scope, sequence, step)
+	if target == nil || step != nil && r.wentOn() {
 		return nil
 	}
 	if step != nil && r.cursor == len(r.steps)-1 && r.observing && r.runOpen {
