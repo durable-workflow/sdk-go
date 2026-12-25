@@ -1,9 +1,11 @@
 package worker
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"net/http"
+	"time"
 
 	"go.durable-workflow.com/sdk/internal/transport"
 )
@@ -24,9 +26,30 @@ func (poll *pollRequest) current() string {
 	return poll.id
 }
 
+// staleRegistration is the status of a poll that the Server answers without
+// looking for a task, because it hasn't heard from the worker for a while. A
+// heartbeat makes the registration valid again.
+const staleRegistration = "stale_worker_registration"
+
+// stalePollDelay passes before the next poll after that answer. Tests shorten it.
+var stalePollDelay = time.Second
+
+func waitWhileStale(ctx context.Context, status string) {
+	if status != staleRegistration {
+		return
+	}
+	select {
+	case <-time.After(stalePollDelay):
+	case <-ctx.Done():
+	}
+}
+
 // answered keeps the ID for the next poll only when the Server may have
 // leased a task that this worker didn't receive.
-func (poll *pollRequest) answered(err error) {
+func (poll *pollRequest) answered(err error, status string) {
+	if err == nil && status == staleRegistration {
+		return // A task that the Server leased to an earlier poll with this ID still waits.
+	}
 	var failed *transport.Error
 	if errors.As(err, &failed) && (failed.StatusCode == 0 || failed.StatusCode == http.StatusTooManyRequests ||
 		failed.StatusCode >= http.StatusInternalServerError || failed.Code == "response_read_failed") {

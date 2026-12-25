@@ -18,7 +18,8 @@ import (
 
 // TestPublishedServerCancelsDuringALocalActivity cancels a run while the worker
 // runs a local activity, which ends inside the workflow task. The workflow gets
-// its outcome, and the cancellation goes to the next call.
+// its outcome, and the cancellation goes to the next call. If the activity stops
+// for the cancellation, the same task delivers it, so the cleanup starts at once.
 func TestPublishedServerCancelsDuringALocalActivity(t *testing.T) {
 	endpoint, token := os.Getenv("DW_TEST_SERVER_URL"), os.Getenv("DW_TEST_SERVER_TOKEN")
 	if endpoint == "" {
@@ -30,14 +31,19 @@ func TestPublishedServerCancelsDuringALocalActivity(t *testing.T) {
 	local, other := dw.Activity[input, string]("local"), dw.Activity[input, string]("other")
 	cleanup := dw.Activity[input, string]("cleanup")
 	call := func(ref dw.ActivityRef[input, string], in input) func(workflow.Context) (string, error) {
+		policy := &workflow.ActivityRetryPolicy{MaxAttempts: 1}
+		if in.Case == "between attempts" {
+			policy = &workflow.ActivityRetryPolicy{MaxAttempts: 2, Backoff: []time.Duration{20 * time.Second}}
+		}
 		return func(ctx workflow.Context) (string, error) {
-			return workflow.CallLocalActivityWithOptions(ctx, ref, in, workflow.LocalActivityOptions{RetryPolicy: &workflow.ActivityRetryPolicy{MaxAttempts: 1}})
+			return workflow.CallLocalActivityWithOptions(ctx, ref, in, workflow.LocalActivityOptions{RetryPolicy: policy})
 		}
 	}
 	// Inside a scope or a group, the Server records each attempt as it starts
 	// and stops it with the cancellation.
 	wants := map[string]string{
 		"alone": "ended", "failing": "failed", "before another": "cancelled", "long": "cancelled", "stubborn": "ended",
+		"between attempts": "cancelled", "twice": "cancelled",
 		"in a scope": "cancelled", "in a group": "cancelled",
 	}
 	sdk, err := client.New(client.Config{Endpoint: endpoint, Token: token})
@@ -54,6 +60,7 @@ func TestPublishedServerCancelsDuringALocalActivity(t *testing.T) {
 			var run *client.Handle[string]
 			var lock sync.Mutex
 			var attempts int
+			var asked, cleaned time.Time
 			var seen []string
 			started := make(chan struct{})
 			var registry worker.Registry
@@ -68,6 +75,10 @@ func TestPublishedServerCancelsDuringALocalActivity(t *testing.T) {
 						})
 					case "in a group":
 						_, err = workflow.Parallel(ctx, call(local, in), call(other, in))
+					case "twice":
+						if _, err = call(other, in)(ctx); err == nil {
+							_, err = call(local, in)(ctx)
+						}
 					default:
 						_, err = call(local, in)(ctx)
 						if err == nil && in.Case == "before another" {
@@ -87,6 +98,11 @@ func TestPublishedServerCancelsDuringALocalActivity(t *testing.T) {
 					if outcome != "cancelled" {
 						err = workflow.Sleep(ctx, time.Hour)
 					}
+					if outcome == "cancelled" {
+						if _, failed := call(other, in)(ctx); failed != nil {
+							return "", failed
+						}
+					}
 					if _, failed := workflow.CallActivity(ctx, cleanup, in); failed != nil {
 						return "", failed
 					}
@@ -100,10 +116,13 @@ func TestPublishedServerCancelsDuringALocalActivity(t *testing.T) {
 					if _, err := run.Cancel(ctx, client.CancelOptions{Reason: "enough"}); err != nil {
 						t.Error(err)
 					}
+					lock.Lock()
+					asked = time.Now()
+					lock.Unlock()
 					switch in.Case {
-					case "failing":
+					case "failing", "between attempts":
 						return "", errors.New("no")
-					case "long":
+					case "long", "twice":
 						<-activity.Done()
 						return "", context.Cause(activity)
 					case "stubborn":
@@ -112,7 +131,12 @@ func TestPublishedServerCancelsDuringALocalActivity(t *testing.T) {
 					return "done", nil
 				}),
 				worker.RegisterActivity(&registry, other, func(context.Context, input) (string, error) { return "done", nil }),
-				worker.RegisterActivity(&registry, cleanup, func(context.Context, input) (string, error) { return "clean", nil }),
+				worker.RegisterActivity(&registry, cleanup, func(context.Context, input) (string, error) {
+					lock.Lock()
+					cleaned = time.Now()
+					lock.Unlock()
+					return "clean", nil
+				}),
 			); err != nil {
 				t.Fatal(err)
 			}
@@ -140,7 +164,10 @@ func TestPublishedServerCancelsDuringALocalActivity(t *testing.T) {
 			}
 			lock.Lock()
 			defer lock.Unlock()
-			if recorded := slices.Contains(kinds, "ActivityScheduled") && slices.Index(kinds, "ActivityScheduled") < slices.Index(kinds, "CooperativeCancellationDelivered"); recorded == (name == "long") {
+			if waited := cleaned.Sub(asked); waited > 5*time.Second {
+				t.Errorf("the cleanup started %s after the cancellation", waited)
+			}
+			if recorded := slices.Contains(kinds, "ActivityScheduled") && slices.Index(kinds, "ActivityScheduled") < slices.Index(kinds, "CooperativeCancellationDelivered"); recorded == (name == "long" || name == "between attempts") {
 				t.Errorf("the local activity's outcome is recorded: %t", recorded)
 			}
 			if attempts != 1 || slices.ContainsFunc(seen, func(outcome string) bool { return outcome != want }) {

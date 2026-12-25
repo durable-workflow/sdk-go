@@ -24,8 +24,13 @@ func TestAPollKeepsItsRequestIDUntilItIsAnswered(t *testing.T) {
 		answerReport(200, `{"task":null}`),
 		answerReport(409, `{"reason":"worker_registration_lost_authority"}`),
 		answerReport(200, `{"task":null}`),
+		// The Server leased a task to the lost poll, and then took the worker for gone.
+		loseAnswer,
+		answerReport(200, `{"task":null,"poll_status":"stale_worker_registration"}`),
+		answerReport(200, `{"task":null}`),
+		answerReport(200, `{"task":null}`),
 	}
-	want := []int{0, 1, 1, 1, 1, 2, 3}
+	want := []int{0, 1, 1, 1, 1, 2, 3, 4, 4, 4, 5}
 	for name, poll := range map[string]func(*Registration, context.Context) (bool, error){
 		"activity": (*Registration).RunOneActivity,
 		"workflow": (*Registration).RunOneWorkflow,
@@ -33,6 +38,7 @@ func TestAPollKeepsItsRequestIDUntilItIsAnswered(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var sent []string
+			var stale time.Time
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var body struct {
 					ID string `json:"poll_request_id"`
@@ -42,6 +48,11 @@ func TestAPollKeepsItsRequestIDUntilItIsAnswered(t *testing.T) {
 					t.Error(err)
 				}
 				sent = append(sent, body.ID)
+				if len(sent) == 9 {
+					stale = time.Now()
+				} else if len(sent) == 10 && time.Since(stale) < stalePollDelay {
+					t.Errorf("the next poll came %s after a stale answer", time.Since(stale))
+				}
 				answers[len(sent)-1](w)
 			}))
 			defer server.Close()

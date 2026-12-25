@@ -60,6 +60,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A run goes on if its worker is lost during a local activity that has no attempt left.** The worker that took over
+  couldn't read the recorded failure, so the run stood still, and a cancelled one closed without the rest of its
+  cleanup. The workflow now gets an `ActivityError` whose cause has the type `interrupted`. The activity may have run.
 - **A run goes on when a scope and the scope around it are cancelled and another worker takes over.** The same holds if
   the whole run is cancelled shortly after the scope. Before, the new worker asked for the wrong cancellation. The run
   then stood still, or it ended without its cleanup.
@@ -74,6 +77,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   finished if the workflow returns the error that it got for the run's cancellation or time limit, also wrapped with `%w`.
   **The cancellation of a scope that the workflow cancelled itself counts as a failed cleanup,** and so does a second error
   next to the run's own, for example with `errors.Join`.
+- **A cleanup starts at once if the cancellation stopped a local activity.** The worker gave its workflow task up, and the
+  cleanup waited until the Server offered the task again: up to 10 seconds with Server 3.78.0, up to 15 with 3.79.0. Now
+  the same task delivers the cancellation.
+- **A worker that was frozen for a while doesn't leave an activity waiting.** The Server had given it the activity, the
+  answer got lost, and the worker asked for new work with another ID. The activity started only after 5 minutes. Now the
+  worker asks again with the same ID and gets it.
 - **A query answers after a run's cleanup didn't end before the run's time limit.** It got an error.
 - **`worker.ReplayExport` replays a run that reached its time limit inside a cancellation scope.** It refused the export.
 
