@@ -390,7 +390,8 @@ func (cancel *cancellationReplay) bindGroup(steps []replayStep, groupTimers map[
 		}
 		before := step.resolvedAt != 0 && step.resolvedAt < cancel.request
 		allResolved = allResolved && before
-		if before && step.activity != nil && step.activity.failure != nil {
+		// A settled group waits for its other members when one has failed.
+		if before && step.activity != nil && step.activity.failure != nil && member.policy != groupPolicySettle {
 			return nil, errors.New("workflow cancellation was delivered to a group that had already failed")
 		}
 		switch {
