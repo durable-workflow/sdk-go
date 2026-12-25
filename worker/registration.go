@@ -243,6 +243,9 @@ type Registration struct {
 	refusedTokenTimeout time.Duration
 	// stopping ends when Run begins to stop.
 	stopping context.Context //nolint:containedctx // Reports outlive the poll context but follow its end.
+	// polls keeps the polls open while a stopping worker still runs a task. It is
+	// nil without Run.
+	polls *openPolls
 	// lost holds the outcomes that the Server never took from a stopping worker.
 	lost lostOutcomes
 	// link is the running worker's.

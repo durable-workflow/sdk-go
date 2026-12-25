@@ -96,6 +96,10 @@ func New(registry *Registry, config Config) *Worker {
 // Run serves the queue until stopped or ctx ends. It waits for in-flight
 // reporting before deregistering the worker. A worker can be run once.
 //
+// A stopping worker starts no new poll. While a task still runs, it keeps its
+// open polls: a task that the Server has already sent is done, or given back at
+// once if it is an activity.
+//
 // If the Server no longer knows the worker, for example because it has started
 // with an empty database, the worker registers again. It also does so after the
 // Server heard nothing from it for too long, for example while the computer
@@ -131,6 +135,8 @@ func (w *Worker) Run(ctx context.Context) error {
 		shutdownTimeout = defaultShutdownTimeout
 	}
 	link := newServerLink(w.config)
+	polls, closePolls := newOpenPolls(pollContext)
+	defer closePolls()
 	var earlier []*service
 	for forgotten := 0; ; forgotten++ {
 		registration, err := w.register(pollContext, link)
@@ -142,7 +148,7 @@ func (w *Worker) Run(ctx context.Context) error {
 			drainError = finishServices(earlier)
 			return errors.Join(err, drainError)
 		}
-		registration.link = link
+		registration.link, registration.polls = link, polls
 		registered := time.Now()
 		if len(earlier) == 0 {
 			registration.logStarted(pollContext)
@@ -345,7 +351,10 @@ func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, s
 	abandonActivity := make(chan struct{})
 	stopDrain := context.AfterFunc(ctx, func() {
 		defer close(drainDone)
-		advanceWorkerDrain(finished, shutdownTimeout, cancelTasks, abandonActivity)
+		advanceWorkerDrain(finished, shutdownTimeout, func(cause error) {
+			cancelTasks(cause)
+			r.polls.close()
+		}, abandonActivity)
 	})
 	defer func() {
 		close(finished)

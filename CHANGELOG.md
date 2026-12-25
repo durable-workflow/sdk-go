@@ -46,6 +46,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A stopping worker no longer loses a task that is on its way to it.** The run stood still until the worker had finished
+  its last activity, up to `ShutdownTimeout`, although another worker was ready. Now a stopping worker keeps its open polls
+  while a task still runs. It does what they bring, or gives an activity back at once. When nothing runs any more, it stops
+  as fast as before.
 - **A run says rightly whether its cleanup worked.** A run that reached its time limit inside a cancellation scope closed
   with `timeout_cleanup.outcome: "failed"`, even if its cleanup finished. A cancelled run counted as cleaned up even if the
   cleanup gave up: it cancelled a scope of its own, and the workflow ended with that error. Now the cleanup counts as

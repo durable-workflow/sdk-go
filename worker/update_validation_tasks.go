@@ -78,12 +78,15 @@ func (r *Registration) runOneUpdateValidation(pollContext, taskParent context.Co
 		Task *updateValidationClaim `json:"task"`
 	}
 	start := time.Now()
-	err := r.pollTransport().Request(pollContext, "poll update validation", http.MethodPost, updateValidationPath+"/poll", protocolHeader, workflowTurnsProtocol, request, &response)
+	poll, answered := r.pollRequest(pollContext)
+	err := r.pollTransport().Request(poll, "poll update validation", http.MethodPost, updateValidationPath+"/poll", protocolHeader, workflowTurnsProtocol, request, &response)
+	answered()
 	r.validationPollRequest.answered(err)
 	r.recordPoll(pollContext, "update_validation", start, response.Task != nil, err)
 	if err != nil || response.Task == nil {
 		return false, err
 	}
+	defer r.polls.taken()()
 	task := response.Task
 	if claimed != nil {
 		claimed.validation = task
@@ -92,7 +95,7 @@ func (r *Registration) runOneUpdateValidation(pollContext, taskParent context.Co
 		task.Queue != r.taskQueue || task.Attempt < 1 || task.LeaseOwner != r.workerID || task.Lease.IsZero() {
 		return true, &transport.Error{Operation: "poll update validation", Endpoint: r.http.Endpoint(), Code: "invalid_update_validation_claim"}
 	}
-	if err := pollContext.Err(); err != nil {
+	if err := r.mayStart(pollContext, taskParent); err != nil {
 		return true, err
 	}
 	ctx, cancel := context.WithDeadline(taskParent, task.Lease)

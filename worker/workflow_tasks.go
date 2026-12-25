@@ -154,7 +154,9 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 	}
 	poll.PollRequestID = r.workflowPollRequest.current()
 	pollStart := time.Now()
-	err = r.pollTransport().Request(pollContext, "poll workflow", http.MethodPost, workflowTaskPath+"/poll", protocolHeader, workflowTurnsProtocol, poll, &response, headers...)
+	request, answered := r.pollRequest(pollContext)
+	err = r.pollTransport().Request(request, "poll workflow", http.MethodPost, workflowTaskPath+"/poll", protocolHeader, workflowTurnsProtocol, poll, &response, headers...)
+	answered()
 	r.workflowPollRequest.answered(err)
 	<-r.workflowPoll
 	r.recordPoll(pollContext, "workflow", pollStart, response.Task != nil, err)
@@ -165,6 +167,7 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 	if claim == nil {
 		return false, nil
 	}
+	defer r.polls.taken()()
 	if task != nil {
 		task.workflow = claim
 	}
@@ -172,7 +175,7 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 		claim.LeaseOwner != r.workerID || claim.LeaseExpires.IsZero() {
 		return true, &transport.Error{Operation: "poll workflow", Endpoint: r.http.Endpoint(), Code: "invalid_workflow_claim"}
 	}
-	if err := pollContext.Err(); err != nil {
+	if err := r.mayStart(pollContext, taskParent); err != nil {
 		return true, err
 	}
 
