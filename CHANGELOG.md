@@ -38,6 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A child workflow in `Parallel`, `All`, `AllSettled`, `PrepareChildGroup` or `Select` can have the policy
   `ChildCancellationTryCancel` or `ChildCancellationAbandon`.** Any policy was an error there.
+- **An error of the client says why the Server refused the request.** Before, it had only the reason, for example
+  `HTTP 409 (contract_pending)`. Now its text and `client.Error.Detail` have the Server's message, up to 1,000 characters.
+  The same holds for the errors that a worker logs.
+- **`client.Error.Retryable()`** says whether the Server expects the same request to succeed later.
 - **`CancellationError.CleanupDeadline` is right for a scope with Server 3.79.0, too.** That Server still accepts a scope's
   cancellation if it arrives late, for example after a deployment, and gives the workflow its whole cleanup time from then
   on. The worker asks for the end of that time and reads it. With an earlier Server, nothing changes.

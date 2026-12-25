@@ -347,9 +347,9 @@ func TestUpdateResultKeepsTheContextDeadline(t *testing.T) {
 func TestUpdateRejectionKeepsTheValidatorMessageAndUpdateID(t *testing.T) {
 	const message = "deposit must be positive, got -3"
 	for _, tc := range []struct {
-		name, reply, reason, wantMessage string
-		status                           int
-		wantErrors                       map[string][]string
+		name, reply, reason, wantMessage, wantText string
+		status                                     int
+		wantErrors                                 map[string][]string
 	}{
 		{name: "validator", status: http.StatusUnprocessableEntity, reason: "update_validator_rejected", wantMessage: message,
 			reply: `{"approved":false,"workflow_id":"fixture.invoice","run_id":"run-1","update_name":"approve","update_id":"update-9",
@@ -359,6 +359,10 @@ func TestUpdateRejectionKeepsTheValidatorMessageAndUpdateID(t *testing.T) {
 			reply: `{"workflow_id":"fixture.invoice","run_id":"run-1","update_name":"approve","update_id":"update-9",
 				"update_status":"rejected","outcome":"rejected_unknown_update","reason":"unknown_update",
 				"rejection_reason":"unknown_update","validation_errors":[]}`},
+		{name: "explained by the Server", status: http.StatusNotFound, reason: "unknown_update", wantMessage: "No update has this name.",
+			wantText: ": No update has this name.",
+			reply: `{"workflow_id":"fixture.invoice","run_id":"run-1","update_name":"approve","update_id":"update-9",
+				"update_status":"rejected","reason":"unknown_update","message":"No update has this name."}`},
 		{name: "closed run", status: http.StatusConflict, reason: "run_not_active",
 			reply: `{"workflow_id":"fixture.invoice","run_id":"run-1","update_name":"approve","update_id":"update-9",
 				"update_status":"rejected","outcome":"rejected_not_active","reason":"run_not_active"}`},
@@ -390,7 +394,7 @@ func TestUpdateRejectionKeepsTheValidatorMessageAndUpdateID(t *testing.T) {
 				!reflect.DeepEqual(rejected.ValidationErrors, tc.wantErrors) {
 				t.Fatalf("rejection lost its receipt: %#v", rejected)
 			}
-			if strings.Contains(err.Error(), message) || err.Error() != "workflow update rejected: "+tc.reason {
+			if strings.Contains(err.Error(), message) || err.Error() != "workflow update rejected: "+tc.reason+tc.wantText {
 				t.Fatalf("rejection error text = %q", err.Error())
 			}
 			var refusal *Error

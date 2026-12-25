@@ -75,6 +75,74 @@ func TestClientErrorPreservesHTTPRefusal(t *testing.T) {
 	}
 }
 
+func TestClientErrorHasTheServersMessage(t *testing.T) {
+	const contract = "The workflow run has not bound an update contract yet. Retry after a worker completes its first workflow task."
+	order := dw.Workflow[dw.Unit, string]("order")
+	for name, test := range map[string]struct {
+		status            int
+		body, text        string
+		detail            string
+		retryable, stated bool
+	}{
+		"may try again": {
+			status: 409, body: `{"reason":"contract_pending","retryable":true,"message":"` + contract + `"}`,
+			text: "HTTP 409 (contract_pending): " + contract, detail: contract, retryable: true, stated: true,
+		},
+		"may not try again": {
+			status: 422, body: `{"reason":"validation_failed","retryable":false,"message":"The request ID is too long."}`,
+			text: "HTTP 422 (validation_failed): The request ID is too long.", detail: "The request ID is too long.", stated: true,
+		},
+		"says nothing about it": {
+			status: 404, body: `{"reason":"instance_not_found","message":"Workflow not found."}`,
+			text: "HTTP 404 (instance_not_found): Workflow not found.", detail: "Workflow not found.",
+		},
+		"with the SDK's hint": {
+			status: 401, body: `{"reason":"unauthorized","message":"The token is unknown."}`,
+			text: "HTTP 401 (unauthorized): The token is unknown; the token is missing or wrong", detail: "The token is unknown.",
+		},
+		"the hint alone":   {status: 401, body: `{"reason":"unauthorized"}`, text: "HTTP 401 (unauthorized): the token is missing or wrong"},
+		"without a text":   {status: 400, body: `{"reason":"invalid","message":{"field":"x"}}`, text: "HTTP 400 (invalid)"},
+		"with a long text": {status: 400, body: `{"reason":"invalid","message":"` + strings.Repeat("é", 2000) + `"}`, text: "HTTP 400 (invalid): " + strings.Repeat("é", 1000) + "…", detail: strings.Repeat("é", 1000) + "…"},
+		"from a proxy":     {status: 502, body: "<html>Bad Gateway</html>", text: "HTTP 502 (request_refused)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sdk := newErrorFixtureClient(t, func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: test.status, Body: io.NopCloser(strings.NewReader(test.body))}, nil
+			})
+			handle, err := client.SelectRun[string](sdk, "order-1", "run-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for operation, request := range map[string]func() error{
+				"start workflow": func() error {
+					_, err := client.Start(t.Context(), sdk, order, client.StartOptions{WorkflowID: "order-1", TaskQueue: "orders"}, dw.Unit{})
+					return err
+				},
+				"start workflow update": func() error {
+					_, err := client.StartUpdate(t.Context(), handle, dw.Update[dw.Unit, string]("change"), dw.Unit{}, client.UpdateOptions{})
+					return err
+				},
+				"signal workflow": func() error {
+					return client.Signal(t.Context(), handle, dw.Signal[dw.Unit]("go"), dw.Unit{})
+				},
+			} {
+				err := request()
+				var refusal *client.Error
+				if !errors.As(err, &refusal) {
+					t.Fatalf("%s: no client error: %v", operation, err)
+				}
+				if want := operation + " at https://fixture.invalid: " + test.text; err.Error() != want {
+					t.Errorf("%s: the error is\n%s\nand not\n%s", operation, err, want)
+				}
+				retryable, stated := refusal.Retryable()
+				if refusal.Detail != test.detail || retryable != test.retryable || stated != test.stated {
+					t.Errorf("%s: detail %q, retryable %v, stated %v", operation, refusal.Detail, retryable, stated)
+				}
+			}
+		})
+	}
+}
+
 func TestExternalTransfersReturnClientErrors(t *testing.T) {
 	raw := errors.New("external transfer diagnostic")
 	const capability = `{"schema":"durable-workflow.v2.runtime-external-payload-transport.v1",
