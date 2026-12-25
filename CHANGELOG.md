@@ -55,6 +55,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A run goes on if its worker is lost during a local activity that has no attempt left.** The worker that took over
+  couldn't read the recorded failure, so the run stood still, and a cancelled one closed without the rest of its
+  cleanup. The workflow now gets an `ActivityError` whose cause has the type `interrupted`. The activity may have run.
 - **A run goes on when a scope and the scope around it are cancelled and another worker takes over.** The same holds if
   the whole run is cancelled shortly after the scope. Before, the new worker asked for the wrong cancellation. The run
   then stood still, or it ended without its cleanup.
