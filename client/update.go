@@ -130,7 +130,7 @@ func (err *UpdateFailedError) Error() string { return "workflow update failed" }
 // *UpdateRequestError, so the request ID stays available. It wraps the
 // Server's refusal, so errors.As with *Error still finds the reason code
 // and HTTP status. Message holds the validator's text, which can come from
-// the application; Error doesn't render it.
+// the application, or the Server's explanation. Error renders only the latter.
 type UpdateRejectedError struct {
 	// WorkflowID and RunID identify the run that recorded the rejection.
 	WorkflowID string
@@ -151,12 +151,17 @@ type UpdateRejectedError struct {
 	cause            error
 }
 
-// Error reports the reason without rendering the rejection message.
+// Error reports the reason and the Server's explanation, but not the message
+// of the workflow's validator.
 func (err *UpdateRejectedError) Error() string {
-	if err.Reason == "" {
-		return "workflow update rejected"
+	text := "workflow update rejected"
+	if err.Reason != "" {
+		text += ": " + err.Reason
 	}
-	return "workflow update rejected: " + err.Reason
+	if err.Message != "" && err.Reason != "" && err.Reason != "update_validator_rejected" {
+		text += ": " + err.Message
+	}
+	return text
 }
 
 // Unwrap returns the Server's refusal.

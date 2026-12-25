@@ -25,13 +25,24 @@ type Error struct {
 	StatusCode int
 	// RetryAfterSeconds carries the Server's minimum retry delay when supplied.
 	RetryAfterSeconds int
-	// Detail says why the request got no answer, such as a refused connection,
-	// or how the run that Result waits for ended: with the message of its failure,
-	// or with the reason it was stopped for and the error of a failed cleanup.
+	// Detail is the Server's message about a refusal. If no answer came, it says
+	// why, such as a refused connection. If the run that Result waits for ended
+	// without a result, it has the message of the run's failure, or the reason
+	// it was stopped for and the error of a failed cleanup.
 	Detail string
 	cause  error
 	// unanswered says that repeating the read can help.
 	unanswered bool
+	retryable  *bool
+}
+
+// Retryable reports whether the Server says that the same request can succeed
+// later. stated is false if it says nothing about that, or didn't answer.
+func (err *Error) Retryable() (retryable, stated bool) {
+	if err.retryable == nil {
+		return false, false
+	}
+	return *err.retryable, true
 }
 
 func (err *Error) Error() string {
@@ -54,11 +65,15 @@ func init() {
 }
 
 func publicError(source *transport.Error, cause error) *Error {
-	return &Error{
+	failure := &Error{
 		Operation: source.Operation, Endpoint: source.Endpoint, Code: source.Code,
 		StatusCode: source.StatusCode, RetryAfterSeconds: source.RetryAfterSeconds, Detail: source.Detail, cause: cause,
 		unanswered: source.Unanswered(),
 	}
+	if retryable, stated := source.Retryable(); stated {
+		failure.retryable = &retryable
+	}
+	return failure
 }
 
 // clientError keeps only the SDK fields and a context cause of an HTTP failure.

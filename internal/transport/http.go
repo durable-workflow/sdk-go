@@ -163,7 +163,7 @@ type Error struct {
 	// RetryAfterSeconds carries the Server's minimum retry delay when supplied.
 	RetryAfterSeconds int
 	// Detail says why a request got no answer, such as a refused connection,
-	// or which SDK release the Server asks for.
+	// or has the Server's message about a refusal.
 	Detail    string
 	retryable *bool
 	cause     error
@@ -209,15 +209,33 @@ func Describe(operation, endpoint, code, detail string, status int) string {
 	if detail != "" {
 		text += ": " + detail
 	}
+	hint, mark := "", ": "
+	if detail != "" {
+		mark = "; "
+	}
 	switch {
 	case status == http.StatusUnauthorized:
-		text += ": the token is missing or wrong"
+		hint = "the token is missing or wrong"
 	case code == "instance_already_started":
-		text += ": a run with this workflow ID exists; use another ID, or client.DuplicatePolicyUseExisting to join an open run"
+		hint = "a run with this workflow ID exists; use another ID, or client.DuplicatePolicyUseExisting to join an open run"
 	case code == "request_failed" && status == 0:
-		text += "; is the Server running there?"
+		hint, mark = "is the Server running there?", "; "
+	}
+	if hint != "" {
+		text = strings.TrimSuffix(text, ".") + mark + hint
 	}
 	return text
+}
+
+// maxDetailRunes is how much of a Server's message an error repeats.
+const maxDetailRunes = 1000
+
+func shorten(message string) string {
+	message = strings.TrimSpace(message)
+	if runes := []rune(message); len(runes) > maxDetailRunes {
+		return string(runes[:maxDetailRunes]) + "…"
+	}
+	return message
 }
 
 // failureDetail names a network failure. It leaves out other causes, because
@@ -490,9 +508,9 @@ func (c *HTTP) decodeResponse(operation, method, path string, status int, reply 
 			case refusal.Code != "":
 				failure.Code = refusal.Code
 			}
-			if failure.Code == "worker_sdk_too_old" {
-				// The Server names the release to upgrade to.
-				_ = json.Unmarshal(refusal.Message, &failure.Detail)
+			var message string
+			if json.Unmarshal(refusal.Message, &message) == nil {
+				failure.Detail = shorten(message)
 			}
 			if receiver, ok := output.(interface{ DecodeRefusal(int, []byte) }); ok {
 				receiver.DecodeRefusal(status, body)
