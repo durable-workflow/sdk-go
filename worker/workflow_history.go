@@ -802,6 +802,10 @@ func recordedActivityFailure(event historyEvent, payload stepEvent, reader repla
 	return failure, nil
 }
 
+// unreportedFailure is the type of a failure that the Server recorded without
+// one, because the worker was lost before it could report the outcome.
+const unreportedFailure = "interrupted"
+
 func recordedApplicationFailure(event historyEvent, payload stepEvent, operation string, reader replayPayloadReader) (*dw.ApplicationError, error) {
 	kind := payload.ExceptionType
 	if kind == "" {
@@ -810,8 +814,14 @@ func recordedApplicationFailure(event historyEvent, payload stepEvent, operation
 	if kind == "" {
 		kind = payload.ExceptionClass
 	}
-	if kind == "" || payload.Message == "" {
-		return nil, errors.New(operation + " failure is missing its recorded classification or message")
+	if payload.Message == "" {
+		return nil, errors.New(operation + " failure is missing its recorded message")
+	}
+	if kind == "" {
+		// The Server records no type if nobody reported the failure: the worker
+		// was lost during a local activity that had no attempt left. The
+		// workflow has to learn of it, or its run stands still.
+		kind = unreportedFailure
 	}
 	var details any
 	if raw := payload.Exception.Details; len(raw) != 0 && !bytes.Equal(raw, []byte("null")) {
