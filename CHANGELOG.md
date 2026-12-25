@@ -29,7 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cancellation if it arrives late, for example after a deployment, and gives the workflow its whole cleanup time from then
   on. The worker asks for the end of that time and reads it. With an earlier Server, nothing changes.
   **Update all workers of a task queue together:** an earlier SDK takes a date up to one year away for the deadline when it
-  replays such a run. That replay fails if the workflow started a timer with the remaining time.
+  replays such a run. A timer that the run has already started keeps its length. But the run can stand still if its next
+  step depends on the remaining time.
 
 ### Fixed
 
