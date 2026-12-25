@@ -5,7 +5,7 @@ go 1.27
 require (
 	go.durable-workflow.com/sdk v1.27.0
 	go.durable-workflow.com/sdk/workflowtest v1.19.23
-	go.laravel.com v0.4.0
+	go.laravel.com v0.5.0
 )
 
 require (

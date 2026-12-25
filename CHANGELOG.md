@@ -33,6 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     and the child's cleanup takes longer than the scope's. Server 3.79.0 fixes it.
 - The error for a timer or a condition with an impossible option names the value, for example "timer duration must be whole
   seconds from 1s, not 1.5s". As before, the run waits until the workflow's code is corrected.
+- **The Laravel Go integration requires Laravel Go v0.5.0** (`go.laravel.com`, was v0.4.0). Two method signatures change
+  there: `Mailable.Build` and `Notification.Messages` now take a `ctx`. Its
+  [upgrade guide](https://github.com/laravel/go-framework/blob/v0.5.0/docs/upgrade.md#mailables-and-notifications-receive-the-context)
+  shows the change.
 
 ### Added
 
