@@ -56,6 +56,10 @@ type scopeRequestRecord struct {
 	id    string
 	event int
 	cause workflow.CancellationError
+	// runs are the requests of whole runs that this one comes from: of this
+	// run, and before that of its parents. A scope that the workflow cancelled
+	// itself has none.
+	runs []string
 }
 
 type scopeBoundaryRecord struct {
@@ -101,6 +105,8 @@ type scopeEventPayload struct {
 	} `json:"descendant_members"`
 	Waits       json.RawMessage `json:"wait_members"`
 	Preparation string          `json:"preparation_history_event_id"`
+	// CleanupEnds is when the scope's cleanup time ends. Only a delivery always has it, and only from Server 3.79.0 on.
+	CleanupEnds *time.Time `json:"cleanup_ends_at"`
 }
 
 type scopedContext struct {
@@ -210,8 +216,14 @@ func readScopeRequest(payload scopeEventPayload, event historyEvent) (*scopeRequ
 	if deadline.IsZero() {
 		deadline = context.Root.Deadline
 	}
+	var runs []string
+	for _, entry := range context.Lineage {
+		if entry.ScopeID == rootScope {
+			runs = append(runs, entry.RequestID)
+		}
+	}
 	return &scopeRequestRecord{
-		id: payload.RequestID, event: event.Sequence,
+		id: payload.RequestID, event: event.Sequence, runs: runs,
 		cause: workflow.CancellationError{
 			ScopeID: payload.ScopeID, RequestID: context.Root.RequestID, Reason: context.Root.Reason,
 			RequestedAt: context.Root.RequestedAt, CleanupDeadline: deadline, Cause: workflow.CancellationRequested,
@@ -259,6 +271,10 @@ func (scopes *scopeHistory) boundary(scope *scopeRecord, payload scopeEventPaylo
 	if scope.prepared == nil || scope.delivered != nil || scope.prepared.cancellationBoundary != boundary ||
 		payload.Preparation != scope.prepared.eventID || event.Sequence <= scope.prepared.event {
 		return invalidScopeHistory("a scope delivery does not follow its preparation")
+	}
+	if payload.CleanupEnds != nil {
+		// The request's deadline is then far away, so that a late delivery is still accepted.
+		scope.request.cause.CleanupDeadline = *payload.CleanupEnds
 	}
 	scope.delivered = record
 	return nil

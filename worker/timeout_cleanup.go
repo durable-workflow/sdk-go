@@ -78,8 +78,14 @@ func readTimeoutCleanupReplay(bundle *exportedHistoryBundle, history []historyEv
 	if err != nil {
 		return nil, "", err
 	}
-	if cancel == nil || cancel.cause.Cause != workflow.CancellationTimeout || cancel.delivery == 0 ||
-		terminal.Sequence <= cancel.delivery || terminal.Recorded.Before(cancel.at) {
+	if cancel == nil || cancel.cause.Cause != workflow.CancellationTimeout {
+		return nil, "", errors.New("timed out workflow history is missing its timeout cleanup request")
+	}
+	delivery, at := cancel.delivery, cancel.at
+	if delivery == 0 {
+		delivery, _, _, at = deliveryInScope(history, cancel.cause.RequestID)
+	}
+	if delivery == 0 || terminal.Sequence <= delivery || terminal.Recorded.Before(at) {
 		return nil, "", errors.New("timed out workflow history is missing its timeout cleanup delivery")
 	}
 	// Native records the outcome's deadline in whole seconds.
@@ -93,9 +99,10 @@ func readTimeoutCleanupReplay(bundle *exportedHistoryBundle, history []historyEv
 // cleanup outcome. A completed cleanup returned the delivered cancellation
 // or a result; a failed one returned another error.
 func matchTimeoutCleanupReplay(replayed replayResult, cancel *cancellationReplay, outcome string, sequence int, source workflowcontext.Source) error {
-	failed := replayed.err != nil && replayed.workflowReturnedError && !errors.Is(replayed.err, cancel.cause)
+	failed := replayed.workflowReturnedError && !onlyCancelled(replayed.err, anyCancellation)
 	if outcome == timeoutCleanupFailed {
-		if replayed.workflowReturnedError && !onlyCancelled(replayed.err) {
+		// SDK v1.27.0 reported every cleanup after a scope as failed.
+		if replayed.workflowReturnedError && (!replayed.interrupted || cancel.delivery == 0) {
 			return nil
 		}
 		if replayed.err != nil && !replayed.workflowReturnedError {
@@ -109,6 +116,18 @@ func matchTimeoutCleanupReplay(replayed replayResult, cancel *cancellationReplay
 			"recorded_command_mismatch", "workflow failed the timeout cleanup that its history records as completed", source)
 	}
 	return matchCancelledReplay(replayed, cancel, sequence, source)
+}
+
+// endedTimeoutCleanup reports whether the workflow itself ended the run in its
+// timeout cleanup. Otherwise the Server closed the run.
+func endedTimeoutCleanup(timedOut json.RawMessage) bool {
+	var closed struct {
+		Cleanup struct {
+			Outcome string `json:"outcome"`
+		} `json:"timeout_cleanup"`
+	}
+	outcome := &closed.Cleanup.Outcome
+	return json.Unmarshal(timedOut, &closed) == nil && (*outcome == timeoutCleanupCompleted || *outcome == timeoutCleanupFailed)
 }
 
 // errTimedOutByServer marks a hard timeout, or timeout cleanup that expired

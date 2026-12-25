@@ -166,7 +166,11 @@ func (r *Registration) callScopeRoute(ctx context.Context, path string, claim *w
 			Span      int    `json:"sequence_span"`
 			Operation *int   `json:"operation_sequence"`
 			Members   int    `json:"operation_sequence_span"`
-		}{claim.workflowFence, intent.scopeID, intent.requestID, intent.boundary.Operation, intent.boundary.Kind, 1, nil, 1}
+			// AcceptsCleanupEnds asks a Server from 3.79.0 on to record when the cleanup time ends.
+			AcceptsCleanupEnds bool `json:"accepts_cleanup_ends_at"`
+		}{
+			claim.workflowFence, intent.scopeID, intent.requestID, intent.boundary.Operation, intent.boundary.Kind, 1, nil, 1, true,
+		}
 	}
 	route := path + "/cancellation-scopes/" + intent.route
 	deadline := claim.LeaseExpires.Add(-5 * time.Second)

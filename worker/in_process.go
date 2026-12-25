@@ -203,7 +203,11 @@ func (run *inProcessRun) execute(workflowType, arguments string, budget *int) (n
 		if replayed.err != nil {
 			closed = true
 			if run.delivered {
-				if err := run.recordCancelled(replayed.err); err != nil {
+				cleanup := replayed.err
+				if replayed.interrupted {
+					cleanup = nil
+				}
+				if err := run.recordCancelled(cleanup); err != nil {
 					return nil, outcome, err
 				}
 				outcome.export, err = run.export(workflowType, startedAt, arguments, "", nil)

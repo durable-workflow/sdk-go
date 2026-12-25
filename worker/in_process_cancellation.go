@@ -137,11 +137,12 @@ func (run *inProcessRun) stopChild(step *inProcessStep) error {
 	}))
 }
 
-// recordCancelled closes the run after its cleanup, which returned err.
+// recordCancelled closes the run after its cleanup. err is what the workflow
+// returned, unless that was the run's own cancellation.
 func (run *inProcessRun) recordCancelled(err error) error {
 	reason, outcome, message := "cancelled", "completed", "Workflow cancelled: Cooperative cancellation completed."
 	var failed map[string]any
-	if err != nil && !onlyCancelled(err) {
+	if err != nil {
 		failure := workflowRunFailure(err)
 		reason, outcome, message = "cleanup_failed", cleanupFailed, "Workflow cancelled: "+run.cancellation["reason"].(string)+" (The cleanup failed: "+failure.Type+": "+failure.Message+")"
 		failed = map[string]any{"type": failure.Type, "message": failure.Message}
