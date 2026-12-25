@@ -98,7 +98,7 @@ func TestChildOptionsCommand(t *testing.T) {
 		options workflow.ChildWorkflowOptions
 		want    string
 	}{
-		"defaults": {want: `{"type":"start_child_workflow","sequence":1,"workflow_type":"fixture.dev-server-child-options.child","arguments":` + childOptionsArguments + `}`},
+		"defaults": {want: `{"cancellation_policy":"try_cancel","type":"start_child_workflow","sequence":1,"workflow_type":"fixture.dev-server-child-options.child","arguments":` + childOptionsArguments + `}`},
 		"all options": {
 			options: workflow.ChildWorkflowOptions{
 				WorkflowID: "child-1", TaskQueue: "children",
@@ -107,7 +107,7 @@ func TestChildOptionsCommand(t *testing.T) {
 			},
 			want: `{"execution_timeout_seconds":60,"run_timeout_seconds":30,"timeout_cleanup_seconds":10,"queue":"children",` +
 				`"retry_policy":{"max_attempts":3,"backoff_seconds":[1,5],"non_retryable_error_types":["Invalid"]},` +
-				`"type":"start_child_workflow","sequence":1,"workflow_type":"fixture.dev-server-child-options.child",` +
+				`"cancellation_policy":"try_cancel","type":"start_child_workflow","sequence":1,"workflow_type":"fixture.dev-server-child-options.child",` +
 				`"arguments":` + childOptionsArguments + `,"workflow_id":"child-1"}`,
 		},
 	} {

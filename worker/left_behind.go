@@ -21,8 +21,16 @@ func (step replayStep) leftBehind() bool {
 
 // settledByRunCancellation reports an event of a child that the workflow left
 // behind at its cancellation. The workflow sees the cancellation at that call
-// instead, so nothing reads the child's own outcome.
+// instead, so nothing reads the child's own outcome. If the workflow waited for
+// the child in a race, the Server also records then that the child won it.
 func settledByRunCancellation(event historyEvent, steps []replayStep) bool {
+	if event.Kind == "SelectionResolved" {
+		var race struct {
+			Base int `json:"selection_group_base_sequence"`
+		}
+		return json.Unmarshal(event.Payload, &race) == nil && race.Base >= 1 && race.Base <= len(steps) &&
+			steps[race.Base-1].selectionHistory != nil && steps[race.Base-1].cancellation != nil
+	}
 	if event.Kind != "ChildRunStarted" && !isChildTerminalEvent(event.Kind) {
 		return false
 	}

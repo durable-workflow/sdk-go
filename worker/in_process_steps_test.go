@@ -230,6 +230,28 @@ func TestInProcessParallel(t *testing.T) {
 	}
 }
 
+// The first failure cancels the other children, except one that goes on.
+func TestInProcessGroupCancelsItsChildren(t *testing.T) {
+	for policy, stops := range map[workflow.ChildCancellationPolicy]int{"": 1, workflow.ChildCancellationTryCancel: 1, workflow.ChildCancellationAbandon: 0} {
+		run, err := runSteps(t, func(ctx workflow.Context, _ number) (string, error) {
+			_, err := workflow.ParallelWithOptions(ctx, workflow.ParallelOptions{FailurePolicy: workflow.ParallelCancelRemaining},
+				func(ctx workflow.Context) (int, error) { return workflow.CallActivity(ctx, stepActivity, number{-1}) },
+				func(ctx workflow.Context) (int, error) {
+					return workflow.CallChildWorkflowWithOptions(ctx, stepChild, number{1}, workflow.ChildWorkflowOptions{CancellationPolicy: policy})
+				})
+			var failed *dw.ActivityError
+			if !errors.As(err, &failed) {
+				return "", fmt.Errorf("got %w", err)
+			}
+			return "went on", workflow.Sleep(ctx, time.Minute)
+		}, worker.InProcessNeverFinishes(stepChild))
+		wantResult(t, run, err, "went on")
+		if got := strings.Count(fmt.Sprint(kinds(run.History)), "ChildCancellationRequested"); got != stops {
+			t.Errorf("%q: %d children were cancelled, not %d", policy, got, stops)
+		}
+	}
+}
+
 func TestInProcessSelect(t *testing.T) {
 	race := func(first func() workflow.Awaitable, wait time.Duration) func(workflow.Context, number) (string, error) {
 		return func(ctx workflow.Context, _ number) (string, error) {
@@ -350,6 +372,19 @@ func TestInProcessCancellation(t *testing.T) {
 		"parallel": func(ctx workflow.Context) error {
 			_, err := workflow.Parallel(ctx, func(ctx workflow.Context) (int, error) { return workflow.CallActivity(ctx, stepSlow, number{1}) },
 				func(ctx workflow.Context) (int, error) { return 0, workflow.Sleep(ctx, 24*time.Hour) })
+			return err
+		},
+		"children in a group": func(ctx workflow.Context) error {
+			child := func(ctx workflow.Context) (int, error) { return workflow.CallChildWorkflow(ctx, stepChild, number{1}) }
+			_, err := workflow.Parallel(ctx, child, child)
+			return err
+		},
+		"a child in a race": func(ctx workflow.Context) error {
+			child, err := workflow.PrepareChildWorkflow(stepChild, number{1})
+			if err != nil {
+				return err
+			}
+			_, err = workflow.Select(ctx, child, workflow.PrepareTimer(24*time.Hour))
 			return err
 		},
 		"select": func(ctx workflow.Context) error {

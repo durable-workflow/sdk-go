@@ -474,7 +474,7 @@ func (run *inProcessRun) end(step *inProcessStep) (bool, error) {
 	return true, run.cancelRemaining(step)
 }
 
-// cancelRemaining stops the open activities and timers of a group with that
+// cancelRemaining stops the open activities, timers and children of a group with that
 // policy after its first failure. The failure is the last event.
 func (run *inProcessRun) cancelRemaining(failed *inProcessStep) error {
 	group := failed.command.parallelGroup
@@ -498,6 +498,17 @@ func (run *inProcessRun) cancelRemaining(failed *inProcessStep) error {
 			step.record["status"], step.record["closed_at"] = "cancelled", run.now
 		case "start_timer":
 			step.timer["status"] = "cancelled"
+		case "start_child_workflow":
+			if childPolicy(step.command.CancellationPolicy) == "abandon" {
+				continue
+			}
+			delete(run.open, sequence)
+			if err := run.stopChild(step, outer.ID, run.now.Add(inProcessCleanup), func(kind string, fields map[string]any) error {
+				return run.record(kind, run.now, with(step.fields, with(fields, map[string]any{"parallel_group_cancellation": cause})))
+			}); err != nil {
+				return err
+			}
+			continue
 		default:
 			continue
 		}

@@ -438,6 +438,12 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 				return nil, nil, err
 			}
 		case "ChildCancellationRequested", "ChildCancellationResolved":
+			if payload.GroupCancellation.Schema != "" {
+				if err := recordGroupSiblingCancellation(event, payload, steps); err != nil {
+					return nil, nil, err
+				}
+				continue
+			}
 			if err := recordChildCancellation(event, payload.Index, steps, options.cancellation); err != nil {
 				return nil, nil, err
 			}

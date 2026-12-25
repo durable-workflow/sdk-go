@@ -163,9 +163,13 @@ func recordStart[In, Out any](ref dw.WorkflowRef[In, Out], input In) func(*recor
 
 const recordedVersion = "3.77.1"
 
-// recordedPath is a history that TestRecordHistories recorded.
+// recordedPath is a history that TestRecordHistories recorded. Those of the cancelled children are from Server 3.78.0.
 func recordedPath(name string) string {
-	return filepath.Join("testdata", "native-"+recordedVersion, name+".json")
+	version := recordedVersion
+	if strings.HasPrefix(name, "kids-") {
+		version = "3.78.0"
+	}
+	return filepath.Join("testdata", "native-"+version, name+".json")
 }
 
 func recordedExport(t *testing.T, name string) []byte {
@@ -369,6 +373,10 @@ func TestRecordHistories(t *testing.T) {
 			r.until("WorkflowCancelled")
 		}, "ActivityCancellationAcknowledged"}
 	}
+
+	kidsStories(func(name string, start, drive func(*recording), ends string) {
+		stories[name] = story{kidsRegistry, start, drive, ends}
+	})
 
 	for _, name := range sortedNames(stories) {
 		if only := os.Getenv("DW_RECORD_ONLY"); only != "" && !strings.Contains(name, only) {

@@ -116,8 +116,8 @@ func (r *workflowReplay) startParallelBranch(parent workflowcontext.Context, cal
 			if err := beginWait(); err != nil {
 				return err
 			}
-			if options.CancellationPolicy != "" {
-				invalid = errors.New("parallel child workflows do not support explicit cancellation policies")
+			if options.CancellationPolicy == "wait_cancellation_completed" {
+				invalid = errGroupedChildWait
 				return invalid
 			}
 			command := childWorkflowCommand(name, arguments, options, source)

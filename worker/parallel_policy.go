@@ -37,18 +37,34 @@ func recordGroupSiblingCancellation(event historyEvent, payload stepEvent, steps
 	step := &steps[payload.Index-1]
 	group := step.parallelBarrier
 	kind := "activity"
-	if event.Kind == "TimerCancelled" {
+	switch event.Kind {
+	case "TimerCancelled":
 		kind = "timer"
+	case "ChildCancellationRequested", "ChildCancellationResolved":
+		kind = "child"
 	}
 	member, err := payload.parallelGroup.barrier(payload.Index, kind)
 	if err != nil || group.base == 0 || member != group || group.policy != groupPolicyCancelRemaining ||
-		len(steps)-group.base+1 < group.size || step.resolvedAt != 0 || step.groupCancelled || stepLeafKind(*step) != kind {
+		len(steps)-group.base+1 < group.size || stepLeafKind(*step) != kind ||
+		event.Kind != "ChildCancellationResolved" && (step.resolvedAt != 0 || step.groupCancelled) {
 		return invalid
 	}
 	outcome := barrierOutcome(steps[group.base-1 : group.base-1+group.size])
 	if !outcome.failed || outcome.sequence != cause.FailureSequence || outcome.member != *cause.FailedMember ||
 		event.Sequence <= outcome.sequence || outcome.member == group.index {
 		return invalid
+	}
+	if kind == "child" {
+		marker, err := step.childCancellation(event)
+		if err != nil {
+			return err
+		}
+		if marker.ParentRequest == "" || marker.RootRequest == "" {
+			return invalid
+		}
+		// The child ends later, and the workflow doesn't wait for it.
+		step.groupCancelled = true
+		return step.recordChildStop(event, marker, outcome.sequence)
 	}
 	if kind == "activity" {
 		if step.activity.stop != nil || payload.ActivityID != step.id || payload.Activity != step.activity.name {
