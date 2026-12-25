@@ -62,11 +62,25 @@ var errScopeWaiting = errors.New("cancellation scope delivery waits for its memb
 func (r *Registration) replayScopes(ctx context.Context, path string, claim *workflowClaim, history workflowHistoryPage,
 	cancel *cancellationReplay, local *localActivities, replay func(workflowHistoryPage, *cancellationReplay) (replayResult, bool),
 ) (replayResult, bool) {
+	// asCancelled goes on with the run's cancellation, which arrived during this
+	// claim. The claim delivers it, as a new claim would.
+	asCancelled := func(request json.RawMessage) (replayResult, bool) {
+		claim.Cancellation = request
+		return r.replayCancellationClaim(ctx, path, claim, history,
+			func(history workflowHistoryPage, cancel *cancellationReplay) (replayResult, bool) {
+				return r.replayScopes(ctx, path, claim, history, cancel, local, replay)
+			})
+	}
+	stopped := func() (replayResult, bool) {
+		request := local.request
+		local.request = nil
+		return asCancelled(request)
+	}
 	result, abandoned := replay(history, cancel)
 	scopeCalls, preparedCalls := 0, 0
 	for (result.scopeIntent != nil || result.preparedIntent != nil) && !abandoned {
 		if result.err != nil {
-			return result, abandoned
+			break
 		}
 		var refreshed workflowHistoryPage
 		var err error
@@ -96,6 +110,9 @@ func (r *Registration) replayScopes(ctx context.Context, path string, claim *wor
 			// Native completed the claim when it scheduled the retry.
 			return replayResult{skipReport: true}, false
 		}
+		if errors.Is(err, errLocalCancelled) {
+			return stopped()
+		}
 		if errors.Is(err, errLocalClaimLost) {
 			// The Server's repair reclaims the task; report nothing.
 			return replayResult{err: err, skipReport: true}, false
@@ -114,13 +131,12 @@ func (r *Registration) replayScopes(ctx context.Context, path string, claim *wor
 			if err != nil {
 				return replayResult{err: err, skipReport: true}, false
 			}
-			claim.Cancellation = observation
-			return r.replayCancellationClaim(ctx, path, claim, history,
-				func(history workflowHistoryPage, cancel *cancellationReplay) (replayResult, bool) {
-					return r.replayScopes(ctx, path, claim, history, cancel, local, replay)
-				})
+			return asCancelled(observation)
 		}
 		result, abandoned = replay(history, cancel)
+	}
+	if errors.Is(result.err, errLocalCancelled) && !abandoned {
+		return stopped()
 	}
 	return result, abandoned
 }

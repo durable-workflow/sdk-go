@@ -114,7 +114,8 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 		poll.RegistrationToken = r.token
 	}
 	var response struct {
-		Task *activityClaim `json:"task"`
+		Task   *activityClaim `json:"task"`
+		Status string         `json:"poll_status"`
 	}
 	if err := enterSlot(pollContext, r.activityPoll); err != nil {
 		return false, err
@@ -124,7 +125,7 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	request, answered := r.pollRequest(pollContext)
 	err = r.pollTransport().Request(request, "poll activity", http.MethodPost, "/api/worker/activity-tasks/poll", protocolHeader, protocolVersion, poll, &response, headers...)
 	answered()
-	r.activityPollRequest.answered(err)
+	r.activityPollRequest.answered(err, response.Status)
 	<-r.activityPoll
 	r.recordPoll(pollContext, "activity", pollStart, response.Task != nil, err)
 	if err != nil {
@@ -132,6 +133,7 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	}
 	claim := response.Task
 	if claim == nil {
+		waitWhileStale(pollContext, response.Status)
 		return false, nil
 	}
 	defer r.polls.taken()()
