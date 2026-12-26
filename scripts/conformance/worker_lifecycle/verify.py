@@ -21,8 +21,8 @@ CONTRACT_FILES = {
 }
 NATIVE = {
     "name": "durable-workflow/server",
-    "version": "3.77.1",
-    "sha256": "a0e0a16f07e90571d69612c1c95263dcded04e0beee32802dc919485889fe418",
+    "version": "3.80.0",
+    "sha256": "8155f760d486f924efc438c82548c57f69966dcf3ae0ce2cbcb2f8450e869a37",
 }
 CASES = (
     "cancellation_latency",
