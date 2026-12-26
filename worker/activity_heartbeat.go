@@ -158,7 +158,7 @@ func (r *Registration) sendActivityHeartbeat(ctx context.Context, claim *activit
 		}
 		if *receipt.CanContinue && *receipt.HeartbeatRecorded && !receipt.CancelRequested &&
 			!receipt.LastRecorded.IsZero() && receipt.LeaseExpires.After(receipt.LastRecorded) {
-			return receipt.LeaseExpires, activityStop{}, nil
+			return claim.local(receipt.LeaseExpires), activityStop{}, nil
 		}
 	}
 	err := errors.Join(ErrActivityWorkerLost, &transport.Error{
