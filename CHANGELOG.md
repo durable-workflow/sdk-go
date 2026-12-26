@@ -21,12 +21,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A worker takes the activities of a cleanup also if its clock is ahead of the Server's.** The Server reserves an
+  activity for a worker, which then confirms it. In a cancelled run that reservation can be as short as a few seconds
+  from Server 3.81.0 on. A worker whose clock was further ahead than that took it for expired and never ran the
+  activity. Now it counts from when the Server's answer arrives. The same goes for the activity's lease and deadlines.
 - **A run that is cancelled while the worker opens a cancellation scope no longer loses that task.** On a worker without
   `LocalActivities`, the task failed with `workflow history event "CooperativeCancellationRequested" is unsupported by
   sequential replay`. The Server sent it again after a second or more, and the cleanup had less time.
 - **A cancelled run goes on when its child is still open at the end of the wait.** Server 3.81.0 limits how long a
   cancellation waits for a child with `workflow.ChildCancellationWaitForCompletion`. The run then gets its cancellation
   although the child hasn't ended. The replay refused that history, so the run stood still and its cleanup didn't start.
+- **A worker no longer ends after it was away for a while,** for example because its machine was asleep. If the Server
+  had given it a task meanwhile and the answer got lost, the next poll was refused with `poll_cached_task_expired`, and
+  the worker's `Run` returned that error. Now it goes on.
 
 ## [1.28.1] - 2026-12-26
 

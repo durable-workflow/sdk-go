@@ -32,8 +32,8 @@ type deliveryServer struct {
 	t *testing.T
 	// arguments is the poll's arguments member; binary "sent" when nil.
 	arguments json.RawMessage
-	// expires is the provisional lease expiry.
-	expires time.Time
+	// expires is the provisional lease expiry, and serverTime the time of the answer, if it names one.
+	expires, serverTime time.Time
 	// admit answers each admit request in turn; a missing answer grants.
 	admit   []func(w http.ResponseWriter)
 	release func(w http.ResponseWriter)
@@ -75,11 +75,15 @@ func (s *deliveryServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			arguments, _ = json.Marshal(avroEnvelope{Codec: "avro", Blob: blob})
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"task": map[string]any{
+		answer := map[string]any{"task": map[string]any{
 			"task_id": "task-1", "activity_attempt_id": deliveryAttempt, "lease_owner": "owner",
 			"attempt_number": 1, "lease_expires_at": s.expires, "activity_type": "example.echo",
 			"payload_codec": "avro", "admission_required": true, "arguments": arguments,
-		}})
+		}}
+		if !s.serverTime.IsZero() {
+			answer["server_time"] = s.serverTime
+		}
+		_ = json.NewEncoder(w).Encode(answer)
 		if s.polled != nil {
 			s.polled()
 		}
@@ -311,6 +315,23 @@ func TestExpiredReservationIsLeftToTheServer(t *testing.T) {
 	}
 	if len(fake.bodies(deliveryTaskPath+"/admit"))+len(fake.bodies(deliveryTaskPath+"/release")) != 0 {
 		t.Fatal("the worker settled an expired reservation")
+	}
+}
+
+// The Server gives a reservation of 5 seconds, and this machine's clock is 10 seconds ahead of its own.
+func TestAClockAheadOfTheServersDoesNotEndTheReservation(t *testing.T) {
+	t.Parallel()
+	const ahead = 10 * time.Second
+	fake := &deliveryServer{serverTime: time.Now().Add(-ahead), expires: time.Now().Add(5*time.Second - ahead)}
+	fake.grant = map[string]any{
+		"lease_expires_at": time.Now().Add(15*time.Second - ahead),
+		"deadlines":        map[string]any{"start_to_close": time.Now().Add(9*time.Second - ahead)},
+	}
+	server := fake.start(t)
+	var callbacks atomic.Int32
+	worked, err := deliveryRegistration(t, server, &callbacks).RunOneActivity(t.Context())
+	if !worked || err != nil || callbacks.Load() != 1 || len(fake.bodies(deliveryTaskPath+"/complete")) != 1 {
+		t.Fatalf("worked=%t err=%v callbacks=%d", worked, err, callbacks.Load())
 	}
 }
 

@@ -111,7 +111,7 @@ func (r *Registration) settleActivityDelivery(pollContext, taskContext context.C
 	}
 	// Admission started the attempt's clocks; the grant replaces the
 	// provisional lease and deadlines.
-	claim.LeaseExpires, claim.Deadlines = receipt.LeaseExpires, deadlines
+	claim.grant(receipt.LeaseExpires, deadlines)
 	return nil
 }
 
