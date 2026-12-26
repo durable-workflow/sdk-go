@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A cleanup around a cancellation scope runs when the whole run is cancelled, also without a shielded scope**
+  ([.github#904](https://github.com/durable-workflow/.github/issues/904)). The run's cancellation now arrives where the
+  scope's `*workflow.CancellationError` leaves the outermost scope. Before, it interrupted the next step, so the first step
+  of the cleanup never started. Code that handles the error and goes on isn't interrupted any more: check the new field
+  `RunCancelled` of the error first. This needs the Server version that accepts the new place. A run that was cancelled in
+  a scope before the upgrade may fail its replay as non-deterministic.
 - **The Laravel Go integration requires Laravel Go v0.5.0** (`go.laravel.com`, was v0.4.0). Two method signatures change
   there: `Mailable.Build` and `Notification.Messages` now take a `ctx`. Its
   [upgrade guide](https://github.com/laravel/go-framework/blob/v0.5.0/docs/upgrade.md#mailables-and-notifications-receive-the-context)

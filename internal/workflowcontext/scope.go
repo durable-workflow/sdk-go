@@ -28,6 +28,9 @@ type ScopeRuntime struct {
 	// Open records or replays a scope opening under parent. A replay sets
 	// shielded to what history records.
 	Open func(parent string, shielded *bool, source Source) (string, error)
+	// Leave ends the body of a scope with the error that it returned. An
+	// error means that the workflow can't go on in this task.
+	Leave func(err error, source Source) error
 	// Request records or replays a scope cancellation request.
 	Request func(scopeID string, request ScopeRequest, source Source) error
 	// Enter names the scope of the operation about to run.
@@ -69,6 +72,14 @@ func OpenScope(ctx Context, shielded bool, source Source) (Context, *Scope, erro
 	scope := &Scope{ID: id, Shielded: shielded, Parent: parent}
 	ctx.view.values = &value{key: scopeKey{}, data: scope, parent: ctx.view.values}
 	return ctx, scope, nil
+}
+
+// LeaveScope ends the body of a scope that was opened from ctx.
+func LeaveScope(ctx Context, err error, source Source) error {
+	if ctx.scopes == nil || ctx.scopes.Leave == nil {
+		return nil
+	}
+	return ctx.scopes.Leave(err, source)
 }
 
 // RequestScopeCancellation records the cancellation of scope.

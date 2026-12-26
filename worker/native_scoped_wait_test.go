@@ -164,12 +164,13 @@ func scopeWaitScoped(ctx workflow.Context, in scopeWaitInput) (string, error) {
 	case "run":
 		// Run cancellation reaches the scope's condition wait. The run's
 		// own cancellation then reaches the activity outside the scope.
+		var inside error
 		err := scoped(func(ctx workflow.Context, _ *workflow.CancellationScope) error {
-			_, err := workflow.AwaitCondition(ctx, scopeWaitOptions, func() bool { return state.ready })
-			return err
+			_, inside = workflow.AwaitCondition(ctx, scopeWaitOptions, func() bool { return state.ready })
+			return nil
 		})
 		var scopedCancel *workflow.CancellationError
-		if !errors.As(err, &scopedCancel) || scopedCancel.ScopeID == "" {
+		if err != nil || !errors.As(inside, &scopedCancel) || scopedCancel.ScopeID == "" {
 			return "", fmt.Errorf("run: scope returned %v", err)
 		}
 		_, err = workflow.CallActivity(ctx, scopeWaitEcho, scopeWaitInput{Case: "root"})

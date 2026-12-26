@@ -171,10 +171,13 @@ func TestObservationWhileCancelledWorkStops(t *testing.T) {
 		var err error
 		if strings.HasSuffix(in.Mode, "scope") {
 			err = workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
-				return body(ctx)
+				var cancelled *workflow.CancellationError
+				if err := body(ctx); !errors.As(err, &cancelled) {
+					return err
+				}
+				return nil
 			})
-			var cancelled *workflow.CancellationError
-			if errors.As(err, &cancelled) {
+			if err == nil {
 				err = workflow.Sleep(ctx, time.Second) // takes the run's own cancellation
 			}
 		} else {

@@ -1,6 +1,13 @@
 package worker
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+	"slices"
+
+	"go.durable-workflow.com/sdk/internal/workflowcontext"
+	"go.durable-workflow.com/sdk/workflow"
+)
 
 // maxStepsAfterDelivery bounds the steps in a cancelled scope that one task
 // ends without any other progress. Each ends at once, so a workflow that
@@ -35,8 +42,57 @@ func (r *workflowReplay) stepAfterDelivery(scope string) error {
 			maxStepsAfterDelivery, cancelled.id)
 		return r.fault
 	}
-	cause := cancelled.request.cause
+	return r.scopeCancelled(cancelled, workflowcontext.Source{})
+}
+
+// scopeCancelled returns the cancellation of a scope to the step that gets it.
+// Outside every scope's body, the error leaves the scope here: the scope had
+// ended, and the workflow used its context later.
+func (r *workflowReplay) scopeCancelled(scope *scopeRecord, source workflowcontext.Source) error {
+	cause := scope.request.cause
+	if r.openBodies == 0 {
+		if err := r.receiveCancellation(&cause, source); err != nil {
+			return err
+		}
+	}
 	return &cause
+}
+
+// receiveCancellation gives the workflow the run's cancellation where err, the
+// error of a scope that got it first, leaves the outermost scope. The code there gets
+// one error for both, and its next step is a cleanup step (.github#904).
+func (r *workflowReplay) receiveCancellation(err error, source workflowcontext.Source) error {
+	if r.openBodies != 0 || r.cancellation == nil || r.cancellationApplied || !namesCancellation(err, r.raisedForTheRun) {
+		return nil
+	}
+	if err := r.canRun(); err != nil {
+		return err
+	}
+	if r.cursor == len(r.steps) {
+		return r.requestCancellation(scopeExitKind)
+	}
+	step := r.steps[r.cursor]
+	if !step.cancelledBeforeSchedule || step.cancellation == nil || step.kind() != scopeExitKind {
+		return r.wrongCommand("the end of a cancelled scope", step.kind(), source)
+	}
+	if err := r.replayCancellation(step.cancellation); err != error(step.cancellation.cause) {
+		return err
+	}
+	return nil
+}
+
+// namesCancellation reports whether err is or wraps a cancellation that counts.
+func namesCancellation(err error, counts func(*workflow.CancellationError) bool) bool {
+	for err != nil {
+		if cancelled, found := err.(*workflow.CancellationError); found {
+			return counts(cancelled)
+		}
+		if joined, found := err.(interface{ Unwrap() []error }); found {
+			return slices.ContainsFunc(joined.Unwrap(), func(member error) bool { return namesCancellation(member, counts) })
+		}
+		err = errors.Unwrap(err)
+	}
+	return false
 }
 
 // refuseStep handles a step that this worker can't run, for example a
