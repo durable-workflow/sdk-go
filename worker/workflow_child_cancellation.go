@@ -104,12 +104,9 @@ func (step replayStep) validateChildCancellation() error {
 	switch childPolicy(child.identity.Cancellation) {
 	case "abandon":
 		return nil
-	case "try_cancel":
+	case "try_cancel", "wait_cancellation_completed":
+		// The wait for a child ends at its limit, also if the child is still open.
 		if child.resolvedStop || (child.requestedStop != nil && child.terminalKind == "") {
-			return nil
-		}
-	case "wait_cancellation_completed":
-		if child.resolvedStop {
 			return nil
 		}
 	}
