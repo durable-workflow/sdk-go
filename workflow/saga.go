@@ -77,10 +77,9 @@ func (saga *Saga) AddCompensation(name string, compensation func(Context) error)
 // cause is a forward step's suspension, Compensate returns that error at once
 // without running anything. Return it promptly.
 //
-// If a forward step runs inside WithCancellationScope, call Compensate in a
-// second scope with Shielded set, as in the example of WithCancellationScope.
-// Otherwise a cancellation of the run interrupts the first compensation before
-// it starts.
+// If a forward step runs inside WithCancellationScope, call Compensate outside
+// that scope, as in the example of WithCancellationScope. A cancelled scope
+// starts no compensation.
 func (saga *Saga) Compensate(ctx Context, cause error) error {
 	if saga.compensating {
 		panic("workflow: Saga.Compensate called from a compensation")

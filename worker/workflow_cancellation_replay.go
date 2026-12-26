@@ -17,6 +17,10 @@ const (
 	cancellationDeliveredEvent = "CooperativeCancellationDelivered"
 )
 
+// scopeExitKind is the call kind of a delivery where the error of a cancelled
+// scope left the outermost scope.
+const scopeExitKind = "cancellation_scope"
+
 type cancellationBoundary struct {
 	Operation int    `json:"sequence"`
 	Kind      string `json:"call_kind"`
@@ -27,7 +31,7 @@ type cancellationBoundary struct {
 
 func (boundary cancellationBoundary) supported() bool {
 	switch boundary.Kind {
-	case "timer", "signal", "activity", localActivityKind, "condition", "child", serviceOperationKind:
+	case "timer", "signal", "activity", localActivityKind, "condition", "child", serviceOperationKind, scopeExitKind:
 		return boundary.Operation > 0 && boundary.Span == 0
 	case "parallel":
 		return boundary.Operation > 0 && boundary.Span >= 1 && boundary.Span <= parallelBatchLimit
@@ -298,7 +302,7 @@ func readCancellationRequest(payload cancellationHistoryEvent, event historyEven
 	// Only the run's own root request can be timeout cleanup; the cause is
 	// never inherited by a descendant.
 	cause := &workflow.CancellationError{
-		RequestID: context.ID, Reason: context.Reason,
+		RunCancelled: true, RequestID: context.ID, Reason: context.Reason,
 		RequestedAt: context.RequestedAt, CleanupDeadline: context.Deadline,
 		Cause: workflow.CancellationRequested,
 	}

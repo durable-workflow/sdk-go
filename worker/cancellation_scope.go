@@ -225,7 +225,7 @@ func readScopeRequest(payload scopeEventPayload, event historyEvent) (*scopeRequ
 	return &scopeRequestRecord{
 		id: payload.RequestID, event: event.Sequence, runs: runs,
 		cause: workflow.CancellationError{
-			ScopeID: payload.ScopeID, RequestID: context.Root.RequestID, Reason: context.Root.Reason,
+			ScopeID: payload.ScopeID, RunCancelled: len(runs) != 0, RequestID: context.Root.RequestID, Reason: context.Root.Reason,
 			RequestedAt: context.Root.RequestedAt, CleanupDeadline: deadline, Cause: workflow.CancellationRequested,
 		},
 	}, nil
@@ -549,7 +549,17 @@ type scopeCommand struct {
 // scopeRuntime is the replay side of workflow.WithCancellationScope.
 func (r *workflowReplay) scopeRuntime() *workflowcontext.ScopeRuntime {
 	return &workflowcontext.ScopeRuntime{
-		Open:    r.openScope,
+		Open: func(parent string, shielded *bool, source workflowcontext.Source) (string, error) {
+			id, err := r.openScope(parent, shielded, source)
+			if err == nil {
+				r.openBodies++
+			}
+			return id, err
+		},
+		Leave: func(err error, source workflowcontext.Source) error {
+			r.openBodies--
+			return r.receiveCancellation(err, source)
+		},
 		Request: r.requestScope,
 		Enter:   func(scope string) { r.operationScope = scope },
 	}
@@ -809,8 +819,7 @@ func (r *workflowReplay) raiseScope(step replayStep, scope string, source workfl
 	if err := r.advance(delivered.delivered.at); err != nil {
 		return err
 	}
-	cause := delivered.request.cause
-	return &cause
+	return r.scopeCancelled(delivered, source)
 }
 
 // requestScopeDelivery asks the claim to prepare or deliver a pending

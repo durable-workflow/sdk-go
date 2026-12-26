@@ -165,6 +165,9 @@ const recordedVersion = "3.77.1"
 
 // recordedPath is a history that TestRecordHistories recorded. Those of the cancelled children are from Server 3.78.0.
 func recordedPath(name string) string {
+	if form, found := strings.CutPrefix(name, "around-"); found {
+		return filepath.Join("testdata", "around-a-scope", form+".json")
+	}
 	version := recordedVersion
 	if strings.HasPrefix(name, "kids-") {
 		version = "3.78.0"
@@ -376,6 +379,10 @@ func TestRecordHistories(t *testing.T) {
 
 	kidsStories(func(name string, start, drive func(*recording), ends string) {
 		stories[name] = story{kidsRegistry, start, drive, ends}
+	})
+
+	aroundStories(func(name string, start, drive func(*recording), ends string) {
+		stories[name] = story{func(t *testing.T) *Registry { return aroundRegistry(t, func(string) {}) }, start, drive, ends}
 	})
 
 	for _, name := range sortedNames(stories) {

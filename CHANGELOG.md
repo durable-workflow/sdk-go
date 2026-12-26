@@ -4,14 +4,20 @@ All notable changes to the Durable Workflow Go SDK are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.29.0] - 2026-12-26
+
+**This release belongs to Server 3.81.0. Update both together:** stop the workers, update the Server and start the new
+workers. A worker of an older version whose clock is ahead can miss activities of a cleanup on Server 3.81.0, and this
+version needs that Server to clean up after a cancellation scope.
 
 ### Changed
 
-- **The Laravel Go integration requires Laravel Go v0.5.0** (`go.laravel.com`, was v0.4.0). Two method signatures change
-  there: `Mailable.Build` and `Notification.Messages` now take a `ctx`. Its
-  [upgrade guide](https://github.com/laravel/go-framework/blob/v0.5.0/docs/upgrade.md#mailables-and-notifications-receive-the-context)
-  shows the change.
+- **A cleanup around a cancellation scope runs when the whole run is cancelled, also without a shielded scope**
+  ([.github#904](https://github.com/durable-workflow/.github/issues/904)). The run's cancellation now arrives where the
+  scope's `*workflow.CancellationError` leaves the outermost scope. Before, it interrupted the next step, so the first step
+  of the cleanup never started. Code that handles the error and goes on isn't interrupted any more: check the new field
+  `RunCancelled` of the error first. A run that was cancelled in
+  a scope before the upgrade may fail its replay as non-deterministic.
 
 ### Fixed
 
@@ -28,6 +34,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A worker no longer ends after it was away for a while,** for example because its machine was asleep. If the Server
   had given it a task meanwhile and the answer got lost, the next poll was refused with `poll_cached_task_expired`, and
   the worker's `Run` returned that error. Now it goes on.
+
+## [Laravel Go integration 0.16.0] - 2026-12-26
+
+This entry ships in `go.durable-workflow.com/sdk/integrations/laravel`
+v0.16.0, tagged `integrations/laravel/v0.16.0`. Update it together with the SDK:
+
+```sh
+go get go.durable-workflow.com/sdk@v1.29.0 go.durable-workflow.com/sdk/integrations/laravel@v0.16.0
+```
+
+### Changed
+
+- **The module requires Laravel Go v0.5.0** (`go.laravel.com`, was v0.4.0). Two method signatures change
+  there: `Mailable.Build` and `Notification.Messages` now take a `ctx`. Its
+  [upgrade guide](https://github.com/laravel/go-framework/blob/v0.5.0/docs/upgrade.md#mailables-and-notifications-receive-the-context)
+  shows the change.
 
 ## [1.28.1] - 2026-12-26
 

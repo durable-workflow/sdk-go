@@ -98,7 +98,10 @@ func editPortableEvents(t *testing.T, export []byte, edit func([]map[string]any)
 		t.Fatal(err)
 	}
 	bundle := decoded.(map[string]any)
-	body := bundle["replay_body"].(map[string]any)
+	body, found := bundle["replay_body"].(map[string]any)
+	if !found {
+		body = bundle // an export straight from the Server
+	}
 	raw := body["history_events"].([]any)
 	events := make([]map[string]any, len(raw))
 	for i, event := range raw {

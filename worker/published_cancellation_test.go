@@ -58,9 +58,6 @@ func TestPublishedServerCancelsAroundRaces(t *testing.T) {
 				err = workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
 					return workflow.Sleep(ctx, time.Hour)
 				})
-				if err != nil {
-					err = workflow.Sleep(ctx, time.Hour)
-				}
 			}
 			return err
 		},
@@ -146,10 +143,6 @@ func TestPublishedServerCancelsAroundRaces(t *testing.T) {
 						}
 						ctx = workflow.WithValue(ctx, countKey{}, &count{})
 						err := race(ctx, in)
-						if err != nil && strings.HasSuffix(name, "in a scope") {
-							// The run's own cancellation reaches the first wait outside the scope.
-							err = workflow.Sleep(ctx, time.Hour)
-						}
 						if err == nil {
 							err = workflow.Sleep(ctx, 2*time.Hour)
 						}

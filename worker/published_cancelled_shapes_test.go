@@ -59,13 +59,13 @@ func TestPublishedServerCancelsBeforeATrueCondition(t *testing.T) {
 		},
 		"a scope that the workflow cancels itself": func(ctx workflow.Context) error {
 			var scoped *workflow.CancellationError
-			err := workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
+			stopped := workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
 				return workflow.Sleep(ctx, time.Hour)
 			})
-			if !errors.As(err, &scoped) || scoped.ScopeID == "" {
-				return err
+			if !errors.As(stopped, &scoped) || !scoped.RunCancelled {
+				return stopped
 			}
-			err = workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, scope *workflow.CancellationScope) error {
+			err := workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, scope *workflow.CancellationScope) error {
 				if _, err := already("inside")(ctx); err != nil {
 					return err
 				}
@@ -77,7 +77,10 @@ func TestPublishedServerCancelsBeforeATrueCondition(t *testing.T) {
 			if errors.As(err, &scoped) && scoped.ScopeID != "" {
 				err = nil
 			}
-			return errors.Join(err, call(ctx, "after"))
+			if failed := errors.Join(err, call(ctx, "after")); failed != nil {
+				return failed
+			}
+			return stopped
 		},
 	}
 	for name, shape := range shapes {
