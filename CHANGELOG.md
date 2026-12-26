@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [upgrade guide](https://github.com/laravel/go-framework/blob/v0.5.0/docs/upgrade.md#mailables-and-notifications-receive-the-context)
   shows the change.
 
+### Fixed
+
+- **A run that is cancelled while the worker opens a cancellation scope no longer loses that task.** On a worker without
+  `LocalActivities`, the task failed with `workflow history event "CooperativeCancellationRequested" is unsupported by
+  sequential replay`. The Server sent it again after a second or more, and the cleanup had less time.
+
 ## [1.28.1] - 2026-12-26
 
 ### Fixed

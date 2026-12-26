@@ -227,29 +227,6 @@ func (local *localActivities) renew() error {
 	return nil
 }
 
-// cancellationRequest renews the workflow task's lease and returns the
-// run's cancellation request, which the claim did not carry.
-func (local *localActivities) cancellationRequest() (json.RawMessage, error) {
-	if err := local.ctx.Err(); err != nil {
-		return nil, errLocalClaimLost
-	}
-	r := local.registration
-	var response struct {
-		LeaseExpires time.Time       `json:"lease_expires_at"`
-		Renewed      bool            `json:"renewed"`
-		Cancellation json.RawMessage `json:"cancellation_request"`
-	}
-	err := r.http.Request(local.ctx, "heartbeat workflow task", http.MethodPost, local.path+"/heartbeat",
-		protocolHeader, protocolVersion, local.claim.workflowFence, &response)
-	if err != nil || !response.Renewed || response.LeaseExpires.IsZero() ||
-		len(response.Cancellation) == 0 || string(response.Cancellation) == "null" {
-		return nil, errors.Join(errLocalClaimLost, err)
-	}
-	local.lease.extend(response.LeaseExpires)
-	local.claim.LeaseExpires = response.LeaseExpires
-	return response.Cancellation, nil
-}
-
 // localAttemptID identifies an attempt the same way across a worker's
 // retries of the same command, as Rust does.
 func localAttemptID(taskID string, taskAttempt, index, number int) string {

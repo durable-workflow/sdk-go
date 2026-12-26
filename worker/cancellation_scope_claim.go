@@ -121,13 +121,12 @@ func (r *Registration) replayScopes(ctx context.Context, path string, claim *wor
 			return replayResult{err: err}, false
 		}
 		history = refreshed
-		if cancel == nil && local != nil && slices.ContainsFunc(history.Events, func(event historyEvent) bool {
+		if cancel == nil && slices.ContainsFunc(history.Events, func(event historyEvent) bool {
 			return event.Kind == cancellationRequestedEvent
 		}) {
-			// The run's cancellation arrived while the claim held a prepared
-			// local activity, and reached it through its scope. The claim
+			// The run's cancellation arrived during one of these calls. The claim
 			// continues as a cancellation claim, as a new claim would.
-			observation, err := local.cancellationRequest()
+			observation, err := r.requestedCancellation(ctx, path, claim)
 			if err != nil {
 				return replayResult{err: err, skipReport: true}, false
 			}
@@ -139,6 +138,32 @@ func (r *Registration) replayScopes(ctx context.Context, path string, claim *wor
 		return stopped()
 	}
 	return result, abandoned
+}
+
+// requestedCancellation renews the workflow task's lease and returns the
+// request to cancel the run, which is newer than the claim.
+func (r *Registration) requestedCancellation(ctx context.Context, path string, claim *workflowClaim) (json.RawMessage, error) {
+	var response struct {
+		LeaseExpires time.Time       `json:"lease_expires_at"`
+		Renewed      bool            `json:"renewed"`
+		Cancellation json.RawMessage `json:"cancellation_request"`
+	}
+	err := r.http.Request(ctx, "heartbeat workflow task", http.MethodPost, path+"/heartbeat",
+		protocolHeader, protocolVersion, claim.workflowFence, &response)
+	if err != nil {
+		return nil, err
+	}
+	if !response.Renewed || response.LeaseExpires.IsZero() {
+		return nil, errors.New("the Server didn't renew the workflow task's lease")
+	}
+	if claim.lease != nil {
+		claim.lease.extend(response.LeaseExpires)
+	}
+	claim.LeaseExpires = response.LeaseExpires
+	if len(response.Cancellation) == 0 || string(response.Cancellation) == "null" {
+		return nil, errors.New("workflow history has a cancellation request that the Server doesn't report")
+	}
+	return response.Cancellation, nil
 }
 
 // scopeRunNotActive reports the Server's refusal of a new scope in a run that
