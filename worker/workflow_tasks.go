@@ -76,6 +76,7 @@ type workflowClaim struct {
 	Arguments      json.RawMessage   `json:"arguments"`
 	ReadyAgeMS     json.RawMessage   `json:"ready_age_ms"`
 	Cancellation   json.RawMessage   `json:"cancellation_request"`
+	lease          *workflowLease    // set if the worker renews it
 	LastSequence   int               `json:"last_history_sequence"`
 	Turn           *workflowTaskTurn `json:"workflow_task_turn,omitempty"`
 	EffectiveFlags []string          `json:"effective_sdk_behavior_flags,omitempty"`
@@ -199,6 +200,7 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 	if r.localActivities {
 		// A local activity renews the lease, so the deadline moves with it.
 		taskContext, lease, cancel = newWorkflowLease(taskParent, claim.LeaseExpires)
+		claim.lease = lease
 	} else {
 		taskContext, cancel = context.WithDeadline(taskParent, claim.LeaseExpires)
 	}
