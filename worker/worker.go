@@ -531,6 +531,10 @@ func (r *Registration) poll(pollContext, taskContext context.Context, gate *toke
 		if !errors.As(err, &request) {
 			return err
 		}
+		if request.StatusCode == http.StatusConflict && request.Code == expiredTask {
+			r.link.answered(pollContext)
+			continue
+		}
 		if serverLost(err) {
 			r.link.failed(pollContext, "Go worker lost the Server; it tries again until the Server answers", err)
 		} else if request.StatusCode != 0 && request.StatusCode != http.StatusTooManyRequests {
