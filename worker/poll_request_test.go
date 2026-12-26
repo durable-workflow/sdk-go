@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -71,6 +72,40 @@ func TestAPollKeepsItsRequestIDUntilItIsAnswered(t *testing.T) {
 				if id == "" || ids[id] != want[index] {
 					t.Fatalf("poll %d sent %q; all: %q", index, id, sent)
 				}
+			}
+		})
+	}
+}
+
+func TestAWorkerGoesOnAfterTheTaskOfALostAnswerHasExpired(t *testing.T) {
+	t.Parallel()
+	type pollOnce = func(context.Context, context.Context, *claimedTask) (bool, error)
+	for name, runOne := range map[string]func(*Registration) pollOnce{
+		"activity": func(r *Registration) pollOnce {
+			return func(pollContext, taskContext context.Context, task *claimedTask) (bool, error) {
+				return r.runOneActivity(pollContext, taskContext, nil, task)
+			}
+		},
+		"workflow": func(r *Registration) pollOnce { return r.runOneWorkflow },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, stop := context.WithTimeout(t.Context(), 30*time.Second)
+			defer stop()
+			answers := []reportAnswer{loseAnswer, answerReport(409, `{"reason":"poll_cached_task_expired"}`), answerReport(200, `{"task":null}`)}
+			var polls int
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if polls++; polls == len(answers) {
+					stop()
+				}
+				answers[min(polls, len(answers))-1](w)
+			}))
+			defer server.Close()
+			r := activityTestRegistration(t, server, registeredHandler[context.Context]{})
+			r.workflows = map[string]registeredHandler[workflow.Context]{"example": {}}
+			r.logger = slog.New(slog.DiscardHandler)
+			if err := r.poll(ctx, t.Context(), &tokenGate{}, runOne(r)); err != nil || polls < len(answers) {
+				t.Fatalf("the worker ended after %d polls: %v", polls, err)
 			}
 		})
 	}
