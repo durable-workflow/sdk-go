@@ -40,6 +40,30 @@ func TestReplayChildCancellationRequiresTheRecordedChildExit(t *testing.T) {
 	if err := ReplayExport(t.Context(), &registry, bundle); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("the child is still open at the end of the wait", func(t *testing.T) {
+		var control map[string]json.RawMessage
+		var events []exportedHistoryEvent
+		if err := errors.Join(json.Unmarshal(bundle, &control), json.Unmarshal(control["history_events"], &events)); err != nil {
+			t.Fatal(err)
+		}
+		for index := range events {
+			if kind := events[index].Type; kind == "ChildRunCancelled" || kind == "ChildCancellationResolved" {
+				events[index].Type, events[index].Payload = "RepairRequested", json.RawMessage(`{}`)
+			}
+		}
+		changed, err := json.Marshal(events)
+		if err != nil {
+			t.Fatal(err)
+		}
+		control["history_events"] = changed
+		if changed, err = json.Marshal(control); err != nil {
+			t.Fatal(err)
+		}
+		if err := ReplayExport(t.Context(), &registry, changed); err != nil {
+			t.Fatal(err)
+		}
+		callbacks = 1
+	})
 	for _, test := range []struct {
 		name, field, value, want string
 	}{
