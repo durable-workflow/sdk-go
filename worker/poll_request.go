@@ -44,6 +44,11 @@ func waitWhileStale(ctx context.Context, status string) {
 	}
 }
 
+// expiredTask refuses a repeated poll: the Server had leased a task to it, the
+// answer got lost, and the task isn't this worker's any more. The next poll has
+// a new ID.
+const expiredTask = "poll_cached_task_expired"
+
 // answered keeps the ID for the next poll only when the Server may have
 // leased a task that this worker didn't receive.
 func (poll *pollRequest) answered(err error, status string) {
