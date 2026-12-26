@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A worker takes the activities of a cleanup also if its clock is ahead of the Server's.** The Server reserves an
+  activity for a worker, which then confirms it. In a cancelled run that reservation can be as short as a few seconds
+  from Server 3.81.0 on. A worker whose clock was further ahead than that took it for expired and never ran the
+  activity. Now it counts from when the Server's answer arrives. The same goes for the activity's lease and deadlines.
 - **A run that is cancelled while the worker opens a cancellation scope no longer loses that task.** On a worker without
   `LocalActivities`, the task failed with `workflow history event "CooperativeCancellationRequested" is unsupported by
   sequential replay`. The Server sent it again after a second or more, and the cleanup had less time.
