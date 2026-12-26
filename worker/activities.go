@@ -49,6 +49,22 @@ type activityClaim struct {
 	// activity_heartbeat_resume. They are nil when absent.
 	LastHeartbeatDetails json.RawMessage `json:"last_heartbeat_details"`
 	LastHeartbeatAt      json.RawMessage `json:"last_heartbeat_at"`
+	// clockAhead is how far this machine's clock is ahead of the Server's.
+	clockAhead time.Duration
+}
+
+// local is a time of the Server on this machine's clock. All the claim's
+// times are, because a reservation can be shorter than the clocks differ.
+func (claim *activityClaim) local(server time.Time) time.Time {
+	if server.IsZero() {
+		return server
+	}
+	return server.Add(claim.clockAhead)
+}
+
+func (claim *activityClaim) grant(leaseExpires time.Time, deadlines activityDeadlines) {
+	claim.LeaseExpires = claim.local(leaseExpires)
+	claim.Deadlines = activityDeadlines{StartToClose: claim.local(deadlines.StartToClose), ScheduleToClose: claim.local(deadlines.ScheduleToClose)}
 }
 
 type activityDeadlines struct {
@@ -114,8 +130,9 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 		poll.RegistrationToken = r.token
 	}
 	var response struct {
-		Task   *activityClaim `json:"task"`
-		Status string         `json:"poll_status"`
+		Task       *activityClaim `json:"task"`
+		Status     string         `json:"poll_status"`
+		ServerTime time.Time      `json:"server_time"`
 	}
 	if err := enterSlot(pollContext, r.activityPoll); err != nil {
 		return false, err
@@ -124,6 +141,7 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	pollStart := time.Now()
 	request, answered := r.pollRequest(pollContext)
 	err = r.pollTransport().Request(request, "poll activity", http.MethodPost, "/api/worker/activity-tasks/poll", protocolHeader, protocolVersion, poll, &response, headers...)
+	arrived := time.Now()
 	answered()
 	r.activityPollRequest.answered(err, response.Status)
 	<-r.activityPoll
@@ -143,6 +161,10 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	if claim.TaskID == "" || claim.AttemptID == "" || claim.LeaseOwner != r.workerID || claim.LeaseExpires.IsZero() {
 		return true, &transport.Error{Operation: "poll activity", Endpoint: r.http.Endpoint(), Code: "invalid_activity_claim"}
 	}
+	if !response.ServerTime.IsZero() {
+		claim.clockAhead = arrived.Sub(response.ServerTime)
+	}
+	claim.grant(claim.LeaseExpires, claim.Deadlines)
 	// An inconsistent checkpoint refuses the attempt before its callback
 	// runs, as in the PHP, Python and Rust SDKs. Its lease expires and the
 	// Server offers it again.

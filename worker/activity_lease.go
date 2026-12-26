@@ -125,10 +125,10 @@ func (r *Registration) extendActivityLease(ctx context.Context, claim *activityC
 	}
 	if receipt.TaskID != claim.TaskID || receipt.activityFence != claim.fence() || !receipt.CanContinue || !receipt.LeaseRenewed ||
 		receipt.HeartbeatRecorded == nil || *receipt.HeartbeatRecorded || receipt.ServerTime.IsZero() ||
-		!receipt.LeaseExpires.After(receipt.ServerTime) || receipt.LeaseExpires.Before(prior) {
+		!receipt.LeaseExpires.After(receipt.ServerTime) || claim.local(receipt.LeaseExpires).Before(prior) {
 		return time.Time{}, activityStop{cause: errors.Join(ErrActivityWorkerLost, &transport.Error{
 			Operation: operation, Endpoint: r.http.Endpoint(), Code: "invalid_activity_lease_receipt",
 		})}
 	}
-	return receipt.LeaseExpires, activityStop{}
+	return claim.local(receipt.LeaseExpires), activityStop{}
 }
