@@ -253,6 +253,7 @@ type Registration struct {
 	// followsToken is set once Run rides out a refused token.
 	followsToken    bool
 	workerID        string
+	buildID         string
 	taskQueue       string
 	pollTimeout     *int
 	heartbeatEvery  time.Duration
@@ -678,7 +679,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 	}
 
 	registered := &Registration{
-		http: httpClient, refusedTokenTimeout: config.RefusedTokenTimeout, workerID: response.WorkerID, taskQueue: response.TaskQueue, pollTimeout: pollTimeout, token: response.Token,
+		http: httpClient, refusedTokenTimeout: config.RefusedTokenTimeout, workerID: response.WorkerID, buildID: config.BuildID, taskQueue: response.TaskQueue, pollTimeout: pollTimeout, token: response.Token,
 		heartbeatEvery: heartbeatEvery,
 		activities:     declaration.ActivityHandlers, workflows: declaration.WorkflowHandlers,
 		queries:              declaration.QueryHandlers,
