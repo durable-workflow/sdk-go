@@ -33,10 +33,16 @@ func goOpenQueryContract(name string) protectedCommandContract {
 	}}
 }
 
+func protectedBuildMatches(workerBuild string, specBuild *string) bool {
+	if workerBuild == "" {
+		return specBuild == nil
+	}
+	return specBuild != nil && *specBuild == workerBuild
+}
+
 func (r *Registration) bindProtectedQuery(ctx context.Context, task *queryClaim, handler registeredHandler[workflow.ReadOnlyContext]) ([]byte, *queryFailure) {
 	spec := task.Protected
-	// Go registrations have no build ID, so they can only match an unset build.
-	if spec.RequireBuildMatch == nil || (*spec.RequireBuildMatch && spec.Build != nil) ||
+	if spec.RequireBuildMatch == nil || (*spec.RequireBuildMatch && !protectedBuildMatches(r.buildID, spec.Build)) ||
 		(spec.Fingerprint != nil && r.workflowFingerprints[task.Workflow] != *spec.Fingerprint) ||
 		(spec.Contract != nil && !spec.Contract.matches(goQueryContract(task.Name))) {
 		return nil, newQueryFailure("query_rejected", "Protected query has an incompatible contract", nil)

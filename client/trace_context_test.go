@@ -20,14 +20,16 @@ const traceParent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
 
 func TestTraceParentUsesOnlyAdvertisedControlPlaneOperations(t *testing.T) {
 	const native = `{"supported":true,"schema":"durable-workflow.trace-context","version":1,"max_context_bytes":4096,"operations":["start","signal","update"],"carrier_fields":["traceparent"]}`
-	const php = `{"supported":true,"schema":"durable-workflow.trace-context","version":1,"max_context_bytes":4096,"dispatch_schema":"durable-workflow.queue-trace"}`
+	const withCancel = `{"supported":true,"schema":"durable-workflow.trace-context","version":1,"max_context_bytes":4096,"operations":["start","signal","update","cancel"],"carrier_fields":["traceparent"]}`
+	const legacyPHP = `{"supported":true,"schema":"durable-workflow.trace-context","version":1,"max_context_bytes":4096,"dispatch_schema":"durable-workflow.queue-trace"}`
 	for _, test := range []struct {
 		name, capability, parent string
 		failDiscovery            bool
 		sendTrace, traceCancel   bool
 	}{
 		{name: "native", capability: native, parent: traceParent, sendTrace: true},
-		{name: "php", capability: php, parent: traceParent, sendTrace: true, traceCancel: true},
+		{name: "with cancel", capability: withCancel, parent: traceParent, sendTrace: true, traceCancel: true},
+		{name: "missing operations", capability: legacyPHP, parent: traceParent},
 		{name: "disabled", capability: "null", parent: traceParent},
 		{name: "malformed", capability: `{"supported":"true"}`, parent: traceParent},
 		{name: "unknown version", capability: strings.Replace(native, `"version":1`, `"version":2`, 1), parent: traceParent},

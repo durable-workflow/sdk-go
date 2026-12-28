@@ -32,7 +32,6 @@ type Capability struct {
 	MaxContextBytes           int      `json:"max_context_bytes"`
 	Operations                []string `json:"operations"`
 	CarrierFields             []string `json:"carrier_fields"`
-	DispatchSchema            string   `json:"dispatch_schema"`
 	ClaimTypes                []string `json:"claim_types"`
 	PollHeader                string   `json:"poll_header"`
 	PollHeaderValue           string   `json:"poll_header_value"`
@@ -52,21 +51,8 @@ func (c Capability) ForOperation(operation, parent string) *Envelope {
 	if !c.supportedVersion() {
 		return nil
 	}
-	if c.Operations != nil {
-		if !slices.Contains(c.Operations, operation) || !slices.Contains(c.CarrierFields, "traceparent") {
-			return nil
-		}
-	} else {
-		// The published PHP v1 profile identifies itself by its dispatch
-		// schema and supports all four control-plane operations.
-		if c.DispatchSchema != "durable-workflow.queue-trace" {
-			return nil
-		}
-		switch operation {
-		case "start", "signal", "update", "cancel":
-		default:
-			return nil
-		}
+	if !slices.Contains(c.Operations, operation) || !slices.Contains(c.CarrierFields, "traceparent") {
+		return nil
 	}
 	envelope := &Envelope{Schema: schema, Version: 1, Carrier: map[string]string{"traceparent": parent}}
 	data, err := json.Marshal(envelope)
