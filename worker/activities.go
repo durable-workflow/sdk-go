@@ -118,16 +118,10 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 		TimeoutSeconds    int    `json:"timeout_seconds"`
 		PollRequestID     string `json:"poll_request_id"`
 		RegistrationToken string `json:"registration_token,omitempty"`
-	}{WorkerID: r.workerID, TaskQueue: r.taskQueue, TimeoutSeconds: r.pollTimeoutSeconds()}
+	}{WorkerID: r.workerID, TaskQueue: r.taskQueue, TimeoutSeconds: r.pollTimeoutSeconds(), RegistrationToken: r.token}
 	var headers []transport.Header
 	if r.activityTrace {
-		poll.RegistrationToken = r.token
 		headers = append(headers, transport.Header{Name: tracewire.PollHeader, Value: tracewire.PollValue})
-	}
-	if r.avroJSONArguments {
-		// The token names the registration that asked for Avro JSON
-		// arguments; the transport converts them back to binary.
-		poll.RegistrationToken = r.token
 	}
 	var response struct {
 		Task       *activityClaim `json:"task"`

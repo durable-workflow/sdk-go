@@ -93,9 +93,12 @@ func TestActivityLoggerUsesNegotiatedOrigin(t *testing.T) {
 						t.Errorf("decode activity poll: %v", err)
 					}
 					header := req.Header.Get(tracewire.PollHeader)
-					if test.wantOptIn && (header != tracewire.PollValue || poll.RegistrationToken != fixtureFence) {
-						t.Error("activity trace did not use the registered opt-in")
-					} else if !test.wantOptIn && (header != "" || poll.RegistrationToken != "") {
+					if poll.RegistrationToken != fixtureFence {
+						t.Errorf("activity poll token = %q, want %q", poll.RegistrationToken, fixtureFence)
+					}
+					if test.wantOptIn && header != tracewire.PollValue {
+						t.Error("activity trace did not send the trace poll header")
+					} else if !test.wantOptIn && header != "" {
 						t.Error("activity poll opted into an unavailable trace profile")
 					}
 					_ = json.NewEncoder(w).Encode(map[string]any{"task": claim})

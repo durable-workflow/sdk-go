@@ -271,6 +271,17 @@ func (c *HTTP) SetAvroJSONResponseToken(token string) {
 	c.avroJSON.responseToken = token
 }
 
+// AvroJSONResponseToken returns the registration token kept for Avro JSON
+// workflow-task responses, or "" when none is active.
+func (c *HTTP) AvroJSONResponseToken() string {
+	if c.avroJSON == nil {
+		return ""
+	}
+	c.avroJSON.mu.Lock()
+	defer c.avroJSON.mu.Unlock()
+	return c.avroJSON.responseToken
+}
+
 // AvroJSON reports whether this transport was opted in to Avro JSON payloads.
 func (c *HTTP) AvroJSON() bool {
 	return c.avroJSON != nil

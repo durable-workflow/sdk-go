@@ -62,9 +62,12 @@ func TestWorkflowTraceNegotiatesTheOrdinaryClaim(t *testing.T) {
 					}
 					header := request.Header.Get(tracewire.PollHeader)
 					token := string(poll["registration_token"])
-					if test.wantHeader && (header != tracewire.PollValue || token != `"`+fixtureFence+`"`) {
-						t.Error("the trace opt-in did not use the acknowledged registration")
-					} else if !test.wantHeader && (header != "" || token != "") {
+					if token != `"`+fixtureFence+`"` {
+						t.Errorf("workflow poll token = %q, want %q", token, fixtureFence)
+					}
+					if test.wantHeader && header != tracewire.PollValue {
+						t.Error("the trace opt-in did not send the trace poll header")
+					} else if !test.wantHeader && header != "" {
 						t.Error("the worker opted into an unavailable trace profile")
 					}
 					writeWorkflowClaimFixture(w, claim)

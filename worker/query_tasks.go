@@ -73,11 +73,12 @@ func (r *Registration) runOneQuery(pollContext, taskParent context.Context, clai
 		return false, errors.New("worker has no registered queries")
 	}
 	request := struct {
-		WorkerID       string `json:"worker_id"`
-		TaskQueue      string `json:"task_queue"`
-		TimeoutSeconds int    `json:"timeout_seconds"`
-		PollRequestID  string `json:"poll_request_id"`
-	}{WorkerID: r.workerID, TaskQueue: r.taskQueue, TimeoutSeconds: r.pollTimeoutSeconds(), PollRequestID: r.queryPollRequest.current()}
+		WorkerID          string `json:"worker_id"`
+		TaskQueue         string `json:"task_queue"`
+		TimeoutSeconds    int    `json:"timeout_seconds"`
+		PollRequestID     string `json:"poll_request_id"`
+		RegistrationToken string `json:"registration_token,omitempty"`
+	}{WorkerID: r.workerID, TaskQueue: r.taskQueue, TimeoutSeconds: r.pollTimeoutSeconds(), PollRequestID: r.queryPollRequest.current(), RegistrationToken: r.token}
 	var response struct {
 		Task   *queryClaim `json:"task"`
 		Status string      `json:"poll_status"`
