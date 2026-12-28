@@ -202,12 +202,15 @@ func TestAvroJSONWorkflowTaskResponsesNegotiation(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if (registration.http.AvroJSONResponseToken() == fixtureFence) != test.kept {
+				t.Fatalf("response token = %q; want it %t", registration.http.AvroJSONResponseToken(), test.kept)
+			}
 			polls := fake.sent(pollPath)
 			var poll struct {
 				Token string `json:"registration_token"`
 			}
-			if len(polls) != 1 || json.Unmarshal(polls[0], &poll) != nil || (poll.Token == fixtureFence) != test.kept {
-				t.Fatalf("poll %s carried token %q; want it %t", polls, poll.Token, test.kept)
+			if len(polls) != 1 || json.Unmarshal(polls[0], &poll) != nil || poll.Token != fixtureFence {
+				t.Fatalf("poll %s carried token %q; want %q", polls, poll.Token, fixtureFence)
 			}
 		})
 	}

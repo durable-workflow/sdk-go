@@ -69,11 +69,12 @@ func (r *Registration) runOneUpdateValidation(pollContext, taskParent context.Co
 		return false, errors.New("worker has no registered update validators")
 	}
 	request := struct {
-		WorkerID       string `json:"worker_id"`
-		TaskQueue      string `json:"task_queue"`
-		TimeoutSeconds int    `json:"timeout_seconds"`
-		PollRequestID  string `json:"poll_request_id"`
-	}{WorkerID: r.workerID, TaskQueue: r.taskQueue, TimeoutSeconds: r.pollTimeoutSeconds(), PollRequestID: r.validationPollRequest.current()}
+		WorkerID          string `json:"worker_id"`
+		TaskQueue         string `json:"task_queue"`
+		TimeoutSeconds    int    `json:"timeout_seconds"`
+		PollRequestID     string `json:"poll_request_id"`
+		RegistrationToken string `json:"registration_token,omitempty"`
+	}{WorkerID: r.workerID, TaskQueue: r.taskQueue, TimeoutSeconds: r.pollTimeoutSeconds(), PollRequestID: r.validationPollRequest.current(), RegistrationToken: r.token}
 	var response struct {
 		Task   *updateValidationClaim `json:"task"`
 		Status string                 `json:"poll_status"`

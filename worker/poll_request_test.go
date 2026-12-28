@@ -171,3 +171,69 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
 	return f(request)
 }
+
+func TestEveryPollCarriesTheRegistrationToken(t *testing.T) {
+	t.Parallel()
+	tokens := map[string]string{}
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		answer := httptest.NewRecorder()
+		switch r.URL.Path {
+		case "/api/cluster/info":
+			_, _ = io.WriteString(answer, clusterInfo)
+		case "/api/worker/register":
+			answer.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(answer).Encode(workerReceipt())
+		default:
+			var body struct {
+				Token string `json:"registration_token"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode %s: %v", r.URL.Path, err)
+			}
+			tokens[r.URL.Path] = body.Token
+			_, _ = io.WriteString(answer, `{"task":null}`)
+		}
+		return answer.Result(), nil
+	})}
+	var registry Registry
+	wf := durableworkflow.Workflow[input, string]("billing.poll-token")
+	if err := RegisterWorkflow(&registry, wf, func(workflow.Context, input) (string, error) { return "ok", nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := RegisterActivity(&registry, durableworkflow.Activity[input, string]("billing.charge"), alpha.Run); err != nil {
+		t.Fatal(err)
+	}
+	if err := RegisterQuery(&registry, wf, durableworkflow.Query[input, string]("billing.status"), func(workflow.ReadOnlyContext, input) (string, error) { return "ok", nil }); err != nil {
+		t.Fatal(err)
+	}
+	upd := durableworkflow.Update[input, string]("billing.adjust")
+	if err := RegisterUpdate(&registry, wf, upd, func(workflow.Context, input) (string, error) { return "ok", nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := RegisterUpdateValidator(&registry, wf, upd, func(workflow.ReadOnlyContext, input) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Register(t.Context(), &registry, Config{
+		Endpoint: "http://server.test", WorkerID: "fixture-worker", TaskQueue: "queue", HTTPClient: client,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, poll := range []func(context.Context) (bool, error){
+		r.RunOneWorkflow, r.RunOneActivity, r.RunOneQuery, r.RunOneUpdateValidation,
+	} {
+		if _, err := poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{
+		workflowTaskPath + "/poll",
+		"/api/worker/activity-tasks/poll",
+		queryTaskPath + "/poll",
+		updateValidationPath + "/poll",
+	} {
+		if tokens[path] != fixtureFence {
+			t.Errorf("%s sent registration_token %q, want %q", path, tokens[path], fixtureFence)
+		}
+	}
+}

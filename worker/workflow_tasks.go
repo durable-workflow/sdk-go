@@ -139,10 +139,9 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 		TimeoutSeconds    int    `json:"timeout_seconds"`
 		PollRequestID     string `json:"poll_request_id"`
 		RegistrationToken string `json:"registration_token,omitempty"`
-	}{WorkerID: r.workerID, TaskQueue: r.taskQueue, TimeoutSeconds: r.pollTimeoutSeconds()}
+	}{WorkerID: r.workerID, TaskQueue: r.taskQueue, TimeoutSeconds: r.pollTimeoutSeconds(), RegistrationToken: r.token}
 	var headers []transport.Header
 	if r.workflowTrace != nil {
-		poll.RegistrationToken = r.token
 		headers = append(headers, transport.Header{Name: tracewire.PollHeader, Value: tracewire.PollValue})
 	}
 	var response struct {
