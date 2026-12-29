@@ -21,6 +21,10 @@ version needs that Server to clean up after a cancellation scope.
 
 ### Fixed
 
+- **A cancellation scope can open right after a local activity** ([#572](https://github.com/durable-workflow/sdk-go/issues/572)).
+  Before, the task failed, so the run stood still and ran the local activity again on every attempt. If the run was
+  cancelled meanwhile, its history never got the result. The same goes for a local activity in a scope or in
+  `workflow.Parallel` that follows one outside. Now the result is recorded before the scope opens.
 - **A worker takes the activities of a cleanup also if its clock is ahead of the Server's.** The Server reserves an
   activity for a worker, which then confirms it. In a cancelled run that reservation can be as short as a few seconds
   from Server 3.81.0 on. A worker whose clock was further ahead than that took it for expired and never ran the

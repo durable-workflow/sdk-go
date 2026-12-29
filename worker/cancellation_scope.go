@@ -658,11 +658,6 @@ func (r *workflowReplay) checkpointBlocker() error {
 			return errors.New("cancellation scope opening or delivery cannot follow an open condition wait in the same workflow task")
 		case cancelSelectionCommand, scopeRequestCommand, "open_signal_wait":
 			return fmt.Errorf("cancellation scope opening or delivery cannot follow %s in the same workflow task", command.Type)
-		case localActivityCommand:
-			// Native records a plain local activity only with the task's
-			// completion, so no checkpoint can commit it.
-			return errors.New("a cancellation scope, a scoped local activity or a local activity in Parallel " +
-				"cannot follow a local activity outside every scope in the same workflow task")
 		}
 	}
 	return nil

@@ -331,8 +331,9 @@ func (r *Registration) checkpointScopePrefix(ctx context.Context, path string, c
 		workflowFence
 		ID       string            `json:"checkpoint_id"`
 		Start    int               `json:"start_sequence"`
+		Local    bool              `json:"checkpoint_local_activities"`
 		Commands []workflowCommand `json:"commands"`
-	}{claim.workflowFence, fmt.Sprintf("%s:%d:%d", claim.TaskID, claim.Attempt, intent.start), intent.start, commands}
+	}{claim.workflowFence, fmt.Sprintf("%s:%d:%d", claim.TaskID, claim.Attempt, intent.start), intent.start, true, commands}
 	var receipt scopeCheckpointReceipt
 	if err := r.checkpoint(ctx, claim, "checkpoint cancellation scope prefix", path+"/cancellation-scopes/checkpoint", body, &receipt); err != nil {
 		return workflowHistoryPage{}, err

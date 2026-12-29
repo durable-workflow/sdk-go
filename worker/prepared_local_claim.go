@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"net/url"
 	"strings"
 	"time"
@@ -124,6 +125,9 @@ func (r *Registration) runPrepared(ctx context.Context, path string, claim *work
 		return workflowHistoryPage{}, errors.New("a local activity needs a worker with LocalActivities")
 	}
 	switch {
+	case slices.ContainsFunc(intent.checkpoint, func(command workflowCommand) bool { return command.Type == localActivityCommand }):
+		// Only the scope checkpoint takes the outcome of a local activity.
+		return r.checkpointScopePrefix(ctx, path, claim, history, &scopeIntent{start: intent.start, checkpoint: intent.checkpoint})
 	case len(intent.checkpoint) != 0:
 		return r.checkpointLocal(ctx, path, claim, history, "/local-activities/checkpoint", intent.start, intent.checkpoint, 0)
 	case len(intent.group) != 0:

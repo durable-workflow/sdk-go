@@ -94,7 +94,7 @@ func TestScopedLocalActivityAsksTheClaimToPrepareIt(t *testing.T) {
 	}
 }
 
-func TestPreparedLocalActivityCannotFollowAnInlineLocalActivity(t *testing.T) {
+func TestPreparedLocalActivityFollowsAnInlineLocalActivity(t *testing.T) {
 	input, err := avro.Marshal("in")
 	if err != nil {
 		t.Fatal(err)
@@ -111,7 +111,10 @@ func TestPreparedLocalActivityCannotFollowAnInlineLocalActivity(t *testing.T) {
 	options := preparedReplayOptions(t)
 	options.runID = "run-1"
 	result, _ := runWorkflowReplay(t.Context(), scopeTestStart(), time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC), input, handler, options)
-	if result.err == nil || !strings.Contains(result.err.Error(), "cannot follow a local activity outside every scope") {
+	// The scope opens on the same claim, after the outcome of the local activity.
+	intent := result.scopeIntent
+	if result.err != nil || intent == nil || intent.route != "open" || intent.sequence != 2 ||
+		len(intent.checkpoint) != 1 || intent.checkpoint[0].Type != localActivityCommand {
 		t.Fatalf("replay = %+v, %v", result, result.err)
 	}
 }
