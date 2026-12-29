@@ -224,6 +224,10 @@ func (local *localActivities) renew() error {
 	}
 	local.lease.extend(response.LeaseExpires)
 	local.claim.LeaseExpires = response.LeaseExpires
+	if !time.Now().Before(response.LeaseExpires) {
+		// The worker stood still after the answer. Another one may have the task by now.
+		return errors.Join(errLocalClaimLost, errWorkflowLeaseExpired)
+	}
 	return nil
 }
 

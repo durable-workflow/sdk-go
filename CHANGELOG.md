@@ -21,6 +21,8 @@ version needs that Server to clean up after a cancellation scope.
 
 ### Fixed
 
+- **A worker that stood still doesn't start a local activity after its lease.** If it was frozen right after it had renewed
+  the lease, another worker may have had the task by then, and the activity ran twice.
 - **A cancellation scope can open right after a local activity** ([#572](https://github.com/durable-workflow/sdk-go/issues/572)).
   Before, the task failed, so the run stood still and ran the local activity again on every attempt. If the run was
   cancelled meanwhile, its history never got the result. The same goes for a local activity in a scope or in

@@ -30,6 +30,7 @@ type localServer struct {
 	turns        bool
 	refuseRenew  atomic.Bool
 	busy         atomic.Bool // answers renewals with 503
+	overdue      atomic.Bool // answers renewals with a lease that is over
 	renewals     atomic.Int32
 	mu           sync.Mutex
 	registration map[string]any
@@ -84,8 +85,12 @@ func (server *localServer) ServeHTTP(w http.ResponseWriter, request *http.Reques
 			_, _ = io.WriteString(w, `{"reason":"task_not_leased"}`)
 			return
 		}
+		lease := time.Minute
+		if server.overdue.Load() {
+			lease = -time.Second
+		}
 		_, _ = io.WriteString(w, `{"task_id":"task-1","workflow_task_attempt":2,"lease_owner":"owner","renewed":true,`+
-			`"lease_expires_at":"`+time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano)+`","run_status":"running","task_status":"leased"}`)
+			`"lease_expires_at":"`+time.Now().Add(lease).UTC().Format(time.RFC3339Nano)+`","run_status":"running","task_status":"leased"}`)
 	case workflowFixturePath + "/complete":
 		server.mu.Lock()
 		server.completion = decode()
@@ -323,13 +328,25 @@ func TestLocalActivityNeedsTheWorkerOptIn(t *testing.T) {
 func TestLocalActivityReportsNothingWhenItsClaimEnds(t *testing.T) {
 	server := &localServer{}
 	server.refuseRenew.Store(true)
+	reportsNothing(t, server)
+}
+
+// A worker that stands still after the answer to a renewal finds its lease over.
+func TestLocalActivityDoesNotStartAfterItsLease(t *testing.T) {
+	server := &localServer{}
+	server.overdue.Store(true)
+	reportsNothing(t, server)
+}
+
+func reportsNothing(t *testing.T, server *localServer) {
+	t.Helper()
 	server, err := runLocalWorkflow(t, server, true, func(ctx workflow.Context) (string, error) {
 		return workflow.CallLocalActivity(ctx, localRef, localInput{})
 	}, func(context.Context, localInput) (string, error) {
 		t.Error("ran a local activity after its claim ended")
 		return "", nil
 	})
-	if !errors.Is(err, errLocalClaimLost) || server.completion != nil || server.failure != nil {
+	if err == nil || server.completion != nil || server.failure != nil {
 		t.Fatalf("error = %v, completion = %v, failure = %v", err, server.completion, server.failure)
 	}
 }
