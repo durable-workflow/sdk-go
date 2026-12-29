@@ -223,6 +223,29 @@ func TestQueryReadsWorkflowContextAtItsHistoryCut(t *testing.T) {
 		if fault == nil || fault.Reason != "query_rejected" || abandoned {
 			t.Fatalf("changed fingerprint entered a protected query: %v", fault)
 		}
+
+		fingerprint = "revision:v1:observation"
+		protectedWorker.buildID = "build-v2"
+		matchingBuild := "build-v2"
+		claim.Protected.Build = &matchingBuild
+		frame, fault, abandoned = protectedWorker.executeQuery(ctx, &claim)
+		if fault != nil || abandoned {
+			t.Fatalf("protected query with matching build ID failed: %v, abandoned=%t", fault, abandoned)
+		}
+		checkObservation(t, frame, wake, "resumed")
+
+		otherBuild := "build-v1"
+		claim.Protected.Build = &otherBuild
+		_, fault, abandoned = protectedWorker.executeQuery(ctx, &claim)
+		if fault == nil || fault.Reason != "query_rejected" || abandoned {
+			t.Fatalf("mismatched build ID entered a protected query: %v", fault)
+		}
+
+		claim.Protected.Build = nil
+		_, fault, abandoned = protectedWorker.executeQuery(ctx, &claim)
+		if fault == nil || fault.Reason != "query_rejected" || abandoned {
+			t.Fatalf("unset build ID entered a versioned worker's protected query: %v", fault)
+		}
 	})
 	t.Run("turn projection without turn features replays plain history", func(t *testing.T) {
 		// #334: Native projects turns onto queries for any flag reader once

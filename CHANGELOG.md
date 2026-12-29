@@ -31,6 +31,8 @@ version needs that Server to clean up after a cancellation scope.
 - **A cancelled run goes on when its child is still open at the end of the wait.** Server 3.81.0 limits how long a
   cancellation waits for a child with `workflow.ChildCancellationWaitForCompletion`. The run then gets its cancellation
   although the child hasn't ended. The replay refused that history, so the run stood still and its cleanup didn't start.
+- **A query of a workflow with payload protection works on a worker with a `BuildID`.** The worker took itself for one
+  without a build and refused the query.
 - **A worker no longer ends after it was away for a while,** for example because its machine was asleep. If the Server
   had given it a task meanwhile and the answer got lost, the next poll was refused with `poll_cached_task_expired`, and
   the worker's `Run` returned that error. Now it goes on.

@@ -596,8 +596,8 @@ func TestAvroJSONArgumentsNegotiation(t *testing.T) {
 			var poll struct {
 				Token string `json:"registration_token"`
 			}
-			if len(polls) != 1 || json.Unmarshal(polls[0], &poll) != nil || (poll.Token == fixtureFence) != test.arguments {
-				t.Fatalf("poll %s; want the token %t", polls, test.arguments)
+			if len(polls) != 1 || json.Unmarshal(polls[0], &poll) != nil || poll.Token != fixtureFence {
+				t.Fatalf("poll %s; want token %q", polls, fixtureFence)
 			}
 		})
 	}
