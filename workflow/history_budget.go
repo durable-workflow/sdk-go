@@ -54,7 +54,7 @@ const (
 // as a side effect, and replay returns the recorded reading, so a loop that
 // continues as new on the Server's recommendation decides the same way on
 // replay. Each call records one side effect. The Server's thresholds are
-// 10,000 events, 5 MiB and a fan-out of 200 unless its operator changed
+// 5,000 events, 5 MiB and a fan-out of 200 unless its operator changed
 // them. The PHP SDK records the same reading.
 func GetHistoryBudget(ctx Context) (HistoryBudget, error) {
 	recorded, err := workflowcontext.ReadHistoryBudget(ctx.state(), workflowcontext.Caller())
