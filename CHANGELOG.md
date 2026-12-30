@@ -6,13 +6,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-**This release needs Durable Workflow Server 3.82.0 or later.** Stop the workers, update the Server, then start the
-workers with this release. A worker doesn't start with an older Server and says which version it found:
-
-```text
-this SDK needs Durable Workflow Server 3.82.0 or later, and the Server at http://localhost:8080 is 3.81.0
-```
-
 ### Changed
 
 - **A workflow that waits for a signal its worker doesn't declare says so**
@@ -20,7 +13,6 @@ this SDK needs Durable Workflow Server 3.82.0 or later, and the Server at http:/
   waited for ever without a word. Now the workflow task fails with an error that names the signal, also if the workflow
   handles the error. Declare it with `worker.RegisterSignal`, and the run goes on. This applies to `AwaitSignal` and
   `PrepareSignal`, and to `RunWorkflowInProcess` too, so a test finds it. A wait that is already open isn't affected.
-
 - **`worker.RegisterSignal` takes `nil` in place of a handler.** That only declares the signal for `AwaitSignal`, and no
   condition uses it up.
 
@@ -35,6 +27,25 @@ this SDK needs Durable Workflow Server 3.82.0 or later, and the Server at http:/
   ([.github#1052](https://github.com/durable-workflow/.github/issues/1052)). After a panic, an argument that can't be
   encoded or any other mistake in the workflow, each new try ran the local activities of that task again. Now the worker
   records them first, with everything before them, and the next try fails at the same place without running them.
+
+## [workflowtest 1.19.25] - 2026-12-30
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.25,
+tagged `workflowtest/v1.19.25`.
+
+### Changed
+
+- `StartDevServer` runs CLI 2.48.0 with Server 3.82.0 (was CLI 2.44.0 with Server 3.78.0).
+- It requires Go SDK v1.30.0.
+
+## [1.30.0] - 2026-12-30
+
+**This release needs Durable Workflow Server 3.82.0 or later.** Stop the workers, update the Server, then start the
+workers with this release. A worker doesn't start with an older Server and says which version it found:
+
+```text
+this SDK needs Durable Workflow Server 3.82.0 or later, and the Server at http://localhost:8080 is 3.81.0
+```
 
 ### Removed
 
@@ -4048,7 +4059,9 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.28.1...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.30.0...HEAD
+[1.30.0]: https://github.com/durable-workflow/sdk-go/compare/v1.29.0...v1.30.0
+[1.29.0]: https://github.com/durable-workflow/sdk-go/compare/v1.28.1...v1.29.0
 [1.28.1]: https://github.com/durable-workflow/sdk-go/compare/v1.28.0...v1.28.1
 [1.28.0]: https://github.com/durable-workflow/sdk-go/compare/v1.27.0...v1.28.0
 [1.26.0]: https://github.com/durable-workflow/sdk-go/compare/v1.25.0...v1.26.0
