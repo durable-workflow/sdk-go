@@ -525,6 +525,7 @@ func (step replayStep) memberScope() string {
 // scopeIntent is a protocol call that the claim must make before the
 // workflow can continue: open a scope, or prepare or deliver one.
 type scopeIntent struct {
+	// route is open, deliver, or settleRoute for the checkpoint alone.
 	route     string
 	sequence  int
 	parent    string
@@ -536,6 +537,9 @@ type scopeIntent struct {
 	checkpoint []workflowCommand
 	start      int
 }
+
+// settleRoute is the route of an intent that only has a checkpoint.
+const settleRoute = "settle"
 
 // scopeCommand holds the fields of scope commands.
 type scopeCommand struct {
@@ -635,24 +639,24 @@ func (r *workflowReplay) openScope(parent string, authored *bool, source workflo
 // refused before, as Servers before 3.77.0 did after the delivery.
 func (r *workflowReplay) canOpenAfterRequest() bool {
 	return r.cursor == len(r.steps) && !r.offline &&
-		r.cancellation.scopeRefused != r.nextSequence() && r.checkpointBlocker() == nil
+		r.cancellation.scopeRefused != r.nextSequence() && checkpointBlocker(r.prefix) == nil
 }
 
 // checkpointable refuses a turn whose earlier commands cannot commit
 // before a scope protocol call.
 func (r *workflowReplay) checkpointable() error {
-	if err := r.checkpointBlocker(); err != nil {
+	if err := checkpointBlocker(r.prefix); err != nil {
 		r.fault = err
 		return r.fault
 	}
 	return nil
 }
 
-func (r *workflowReplay) checkpointBlocker() error {
-	for index, command := range r.prefix {
+func checkpointBlocker(commands []workflowCommand) error {
+	for index, command := range commands {
 		switch command.Type {
 		case "open_condition_wait":
-			if index+1 < len(r.prefix) && r.prefix[index+1].Type == resolveConditionCommand && r.prefix[index+1].Sequence == command.Sequence {
+			if index+1 < len(commands) && commands[index+1].Type == resolveConditionCommand && commands[index+1].Sequence == command.Sequence {
 				continue
 			}
 			return errors.New("cancellation scope opening or delivery cannot follow an open condition wait in the same workflow task")

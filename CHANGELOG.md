@@ -21,6 +21,12 @@ version needs that Server to clean up after a cancellation scope.
 
 ### Fixed
 
+- **A local activity or side effect no longer runs twice if its condition had already lost.** The workflow saw its
+  condition come true in a race, in `workflow.Parallel` or with a time limit, and ran the next local activity in the same
+  task. If another member had ended first, or the time was over, the Server refused the task, and it ran again. Now the
+  end of such a condition is recorded before the code runs.
+- **A task can record its steps twice before a cancellation scope opens or takes its cancellation.** If the first time held
+  only the answer to an update, the Server refused the second one. The task ran again, and so did a local activity in it.
 - **A worker that stood still doesn't start a local activity after its lease.** If it was frozen right after it had renewed
   the lease, another worker may have had the task by then, and the activity ran twice.
 - **A cancellation scope can open right after a local activity** ([#572](https://github.com/durable-workflow/sdk-go/issues/572)).

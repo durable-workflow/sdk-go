@@ -513,6 +513,17 @@ func TestCheckpointsOutlastABusyServer(t *testing.T) {
 			if len(sent) != 3 || sent[0] != sent[1] || sent[0] != sent[2] {
 				t.Errorf("the checkpoint was sent as %q, want the same request three times", sent)
 			}
+			// The next one can start at the same step, after the answer to an update.
+			_ = checkpoint(&Registration{http: client}, claim, []workflowCommand{{Type: "record_side_effect"}})
+			var first, next struct {
+				ID string `json:"checkpoint_id"`
+			}
+			if err := errors.Join(json.Unmarshal([]byte(sent[0]), &first), json.Unmarshal([]byte(sent[len(sent)-1]), &next)); err != nil {
+				t.Fatal(err)
+			}
+			if first.ID == "" || next.ID == first.ID {
+				t.Errorf("two checkpoints have the IDs %q and %q", first.ID, next.ID)
+			}
 		})
 	}
 }

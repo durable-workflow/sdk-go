@@ -531,6 +531,9 @@ func (r *workflowReplay) callLocalActivity(name, arguments string, options workf
 			// The Server admits a scoped local activity before it runs.
 			return r.prepareLocal(name, arguments, options, scope)
 		}
+		if r.settleConditions() {
+			return r.yield(nil)
+		}
 		defer r.watch.pause()()
 		outcome, err := r.local.run(name, arguments, options, len(r.prefix))
 		if errors.Is(err, errLocalCancelled) && len(r.prefix) != 0 {

@@ -164,16 +164,16 @@ func (r *Registration) checkpointLocal(ctx context.Context, path string, claim *
 	if err := r.uploadWorkflowResults(ctx, claim, commands); err != nil {
 		return workflowHistoryPage{}, err
 	}
-	kind := "local"
-	if members != 0 {
-		kind = "group"
+	id, err := checkpointID(claim, start, commands)
+	if err != nil {
+		return workflowHistoryPage{}, err
 	}
 	body := struct {
 		workflowFence
 		ID       string            `json:"checkpoint_id"`
 		Start    int               `json:"start_sequence"`
 		Commands []workflowCommand `json:"commands"`
-	}{claim.workflowFence, fmt.Sprintf("%s:%d:%s:%d", claim.TaskID, claim.Attempt, kind, start), start, commands}
+	}{claim.workflowFence, id, start, commands}
 	var receipt preparedCheckpointReceipt
 	operation := "checkpoint local activity prefix"
 	if members != 0 {

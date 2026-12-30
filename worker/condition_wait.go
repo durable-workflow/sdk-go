@@ -3,6 +3,7 @@ package worker
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -203,6 +204,30 @@ func (r *workflowReplay) resolveConditions(waits []*conditionWait, span int) err
 		r.now = later(r.now, r.taskStarted)
 	}
 	return nil
+}
+
+// settleConditions has the Server record the ends of conditions that it may
+// refuse, before the task runs a local activity or a side effect. Another
+// member of the condition's race or group, or its time limit, can end while
+// the task runs. The Server then hands the task out again, and what it ran
+// would run a second time. The claim replays once the ends are recorded.
+func (r *workflowReplay) settleConditions() (settling bool) {
+	last := -1
+	for index, command := range r.prefix {
+		if command.Type != resolveConditionCommand || command.Sequence > len(r.steps) {
+			continue
+		}
+		step := r.steps[command.Sequence-1]
+		if step.selectionHistory != nil || step.parallelCondition.base != 0 || step.condition.Timeout != nil {
+			last = index
+		}
+	}
+	commands := r.prefix[:last+1]
+	if len(commands) == 0 || checkpointBlocker(commands) != nil {
+		return false
+	}
+	r.scopeIntent = &scopeIntent{route: settleRoute, checkpoint: slices.Clone(commands), start: len(r.steps) + 1}
+	return true
 }
 
 func (r *workflowReplay) evaluateCondition(predicate func() bool) bool {
