@@ -54,8 +54,9 @@ type scopeCheckpointReceipt struct {
 	Refresh      string `json:"history_refresh_page_token"`
 }
 
-// errScopeWaiting ends a task whose scope delivery waits for a child to
-// close. The child's close wakes the run again.
+// errScopeWaiting ends a task whose scope delivery waits for a child to close
+// or for an activity to stop. That wakes the run again, also if it happens
+// before the task has ended.
 var errScopeWaiting = errors.New("cancellation scope delivery waits for its members")
 
 // replayScopes runs the replay and makes the scope and prepared local
@@ -227,57 +228,44 @@ func (r *Registration) callScopeRoute(ctx context.Context, path string, claim *w
 		}
 	}
 	route := path + "/cancellation-scopes/" + intent.route
-	deadline := claim.LeaseExpires.Add(-5 * time.Second)
-	for wait := 100 * time.Millisecond; ; wait = min(wait*2, 2*time.Second) {
-		var receipt scopeReceipt
-		err := r.http.Request(ctx, operation, http.MethodPost, route, protocolHeader, protocolVersion, body, &receipt)
-		var refusal *transport.Error
-		if err != nil && errors.As(err, &refusal) && refusal.Code == "cancellation_scope_child_completion_not_established" {
+	var receipt scopeReceipt
+	err := r.http.Request(ctx, operation, http.MethodPost, route, protocolHeader, protocolVersion, body, &receipt)
+	var refusal *transport.Error
+	if err != nil && errors.As(err, &refusal) && refusal.Code == "cancellation_scope_child_completion_not_established" {
+		return workflowHistoryPage{}, errScopeWaiting
+	}
+	if err != nil {
+		return history, err
+	}
+	if receipt.TaskID != claim.TaskID || receipt.Released {
+		return workflowHistoryPage{}, fmt.Errorf("%s receipt does not keep this claim", operation)
+	}
+	switch intent.route {
+	case "open":
+		if receipt.Opened == nil || !*receipt.Opened || receipt.Sequence != intent.sequence || receipt.ScopeID == "" {
+			return workflowHistoryPage{}, fmt.Errorf("%s receipt does not match the request", operation)
+		}
+	case "prepare":
+		if receipt.Prepared == nil || !*receipt.Prepared {
+			return workflowHistoryPage{}, fmt.Errorf("%s receipt does not match the request", operation)
+		}
+	case "deliver":
+		if receipt.Reason == "cancellation_scope_activity_stop_not_acknowledged" {
 			return workflowHistoryPage{}, errScopeWaiting
 		}
-		if err != nil {
-			return history, err
+		if receipt.Delivered == nil || !*receipt.Delivered {
+			return workflowHistoryPage{}, fmt.Errorf("%s receipt does not match the request", operation)
 		}
-		if receipt.TaskID != claim.TaskID || receipt.Released {
-			return workflowHistoryPage{}, fmt.Errorf("%s receipt does not keep this claim", operation)
-		}
-		switch intent.route {
-		case "open":
-			if receipt.Opened == nil || !*receipt.Opened || receipt.Sequence != intent.sequence || receipt.ScopeID == "" {
-				return workflowHistoryPage{}, fmt.Errorf("%s receipt does not match the request", operation)
-			}
-		case "prepare":
-			if receipt.Prepared == nil || !*receipt.Prepared {
-				return workflowHistoryPage{}, fmt.Errorf("%s receipt does not match the request", operation)
-			}
-		case "deliver":
-			if receipt.Reason == "cancellation_scope_activity_stop_not_acknowledged" {
-				// The activity has not stopped yet. Its worker acknowledges
-				// the stop at its next heartbeat.
-				if time.Now().Add(wait).After(deadline) {
-					return workflowHistoryPage{}, errScopeWaiting
-				}
-				select {
-				case <-ctx.Done():
-					return workflowHistoryPage{}, ctx.Err()
-				case <-time.After(wait):
-				}
-				continue
-			}
-			if receipt.Delivered == nil || !*receipt.Delivered {
-				return workflowHistoryPage{}, fmt.Errorf("%s receipt does not match the request", operation)
-			}
-		}
-		token := receipt.Refresh
-		if token == "" {
-			token = "MA=="
-		}
-		refreshed, err := r.refreshCancellationHistory(ctx, path, claim, history, token)
-		if err == nil && intent.route == "deliver" {
-			err = checkWaitReceipts(receipt.Waits, refreshed.Events)
-		}
-		return refreshed, err
 	}
+	token := receipt.Refresh
+	if token == "" {
+		token = "MA=="
+	}
+	refreshed, err := r.refreshCancellationHistory(ctx, path, claim, history, token)
+	if err == nil && intent.route == "deliver" {
+		err = checkWaitReceipts(receipt.Waits, refreshed.Events)
+	}
+	return refreshed, err
 }
 
 // checkWaitReceipts refuses a delivery whose wait receipts do not name the
