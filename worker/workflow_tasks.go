@@ -626,10 +626,11 @@ func refuseLargestUpdate(commands []workflowCommand) bool {
 // ranLocally is the turn up to the last local activity that ran in it. If the
 // task fails, that is recorded first, or each new try would run the activity
 // again (durable-workflow/.github#1052). The next try comes to the same fault.
+// A message that the workflow read after that doesn't count as read.
 func (replay replayResult) ranLocally() replayResult {
 	for index := len(replay.prefix); index > 0; index-- {
 		if replay.prefix[index-1].Type == localActivityCommand {
-			return replayResult{prefix: replay.prefix[:index], messages: replay.messages}
+			return replayResult{prefix: replay.prefix[:index], messages: replay.prefix[index-1].read}
 		}
 	}
 	return replayResult{}

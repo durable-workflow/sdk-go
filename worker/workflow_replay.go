@@ -160,6 +160,9 @@ type workflowCommand struct {
 	TargetBuild string `json:"target_build,omitempty"`
 	scopeCommand
 	source workflowcontext.Source
+	// read is how far the workflow had read its message streams when this
+	// local activity ran.
+	read messageStreamCompletion
 }
 
 // interruptedBy says that a failure is only the cancellation of the run.
