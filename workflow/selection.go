@@ -27,7 +27,9 @@ func (selection Selection) Index() int {
 // still open. Repeating the call has no effect. A loser that already
 // settled keeps its outcome. The Server cancels only activity and timer
 // losers: when the loser is a child, a child group, a signal or a
-// condition, CancelLosers returns an error.
+// condition, CancelLosers returns an error. It also returns one in a signal
+// or update handler: let the handler set a flag, and call CancelLosers in the
+// workflow function when it's set.
 func (selection Selection) CancelLosers() error {
 	if selection.cancel == nil {
 		return errors.New("workflow selection did not reach a recorded winner")

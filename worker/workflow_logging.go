@@ -71,10 +71,14 @@ func (r *workflowReplay) stopWorkflowLogging() {
 
 func (r *workflowReplay) handlerContext(view workflowcontext.ReadOnlyContext, live bool) (workflowcontext.Context, func()) {
 	ctx := workflowcontext.WithIdentity(workflowcontext.HandlerContext(view), r.identity)
+	r.inHandler = true
 	if !live || r.logHandler == nil {
-		return ctx, func() {}
+		return ctx, func() { r.inHandler = false }
 	}
 	gate := &workflowLogGate{task: r.logGate.task}
 	gate.live.Store(true)
-	return workflowcontext.WithLogger(ctx, gate.logger(r.logHandler)), func() { gate.live.Store(false) }
+	return workflowcontext.WithLogger(ctx, gate.logger(r.logHandler)), func() {
+		r.inHandler = false
+		gate.live.Store(false)
+	}
 }

@@ -103,6 +103,8 @@ func cancelUnstarted(loser workflowcontext.SelectMember) func(workflowcontext.So
 	}
 }
 
+var errCancelInHandler = errors.New("CancelLosers can't be called in a signal or update handler, only in the workflow function")
+
 var errLoserStays = errors.New("the Server cancels only activity and timer selection losers")
 
 // recordsSelection reports whether the next recorded step is a selection.
