@@ -47,7 +47,7 @@ var reservedCapabilities = []string{
 	"local_activities", workerSessionsCapability, "sticky_execution", stickySuffixCapability,
 	"cooperative_cancellation", "query_tasks", "workflow_updates", "update_validation_tasks",
 	"condition_wait_update_settlement", "workflow_entry_arguments_validation", "lease_registration_token",
-	"timeout_cleanup", protectedQueryCapability, protectedUpdateCapability, protectedSignalCapability,
+	"timeout_cleanup", protectedQueryCapability, protectedUpdateCapability,
 	activityDeliveryCapability,
 }
 

@@ -371,6 +371,10 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		tail := history[len(history)-1]
 		options.closingTask = workflowClosingTask(tail.Kind, tail.TaskID)
 	}
+	history, err := withoutWithdrawn(history)
+	if err != nil {
+		return replayResult{err: err}, false
+	}
 	recorded, err := collectWorkflowHistory(ctx, history, options)
 	if err != nil {
 		return replayResult{err: err}, false
@@ -394,6 +398,9 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		local: options.local, streamIdentity: options.streamIdentity,
 		identity:      options.identity,
 		historyBudget: options.historyBudget,
+	}
+	if unfit := r.checkSignals(recorded.log); unfit != nil {
+		return replayResult{err: unfit}, false
 	}
 	if r.observing && r.cancellation != nil && r.cancellation.delivery == 0 {
 		// The workflow doesn't know of the request before its delivery, and

@@ -25,18 +25,15 @@ type updateValidationFence struct {
 type updateValidationClaim struct {
 	updateValidationFence
 	workflowObservation
-	ID              string                     `json:"update_validation_task_id"`
-	UpdateID        string                     `json:"update_id"`
-	Kind            string                     `json:"task_kind"`
-	Queue           string                     `json:"task_queue"`
-	Name            string                     `json:"update_name"`
-	Arguments       json.RawMessage            `json:"update_arguments"`
-	Protected       *protectedUpdateValidation `json:"protected_update"`
-	Lease           time.Time                  `json:"lease_expires_at"`
-	Namespace       string                     `json:"namespace"`
-	SignalName      string                     `json:"signal_name"`
-	Signal          *protectedSignalValidation `json:"protected_signal"`
-	SignalArguments json.RawMessage            `json:"signal_arguments,omitempty"`
+	ID        string                     `json:"update_validation_task_id"`
+	UpdateID  string                     `json:"update_id"`
+	Kind      string                     `json:"task_kind"`
+	Queue     string                     `json:"task_queue"`
+	Name      string                     `json:"update_name"`
+	Arguments json.RawMessage            `json:"update_arguments"`
+	Protected *protectedUpdateValidation `json:"protected_update"`
+	Lease     time.Time                  `json:"lease_expires_at"`
+	Namespace string                     `json:"namespace"`
 }
 
 type updateValidationFailure struct {
@@ -65,7 +62,7 @@ func (r *Registration) runOneUpdateValidation(pollContext, taskParent context.Co
 	if r.validationRetired {
 		return false, errUpdateValidationSlotRetired
 	}
-	if !r.protectedSignals && !r.protectedUpdates && len(r.validators) == 0 {
+	if !r.protectedUpdates && len(r.validators) == 0 {
 		return false, errors.New("worker has no registered update validators")
 	}
 	request := struct {
@@ -106,11 +103,7 @@ func (r *Registration) runOneUpdateValidation(pollContext, taskParent context.Co
 	if err := ctx.Err(); err != nil {
 		return true, err
 	}
-	if task.Signal != nil {
-		return true, r.reportProtectedSignalValidation(ctx, task)
-	}
-	if task.UpdateID != task.ID || task.Name == "" || task.SignalName != "" ||
-		(len(task.SignalArguments) != 0 && string(task.SignalArguments) != "null") {
+	if task.UpdateID != task.ID || task.Name == "" {
 		return true, r.http.WrapError("poll update validation", "invalid_update_validation_claim", nil)
 	}
 	verdict, fault, abandoned := r.executeUpdateValidation(ctx, task)
@@ -225,7 +218,7 @@ func validationOutcome(failure *updateValidationFailure) string {
 		return "approved"
 	}
 	switch failure.Reason {
-	case "protected_signal_validation_failed", "update_validation_worker_failed":
+	case "update_validation_worker_failed":
 		return "failed"
 	default:
 		return "rejected"
@@ -253,11 +246,7 @@ func (r *Registration) reportUpdateValidation(ctx context.Context, task *updateV
 	if err := r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, workflowTurnsProtocol, request, &receipt); err != nil {
 		return err
 	}
-	expectedUpdateID := task.UpdateID
-	if task.Signal != nil {
-		expectedUpdateID = task.ID
-	}
-	if receipt.Task != task.ID || receipt.UpdateID != expectedUpdateID || receipt.Attempt != task.Attempt || receipt.Outcome != outcome {
+	if receipt.Task != task.ID || receipt.UpdateID != task.UpdateID || receipt.Attempt != task.Attempt || receipt.Outcome != outcome {
 		return &transport.Error{Operation: operation, Endpoint: r.http.Endpoint(), Code: "invalid_update_validation_receipt"}
 	}
 	return nil

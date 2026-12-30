@@ -4,11 +4,32 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"go.durable-workflow.com/sdk/payload"
 )
 
 const protectedUpdateCapability = "protected_update_tasks_v1"
+
+type protectedCommandParameter struct {
+	Name             string  `json:"name"`
+	Position         int     `json:"position"`
+	Required         bool    `json:"required"`
+	Variadic         bool    `json:"variadic"`
+	DefaultAvailable bool    `json:"default_available"`
+	Default          *string `json:"default"`
+	Type             string  `json:"type"`
+	AllowsNull       bool    `json:"allows_null"`
+}
+
+type protectedCommandContract struct {
+	Name       string                      `json:"name"`
+	Parameters []protectedCommandParameter `json:"parameters"`
+}
+
+func (contract protectedCommandContract) matches(expected protectedCommandContract) bool {
+	return contract.Name == expected.Name && slices.Equal(contract.Parameters, expected.Parameters)
+}
 
 type protectedUpdateValidation struct {
 	Contract         protectedCommandContract `json:"contract"`

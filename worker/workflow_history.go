@@ -266,7 +266,7 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			if err := recordSelectionCancellation(event, steps); err != nil {
 				return nil, nil, err
 			}
-		case "MessageCursorAdvanced", "UpdateRejected":
+		case "MessageCursorAdvanced", "SignalRejected", "UpdateRejected":
 			continue
 		case "SignalReceived":
 			if err := log.receiveSignal(event, payload.signalPayload); err != nil {
