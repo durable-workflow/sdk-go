@@ -446,6 +446,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		select {
 		case result := <-done:
 			if result.err != nil {
+				result.prefix, result.messages = r.prefix, r.inbox.completion()
 				return result, false
 			}
 			return replayResult{

@@ -18,8 +18,15 @@ this SDK needs Durable Workflow Server 3.82.0 or later, and the Server at http:/
 - **A workflow that waits for a signal its worker doesn't declare says so**
   ([.github#986](https://github.com/durable-workflow/.github/issues/986)). The Server refuses such a signal, so the run
   waited for ever without a word. Now the workflow task fails with an error that names the signal, also if the workflow
-  handles the error. What the workflow did before the wait is recorded first. Declare it with `worker.RegisterSignal`, and the run goes on. This applies to `AwaitSignal` and
+  handles the error. Declare it with `worker.RegisterSignal`, and the run goes on. This applies to `AwaitSignal` and
   `PrepareSignal`, and to `RunWorkflowInProcess` too, so a test finds it. A wait that is already open isn't affected.
+
+### Fixed
+
+- **A local activity doesn't run again when its workflow task fails**
+  ([.github#1052](https://github.com/durable-workflow/.github/issues/1052)). After a panic, an argument that can't be
+  encoded or any other mistake in the workflow, each new try ran the local activities of that task again. Now the worker
+  records them first, with everything before them, and the next try fails at the same place without running them.
 
 ### Removed
 
