@@ -15,13 +15,13 @@ import (
 )
 
 // Exercises the Discover -> Run -> Diagnose -> Repair loop against a real
-// Native Server when DW_SERVER_URL is set (sdk-go#454).
-func TestLiveDiscoveryHistoryAndRepair(t *testing.T) {
-	endpoint := os.Getenv("DW_SERVER_URL")
+// Native Server when DW_TEST_SERVER_URL is set (sdk-go#454).
+func TestPublishedServerAnswersDiscoveryHistoryAndRepair(t *testing.T) {
+	endpoint := os.Getenv("DW_TEST_SERVER_URL")
 	if endpoint == "" {
-		t.Skip("DW_SERVER_URL is not set")
+		t.Skip("DW_TEST_SERVER_URL is not set")
 	}
-	token := os.Getenv("DW_SERVER_TOKEN")
+	token := os.Getenv("DW_TEST_SERVER_TOKEN")
 	if token == "" {
 		token = "local-it-token"
 	}

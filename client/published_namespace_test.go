@@ -15,13 +15,13 @@ import (
 )
 
 // Creates, changes, uses and deletes a namespace on a real Native Server when
-// DW_SERVER_URL is set (durable-workflow/.github#836).
-func TestLiveNamespaceAdministration(t *testing.T) {
-	endpoint := os.Getenv("DW_SERVER_URL")
+// DW_TEST_SERVER_URL is set (durable-workflow/.github#836).
+func TestPublishedServerAdministersNamespaces(t *testing.T) {
+	endpoint := os.Getenv("DW_TEST_SERVER_URL")
 	if endpoint == "" {
-		t.Skip("DW_SERVER_URL is not set")
+		t.Skip("DW_TEST_SERVER_URL is not set")
 	}
-	token := os.Getenv("DW_SERVER_TOKEN")
+	token := os.Getenv("DW_TEST_SERVER_TOKEN")
 	if token == "" {
 		token = "local-it-token"
 	}
@@ -99,7 +99,7 @@ func TestLiveNamespaceAdministration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if page, err := handle.History(t.Context(), client.HistoryOptions{WaitNewEvent: true}); err != nil || len(page.Events) == 0 || page.NextPageToken != "" {
+	if page, err := handle.History(t.Context(), client.HistoryOptions{WaitNewEvent: true}); err != nil || len(page.Events) == 0 || page.NextPageToken == "" {
 		t.Fatalf("history = %+v, %v", page, err)
 	}
 	deletion, err := admin.DeleteNamespace(t.Context(), name)

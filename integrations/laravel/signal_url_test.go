@@ -143,12 +143,12 @@ func TestSignalURLConfirmationAndExactSubmission(t *testing.T) {
 	signalRequest(t, appWithoutRoutes, http.MethodGet, link, "", http.StatusNotFound)
 }
 
-func TestSignedSignalURLOnPublishedNative(t *testing.T) {
-	endpoint := os.Getenv("DW_TEST_SIGNAL_RUNTIME_URL")
+func TestPublishedServerTakesASignedSignalURLOnce(t *testing.T) {
+	endpoint := os.Getenv("DW_TEST_SERVER_URL")
 	if endpoint == "" {
-		t.Skip("set DW_TEST_SIGNAL_RUNTIME_URL for the disposable Native Server acceptance run")
+		t.Skip("set DW_TEST_SERVER_URL to run this against a Server")
 	}
-	token := os.Getenv("DW_TEST_SIGNAL_RUNTIME_TOKEN")
+	token := os.Getenv("DW_TEST_SERVER_TOKEN")
 	ctx, done := context.WithTimeout(t.Context(), 20*time.Second)
 	defer done()
 	sdk, err := client.New(client.Config{Endpoint: endpoint, Token: token})

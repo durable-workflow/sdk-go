@@ -215,6 +215,9 @@ jobs:
           done
           go test -count=1 -v -run '^TestPublishedServer' ./client ./worker | tee published-server.log
           grep -q '^--- PASS: TestPublishedServerRunsLocalActivities ' published-server.log
+          cd integrations/laravel
+          go test -count=1 -v -run '^TestPublishedServer' . | tee published-laravel.log
+          grep -q '^--- PASS: TestPublishedServerTakesASignedSignalURLOnce ' published-laravel.log
       - name: Run staged patches against a Server that allows them
         shell: bash
         env:
