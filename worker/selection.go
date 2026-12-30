@@ -32,6 +32,21 @@ type selectionCondition struct {
 	position int
 }
 
+// selectOne runs a selection. Its losers can be cancelled only in the workflow
+// function: in a handler, the command would have no place among the steps.
+func (r *workflowReplay) selectOne(members []workflowcontext.SelectMember, view workflowcontext.ReadOnlyContext, source workflowcontext.Source) (workflowcontext.Selection, error) {
+	result, err := r.selectMembers(members, view, source)
+	if cancel := result.Cancel; cancel != nil {
+		result.Cancel = func(source workflowcontext.Source) error {
+			if r.inHandler {
+				return errCancelInHandler
+			}
+			return cancel(source)
+		}
+	}
+	return result, err
+}
+
 func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, view workflowcontext.ReadOnlyContext, source workflowcontext.Source) (workflowcontext.Selection, error) {
 	var result workflowcontext.Selection
 	if err := r.canRun(); err != nil {

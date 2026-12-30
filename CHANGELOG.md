@@ -4,6 +4,14 @@ All notable changes to the Durable Workflow Go SDK are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **`CancelLosers` in a signal or update handler returns an error** ([#622](https://github.com/durable-workflow/sdk-go/issues/622)).
+  Before, every attempt of the task failed, and the run stood still. Only the workflow function can cancel the losers of a
+  race: let the handler set a flag, and wait for it there.
+
 ## [1.29.0] - 2026-12-30
 
 **This release belongs to Server 3.81.0. Update both together:** stop the workers, update the Server and start the new

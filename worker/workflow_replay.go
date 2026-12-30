@@ -305,6 +305,7 @@ type workflowReplay struct {
 	cancellationApplied bool
 	cancellationIntent  *cancellationBoundary
 	cancelSelections    []*selectionHistory
+	inHandler           bool
 
 	scopes          *scopeHistory
 	runOpen         bool
@@ -502,7 +503,7 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 	ctx = workflowcontext.WithMessageRuntime(ctx, r.receiveMessages)
 	ctx = workflowcontext.WithHistoryBudgetRuntime(ctx, r.readHistoryBudget)
 	ctx = workflowcontext.WithParallelRuntime(ctx, r.parallel)
-	ctx = workflowcontext.WithSelectionRuntime(ctx, r.selectMembers)
+	ctx = workflowcontext.WithSelectionRuntime(ctx, r.selectOne)
 	ctx = workflowcontext.WithPatchRuntime(ctx, func(id string, source workflowcontext.Source) (bool, error) {
 		return r.stagedPatch(id, r.currentTurn(), r.patchState(id), source)
 	})
