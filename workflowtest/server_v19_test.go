@@ -66,6 +66,9 @@ func TestPublishedDevServerExposesTheWorkflowIdentity(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if err := worker.RegisterSignal(&registry, flow, finish, func(workflow.Context, dw.Unit) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
 	if err := worker.RegisterQuery(&registry, flow, query, func(ctx workflow.ReadOnlyContext, _ dw.Unit) (identityReport, error) {
 		return identityReport{WorkflowID: ctx.WorkflowID(), RunID: ctx.RunID()}, nil
 	}); err != nil {
