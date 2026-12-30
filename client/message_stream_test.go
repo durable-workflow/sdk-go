@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -25,7 +24,7 @@ var streamOrders = dw.MessageStream[streamOrder]("orders")
 func messageStreamServer(t *testing.T, status int, response string, check func(map[string]any)) (*Handle[string], *atomic.Int32) {
 	t.Helper()
 	var appends atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch request.URL.Path {
 		case "/api/workflows/order-7/message-streams/orders/messages":

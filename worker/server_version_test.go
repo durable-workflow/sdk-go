@@ -76,11 +76,16 @@ func offerWorkflow(t *testing.T, registry *Registry) {
 // Only what the worker runs decides what it offers, apart from the parts that
 // depend on the Server's settings.
 func TestWorkerOffers(t *testing.T) {
-	always := []string{"cooperative_cancellation", "lease_registration_token"}
+	always := []string{"cooperative_cancellation", "lease_registration_token", workerSessionsCapability}
 	activities := []string{activityDeliveryCapability, heartbeatResumeCapability}
 	workflows := []string{
 		failure.ReaderCapability, groupPoliciesCapability, memoUpsertsCapability, nexusCancellationCapability,
 		timeoutCleanupCapability, typedAttributesCapability,
+		"local_activities", preparedLocalCapability, preparedLocalGroupsCapability, preparedLocalPoliciesCapability,
+	}
+	workflowManifest := []string{
+		targetBuildCapability, groupPoliciesCapability, timeoutCleanupCapability,
+		"local_activities", preparedLocalCapability, preparedLocalGroupsCapability, preparedLocalPoliciesCapability,
 	}
 	turns := []string{workflowTurnsCapability, flagReaderCapability, childTurnInputCapability, outcomeInputCapability}
 	for name, test := range map[string]struct {
@@ -94,21 +99,19 @@ func TestWorkerOffers(t *testing.T) {
 		},
 		"workflows": {
 			add: []func(*testing.T, *Registry){offerWorkflow}, capabilities: [][]string{always, workflows, {messageStreamsCapability}},
-			manifest: append([]string{targetBuildCapability, groupPoliciesCapability, timeoutCleanupCapability}, turns...),
+			manifest: slices.Concat(workflowManifest, turns),
 		},
 		"both with a payload protector": {
 			add:          []func(*testing.T, *Registry){offerActivity, offerWorkflow},
 			config:       Config{PayloadCodec: payload.Codec{Protector: avroJSONProtector{}}},
 			capabilities: [][]string{always, activities, workflows},
-			manifest:     append([]string{targetBuildCapability, groupPoliciesCapability, timeoutCleanupCapability}, turns...),
+			manifest:     slices.Concat(workflowManifest, turns),
 		},
-		"local activities, patches and the history cache": {
-			add:    []func(*testing.T, *Registry){offerWorkflow},
-			config: Config{LocalActivities: true, SupportedPatchIDs: []string{"new-tax"}, StickyExecution: true},
-			capabilities: [][]string{always, workflows, {messageStreamsCapability, "local_activities", preparedLocalCapability,
-				preparedLocalGroupsCapability, preparedLocalPoliciesCapability, stickyCapability, stickySuffixCapability}},
-			manifest: append([]string{targetBuildCapability, groupPoliciesCapability, timeoutCleanupCapability, preparedLocalCapability,
-				preparedLocalGroupsCapability, preparedLocalPoliciesCapability, stagedPatchesCapability, stickyCapability, stickySuffixCapability}, turns...),
+		"patches and the history cache": {
+			add:          []func(*testing.T, *Registry){offerWorkflow},
+			config:       Config{SupportedPatchIDs: []string{"new-tax"}, StickyExecution: true},
+			capabilities: [][]string{always, workflows, {messageStreamsCapability, stickyCapability, stickySuffixCapability}},
+			manifest:     slices.Concat(workflowManifest, turns, []string{stagedPatchesCapability, stickyCapability, stickySuffixCapability}),
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -143,7 +146,7 @@ func TestWorkerOffers(t *testing.T) {
 			}
 			var supported []string
 			for capability, declaration := range offer.Manifest {
-				if declaration.Supported && capability != "local_activities" {
+				if declaration.Supported && capability != workerSessionsCapability {
 					supported = append(supported, capability)
 				}
 			}

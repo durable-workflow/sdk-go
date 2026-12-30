@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 
 	"go.durable-workflow.com/sdk/internal/transport"
 )
@@ -43,13 +42,11 @@ func refusedCompletion(err error) *transport.Error {
 	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusRequestTimeout, http.StatusTooManyRequests:
 		return nil
 	}
-	if strings.HasPrefix(refusal.Code, "worker_") {
-		return nil
-	}
 	switch refusal.Code {
 	case "already_completed", "conflicting_completion", "lease_credential_mismatch", "lease_expired",
 		"lease_owner_mismatch", "run_already_closed", "run_closed", "stale_attempt", "stale_worker_registration",
-		"storage_pressure", "task_not_found", "task_not_leased", "workflow_task_attempt_mismatch":
+		"storage_pressure", "task_not_found", "task_not_leased", "worker_not_registered", "worker_registration_superseded",
+		"worker_sdk_too_old", "workflow_task_attempt_mismatch":
 		return nil
 	}
 	return refusal

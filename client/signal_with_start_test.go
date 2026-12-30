@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -40,7 +39,7 @@ type swsRequest struct {
 func swsServer(t *testing.T, respond func(swsRequest) (int, map[string]any)) (*Client, *atomic.Int32) {
 	t.Helper()
 	var posts atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/api/workflows/order-42/signal-with-start/note" ||
 			r.Header.Get("X-Durable-Workflow-Control-Plane-Version") != "2" {
 			t.Errorf("unexpected signal-with-start request %s %s", r.Method, r.URL.Path)

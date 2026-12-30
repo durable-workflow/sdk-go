@@ -164,7 +164,7 @@ func TestRefusedStepFailsTheTask(t *testing.T) {
 			_, err := workflow.CallActivity(ctx, scopeTestActivity, scopeTestInput{})
 			return err
 		})
-	if result.err == nil || !strings.HasPrefix(result.err.Error(), "local_activities_not_enabled") || result.workflowReturnedError || result.command != nil {
+	if result.err == nil || !strings.Contains(result.err.Error(), "beyond its recorded history") || result.workflowReturnedError || result.command != nil {
 		t.Fatalf("result = %+v, err = %v", result, result.err)
 	}
 }

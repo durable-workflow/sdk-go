@@ -16,7 +16,7 @@ func TestWorkflowStreamEmitsRecordSideEffectDirectives(t *testing.T) {
 	type token struct {
 		Text string `json:"text"`
 	}
-	server, err := runLocalWorkflow(t, &localServer{}, false, func(ctx workflow.Context) (string, error) {
+	server, err := runLocalWorkflow(t, &localServer{}, func(ctx workflow.Context) (string, error) {
 		if err := workflow.AppendStreamWithOptions(ctx, "tokens", workflow.StreamAppendOptions{MaxPendingItems: 50},
 			workflow.StreamItem{Payload: token{Text: "hi"}, ItemType: "token", ContentType: "application/json"},
 			workflow.StreamItem{PayloadReference: "s3://bucket/item"},

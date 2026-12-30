@@ -106,9 +106,14 @@ func TestTraceParentUsesOnlyAdvertisedControlPlaneOperations(t *testing.T) {
 			if _, err := run.Cancel(ctx, CancelOptions{}); err != nil {
 				t.Fatal(err)
 			}
-			var wantDiscoveries int32
+			// The client asks for the payload storage once, and again after a
+			// failure. A trace asks with each request.
+			wantDiscoveries := int32(1)
+			if test.failDiscovery {
+				wantDiscoveries = 3
+			}
 			if test.parent == traceParent {
-				wantDiscoveries = 4
+				wantDiscoveries += 4
 			}
 			if discoveryCalls.Load() != wantDiscoveries || businessCalls.Load() != 4 {
 				t.Errorf("discovery calls = %d, business calls = %d", discoveryCalls.Load(), businessCalls.Load())
@@ -160,7 +165,12 @@ func TestTraceDiscoveryTimeoutPreservesWorkflowAdmission(t *testing.T) {
 }
 
 func TestTraceDiscoveryYieldsToAShortOperationDeadline(t *testing.T) {
+	var discoveries atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/cluster/info" && discoveries.Add(1) == 1 {
+			fmt.Fprint(w, `{}`) // for the payload storage
+			return
+		}
 		if r.Method != http.MethodPost || r.URL.Path != "/api/workflows" {
 			t.Errorf("request under a short deadline was %s %s", r.Method, r.URL.Path)
 		}

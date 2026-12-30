@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"go.durable-workflow.com/sdk"
@@ -61,7 +60,7 @@ func TestClientRoutesUseTypedPayloadBoundaries(t *testing.T) {
 			"update_status": "completed", "result_envelope": resultFrame(payload.UpdateResult, 30),
 		}},
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		route, found := routes[r.Method+" "+r.URL.Path]
 		if !found || r.Header.Get("X-Namespace") != "Fixture.Namespace" {
 			t.Errorf("unexpected request %s %s in namespace %s", r.Method, r.URL.Path, r.Header.Get("X-Namespace"))

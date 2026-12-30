@@ -43,8 +43,8 @@ type LocalActivityOptions struct {
 }
 
 // CallLocalActivity runs a registered activity in this workflow worker and
-// waits for its result, without an activity task. The worker must set
-// worker.Config.LocalActivities. Input must be a struct.
+// waits for its result, without an activity task. The activity must be
+// registered on this worker. Input must be a struct.
 //
 // The worker runs every attempt inline in the workflow task, renewing the
 // task's lease, and records the outcome with the task. Replay returns the

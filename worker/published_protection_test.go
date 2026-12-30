@@ -141,7 +141,7 @@ func TestPublishedServerWithPayloadProtection(t *testing.T) {
 				t.Fatal(err)
 			}
 			running := worker.New(&registry, worker.Config{Endpoint: wire.URL, Token: token, Namespace: "default", TaskQueue: queue, WorkerID: queue,
-				LocalActivities: true, PayloadCodec: codec, Logger: slog.New(slog.NewTextHandler(&logged, nil))})
+				PayloadCodec: codec, Logger: slog.New(slog.NewTextHandler(&logged, nil))})
 			workerCtx, stop := context.WithCancel(context.Background())
 			stopped := make(chan struct{})
 			go func() { defer close(stopped); _ = running.Run(workerCtx) }()
@@ -333,7 +333,7 @@ func TestPublishedServerTurnsProtectionOn(t *testing.T) {
 					t.Fatal(err)
 				}
 				running := worker.New(&registry, worker.Config{Endpoint: endpoint, Token: token, Namespace: "default", TaskQueue: queue, WorkerID: queue + "-" + rand.Text(),
-					LocalActivities: true, PayloadCodec: codec, Logger: slog.New(slog.NewTextHandler(logged, nil))})
+					PayloadCodec: codec, Logger: slog.New(slog.NewTextHandler(logged, nil))})
 				workerCtx, stop := context.WithCancel(context.Background())
 				stopped := make(chan struct{})
 				go func() { defer close(stopped); _ = running.Run(workerCtx) }()

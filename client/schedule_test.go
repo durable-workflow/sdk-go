@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -27,7 +26,7 @@ func scheduleServer(t *testing.T, replies map[string]string) (*client.Client, fu
 	t.Helper()
 	var mu sync.Mutex
 	var seen []scheduleRequest
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := client.ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Durable-Workflow-Control-Plane-Version") != "2" {
 			t.Errorf("%s %s lost the control-plane version", r.Method, r.URL.Path)
 		}

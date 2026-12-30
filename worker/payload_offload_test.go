@@ -13,10 +13,9 @@ import (
 	"time"
 )
 
-// With OffloadLargePayloads, an unprotected activity result above the
-// namespace threshold is uploaded as it is and reported by reference, as a
-// protected one already is (#287).
-func TestUnprotectedActivityResultOffloadIsOptIn(t *testing.T) {
+// An unprotected activity result above the namespace threshold is uploaded as
+// it is and reported by reference, as a protected one is (#287).
+func TestUnprotectedActivityResultIsOffloadedAboveTheThreshold(t *testing.T) {
 	t.Parallel()
 	const refID = "ep_01M6AMBC6WGHS4SECC1QCWFC39"
 	argument := encodeHistoryValue(t, []any{input{Value: "activity input"}})
@@ -31,15 +30,13 @@ func TestUnprotectedActivityResultOffloadIsOptIn(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name      string
-		opted     bool
 		threshold int
 		status    string
 		offloaded bool
 	}{
-		{name: "above the threshold", opted: true, threshold: 16, status: "available", offloaded: true},
-		{name: "not opted in", threshold: 16, status: "available"},
-		{name: "at or below the threshold", opted: true, threshold: 1024, status: "available"},
-		{name: "storage unavailable", opted: true, threshold: 16, status: "driver_unavailable"},
+		{name: "above the threshold", threshold: 16, status: "available", offloaded: true},
+		{name: "at or below the threshold", threshold: 1024, status: "available"},
+		{name: "storage unavailable", threshold: 16, status: "driver_unavailable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var uploads atomic.Int32
@@ -78,7 +75,7 @@ func TestUnprotectedActivityResultOffloadIsOptIn(t *testing.T) {
 			result := strings.Repeat("large result ", 8)
 			r := activityTestRegistration(t, server, bindHandler(RegistrationSite{},
 				func(context.Context, input) (string, error) { return result, nil }))
-			r.namespace, r.offloadResults = "fixture", tc.opted
+			r.namespace = "fixture"
 			if err := json.Unmarshal([]byte(storage(tc.threshold, tc.status)), &r.payloadStorage); err != nil {
 				t.Fatal(err)
 			}
@@ -108,10 +105,9 @@ func TestUnprotectedActivityResultOffloadIsOptIn(t *testing.T) {
 	}
 }
 
-// #343: Native 3.58.0 (server#1805) stores an unprotected update or
-// side-effect result by reference, so OffloadLargePayloads offloads them
-// there. An older Server refuses that reference, so they stay inline.
-func TestUnprotectedResultsOffloadOnlyWhenOptedIn(t *testing.T) {
+// The Server also stores an unprotected update or side-effect result by
+// reference (#343).
+func TestUnprotectedWorkflowResultsAreOffloadedAboveTheThreshold(t *testing.T) {
 	t.Parallel()
 	large := &avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, strings.Repeat("large result ", 8))}
 	small := &avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, "s")}
@@ -123,23 +119,21 @@ func TestUnprotectedResultsOffloadOnlyWhenOptedIn(t *testing.T) {
 			"reference_schema":"durable-workflow.v2.runtime-external-payload-reference.v1",
 			"upload":{"method":"POST","path":"/api/external-payloads/v1","content_type":"application/octet-stream"},
 			"limits":{"max_payload_bytes":4096,"request_timeout_seconds":2}}}}`, len(small.Blob))
-	for _, opted := range []bool{false, true} {
-		r := Registration{namespace: "fixture", offloadResults: opted}
-		if err := json.Unmarshal([]byte(storage), &r.payloadStorage); err != nil {
-			t.Fatal(err)
+	r := Registration{namespace: "fixture"}
+	if err := json.Unmarshal([]byte(storage), &r.payloadStorage); err != nil {
+		t.Fatal(err)
+	}
+	for kind, want := range map[string]bool{
+		"complete_workflow":  true,
+		"complete_update":    true,
+		"record_side_effect": true,
+		"schedule_activity":  false,
+	} {
+		if got := r.offloadsWorkflowResult(kind, large); got != want {
+			t.Errorf("offloads %s = %t, want %t", kind, got, want)
 		}
-		for kind, want := range map[string]bool{
-			"complete_workflow":  opted,
-			"complete_update":    opted,
-			"record_side_effect": opted,
-			"schedule_activity":  false,
-		} {
-			if got := r.offloadsWorkflowResult(kind, large); got != want {
-				t.Errorf("opted=%t: offloads %s = %t, want %t", opted, kind, got, want)
-			}
-			if r.offloadsWorkflowResult(kind, small) {
-				t.Errorf("%s at or below the threshold is offloaded", kind)
-			}
+		if r.offloadsWorkflowResult(kind, small) {
+			t.Errorf("%s at or below the threshold is offloaded", kind)
 		}
 	}
 }

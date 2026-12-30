@@ -314,8 +314,8 @@ type workflowReplay struct {
 	openBodies      int // the bodies of scopes around the code that runs now
 	handlerRequests map[int]bool
 	scheduleOrigin  *workflowcontext.ScheduleOrigin
-	// local runs local activities at the frontier. It is nil when the worker
-	// did not opt in, and in offline and observing replays.
+	// local runs local activities at the frontier. It is nil in offline and
+	// observing replays.
 	local localRunner
 	// prepared is the claim's prepared local support, or nil, and
 	// preparedIntent the prepared local work the claim must do next.

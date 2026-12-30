@@ -19,8 +19,7 @@ type offloadedState struct{ update int }
 
 type offloadedStateKey struct{}
 
-// With OffloadLargePayloads on a dev server that embeds Native 3.58.0 or
-// later, the worker also stores a large update result and a large
+// On a dev server that embeds Native 3.58.0 or later, the worker also stores a large update result and a large
 // side-effect result by reference. The history replays offline with the
 // stored objects (SDK v1.8.0, #343).
 func TestPublishedDevServerOffloadsUpdateAndSideEffectResults(t *testing.T) {
@@ -32,7 +31,7 @@ func TestPublishedDevServerOffloadsUpdateAndSideEffectResults(t *testing.T) {
 		t.Fatalf("dev server reports Native version %q, want 3.58.0 or later (durable-workflow/cli#202)", version)
 	}
 	enableLocalPayloadStorage(ctx, t, server, 4096)
-	sdk, err := client.New(client.Config{Endpoint: server.Endpoint(), Token: server.Token(), OffloadLargePayloads: true})
+	sdk, err := client.New(client.Config{Endpoint: server.Endpoint(), Token: server.Token()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +66,7 @@ func TestPublishedDevServerOffloadsUpdateAndSideEffectResults(t *testing.T) {
 		t.Fatal(err)
 	}
 	running := worker.New(&registry, worker.Config{
-		Endpoint: server.Endpoint(), Token: server.Token(), TaskQueue: queue, WorkerID: queue, OffloadLargePayloads: true,
+		Endpoint: server.Endpoint(), Token: server.Token(), TaskQueue: queue, WorkerID: queue,
 	})
 	runCtx, cancel := context.WithCancel(context.Background())
 	stopped := make(chan error, 1)

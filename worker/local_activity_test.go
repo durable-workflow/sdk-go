@@ -110,7 +110,7 @@ func (server *localServer) ServeHTTP(w http.ResponseWriter, request *http.Reques
 
 // runLocalWorkflow registers body as the claim's workflow and activity as
 // fixture.local, and runs one workflow task.
-func runLocalWorkflow(t *testing.T, server *localServer, enabled bool,
+func runLocalWorkflow(t *testing.T, server *localServer,
 	body func(workflow.Context) (string, error), activity func(context.Context, localInput) (string, error),
 ) (*localServer, error) {
 	t.Helper()
@@ -131,7 +131,7 @@ func runLocalWorkflow(t *testing.T, server *localServer, enabled bool,
 		}
 	}
 	worker, err := Register(t.Context(), &registry, Config{
-		Endpoint: http.URL, WorkerID: "owner", TaskQueue: "queue", LocalActivities: enabled,
+		Endpoint: http.URL, WorkerID: "owner", TaskQueue: "queue",
 	})
 	if err != nil {
 		return server, err
@@ -143,7 +143,7 @@ func runLocalWorkflow(t *testing.T, server *localServer, enabled bool,
 // A worker that negotiated turn history renews its task's lease with the base
 // protocol, the only one Native takes there.
 func TestLocalActivityRenewsWithBaseProtocol(t *testing.T) {
-	server, err := runLocalWorkflow(t, &localServer{turns: true}, true, func(ctx workflow.Context) (string, error) {
+	server, err := runLocalWorkflow(t, &localServer{turns: true}, func(ctx workflow.Context) (string, error) {
 		return workflow.CallLocalActivity(ctx, localRef, localInput{})
 	}, func(context.Context, localInput) (string, error) { return "done", nil })
 	if err != nil {
@@ -171,7 +171,7 @@ func TestLocalActivityRunsInlineRetriesAndRecordsItsAttempts(t *testing.T) {
 	localLeaseRenewal = 10 * time.Millisecond
 	t.Cleanup(func() { localLeaseRenewal = previous })
 	var calls atomic.Int32
-	server, err := runLocalWorkflow(t, &localServer{}, true, func(ctx workflow.Context) (string, error) {
+	server, err := runLocalWorkflow(t, &localServer{}, func(ctx workflow.Context) (string, error) {
 		before := ctx.Now()
 		out, err := workflow.CallLocalActivityWithOptions(ctx, localRef, localInput{Order: "42"}, workflow.LocalActivityOptions{
 			RetryPolicy: &workflow.ActivityRetryPolicy{MaxAttempts: 3, Backoff: []time.Duration{0}},
@@ -254,7 +254,7 @@ func TestLocalActivityRunsInlineRetriesAndRecordsItsAttempts(t *testing.T) {
 }
 
 func TestLocalActivityRecordsATerminalFailureWithDetails(t *testing.T) {
-	server, err := runLocalWorkflow(t, &localServer{}, true, func(ctx workflow.Context) (string, error) {
+	server, err := runLocalWorkflow(t, &localServer{}, func(ctx workflow.Context) (string, error) {
 		_, err := workflow.CallLocalActivity(ctx, localRef, localInput{Order: "7"})
 		var activity *durableworkflow.ActivityError
 		var application *durableworkflow.ApplicationError
@@ -282,7 +282,7 @@ func TestLocalActivityRecordsATerminalFailureWithDetails(t *testing.T) {
 }
 
 func TestLocalActivityTimesOutItsAttempt(t *testing.T) {
-	server, err := runLocalWorkflow(t, &localServer{}, true, func(ctx workflow.Context) (string, error) {
+	server, err := runLocalWorkflow(t, &localServer{}, func(ctx workflow.Context) (string, error) {
 		_, err := workflow.CallLocalActivityWithOptions(ctx, localRef, localInput{}, workflow.LocalActivityOptions{
 			StartToCloseTimeout: time.Second,
 		})
@@ -304,24 +304,25 @@ func TestLocalActivityTimesOutItsAttempt(t *testing.T) {
 	}
 }
 
-func TestLocalActivityNeedsTheWorkerOptIn(t *testing.T) {
-	server, err := runLocalWorkflow(t, &localServer{}, false, func(ctx workflow.Context) (string, error) {
+// A worker without any option runs local activities, and says so when it
+// registers.
+func TestLocalActivityNeedsNoWorkerOption(t *testing.T) {
+	server, err := runLocalWorkflow(t, &localServer{}, func(ctx workflow.Context) (string, error) {
 		return workflow.CallLocalActivity(ctx, localRef, localInput{})
-	}, func(context.Context, localInput) (string, error) {
-		t.Error("ran a local activity without the opt-in")
-		return "", nil
-	})
-	if err == nil || !strings.Contains(err.Error(), "local_activities_not_enabled") {
-		t.Fatalf("error = %v", err)
+	}, func(context.Context, localInput) (string, error) { return "done", nil })
+	if err != nil || server.failure != nil || server.completion == nil {
+		t.Fatalf("error = %v, failure = %v, completion = %v", err, server.failure, server.completion)
 	}
-	if server.failure == nil || server.completion != nil || server.renewals.Load() != 0 {
-		t.Fatalf("failure = %v, completion = %v, renewals = %d", server.failure, server.completion, server.renewals.Load())
+	for _, ability := range []string{"local_activities", "worker_sessions"} {
+		if manifest, _ := server.registration["capability_manifest"].(map[string]any)[ability].(map[string]any); manifest["supported"] != true {
+			t.Errorf("registration manifest = %v", server.registration["capability_manifest"])
+		}
+		if capabilities, _ := json.Marshal(server.registration["capabilities"]); !strings.Contains(string(capabilities), `"`+ability+`"`) {
+			t.Errorf("registration capabilities = %s", capabilities)
+		}
 	}
-	if manifest, _ := server.registration["capability_manifest"].(map[string]any)["local_activities"].(map[string]any); manifest["supported"] != false {
-		t.Errorf("registration manifest = %v", server.registration["capability_manifest"])
-	}
-	if capabilities, _ := json.Marshal(server.registration["capabilities"]); strings.Contains(string(capabilities), `"local_activities"`) {
-		t.Errorf("registration capabilities = %s", capabilities)
+	if server.registration["max_concurrent_worker_sessions"] != float64(defaultWorkerSessions) {
+		t.Errorf("registration sessions = %v", server.registration["max_concurrent_worker_sessions"])
 	}
 }
 
@@ -340,7 +341,7 @@ func TestLocalActivityDoesNotStartAfterItsLease(t *testing.T) {
 
 func reportsNothing(t *testing.T, server *localServer) {
 	t.Helper()
-	server, err := runLocalWorkflow(t, server, true, func(ctx workflow.Context) (string, error) {
+	server, err := runLocalWorkflow(t, server, func(ctx workflow.Context) (string, error) {
 		return workflow.CallLocalActivity(ctx, localRef, localInput{})
 	}, func(context.Context, localInput) (string, error) {
 		t.Error("ran a local activity after its claim ended")
@@ -360,7 +361,7 @@ func TestLocalActivityGoesOnWhenItsLeaseCannotBeRenewed(t *testing.T) {
 	server := &localServer{}
 	server.busy.Store(true)
 	runs := 0
-	server, err := runLocalWorkflow(t, server, true, func(ctx workflow.Context) (string, error) {
+	server, err := runLocalWorkflow(t, server, func(ctx workflow.Context) (string, error) {
 		return workflow.CallLocalActivity(ctx, localRef, localInput{})
 	}, func(ctx context.Context, _ localInput) (string, error) {
 		runs++
@@ -507,8 +508,8 @@ func TestLocalActivityOptionsDefaultAndBoundTheirDeadlines(t *testing.T) {
 				return "", err
 			})
 		// Valid options reach the frontier, where this replay has no runner.
-		notEnabled := result.err != nil && strings.Contains(result.err.Error(), "local_activities_not_enabled")
-		if notEnabled != test.valid {
+		atFrontier := result.err != nil && strings.Contains(result.err.Error(), "beyond its recorded history")
+		if atFrontier != test.valid {
 			t.Errorf("%s: replay error = %v", name, result.err)
 		}
 	}

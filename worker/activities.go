@@ -293,10 +293,6 @@ func (r *Registration) completeActivity(ctx context.Context, claim *activityClai
 		AttemptID: claim.AttemptID, LeaseOwner: claim.LeaseOwner,
 		Result: envelope,
 	}
-	if !r.offloadsResults() {
-		return r.recordActivity(ctx, claim, "complete", "completed", request)
-	}
-
 	sealed := envelope.Blob
 	if r.payloadCodec.Protector != nil {
 		var err error

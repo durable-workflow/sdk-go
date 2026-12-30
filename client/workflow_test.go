@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -33,7 +32,7 @@ func TestStartAndReadSelectedRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	var reads atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := client.ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("X-Durable-Workflow-Control-Plane-Version"); got != "2" {
 			t.Errorf("control plane version = %q, want 2", got)
 		}
@@ -92,7 +91,7 @@ func TestSelectRunReadsResultFromSavedIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := client.ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		if r.Method != http.MethodGet || r.URL.EscapedPath() != "/runtime/api/workflows/invoice:42/runs/run%2F42" ||
 			r.Header.Get("X-Namespace") != "billing" {
@@ -174,7 +173,7 @@ func TestStartNamedReportsServerRefusalAndContextErrors(t *testing.T) {
 	t.Parallel()
 
 	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := client.ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		w.WriteHeader(http.StatusConflict)
 		_, _ = io.WriteString(w, `{"reason":"duplicate_workflow"}`)
@@ -213,7 +212,7 @@ func TestResultDistinguishesMissingContinuedAndExternalOutput(t *testing.T) {
 		{"invalid Avro", `{"status":"completed","output_envelope":{"codec":"avro","blob":"AA=="}}`, "invalid_workflow_output", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+			server := client.ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 				if request.Method == http.MethodPost {
 					_, _ = io.WriteString(w, `{"workflow_id":"example","run_id":"run-1"}`)
 					return
@@ -241,7 +240,7 @@ func TestResultDistinguishesMissingContinuedAndExternalOutput(t *testing.T) {
 }
 
 func TestInvalidIdentitiesAndNilClientDoNotSendRequests(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := client.ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		t.Error("invalid input reached the server")
 		w.WriteHeader(http.StatusBadRequest)
 	}))

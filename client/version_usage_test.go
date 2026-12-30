@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -20,7 +19,7 @@ const versionUsagePage = `{"schema_version":1,"namespace":"default","workflow_ty
 func versionUsageServer(t *testing.T, page string, check func(*http.Request)) (*Client, *atomic.Int32) {
 	t.Helper()
 	var reads atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		reads.Add(1)
 		if check != nil {

@@ -30,8 +30,6 @@ const (
 // passed, or another worker took it over.
 var ErrWorkerSessionLost = errors.New("activity worker session lost")
 
-var errWorkerSessionsNotNegotiated = errors.New("activities in a worker session need worker.Config.WorkerSessions on the workflow worker, and a Server that supports worker sessions")
-
 // ErrNoWorkerSession is returned by CloseWorkerSession outside an activity
 // that runs in a worker session this worker holds.
 var ErrNoWorkerSession = errors.New("activity does not run in a held worker session")
@@ -218,9 +216,9 @@ type activityWorkerSession struct {
 // closed session ID can't be used again: later activities in it are never
 // started.
 //
-// It returns ErrNoWorkerSession when the activity runs outside a session,
-// or on a worker without Config.WorkerSessions. The close itself happens
-// after the callback returns, so its failure is logged, not returned.
+// It returns ErrNoWorkerSession when the activity runs outside a session.
+// The close itself happens after the callback returns, so its failure is
+// logged, not returned.
 func CloseWorkerSession(ctx context.Context) error {
 	session, ok := ctx.Value(workerSessionKey{}).(activityWorkerSession)
 	if !ok {

@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"go.durable-workflow.com/sdk/internal/historyexport"
@@ -58,7 +57,7 @@ func portableEnvelope(t *testing.T, runID, signingKey string) []byte {
 
 func exportServer(t *testing.T, status int, body []byte) *Handle[string] {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodGet || request.URL.Path != "/api/workflows/invoice-42/runs/selected-run/history/export" ||
 			request.URL.RawQuery != "schema=durable-workflow.portable.history-export&schema_version=1" ||
 			request.Header.Get("X-Durable-Workflow-Control-Plane-Version") != "2" {

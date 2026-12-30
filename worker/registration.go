@@ -163,32 +163,6 @@ type Config struct {
 	// binary.
 	AvroJSON bool
 
-	// OffloadLargePayloads opts in to external payload storage for the
-	// worker's unprotected results (#287), as a PayloadCodec with a
-	// Protector already does for protected ones. It defaults to false.
-	// When true, an activity result or a workflow result is uploaded and
-	// sent as a reference when its encoded blob is larger than the
-	// namespace's threshold_bytes or its request would exceed
-	// limits.max_payload_bytes. The worker reads the policy once, at
-	// registration, and offloads only while the namespace's storage is
-	// available. Update and side-effect results are offloaded the same way.
-	// Command arguments and query results stay inline.
-	OffloadLargePayloads bool
-
-	// LocalActivities lets workflows on this worker call
-	// workflow.CallLocalActivity (sdk-go#290). The worker then runs a local
-	// activity's attempts inline in the workflow task, renewing the task's
-	// lease, and records the outcome with the task. It defaults to false,
-	// and a local call then fails its workflow task. It can't be combined with
-	// a payload Protector: a protected
-	// workflow refuses local calls. The activity must be registered on this
-	// worker.
-	//
-	// Local activities also run inside cancellation scopes and Parallel
-	// branches. The Server admits each of those attempts before its callback
-	// runs.
-	LocalActivities bool
-
 	// StickyExecution turns on the sticky history cache (sdk-go#293). It
 	// defaults to false. After each workflow task the worker keeps the run's history
 	// in process memory and reports how far it reaches. The Server then
@@ -210,28 +184,22 @@ type Config struct {
 	// unless StickyExecution is set.
 	StickyCacheSize int
 
-	// WorkerSessions opts the worker in to worker sessions (sdk-go#294),
-	// which run a series of activities on one worker (see
-	// workflow.WorkerSessionOptions). It defaults to false. Set it on the workflow worker that schedules session
-	// activities, since Native accepts them only from a worker that declares
-	// sessions, and on the activity workers that run them.
+	// MaxConcurrentWorkerSessions is the most worker sessions the worker
+	// holds at once (see workflow.WorkerSessionOptions). Zero uses 10. The
+	// Server admits no activity that would open one more.
 	//
-	// An activity worker holds each session it is admitted to, and renews
-	// its lease at half its length, until the session is closed, its TTL
-	// passes, or the Server says another worker holds it. A worker that
-	// stops (Run returns, or Registration.Deregister) closes the sessions
-	// it holds before it deregisters. A closed session ID can't be used
-	// again. An activity closes its own session with CloseWorkerSession.
-	WorkerSessions bool
-	// MaxConcurrentWorkerSessions is the most sessions the worker holds at
-	// once. Zero uses 10, Native's default. The Server admits no activity
-	// that would open one more.
+	// The worker holds each session it is admitted to, and renews its lease
+	// at half its length, until the session is closed, its TTL passes, or the
+	// Server says another worker holds it. A worker that stops (Run returns,
+	// or Registration.Deregister) closes the sessions it holds before it
+	// deregisters. A closed session ID can't be used again. An activity closes
+	// its own session with CloseWorkerSession.
 	MaxConcurrentWorkerSessions int
 	// SessionCapabilities are what this worker offers sessions, such as
 	// "gpu:l4" or "fs:/mnt/models". A session's Requirements must all be
 	// listed for the worker to hold it. Each is 1 to 255 bytes of UTF-8,
 	// and can't be one of the protocol capability names the worker
-	// declares itself. They are ignored unless WorkerSessions is set.
+	// declares itself.
 	SessionCapabilities []string
 }
 
@@ -275,13 +243,9 @@ type Registration struct {
 	namespace       string
 	externalPayload transport.ExternalPayloadTransport
 	payloadStorage  transport.ExternalPayloadNamespace
-	// offloadResults extends result offload to unprotected payloads.
-	// Protected results are always eligible; see offloadsResults.
-	offloadResults bool
 	// localActivities runs workflow.CallLocalActivity inline.
 	localActivities bool
-	// sessions are the worker sessions this registration holds, with
-	// Config.WorkerSessions, and nil otherwise.
+	// sessions are the worker sessions this registration holds.
 	sessions *workerSessions
 	// sticky is the sticky history cache with Config.StickyExecution, and nil
 	// otherwise.
@@ -390,14 +354,12 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		sessionLimit = defaultWorkerSessions
 	}
 	var sessionCapabilities []string
-	if config.WorkerSessions {
-		for _, capability := range config.SessionCapabilities {
-			if !validSessionCapability(capability) {
-				return nil, fmt.Errorf("worker session capability %q must be a 1–255 byte UTF-8 name without surrounding space, and not a protocol capability", capability)
-			}
-			if !slices.Contains(sessionCapabilities, capability) {
-				sessionCapabilities = append(sessionCapabilities, capability)
-			}
+	for _, capability := range config.SessionCapabilities {
+		if !validSessionCapability(capability) {
+			return nil, fmt.Errorf("worker session capability %q must be a 1–255 byte UTF-8 name without surrounding space, and not a protocol capability", capability)
+		}
+		if !slices.Contains(sessionCapabilities, capability) {
+			sessionCapabilities = append(sessionCapabilities, capability)
 		}
 	}
 	var pollTimeout *int
@@ -462,7 +424,8 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 	protectedSignals := protected && len(declaration.SignalHandlers) != 0
 	protectedUpdates := protected && len(declaration.UpdateHandlers) != 0
 	protectedQueries := protected && len(declaration.QueryHandlers) != 0
-	localActivities := config.LocalActivities && len(declaration.Workflows) != 0
+	// A workflow with payload protection refuses local activities itself.
+	localActivities := len(declaration.Workflows) != 0
 
 	querySlot := make(chan struct{}, 1)
 	workflowCapacity, activityCapacity := config.MaxConcurrentWorkflowTasks, config.MaxConcurrentActivityTasks
@@ -511,18 +474,17 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		WorkflowCommands:       declaration.Commands,
 		CapabilityManifest: map[string]capabilityDeclaration{
 			"local_activities": {Supported: localActivities, MinimumProtocolVersion: "1.18"},
-			"worker_sessions":  {Supported: config.WorkerSessions, MinimumProtocolVersion: "1.18"},
+			"worker_sessions":  {Supported: true, MinimumProtocolVersion: "1.18"},
 			"sticky_execution": {MinimumProtocolVersion: "1.18"},
 		},
 	}
 	if localActivities {
 		request.Capabilities = append(request.Capabilities, "local_activities")
 	}
-	if config.WorkerSessions {
-		request.Capabilities = append(request.Capabilities, workerSessionsCapability)
-		request.Capabilities = append(request.Capabilities, sessionCapabilities...)
-		request.WorkerSessions = sessionLimit
-	}
+	// A workflow's session command needs the capability, too.
+	request.Capabilities = append(request.Capabilities, workerSessionsCapability)
+	request.Capabilities = append(request.Capabilities, sessionCapabilities...)
+	request.WorkerSessions = sessionLimit
 	offerSticky := config.StickyExecution && workflowSlots > 0
 	if offerSticky {
 		request.Capabilities = append(request.Capabilities, stickyCapability, stickySuffixCapability)
@@ -698,7 +660,6 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		namespace:            response.Namespace,
 		externalPayload:      offered.ExternalPayload,
 		payloadStorage:       discovery.Namespace,
-		offloadResults:       config.OffloadLargePayloads,
 		localActivities:      localActivities,
 		avroJSONArguments:    argumentsFlag.confirmed(response.ServerCapabilities.Arguments, response.Capabilities),
 		failureCauses:        activityFailureCauses(activitySlots, protected, response.ServerCapabilities.FailureCauses),
@@ -714,9 +675,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 	if pollTimeout != nil {
 		registered.pollHTTP = registered.pollHTTP.WithMinimumTimeout(time.Duration(*pollTimeout)*time.Second + workerPollResponseBudget)
 	}
-	if config.WorkerSessions {
-		registered.sessions = newWorkerSessions(sessionLimit)
-	}
+	registered.sessions = newWorkerSessions(sessionLimit)
 	registered.interceptors = slices.Clone(config.Interceptors)
 	if offerSticky {
 		size := config.StickyCacheSize

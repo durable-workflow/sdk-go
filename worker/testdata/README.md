@@ -232,7 +232,7 @@ Native 3.57.0 (`sha256:50e353f1dc3b243867200b2573fffe047c2b567655e2dc2e57d8ab941
 recorded these runs of `offload.flow` (#287), with default settings and, for
 the `-turns` file, `DW_WORKFLOW_TURN_ENROLLMENT=true`. The `default`
 namespace had local external payload storage with `threshold_bytes: 4096`,
-and the client and the worker ran with `OffloadLargePayloads`. Each file is
+and the client and the worker offloaded large payloads. Each file is
 `{"export": …, "objects": …}`: the unmodified export, and the stored bytes of
 each referenced object, read from `GET /api/external-payloads/v1/{id}`.
 
@@ -344,7 +344,7 @@ exports from the dev server pinned by CLI 2.26.0 (Native 3.62.0, schema
 version 2, SQLite), recorded for
 [#294](https://github.com/durable-workflow/sdk-go/issues/294) by the Go worker
 of this change (branched from `d9045517a1a346d54b80344b6677037b8e68ef4e`).
-Every worker set `WorkerSessions` and offered `fs:documents`.
+Every worker offered `fs:documents`.
 `sessionLiveWorkflow` in `native_worker_session_test.go` defines the same
 workflow, `fixture.dev-server-session`. Its activities run in the session
 `documents:<mode>` with a four-second lease and a ten-minute TTL. Its

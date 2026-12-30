@@ -4,13 +4,12 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 )
 
 func repairServer(t *testing.T, status int, response string, check func(*http.Request, string)) *Handle[string] {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		body, _ := io.ReadAll(request.Body)
 		if check != nil {
 			check(request, string(body))
@@ -88,7 +87,7 @@ func TestRepairReportsServerRefusals(t *testing.T) {
 }
 
 func TestRepairRequiresASelectedRun(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Error("a repair without a selected run reached the Server")
 	}))
 	defer server.Close()

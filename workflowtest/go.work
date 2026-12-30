@@ -1,0 +1,8 @@
+go 1.26
+
+// The tests here check the SDK of this checkout. Users of the module get the
+// version in go.mod.
+use (
+	.
+	..
+)

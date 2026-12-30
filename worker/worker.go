@@ -37,6 +37,23 @@ func registrationSuperseded(err error) bool {
 	return errors.As(err, &request) && request.Code == "worker_registration_superseded"
 }
 
+// refusesWorker reports whether the Server's answer to a poll is about the
+// worker as such: a refusal that every further poll would get. A 409 for
+// another reason, and an answer that can't be read, can be about one task,
+// so that the other runs of the queue go on.
+func refusesWorker(refusal *transport.Error) bool {
+	switch refusal.Code {
+	case "lease_credential_mismatch", "stale_worker_registration", "worker_not_registered",
+		"worker_registration_superseded", "worker_sdk_too_old":
+		return true
+	}
+	switch refusal.StatusCode {
+	case http.StatusRequestTimeout, http.StatusConflict, http.StatusTooManyRequests:
+		return false
+	}
+	return refusal.StatusCode >= http.StatusBadRequest && refusal.StatusCode < http.StatusInternalServerError
+}
+
 // WorkerIDInUseError says that another process has registered this worker's ID.
 // The Server gives the tasks to that process then, so Run stops with it.
 type WorkerIDInUseError struct {
@@ -385,7 +402,7 @@ func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, s
 		}()
 	}
 
-	if r.sessions != nil {
+	if r.sessions != nil && len(r.activities) != 0 {
 		renewalCtx, cancelRenewals := context.WithCancel(taskContext)
 		renewalsDone := make(chan struct{})
 		go func() {
@@ -537,8 +554,11 @@ func (r *Registration) poll(pollContext, taskContext context.Context, gate *toke
 		}
 		if serverLost(err) {
 			r.link.failed(pollContext, "Go worker lost the Server; it tries again until the Server answers", err)
-		} else if request.StatusCode != 0 && request.StatusCode != http.StatusTooManyRequests {
+		} else if refusesWorker(request) {
 			return err
+		} else {
+			r.logger.WarnContext(pollContext, "Go worker poll failed; the worker keeps running and tries again",
+				append([]any{"worker_id", r.workerID}, failureAttrs(err)...)...)
 		}
 		failures++
 		waitBeforeRetry(pollContext, failures, err)

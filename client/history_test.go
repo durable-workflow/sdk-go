@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"testing"
 	"time"
@@ -12,7 +11,7 @@ import (
 
 func TestHistoryReadsPagesAndFollowsTokens(t *testing.T) {
 	var queries []string
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/api/workflows/order-42/runs/run-1/history" ||
 			r.Header.Get("X-Durable-Workflow-Control-Plane-Version") != "2" {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.String())
@@ -111,7 +110,7 @@ func TestHistoryReadsPagesAndFollowsTokens(t *testing.T) {
 }
 
 func TestHistoryReportsPrunedDetails(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{
 			"workflow_id": "order-99",
@@ -160,7 +159,7 @@ func TestHistoryRefusesMalformedResponsesAndBadInputs(t *testing.T) {
 		"oversized page":    `{"workflow_id":"order-1","run_id":"run-1","events":[{"sequence":1,"event_type":"A"},{"sequence":2,"event_type":"B"}],"next_page_token":null}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				_, _ = w.Write([]byte(body))
 			}))
@@ -181,7 +180,7 @@ func TestHistoryRefusesMalformedResponsesAndBadInputs(t *testing.T) {
 		})
 	}
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"workflow_id":"order-1","run_id":"run-1","events":[{"sequence":1,"event_type":"A"}],"next_page_token":"loop"}`))
 	}))
@@ -211,7 +210,7 @@ func TestHistoryRefusesMalformedResponsesAndBadInputs(t *testing.T) {
 }
 
 func TestHistoryKeepsActivityFailureFields(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"workflow_id":"order-1","run_id":"run-1","events":[
 			{"sequence":1,"event_type":"ActivityFailed","failure_type":"CardDeclined","payload":{}},
@@ -240,7 +239,7 @@ func TestHistoryKeepsActivityFailureFields(t *testing.T) {
 
 func TestHistoryExposesServerRefusalsAndCancellation(t *testing.T) {
 	requested := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Query().Get("next_page_token") != "" {
 			// A held long poll, which only the caller's context ends.
@@ -302,7 +301,7 @@ func TestHistoryEventsFollowsAnOpenRunUntilItCloses(t *testing.T) {
 		`"events":[],"next_page_token":"MQ=="`,
 		`"events":[{"sequence":2,"event_type":"B"}],"next_page_token":null`,
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"workflow_id":"order-1","run_id":"run-1",` + pages[len(tokens)] + `}`))
 		tokens = append(tokens, r.URL.Query().Get("next_page_token"))

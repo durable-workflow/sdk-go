@@ -11,15 +11,6 @@ import (
 // prepareWorkflowCommands transforms new commands on the completion request's
 // copy. The replay matcher keeps its original frames for comparing history.
 func (r *Registration) prepareWorkflowCommands(commands []workflowCommand) error {
-	if r.sessions == nil {
-		for _, command := range commands {
-			if command.WorkerSession != nil {
-				// Native accepts session commands only from a worker that
-				// declares worker sessions.
-				return errWorkerSessionsNotNegotiated
-			}
-		}
-	}
 	if r.payloadCodec.Protector == nil {
 		return nil
 	}
@@ -91,7 +82,7 @@ func (r *Registration) offloadsWorkflowResult(kind string, result *avroEnvelope)
 	if r.payloadCodec.Protector == nil && !r.storesUnprotectedResult(kind) {
 		return false
 	}
-	return result != nil && r.offloadsResults() && r.payloadStorage.AvailableFor(r.namespace) &&
+	return result != nil && r.payloadStorage.AvailableFor(r.namespace) &&
 		storage.ThresholdBytes != nil && *storage.ThresholdBytes >= 0 &&
 		(int64(len(result.Blob)) > *storage.ThresholdBytes || len(result.Blob) > r.payloadLimits.payload())
 }
@@ -100,11 +91,6 @@ func (r *Registration) offloadsWorkflowResult(kind string, result *avroEnvelope)
 // result of this command kind by reference.
 func (r *Registration) storesUnprotectedResult(kind string) bool {
 	return kind == "complete_workflow" || kind == "complete_update" || kind == "record_side_effect"
-}
-
-// offloadsResults reports whether results may be stored by reference.
-func (r *Registration) offloadsResults() bool {
-	return r.offloadResults || r.payloadCodec.Protector != nil
 }
 
 func (r *Registration) uploadWorkflowResults(ctx context.Context, claim *workflowClaim, commands []workflowCommand) error {
