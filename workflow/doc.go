@@ -53,11 +53,11 @@
 // scope that the workflow cancelled itself. With
 // [WithCancellationScope] you can cancel some steps and go on with others.
 //
-// Put the cleanup after a scope, also [Saga.Compensate], into a second scope with
-// Shielded set, as in the example of [WithCancellationScope]. When the run is
-// cancelled inside the first scope, the next step outside gets the run's own
-// cancellation. Without the shield, that is the first step of the cleanup, which
-// then never starts.
+// Put the cleanup, also [Saga.Compensate], after the scope, as in the example of
+// [WithCancellationScope]. When the run is cancelled inside the scope, the run's
+// own cancellation arrives together with the error that the scope returns, so it
+// doesn't interrupt the cleanup. RunCancelled in the error tells you whether the
+// whole run is being cancelled or only the scope.
 //
 // # Tests
 //

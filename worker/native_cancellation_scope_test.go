@@ -109,14 +109,16 @@ func scopeLiveScoped(ctx workflow.Context, in scopeLiveInput) (string, error) {
 		}
 		return "nested cancelled cleanup=" + cleanup, nil
 	case "run":
-		// Run cancellation reaches the unshielded scope. The run's own
-		// cancellation then reaches the next wait outside every scope, and
-		// later waits run the cleanup.
+		// Run cancellation reaches the unshielded scope, which handles it. The
+		// run's own cancellation then reaches the next wait outside every
+		// scope, and later waits run the cleanup.
+		var inside error
 		err := workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
-			return workflow.Sleep(ctx, time.Minute)
+			inside = workflow.Sleep(ctx, time.Minute)
+			return nil
 		})
 		var scoped *workflow.CancellationError
-		if !errors.As(err, &scoped) || scoped.ScopeID == "" {
+		if err != nil || !errors.As(inside, &scoped) || scoped.ScopeID == "" || !scoped.RunCancelled {
 			return "", fmt.Errorf("run: %v", err)
 		}
 		_, err = workflow.CallActivity(ctx, scopeLiveEcho, scopeLiveInput{Case: "root"})

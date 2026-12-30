@@ -2,6 +2,8 @@ package worker
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -106,8 +108,9 @@ func (r *Registration) replayScopes(ctx context.Context, path string, claim *wor
 			// The claim ends without commands, as at any open wait.
 			return replayResult{}, false
 		}
-		if errors.Is(err, errPreparedReleased) {
-			// Native completed the claim when it scheduled the retry.
+		if errors.Is(err, errPreparedReleased) || conditionEndedBefore(err) {
+			// The Server completed the claim when it scheduled the retry, or
+			// it hands the task out again with the end it recorded first.
 			return replayResult{skipReport: true}, false
 		}
 		if errors.Is(err, errLocalCancelled) {
@@ -174,6 +177,13 @@ func scopeRunNotActive(err error) bool {
 		refusal.Code == workflow.CancellationScopeRunNotActive
 }
 
+// conditionEndedBefore reports a checkpoint that names a condition whose race,
+// group or time limit ended first.
+func conditionEndedBefore(err error) bool {
+	var refusal *transport.Error
+	return errors.As(err, &refusal) && refusal.StatusCode == http.StatusConflict && refusal.Code == "condition_wait_ended"
+}
+
 // callScopeRoute returns the history after the call. When the Server refuses
 // it, that is the history up to the refusal, with the turn's earlier commands
 // if they were committed first.
@@ -186,6 +196,9 @@ func (r *Registration) callScopeRoute(ctx context.Context, path string, claim *w
 			return history, err
 		}
 		history = refreshed
+	}
+	if intent.route == settleRoute {
+		return history, nil
 	}
 	var body any
 	operation := intent.route + " cancellation scope"
@@ -308,6 +321,19 @@ func checkWaitReceipts(receipts []scopeWaitReceipt, history []historyEvent) erro
 	return nil
 }
 
+// checkpointID names a checkpoint after its content. A repeat has the same ID,
+// and any other checkpoint another one: the Server refuses an ID that it has
+// seen with other commands. The first step alone doesn't identify a checkpoint,
+// because the answer to an update takes none.
+func checkpointID(claim *workflowClaim, start int, commands []workflowCommand) (string, error) {
+	content, err := json.Marshal([]any{claim.TaskID, claim.workflowFence, start, commands})
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(content)
+	return hex.EncodeToString(sum[:]), nil
+}
+
 // checkpoint commits commands under the claim. They can hold the outcome of a
 // local activity, which a new claim would run again, so it is repeated like a
 // report. Native knows a repeated checkpoint by its ID.
@@ -327,12 +353,17 @@ func (r *Registration) checkpointScopePrefix(ctx context.Context, path string, c
 	if err := r.uploadWorkflowResults(ctx, claim, commands); err != nil {
 		return workflowHistoryPage{}, err
 	}
+	id, err := checkpointID(claim, intent.start, commands)
+	if err != nil {
+		return workflowHistoryPage{}, err
+	}
 	body := struct {
 		workflowFence
 		ID       string            `json:"checkpoint_id"`
 		Start    int               `json:"start_sequence"`
+		Local    bool              `json:"checkpoint_local_activities"`
 		Commands []workflowCommand `json:"commands"`
-	}{claim.workflowFence, fmt.Sprintf("%s:%d:%d", claim.TaskID, claim.Attempt, intent.start), intent.start, commands}
+	}{claim.workflowFence, id, intent.start, true, commands}
 	var receipt scopeCheckpointReceipt
 	if err := r.checkpoint(ctx, claim, "checkpoint cancellation scope prefix", path+"/cancellation-scopes/checkpoint", body, &receipt); err != nil {
 		return workflowHistoryPage{}, err

@@ -167,9 +167,11 @@ func (scope *CancellationScope) Cancel(ctx Context, options ScopeCancelOptions) 
 //
 // A run cancellation reaches the operations of unshielded scopes the same
 // way, through the scope's delivery. The body sees a *CancellationError at
-// its wait, and the run's own cancellation reaches the next wait outside
-// the scope. So run the cleanup after a scope in a second one with Shielded
-// set. Otherwise its first step gets that cancellation and never starts.
+// its wait. If the body returns it, also wrapped with %w, the run's own
+// cancellation arrives with it where it leaves the outermost scope. The steps
+// after that are cleanup steps and need no shield. RunCancelled in the error
+// says that the whole run is being cancelled. If the body doesn't return the
+// error, the next step outside the scope gets the run's cancellation.
 //
 // A scope opened between the request and that delivery takes the
 // run's cancellation at its first wait, unless it is shielded. A scope that
@@ -184,7 +186,17 @@ func WithCancellationScope(ctx Context, options CancellationScopeOptions, body f
 	if err != nil {
 		return err
 	}
-	return body(scoped, scope)
+	err = body(scoped, scope)
+	return leaveScope(ctx, err, workflowcontext.Caller())
+}
+
+// leaveScope returns the body's error to the code around the scope.
+func leaveScope(ctx Context, err error, source workflowcontext.Source) error {
+	defer workflowcontext.Pause(ctx.state())()
+	if stopped := workflowcontext.LeaveScope(ctx.state(), err, source); stopped != nil {
+		return stopped
+	}
+	return err
 }
 
 func openScope(ctx Context, options CancellationScopeOptions) (Context, *CancellationScope, error) {

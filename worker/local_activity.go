@@ -224,6 +224,10 @@ func (local *localActivities) renew() error {
 	}
 	local.lease.extend(response.LeaseExpires)
 	local.claim.LeaseExpires = response.LeaseExpires
+	if !time.Now().Before(response.LeaseExpires) {
+		// The worker stood still after the answer. Another one may have the task by now.
+		return errors.Join(errLocalClaimLost, errWorkflowLeaseExpired)
+	}
 	return nil
 }
 
@@ -526,6 +530,9 @@ func (r *workflowReplay) callLocalActivity(name, arguments string, options workf
 		if scope != rootScope {
 			// The Server admits a scoped local activity before it runs.
 			return r.prepareLocal(name, arguments, options, scope)
+		}
+		if r.settleConditions() {
+			return r.yield(nil)
 		}
 		defer r.watch.pause()()
 		outcome, err := r.local.run(name, arguments, options, len(r.prefix))

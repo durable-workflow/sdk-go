@@ -57,14 +57,15 @@ func preparedLiveWorkflow(ctx workflow.Context, in preparedLiveCase) (string, er
 		if in.Case == "wait" {
 			policy = workflow.ActivityCancellationWaitForStop
 		}
+		var inside error
 		err := workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
-			_, err := workflow.CallLocalActivityWithOptions(ctx, preparedLiveBlock, preparedLiveItem{Name: in.Case}, workflow.LocalActivityOptions{
+			_, inside = workflow.CallLocalActivityWithOptions(ctx, preparedLiveBlock, preparedLiveItem{Name: in.Case}, workflow.LocalActivityOptions{
 				StartToCloseTimeout: time.Minute, CancellationPolicy: policy,
 			})
-			return err
+			return nil // the run's own cancellation arrives at the timer
 		})
 		var cancelled *workflow.CancellationError
-		if !errors.As(err, &cancelled) || cancelled.ScopeID == "" {
+		if err != nil || !errors.As(inside, &cancelled) || cancelled.ScopeID == "" {
 			return "", fmt.Errorf("%s: scope returned %v", in.Case, err)
 		}
 		return "", workflow.Sleep(ctx, time.Hour)

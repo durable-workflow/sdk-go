@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -124,6 +125,9 @@ func (r *Registration) runPrepared(ctx context.Context, path string, claim *work
 		return workflowHistoryPage{}, errors.New("a local activity needs a worker with LocalActivities")
 	}
 	switch {
+	case slices.ContainsFunc(intent.checkpoint, func(command workflowCommand) bool { return command.Type == localActivityCommand }):
+		// Only the scope checkpoint takes the outcome of a local activity.
+		return r.checkpointScopePrefix(ctx, path, claim, history, &scopeIntent{start: intent.start, checkpoint: intent.checkpoint})
 	case len(intent.checkpoint) != 0:
 		return r.checkpointLocal(ctx, path, claim, history, "/local-activities/checkpoint", intent.start, intent.checkpoint, 0)
 	case len(intent.group) != 0:
@@ -160,16 +164,16 @@ func (r *Registration) checkpointLocal(ctx context.Context, path string, claim *
 	if err := r.uploadWorkflowResults(ctx, claim, commands); err != nil {
 		return workflowHistoryPage{}, err
 	}
-	kind := "local"
-	if members != 0 {
-		kind = "group"
+	id, err := checkpointID(claim, start, commands)
+	if err != nil {
+		return workflowHistoryPage{}, err
 	}
 	body := struct {
 		workflowFence
 		ID       string            `json:"checkpoint_id"`
 		Start    int               `json:"start_sequence"`
 		Commands []workflowCommand `json:"commands"`
-	}{claim.workflowFence, fmt.Sprintf("%s:%d:%s:%d", claim.TaskID, claim.Attempt, kind, start), start, commands}
+	}{claim.workflowFence, id, start, commands}
 	var receipt preparedCheckpointReceipt
 	operation := "checkpoint local activity prefix"
 	if members != 0 {

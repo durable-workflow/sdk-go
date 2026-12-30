@@ -4,17 +4,35 @@ All notable changes to the Durable Workflow Go SDK are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.29.0] - 2026-12-30
+
+**This release belongs to Server 3.81.0. Update both together:** stop the workers, update the Server and start the new
+workers. A worker of an older version whose clock is ahead can miss activities of a cleanup on Server 3.81.0, and this
+version needs that Server to clean up after a cancellation scope.
 
 ### Changed
 
-- **The Laravel Go integration requires Laravel Go v0.5.0** (`go.laravel.com`, was v0.4.0). Two method signatures change
-  there: `Mailable.Build` and `Notification.Messages` now take a `ctx`. Its
-  [upgrade guide](https://github.com/laravel/go-framework/blob/v0.5.0/docs/upgrade.md#mailables-and-notifications-receive-the-context)
-  shows the change.
+- **A cleanup around a cancellation scope runs when the whole run is cancelled, also without a shielded scope**
+  ([.github#904](https://github.com/durable-workflow/.github/issues/904)). The run's cancellation now arrives where the
+  scope's `*workflow.CancellationError` leaves the outermost scope. Before, it interrupted the next step, so the first step
+  of the cleanup never started. Code that handles the error and goes on isn't interrupted any more: check the new field
+  `RunCancelled` of the error first. A run that was cancelled in
+  a scope before the upgrade may fail its replay as non-deterministic.
 
 ### Fixed
 
+- **A local activity or side effect no longer runs twice if its condition had already lost.** The workflow saw its
+  condition come true in a race, in `workflow.Parallel` or with a time limit, and ran the next local activity in the same
+  task. If another member had ended first, or the time was over, the Server refused the task, and it ran again. Now the
+  end of such a condition is recorded before the code runs.
+- **A task can record its steps twice before a cancellation scope opens or takes its cancellation.** If the first time held
+  only the answer to an update, the Server refused the second one. The task ran again, and so did a local activity in it.
+- **A worker that stood still doesn't start a local activity after its lease.** If it was frozen right after it had renewed
+  the lease, another worker may have had the task by then, and the activity ran twice.
+- **A cancellation scope can open right after a local activity** ([#572](https://github.com/durable-workflow/sdk-go/issues/572)).
+  Before, the task failed, so the run stood still and ran the local activity again on every attempt. If the run was
+  cancelled meanwhile, its history never got the result. The same goes for a local activity in a scope or in
+  `workflow.Parallel` that follows one outside. Now the result is recorded before the scope opens.
 - **A worker takes the activities of a cleanup also if its clock is ahead of the Server's.** The Server reserves an
   activity for a worker, which then confirms it. In a cancelled run that reservation can be as short as a few seconds
   from Server 3.81.0 on. A worker whose clock was further ahead than that took it for expired and never ran the
@@ -25,9 +43,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A cancelled run goes on when its child is still open at the end of the wait.** Server 3.81.0 limits how long a
   cancellation waits for a child with `workflow.ChildCancellationWaitForCompletion`. The run then gets its cancellation
   although the child hasn't ended. The replay refused that history, so the run stood still and its cleanup didn't start.
+- **A query of a workflow with payload protection works on a worker with a `BuildID`.** The worker took itself for one
+  without a build and refused the query.
 - **A worker no longer ends after it was away for a while,** for example because its machine was asleep. If the Server
   had given it a task meanwhile and the answer got lost, the next poll was refused with `poll_cached_task_expired`, and
   the worker's `Run` returned that error. Now it goes on.
+
+## [Laravel Go integration 0.16.0] - 2026-12-26
+
+This entry ships in `go.durable-workflow.com/sdk/integrations/laravel`
+v0.16.0, tagged `integrations/laravel/v0.16.0`. Update it together with the SDK:
+
+```sh
+go get go.durable-workflow.com/sdk@v1.29.0 go.durable-workflow.com/sdk/integrations/laravel@v0.16.0
+```
+
+### Changed
+
+- **The module requires Laravel Go v0.5.0** (`go.laravel.com`, was v0.4.0). Two method signatures change
+  there: `Mailable.Build` and `Notification.Messages` now take a `ctx`. Its
+  [upgrade guide](https://github.com/laravel/go-framework/blob/v0.5.0/docs/upgrade.md#mailables-and-notifications-receive-the-context)
+  shows the change.
 
 ## [1.28.1] - 2026-12-26
 

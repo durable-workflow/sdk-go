@@ -161,6 +161,9 @@ func (run *inProcessRun) recordCancelled(err error) error {
 
 // openScope records a cancellation scope. Its cancellation needs a Server.
 func (run *inProcessRun) openScope(intent *scopeIntent) error {
+	if intent.route == settleRoute {
+		return nil // the turn's commands are recorded already
+	}
 	if intent.route != "open" {
 		return errInProcessScope
 	}

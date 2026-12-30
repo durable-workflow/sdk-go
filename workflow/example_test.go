@@ -218,9 +218,8 @@ func ExampleWithCancellationScope() {
 	// true
 }
 
-// Undo a step after the run was cancelled inside a scope. The second scope shields the
-// compensation. Without it, the compensation would get the run's cancellation
-// and never start. RunWorkflowInProcess can't cancel a run inside a scope, so test this
+// Undo a step after the run was cancelled inside a scope. The compensation needs no
+// shield. RunWorkflowInProcess can't cancel a run inside a scope, so test this
 // with a Server.
 func ExampleWithCancellationScope_cleanup() {
 	_ = register(func(ctx workflow.Context, input order) (string, error) {
@@ -237,10 +236,7 @@ func ExampleWithCancellationScope_cleanup() {
 			return err
 		})
 		if err != nil {
-			shield := workflow.CancellationScopeOptions{Shielded: true}
-			return "", workflow.WithCancellationScope(ctx, shield, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
-				return saga.Compensate(ctx, err)
-			})
+			return "", saga.Compensate(ctx, err)
 		}
 		return workflow.CallActivity(ctx, charge, input)
 	})

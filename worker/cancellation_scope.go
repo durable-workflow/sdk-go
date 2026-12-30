@@ -225,7 +225,7 @@ func readScopeRequest(payload scopeEventPayload, event historyEvent) (*scopeRequ
 	return &scopeRequestRecord{
 		id: payload.RequestID, event: event.Sequence, runs: runs,
 		cause: workflow.CancellationError{
-			ScopeID: payload.ScopeID, RequestID: context.Root.RequestID, Reason: context.Root.Reason,
+			ScopeID: payload.ScopeID, RunCancelled: len(runs) != 0, RequestID: context.Root.RequestID, Reason: context.Root.Reason,
 			RequestedAt: context.Root.RequestedAt, CleanupDeadline: deadline, Cause: workflow.CancellationRequested,
 		},
 	}, nil
@@ -525,6 +525,7 @@ func (step replayStep) memberScope() string {
 // scopeIntent is a protocol call that the claim must make before the
 // workflow can continue: open a scope, or prepare or deliver one.
 type scopeIntent struct {
+	// route is open, deliver, or settleRoute for the checkpoint alone.
 	route     string
 	sequence  int
 	parent    string
@@ -536,6 +537,9 @@ type scopeIntent struct {
 	checkpoint []workflowCommand
 	start      int
 }
+
+// settleRoute is the route of an intent that only has a checkpoint.
+const settleRoute = "settle"
 
 // scopeCommand holds the fields of scope commands.
 type scopeCommand struct {
@@ -549,7 +553,17 @@ type scopeCommand struct {
 // scopeRuntime is the replay side of workflow.WithCancellationScope.
 func (r *workflowReplay) scopeRuntime() *workflowcontext.ScopeRuntime {
 	return &workflowcontext.ScopeRuntime{
-		Open:    r.openScope,
+		Open: func(parent string, shielded *bool, source workflowcontext.Source) (string, error) {
+			id, err := r.openScope(parent, shielded, source)
+			if err == nil {
+				r.openBodies++
+			}
+			return id, err
+		},
+		Leave: func(err error, source workflowcontext.Source) error {
+			r.openBodies--
+			return r.receiveCancellation(err, source)
+		},
 		Request: r.requestScope,
 		Enter:   func(scope string) { r.operationScope = scope },
 	}
@@ -625,34 +639,29 @@ func (r *workflowReplay) openScope(parent string, authored *bool, source workflo
 // refused before, as Servers before 3.77.0 did after the delivery.
 func (r *workflowReplay) canOpenAfterRequest() bool {
 	return r.cursor == len(r.steps) && !r.offline &&
-		r.cancellation.scopeRefused != r.nextSequence() && r.checkpointBlocker() == nil
+		r.cancellation.scopeRefused != r.nextSequence() && checkpointBlocker(r.prefix) == nil
 }
 
 // checkpointable refuses a turn whose earlier commands cannot commit
 // before a scope protocol call.
 func (r *workflowReplay) checkpointable() error {
-	if err := r.checkpointBlocker(); err != nil {
+	if err := checkpointBlocker(r.prefix); err != nil {
 		r.fault = err
 		return r.fault
 	}
 	return nil
 }
 
-func (r *workflowReplay) checkpointBlocker() error {
-	for index, command := range r.prefix {
+func checkpointBlocker(commands []workflowCommand) error {
+	for index, command := range commands {
 		switch command.Type {
 		case "open_condition_wait":
-			if index+1 < len(r.prefix) && r.prefix[index+1].Type == resolveConditionCommand && r.prefix[index+1].Sequence == command.Sequence {
+			if index+1 < len(commands) && commands[index+1].Type == resolveConditionCommand && commands[index+1].Sequence == command.Sequence {
 				continue
 			}
 			return errors.New("cancellation scope opening or delivery cannot follow an open condition wait in the same workflow task")
 		case cancelSelectionCommand, scopeRequestCommand, "open_signal_wait":
 			return fmt.Errorf("cancellation scope opening or delivery cannot follow %s in the same workflow task", command.Type)
-		case localActivityCommand:
-			// Native records a plain local activity only with the task's
-			// completion, so no checkpoint can commit it.
-			return errors.New("a cancellation scope, a scoped local activity or a local activity in Parallel " +
-				"cannot follow a local activity outside every scope in the same workflow task")
 		}
 	}
 	return nil
@@ -809,8 +818,7 @@ func (r *workflowReplay) raiseScope(step replayStep, scope string, source workfl
 	if err := r.advance(delivered.delivered.at); err != nil {
 		return err
 	}
-	cause := delivered.request.cause
-	return &cause
+	return r.scopeCancelled(delivered, source)
 }
 
 // requestScopeDelivery asks the claim to prepare or deliver a pending

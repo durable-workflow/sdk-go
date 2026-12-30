@@ -47,6 +47,9 @@ func (r *workflowReplay) sideEffect(callback func() (avro.Value, error), destina
 				"side_effect_result_missing", "workflow authored a side effect beyond its recorded history", source)
 			return r.fault
 		}
+		if r.settleConditions() {
+			return r.yield(nil)
+		}
 		return r.recordSideEffect(callback, destination)
 	}
 	step := r.steps[r.cursor]

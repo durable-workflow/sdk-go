@@ -8,7 +8,11 @@ import "time"
 type CancellationError struct {
 	// ScopeID names the cancellation scope whose cancellation was delivered.
 	// It is empty when the run itself was cancelled.
-	ScopeID         string
+	ScopeID string
+	// RunCancelled says that the run is being cancelled, also if the error
+	// names a scope. If only the scope was cancelled, it is false, and the
+	// workflow can go on.
+	RunCancelled    bool
 	RequestID       string
 	Reason          string
 	RequestedAt     time.Time

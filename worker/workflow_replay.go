@@ -310,6 +310,7 @@ type workflowReplay struct {
 	runOpen         bool
 	scopeIntent     *scopeIntent
 	operationScope  string
+	openBodies      int // the bodies of scopes around the code that runs now
 	handlerRequests map[int]bool
 	scheduleOrigin  *workflowcontext.ScheduleOrigin
 	// local runs local activities at the frontier. It is nil when the worker

@@ -94,7 +94,7 @@ func TestScopedLocalActivityAsksTheClaimToPrepareIt(t *testing.T) {
 	}
 }
 
-func TestPreparedLocalActivityCannotFollowAnInlineLocalActivity(t *testing.T) {
+func TestPreparedLocalActivityFollowsAnInlineLocalActivity(t *testing.T) {
 	input, err := avro.Marshal("in")
 	if err != nil {
 		t.Fatal(err)
@@ -111,7 +111,10 @@ func TestPreparedLocalActivityCannotFollowAnInlineLocalActivity(t *testing.T) {
 	options := preparedReplayOptions(t)
 	options.runID = "run-1"
 	result, _ := runWorkflowReplay(t.Context(), scopeTestStart(), time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC), input, handler, options)
-	if result.err == nil || !strings.Contains(result.err.Error(), "cannot follow a local activity outside every scope") {
+	// The scope opens on the same claim, after the outcome of the local activity.
+	intent := result.scopeIntent
+	if result.err != nil || intent == nil || intent.route != "open" || intent.sequence != 2 ||
+		len(intent.checkpoint) != 1 || intent.checkpoint[0].Type != localActivityCommand {
 		t.Fatalf("replay = %+v, %v", result, result.err)
 	}
 }
@@ -509,6 +512,17 @@ func TestCheckpointsOutlastABusyServer(t *testing.T) {
 			}
 			if len(sent) != 3 || sent[0] != sent[1] || sent[0] != sent[2] {
 				t.Errorf("the checkpoint was sent as %q, want the same request three times", sent)
+			}
+			// The next one can start at the same step, after the answer to an update.
+			_ = checkpoint(&Registration{http: client}, claim, []workflowCommand{{Type: "record_side_effect"}})
+			var first, next struct {
+				ID string `json:"checkpoint_id"`
+			}
+			if err := errors.Join(json.Unmarshal([]byte(sent[0]), &first), json.Unmarshal([]byte(sent[len(sent)-1]), &next)); err != nil {
+				t.Fatal(err)
+			}
+			if first.ID == "" || next.ID == first.ID {
+				t.Errorf("two checkpoints have the IDs %q and %q", first.ID, next.ID)
 			}
 		})
 	}
