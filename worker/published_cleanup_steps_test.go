@@ -152,6 +152,7 @@ func TestPublishedServerCleanupUsesEveryStep(t *testing.T) {
 						}
 						return "", cancelled
 					}),
+					worker.RegisterSignal(&registry, flow, proceed, func(workflow.Context, input) error { return nil }),
 					worker.RegisterActivity(&registry, dw.Activity[input, string]("refuse"), func(context.Context, input) (string, error) {
 						return "", &dw.ApplicationError{Type: "Refused", Message: "refused", NonRetryable: true}
 					}),

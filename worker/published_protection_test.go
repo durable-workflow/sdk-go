@@ -182,7 +182,7 @@ func TestPublishedServerCleanupSignalsAndCallsNexus(t *testing.T) {
 	flow, release := dw.Workflow[input, string](queue), dw.Signal[input]("release")
 	register := func() *worker.Registry {
 		var registry worker.Registry
-		if err := worker.RegisterWorkflow(&registry, flow, func(ctx workflow.Context, in input) (string, error) {
+		if err := errors.Join(worker.RegisterWorkflow(&registry, flow, func(ctx workflow.Context, in input) (string, error) {
 			if in.Role == "other" {
 				got, err := workflow.AwaitSignal(ctx, release)
 				return got.Role, err
@@ -197,7 +197,7 @@ func TestPublishedServerCleanupSignalsAndCallsNexus(t *testing.T) {
 				return "", err
 			}
 			return "", cancelled
-		}); err != nil {
+		}), worker.RegisterSignal(&registry, flow, release, func(workflow.Context, input) error { return nil })); err != nil {
 			t.Fatal(err)
 		}
 		return &registry
@@ -320,6 +320,7 @@ func TestPublishedServerTurnsProtectionOn(t *testing.T) {
 					last, err := workflow.CallActivity(ctx, echo, got)
 					return local + ", " + cancelled.Reason + ", " + last, err
 				}),
+				worker.RegisterSignal(&registry, flow, proceed, func(workflow.Context, input) error { return nil }),
 				worker.RegisterActivity(&registry, echo, func(_ context.Context, in input) (string, error) { return in.Text, nil }),
 				worker.RegisterActivity(&registry, refuse, func(context.Context, input) (string, error) {
 					return "", &dw.ApplicationError{Type: "Refused", Message: "no stock", NonRetryable: true, Details: map[string]any{"left": int64(0)}}
@@ -327,16 +328,28 @@ func TestPublishedServerTurnsProtectionOn(t *testing.T) {
 			); err != nil {
 				t.Fatal(err)
 			}
+			// It returns once the worker has registered. The Server has it check
+			// the encrypted signal.
 			run := func(codec payload.Codec, logged *lockedBuffer) (*client.Client, func()) {
 				sdk, err := client.New(client.Config{Endpoint: endpoint, Token: token, Namespace: "default", PayloadCodec: codec})
 				if err != nil {
 					t.Fatal(err)
 				}
-				running := worker.New(&registry, worker.Config{Endpoint: endpoint, Token: token, Namespace: "default", TaskQueue: queue, WorkerID: queue + "-" + rand.Text(),
+				id := queue + "-" + rand.Text()
+				running := worker.New(&registry, worker.Config{Endpoint: endpoint, Token: token, Namespace: "default", TaskQueue: queue, WorkerID: id,
 					PayloadCodec: codec, Logger: slog.New(slog.NewTextHandler(logged, nil))})
 				workerCtx, stop := context.WithCancel(context.Background())
 				stopped := make(chan struct{})
 				go func() { defer close(stopped); _ = running.Run(workerCtx) }()
+				for {
+					if _, err := sdk.DescribeWorker(ctx, id); err == nil {
+						break
+					}
+					if ctx.Err() != nil {
+						t.Fatalf("the worker never registered\n%s", logged.String())
+					}
+					time.Sleep(50 * time.Millisecond)
+				}
 				return sdk, func() { stop(); <-stopped }
 			}
 			var logged lockedBuffer

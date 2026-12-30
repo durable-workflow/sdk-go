@@ -61,9 +61,6 @@ func localDescriptor(name, arguments string, options workflowcontext.ActivityOpt
 // prepareLocal asks the claim to admit and run a scoped local activity at
 // the frontier.
 func (r *workflowReplay) prepareLocal(name, arguments string, options workflowcontext.ActivityOptions, scope string) error {
-	if err := r.checkpointable(); err != nil {
-		return err
-	}
 	r.preparedIntent = &preparedIntent{
 		checkpoint: slices.Clone(r.prefix), start: len(r.steps) + 1,
 		calls: []preparedCall{{sequence: r.nextSequence(), descriptor: localDescriptor(name, arguments, options, scope), attempt: 1}},
@@ -108,9 +105,6 @@ func (r *workflowReplay) admitLocalGroup(base int, commands []workflowCommand) e
 	if r.observing || r.offline {
 		r.prefix = append(r.prefix, commands...)
 		return r.yield(nil)
-	}
-	if err := r.checkpointable(); err != nil {
-		return err
 	}
 	r.preparedIntent = &preparedIntent{
 		checkpoint: slices.Clone(r.prefix), start: len(r.steps) + 1, group: commands, groupStart: base,

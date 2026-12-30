@@ -59,6 +59,7 @@ func TestPublishedServerSignalsACleanupWithoutItsWorker(t *testing.T) {
 			}
 			return "", cancelled
 		}),
+		worker.RegisterSignal(&registry, flow, release, func(workflow.Context, input) error { return nil }),
 		worker.RegisterActivity(&registry, echo, func(_ context.Context, in input) (string, error) {
 			if attempts.Add(1) == 1 {
 				close(started)

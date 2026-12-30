@@ -4,7 +4,14 @@ All notable changes to the Durable Workflow Go SDK are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.30.0] - 2026-12-30
+
+**This release needs Durable Workflow Server 3.82.0 or later.** Stop the workers, update the Server, then start the
+workers with this release. A worker doesn't start with an older Server and says which version it found:
+
+```text
+this SDK needs Durable Workflow Server 3.82.0 or later, and the Server at http://localhost:8080 is 3.81.0
+```
 
 ### Removed
 
@@ -28,6 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   race: let the handler set a flag, and wait for it there.
 - **`HistoryEvents` with `WaitNewEvent` follows an open run until it closes.** Before, it ended with
   `repeated_page_token` if no event came during one long poll of the Server.
+- **A cancellation scope can open right behind `CancelLosers`, or behind the cancellation of an earlier scope**
+  ([#625](https://github.com/durable-workflow/sdk-go/issues/625)). Before, every attempt of the
+  task failed, and the run stood still. The same steps can now also stand before a local activity.
 
 ## [1.29.0] - 2026-12-30
 
@@ -4015,7 +4025,9 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.28.1...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.30.0...HEAD
+[1.30.0]: https://github.com/durable-workflow/sdk-go/compare/v1.29.0...v1.30.0
+[1.29.0]: https://github.com/durable-workflow/sdk-go/compare/v1.28.1...v1.29.0
 [1.28.1]: https://github.com/durable-workflow/sdk-go/compare/v1.28.0...v1.28.1
 [1.28.0]: https://github.com/durable-workflow/sdk-go/compare/v1.27.0...v1.28.0
 [1.26.0]: https://github.com/durable-workflow/sdk-go/compare/v1.25.0...v1.26.0

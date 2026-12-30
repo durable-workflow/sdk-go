@@ -108,6 +108,7 @@ func TestPublishedServerCancelsBeforeATrueCondition(t *testing.T) {
 						}
 						return "", err
 					}),
+					worker.RegisterSignal(&registry, flow, proceed, func(workflow.Context, input) error { return nil }),
 					worker.RegisterActivity(&registry, echo, func(_ context.Context, in input) (string, error) { return in.Text, nil }),
 				); err != nil {
 					t.Fatal(err)

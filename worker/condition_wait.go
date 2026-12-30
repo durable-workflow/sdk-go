@@ -81,21 +81,7 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 	}
 	r.beginCondition()
 	if !r.recordsCondition(wait) {
-		if holds, err := r.conditionHolds(wait, scope); holds || err != nil {
-			return holds, err
-		}
-		if err := r.scopeMember(scope, conditionWaitMember); err != nil {
-			return false, err
-		}
-		if err := r.beforeSchedule("condition", scope, source); err != nil {
-			return false, err
-		}
-		if r.cursor == len(r.steps) {
-			command := wait.open(r.nextSequence())
-			command.scopeCommand = memberScope(scope)
-			return false, r.yield(&command)
-		}
-		return false, r.wrongCondition(wait)
+		return r.openCondition(wait, scope, source)
 	}
 	step := r.steps[r.cursor]
 	if err := r.sameScope(step, scope, "condition wait", source); err != nil {
@@ -121,6 +107,26 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 		return false, r.yield(nil)
 	}
 	return true, r.advance(r.now)
+}
+
+// openCondition goes on at once if the condition holds, and opens its wait if
+// it doesn't.
+func (r *workflowReplay) openCondition(wait *conditionWait, scope string, source workflowcontext.Source) (bool, error) {
+	if holds, err := r.conditionHolds(wait, scope); holds || err != nil {
+		return holds, err
+	}
+	if err := r.scopeMember(scope, conditionWaitMember); err != nil {
+		return false, err
+	}
+	if err := r.beforeSchedule("condition", scope, source); err != nil {
+		return false, err
+	}
+	if r.cursor == len(r.steps) {
+		command := wait.open(r.nextSequence())
+		command.scopeCommand = memberScope(scope)
+		return false, r.yield(&command)
+	}
+	return false, r.wrongCondition(wait)
 }
 
 // recordsCondition reports whether the next recorded step is this condition's
@@ -223,7 +229,7 @@ func (r *workflowReplay) settleConditions() (settling bool) {
 		}
 	}
 	commands := r.prefix[:last+1]
-	if len(commands) == 0 || checkpointBlocker(commands) != nil {
+	if len(commands) == 0 {
 		return false
 	}
 	r.scopeIntent = &scopeIntent{route: settleRoute, checkpoint: slices.Clone(commands), start: len(r.steps) + 1}
