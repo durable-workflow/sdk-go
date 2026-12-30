@@ -75,14 +75,14 @@ func TestPublishedDevServerUpdatesAParallelGroup(t *testing.T) {
 
 var payloadReference = regexp.MustCompile(`"reference_id":"(ep_[0-9A-Z]{26})","codec":"(\w+)","size_bytes":(\d+),"sha256":"([0-9a-f]{64})"`)
 
-// With OffloadLargePayloads, the client stores a large start input and the
+// The client stores a large start input and the
 // worker stores a large activity result and workflow result in the dev
 // server's local external payload storage. The history replays offline with
 // the stored objects (SDK v1.6.0).
 func TestPublishedDevServerOffloadsLargePayloads(t *testing.T) {
 	server, _, ctx := requireDevServer(t)
 	enableLocalPayloadStorage(ctx, t, server, 4096)
-	sdk, err := client.New(client.Config{Endpoint: server.Endpoint(), Token: server.Token(), OffloadLargePayloads: true})
+	sdk, err := client.New(client.Config{Endpoint: server.Endpoint(), Token: server.Token()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestPublishedDevServerOffloadsLargePayloads(t *testing.T) {
 		t.Fatal(err)
 	}
 	running := worker.New(&registry, worker.Config{
-		Endpoint: server.Endpoint(), Token: server.Token(), TaskQueue: queue, WorkerID: queue, OffloadLargePayloads: true,
+		Endpoint: server.Endpoint(), Token: server.Token(), TaskQueue: queue, WorkerID: queue,
 	})
 	runCtx, cancel := context.WithCancel(context.Background())
 	stopped := make(chan error, 1)

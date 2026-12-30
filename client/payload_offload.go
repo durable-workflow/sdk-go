@@ -17,6 +17,10 @@ import (
 // and Rust clients do.
 const payloadPolicyTTL = time.Minute
 
+// payloadPolicyTimeout bounds the read of the policy for a request that the
+// Server also takes without it.
+const payloadPolicyTimeout = 2 * time.Second
+
 // defaultRequestPayloadBytes is Native's ordinary request body limit when
 // discovery omits limits.max_payload_bytes.
 const defaultRequestPayloadBytes = 2 << 20
@@ -83,9 +87,24 @@ func (c *Client) payloadPolicy(ctx context.Context) (payloadPolicy, error) {
 	return policy, nil
 }
 
+// payloadPolicyFor reads the policy for a request body of size bytes. A body
+// that can go without it waits only a short time.
+func (c *Client) payloadPolicyFor(ctx context.Context, size int64) (payloadPolicy, error) {
+	if size > defaultRequestPayloadBytes {
+		return c.payloadPolicy(ctx)
+	}
+	limit := payloadPolicyTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		limit = min(limit, time.Until(deadline)/2)
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	return c.payloadPolicy(ctx)
+}
+
 // offloadInputs stores the inline inputs of body that the Server's policy
-// keeps by reference and puts each reference in its envelope. It follows
-// the PHP and Rust clients:
+// keeps by reference and puts each reference in its envelope, as the clients
+// of the other languages do:
 //
 //  1. An input larger than the Server's external maximum is refused with
 //     external_payload_oversized.
@@ -97,12 +116,13 @@ func (c *Client) payloadPolicy(ctx context.Context) (payloadPolicy, error) {
 //     Otherwise an offload without available storage is refused with
 //     external_payload_unavailable. Nothing falls back to inline.
 //
+// If the policy can't be read and the body is within the ordinary limit, it is
+// sent inline: the Server takes it, and a start must not fail for a question
+// about storage.
+//
 // The body is measured as JSON with each offloaded input replaced by a
 // reference of its final size. Nothing is uploaded until the plan fits.
 func (c *Client) offloadInputs(ctx context.Context, operation string, body any, inputs ...*payloadEnvelope) error {
-	if !c.offloadLarge {
-		return nil
-	}
 	var candidates []*payloadEnvelope
 	for _, input := range inputs {
 		if input != nil && input.External == nil && input.Blob != "" {
@@ -112,14 +132,6 @@ func (c *Client) offloadInputs(ctx context.Context, operation string, body any, 
 	if len(candidates) == 0 {
 		return nil
 	}
-	policy, err := c.payloadPolicy(ctx)
-	if err != nil {
-		return err
-	}
-	slices.SortStableFunc(candidates, func(a, b *payloadEnvelope) int { return len(b.Blob) - len(a.Blob) })
-	if int64(len(candidates[0].Blob)) > policy.maxBytes {
-		return wrapError(c.http, operation, "external_payload_oversized", nil)
-	}
 	size := func() (int64, error) {
 		raw, err := json.Marshal(body)
 		return int64(len(raw)), err
@@ -127,6 +139,17 @@ func (c *Client) offloadInputs(ctx context.Context, operation string, body any, 
 	inline, err := size()
 	if err != nil {
 		return err
+	}
+	policy, err := c.payloadPolicyFor(ctx, inline)
+	if err != nil {
+		if inline <= defaultRequestPayloadBytes {
+			return nil
+		}
+		return err
+	}
+	slices.SortStableFunc(candidates, func(a, b *payloadEnvelope) int { return len(b.Blob) - len(a.Blob) })
+	if int64(len(candidates[0].Blob)) > policy.maxBytes {
+		return wrapError(c.http, operation, "external_payload_oversized", nil)
 	}
 	if !policy.configured && inline <= policy.requestBytes {
 		return nil

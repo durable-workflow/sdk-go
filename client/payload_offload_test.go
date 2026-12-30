@@ -179,11 +179,11 @@ func (s *offloadServer) envelopes(route string, fields ...string) []map[string]j
 	return out
 }
 
-func (s *offloadServer) client(t *testing.T, offload bool) (*Client, *httptest.Server) {
+func (s *offloadServer) client(t *testing.T) (*Client, *httptest.Server) {
 	t.Helper()
 	server := httptest.NewServer(s)
 	t.Cleanup(server.Close)
-	c, err := New(Config{Endpoint: server.URL, Token: "token", OffloadLargePayloads: offload})
+	c, err := New(Config{Endpoint: server.URL, Token: "token"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,21 +199,9 @@ var (
 
 func large(n int) offloadInput { return offloadInput{Text: strings.Repeat("x", n)} }
 
-func TestOffloadIsOffByDefault(t *testing.T) {
-	server := newOffloadServer(t)
-	c, _ := server.client(t, false)
-	if _, err := Start(t.Context(), c, offloadWorkflow, StartOptions{WorkflowID: "wf", TaskQueue: "q"}, large(500)); err != nil {
-		t.Fatal(err)
-	}
-	input := server.envelopes("POST /api/workflows", "input")[0]
-	if input["blob"] == nil || input["external_payload"] != nil || server.uploads.Load() != 0 || server.discovered.Load() != 0 {
-		t.Fatalf("the default client offloaded or read the policy: %s", input)
-	}
-}
-
 func TestOffloadStoresInputsAboveTheThreshold(t *testing.T) {
 	server := newOffloadServer(t)
-	c, _ := server.client(t, true)
+	c, _ := server.client(t)
 	big := large(500)
 	if _, err := Start(t.Context(), c, offloadWorkflow, StartOptions{WorkflowID: "wf", TaskQueue: "q"}, big); err != nil {
 		t.Fatal(err)
@@ -249,7 +237,7 @@ func TestOffloadStoresInputsAboveTheThreshold(t *testing.T) {
 
 func TestOffloadCoversEveryClientInput(t *testing.T) {
 	server := newOffloadServer(t)
-	c, _ := server.client(t, true)
+	c, _ := server.client(t)
 	handle, err := SelectRun[string](c, "wf", "run-1")
 	if err != nil {
 		t.Fatal(err)
@@ -294,7 +282,7 @@ func TestOffloadCoversEveryClientInput(t *testing.T) {
 func TestOffloadMovesTheLargestInputsUntilTheBodyFits(t *testing.T) {
 	server := newOffloadServer(t)
 	server.threshold, server.requestBytes = 4000, 1500
-	c, _ := server.client(t, true)
+	c, _ := server.client(t)
 	// Each input is under the threshold, but together they exceed the
 	// request limit. Only the larger one needs to move.
 	if _, _, err := SignalWithStart(t.Context(), c, offloadWorkflow, SignalWithStartOptions{
@@ -326,7 +314,7 @@ func TestOffloadRefusesWithoutSendingTheCommand(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			server := newOffloadServer(t)
 			test.setup(server)
-			c, _ := server.client(t, true)
+			c, _ := server.client(t)
 			_, err := Start(t.Context(), c, offloadWorkflow, StartOptions{WorkflowID: "wf", TaskQueue: "q"}, test.input)
 			var refusal *Error
 			if !errors.As(err, &refusal) || refusal.Code != test.code {
@@ -344,7 +332,7 @@ func TestOffloadRefusesWithoutSendingTheCommand(t *testing.T) {
 func TestOffloadKeepsAFittingBodyInlineWithoutConfiguredStorage(t *testing.T) {
 	server := newOffloadServer(t)
 	server.configured, server.status = false, "unconfigured"
-	c, _ := server.client(t, true)
+	c, _ := server.client(t)
 	if _, err := Start(t.Context(), c, offloadWorkflow, StartOptions{WorkflowID: "wf", TaskQueue: "q"}, large(500)); err != nil {
 		t.Fatal(err)
 	}
@@ -353,9 +341,36 @@ func TestOffloadKeepsAFittingBodyInlineWithoutConfiguredStorage(t *testing.T) {
 	}
 }
 
+// A start doesn't depend on the answer about the storage, unless its input is
+// too large for an ordinary request.
+func TestAnUnreadablePolicyKeepsAFittingBodyInline(t *testing.T) {
+	var starts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/cluster/info" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		starts.Add(1)
+		_, _ = io.WriteString(w, `{"workflow_id":"wf","run_id":"run-1"}`)
+	}))
+	defer server.Close()
+	c, err := New(Config{Endpoint: server.URL, Token: "token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := StartOptions{WorkflowID: "wf", TaskQueue: "q"}
+	if _, err := Start(t.Context(), c, offloadWorkflow, options, large(500)); err != nil || starts.Load() != 1 {
+		t.Fatalf("start = %v after %d requests", err, starts.Load())
+	}
+	var refusal *Error
+	if _, err := Start(t.Context(), c, offloadWorkflow, options, large(3<<20)); !errors.As(err, &refusal) || refusal.StatusCode != http.StatusForbidden || starts.Load() != 1 {
+		t.Fatalf("start above the limit = %v after %d requests", err, starts.Load())
+	}
+}
+
 func TestOffloadRereadsThePolicyAfterAMinute(t *testing.T) {
 	server := newOffloadServer(t)
-	c, _ := server.client(t, true)
+	c, _ := server.client(t)
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 	c.payloadPolicies.now = func() time.Time { return now }
 	start := func() {
@@ -378,7 +393,7 @@ func TestOffloadRereadsThePolicyAfterAMinute(t *testing.T) {
 
 func TestQueryReadsAReferencedResult(t *testing.T) {
 	server := newOffloadServer(t)
-	c, _ := server.client(t, false)
+	c, _ := server.client(t)
 	want := large(900)
 	blob := mustBlob(t, want)
 	id, reference := server.reference(blob)

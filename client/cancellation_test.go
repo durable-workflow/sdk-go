@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -14,7 +13,7 @@ import (
 
 func TestCancelUsesTheSelectedRunAndKeepsTheOriginalReceipt(t *testing.T) {
 	var calls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodPost || request.URL.Path != "/api/workflows/invoice-42/runs/selected-run/cancel" ||
 			request.Header.Get("X-Durable-Workflow-Control-Plane-Version") != "2" {
 			t.Error("cancellation request lost its selected run or control-plane version")
@@ -65,7 +64,7 @@ func TestCancelUsesTheSelectedRunAndKeepsTheOriginalReceipt(t *testing.T) {
 }
 
 func TestCancellationValidationMakesNoRequests(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Error("invalid cancellation issued an HTTP request")
 	}))
 	defer server.Close()
@@ -104,7 +103,7 @@ func TestCancelReadsTheAnswer(t *testing.T) {
 		{"earlier run", `{` + run + `,"reason":"selected_run_not_current"}`, http.StatusConflict, "selected_run_not_current"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(test.status)
 				_, _ = io.WriteString(w, test.body)
 			}))
@@ -133,7 +132,7 @@ func TestResultSaysWhyARunWasStoppedAndWhatFailedInItsCleanup(t *testing.T) {
 		`"status":"cancelled","cleanup_failure":{"type":null,"message":"the card is closed"}`:                                   "cancelled: the cleanup failed: the card is closed",
 		`"status":"terminated","stop_reason":"stuck"`:                                                                           "terminated: stuck",
 	} {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = io.WriteString(w, `{"workflow_id":"order","run_id":"run",`+body+`}`)
 		}))
 		sdk, err := New(Config{Endpoint: server.URL, Token: "token"})

@@ -171,7 +171,7 @@ func TestPublishedServerCleanupUsesEveryStep(t *testing.T) {
 				t.Fatal(err)
 			}
 			var logged lockedBuffer
-			running := worker.New(register(), worker.Config{Endpoint: endpoint, Token: token, TaskQueue: queue, WorkerID: queue, LocalActivities: true,
+			running := worker.New(register(), worker.Config{Endpoint: endpoint, Token: token, TaskQueue: queue, WorkerID: queue,
 				Logger: slog.New(slog.NewTextHandler(&logged, nil))})
 			workerCtx, stop := context.WithCancel(context.Background())
 			stopped := make(chan struct{})

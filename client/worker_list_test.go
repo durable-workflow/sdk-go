@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"testing"
 )
@@ -18,7 +17,7 @@ const describedQueue = `{"name":"a/b","stats":{"workflow_tasks":{"ready_count":2
 
 func workerServer(t *testing.T, answers map[string]string) *Client {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		answer, known := answers[request.URL.RequestURI()]
 		if !known || request.Method != http.MethodGet {
 			w.WriteHeader(http.StatusNotFound)
@@ -97,7 +96,7 @@ func TestWorkerAndTaskQueueAnswersMustHoldTogether(t *testing.T) {
 
 func TestArchiveKeepsTheSelectedRun(t *testing.T) {
 	for outcome, code := range map[string]string{"archived": "", "archive_not_needed": "", "terminated": "invalid_archive_receipt"} {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 			if body, _ := io.ReadAll(request.Body); request.URL.Path != "/api/workflows/invoice-42/runs/selected-run/archive" || string(body) != `{"reason":"audit"}` {
 				t.Errorf("archive request %s %s", request.URL.Path, body)
 			}

@@ -83,7 +83,7 @@ func TestPublishedServerSignalsACleanupWithoutItsWorker(t *testing.T) {
 	var logged lockedBuffer
 	start := func(address string) func() {
 		running := worker.New(&registry, worker.Config{Endpoint: address, Token: token, TaskQueue: queue, WorkerID: queue + "-" + rand.Text(),
-			LocalActivities: true, Logger: slog.New(slog.NewTextHandler(&logged, nil))})
+			Logger: slog.New(slog.NewTextHandler(&logged, nil))})
 		workerCtx, stop := context.WithCancel(context.Background())
 		go func() { _ = running.Run(workerCtx) }()
 		return stop

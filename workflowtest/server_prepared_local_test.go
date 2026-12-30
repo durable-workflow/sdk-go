@@ -27,7 +27,7 @@ func runLocalWorker(t *testing.T, server *DevServer, registry *worker.Registry, 
 	ctx, cancel := context.WithCancel(context.Background())
 	running := worker.New(registry, worker.Config{
 		Endpoint: server.Endpoint(), Token: server.Token(), TaskQueue: queue, WorkerID: id,
-		LocalActivities: true, ShutdownTimeout: time.Second,
+		ShutdownTimeout: time.Second,
 	})
 	stopped := make(chan error, 1)
 	go func() { stopped <- running.Run(ctx) }()
@@ -163,11 +163,10 @@ func TestPublishedDevServerRunsPreparedLocalActivities(t *testing.T) {
 				return err
 			})
 			var cancelled *workflow.CancellationError
-			if !errors.As(err, &cancelled) || cancelled.ScopeID == "" {
+			// The run's own cancellation arrives with the scope's.
+			if !errors.As(err, &cancelled) || cancelled.ScopeID == "" || !cancelled.RunCancelled {
 				return "", fmt.Errorf("%s: scope returned %v", in.Case, err)
 			}
-			// The run's own cancellation reaches the next root wait.
-			err = workflow.Sleep(ctx, time.Hour)
 			return "", err
 		case "parallel":
 			// Two local members, one of which retries, and a remote member.
@@ -231,7 +230,7 @@ func TestPublishedDevServerRunsPreparedLocalActivities(t *testing.T) {
 		// The first worker stops answering without deregistering, as a
 		// killed process does. Its claim's lease runs out.
 		first, err := worker.Register(ctx, &registry, worker.Config{
-			Endpoint: server.Endpoint(), Token: server.Token(), TaskQueue: queue, WorkerID: queue + ".lost", LocalActivities: true,
+			Endpoint: server.Endpoint(), Token: server.Token(), TaskQueue: queue, WorkerID: queue + ".lost",
 		})
 		if err != nil {
 			t.Fatal(err)

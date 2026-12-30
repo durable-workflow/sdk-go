@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"testing"
 
@@ -15,7 +14,7 @@ import (
 func TestSelectWorkflowResolvesTheCurrentRun(t *testing.T) {
 	t.Parallel()
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := client.ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.EscapedPath() == "/runtime/api/workflows/order:42":
 			if r.Header.Get("X-Namespace") != "billing" || r.Header.Get("X-Durable-Workflow-Control-Plane-Version") != "2" {
@@ -62,7 +61,7 @@ func TestSelectWorkflowResolvesTheCurrentRun(t *testing.T) {
 func TestSelectWorkflowReportsAnUnknownWorkflow(t *testing.T) {
 	t.Parallel()
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := client.ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusNotFound)
 		_ = json.NewEncoder(w).Encode(map[string]any{"reason": "instance_not_found", "message": "Workflow not found."})
@@ -83,7 +82,7 @@ func TestSelectWorkflowReportsAnUnknownWorkflow(t *testing.T) {
 func TestSelectWorkflowRefusesAMismatchedOrInvalidIdentity(t *testing.T) {
 	t.Parallel()
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := client.ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"workflow_id": "someone-else", "run_id": "run-1"})
 	}))
 	defer server.Close()
@@ -127,7 +126,7 @@ func TestDescribeReturnsTheMemoAndSearchAttributes(t *testing.T) {
 		"absent":        {`null`, `null`, nil, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := client.ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				_, _ = w.Write([]byte(`{"workflow_id":"order-1","run_id":"run-1","status":"running","memo":` + test.memo +
 					`,"search_attributes":` + test.attributes + `}`))
 			}))

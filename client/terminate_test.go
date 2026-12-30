@@ -5,13 +5,12 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 )
 
 func TestTerminateTargetsTheSelectedRun(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodPost || request.URL.Path != "/api/workflows/invoice-42/runs/selected-run/terminate" ||
 			request.Header.Get("X-Durable-Workflow-Control-Plane-Version") != "2" {
 			t.Errorf("terminate request %s %s lost its selected run or control-plane version", request.Method, request.URL.Path)
@@ -36,7 +35,7 @@ func TestTerminateTargetsTheSelectedRun(t *testing.T) {
 }
 
 func TestTerminateOmitsAnEmptyReason(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		if body, _ := io.ReadAll(request.Body); string(body) != "{}" {
 			t.Errorf("terminate body = %s", body)
 		}
@@ -67,7 +66,7 @@ func TestTerminateReportsServerRefusals(t *testing.T) {
 		{"missing command", `{"workflow_id":"invoice-42","run_id":"selected-run","command_status":"accepted","outcome":"terminated"}`, http.StatusOK, "invalid_termination_receipt"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(test.status)
 				_, _ = io.WriteString(w, test.body)
 			}))
@@ -90,7 +89,7 @@ func TestTerminateReportsServerRefusals(t *testing.T) {
 }
 
 func TestTerminateValidatesBeforeSending(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Error("an invalid termination reached the Server")
 	}))
 	defer server.Close()

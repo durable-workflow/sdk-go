@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"reflect"
 	"strconv"
@@ -32,7 +31,7 @@ type listServer struct {
 func newListServer(t *testing.T, respond func(call int, r *http.Request) (int, any)) *listServer {
 	t.Helper()
 	ls := &listServer{t: t, respond: respond}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := client.ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.Header.Get("X-Namespace") != "billing" ||
 			r.Header.Get("X-Durable-Workflow-Control-Plane-Version") != "2" {
 			t.Errorf("list request = %s, namespace %q, version %q", r.Method, r.Header.Get("X-Namespace"),

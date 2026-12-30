@@ -166,6 +166,9 @@ func TestPublishedDevServerAppliesTheStartOptions(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if err := worker.RegisterSignal(&registry, flow, release, func(workflow.Context, dw.Unit) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
 	// The inbox counts the notes it receives and closes after three.
 	inbox := dw.Workflow[dw.Unit, int](queue + ".inbox")
 	note := dw.Signal[dw.Unit](queue + ".note")

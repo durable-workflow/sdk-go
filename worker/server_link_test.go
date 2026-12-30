@@ -144,6 +144,48 @@ func TestALostServerIsNamedOnceAndOnceWhenItIsBack(t *testing.T) {
 	}
 }
 
+// A poll answer that conflicts with something else, or that can't be read, can
+// be about one task. The other runs of the queue go on.
+func TestAPollAnswerAboutOneTaskDoesNotEndTheWorker(t *testing.T) {
+	t.Parallel()
+	for name, answer := range map[string]struct {
+		status int
+		body   string
+	}{
+		"an ability that a run needs": {409, `{"reason":"worker_capability_not_supported"}`},
+		"a task that isn't an object": {200, `{"task":[7]}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			server := &outage{runtime: &forgetfulRuntime{offer: true, arguments: encodeHistoryValue(t, []any{input{}})}}
+			var polls atomic.Int32
+			server.breaks(func(w http.ResponseWriter, request *http.Request) bool {
+				if !strings.HasSuffix(request.URL.Path, "/activity-tasks/poll") || polls.Add(1) > 2 {
+					return false
+				}
+				w.WriteHeader(answer.status)
+				_, _ = fmt.Fprint(w, answer.body)
+				return true
+			})
+			ran := make(chan struct{}, 8)
+			_, stopped, logs := startOutageWorker(t, server, func(context.Context, input) (string, error) {
+				ran <- struct{}{}
+				return "", nil
+			})
+			select {
+			case <-ran:
+			case err := <-stopped:
+				t.Fatalf("the worker ended with %v", err)
+			case <-time.After(10 * time.Second):
+				t.Fatal("no activity ran after the answers")
+			}
+			if !strings.Contains(logs.String(), "the worker keeps running") {
+				t.Errorf("the log doesn't name the answer: %s", logs.String())
+			}
+		})
+	}
+}
+
 func TestARefusalWithABrokenTextIsStillARefusal(t *testing.T) {
 	runtime := &forgetfulRuntime{}
 	server := &outage{runtime: runtime}

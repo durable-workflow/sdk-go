@@ -14,7 +14,7 @@ import (
 
 // The workflow that recorded the Native 3.57.0 and 3.58.0 offload exports
 // (#287, #343). The
-// client and the worker ran with OffloadLargePayloads against a namespace
+// client and the worker ran against a namespace
 // with local external storage and a 4096-byte threshold. See
 // testdata/README.md.
 type offloadBig struct{ Text string }

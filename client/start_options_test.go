@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -18,7 +17,7 @@ import (
 func startServer(t *testing.T, status int, body string) (*Client, *[]map[string]json.RawMessage) {
 	t.Helper()
 	var requests []map[string]json.RawMessage
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/api/workflows" {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
@@ -130,7 +129,7 @@ func TestStartReportsTheServersRefusals(t *testing.T) {
 
 func TestStartOptionsAreCheckedBeforeAnyRequest(t *testing.T) {
 	var requests atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
+	server := ServerWithoutStorage(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
 	t.Cleanup(server.Close)
 	c, err := New(Config{Endpoint: server.URL})
 	if err != nil {
@@ -170,7 +169,7 @@ func TestStartOptionsAreCheckedBeforeAnyRequest(t *testing.T) {
 // starts a run, and the duplicate policy is the open-run policy.
 func TestSignalWithStartSendsTheStartOptions(t *testing.T) {
 	var raw map[string]json.RawMessage
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw = nil
 		if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
 			t.Error(err)
@@ -233,7 +232,7 @@ func TestSignalWithStartSendsTheStartOptions(t *testing.T) {
 func TestStartReservesTimeoutCleanup(t *testing.T) {
 	var started []map[string]json.RawMessage
 	refuse := atomic.Bool{}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var fields map[string]json.RawMessage
 		if err := json.NewDecoder(r.Body).Decode(&fields); err != nil {
 			t.Error(err)

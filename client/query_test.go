@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"go.durable-workflow.com/sdk"
@@ -64,7 +63,7 @@ func TestQueryValidatesTheSelectedRunAndResult(t *testing.T) {
 		{name: "server rejection", code: "rejected_unknown_query"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/api/workflows/example/runs/run-1/query/clock" ||
 					r.Method != http.MethodPost || r.Header.Get("X-Durable-Workflow-Control-Plane-Version") != "2" {
 					t.Error("incorrect selected-run query request")

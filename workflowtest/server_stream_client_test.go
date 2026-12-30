@@ -41,6 +41,9 @@ func TestPublishedDevServerServesWorkflowStreamsToTheClient(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if err := worker.RegisterSignal(&registry, flow, finish, func(workflow.Context, request) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
 	runWorker(t, server, &registry, queue)
 	sdk, err := client.New(client.Config{Endpoint: server.Endpoint(), Token: server.Token()})
 	if err != nil {

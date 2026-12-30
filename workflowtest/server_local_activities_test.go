@@ -77,7 +77,7 @@ func TestPublishedDevServerRecordsLocalActivities(t *testing.T) {
 		t.Fatal(err)
 	}
 	running := worker.New(&registry, worker.Config{
-		Endpoint: server.Endpoint(), Token: server.Token(), TaskQueue: queue, WorkerID: queue, LocalActivities: true,
+		Endpoint: server.Endpoint(), Token: server.Token(), TaskQueue: queue, WorkerID: queue,
 	})
 	stopped := make(chan error, 1)
 	workerCtx, stopWorker := context.WithCancel(context.Background())

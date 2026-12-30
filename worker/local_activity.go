@@ -518,13 +518,9 @@ func (r *workflowReplay) callLocalActivity(name, arguments string, options workf
 		if err := r.refuseUncovered("local activities", "run"); err != nil {
 			return err
 		}
-		if r.offline {
+		if r.offline || r.local == nil {
 			r.fault = shapeMismatch(r.cursor+1, "local activity", "recorded outcome",
 				"local_activity_result_missing", "workflow authored a local activity beyond its recorded history", source)
-			return r.fault
-		}
-		if r.local == nil {
-			r.fault = errors.New("local_activities_not_enabled: set worker.Config.LocalActivities to run local activities")
 			return r.fault
 		}
 		if scope != rootScope {

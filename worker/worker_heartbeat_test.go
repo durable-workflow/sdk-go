@@ -125,6 +125,10 @@ func TestManagedWorkerReportsIdleAndOccupiedSlots(t *testing.T) {
 		t.Helper()
 		select {
 		case got := <-received:
+			if got.SessionAvailable == nil || *got.SessionAvailable != defaultWorkerSessions {
+				t.Fatalf("reported session slots = %v", got.SessionAvailable)
+			}
+			got.SessionAvailable = nil
 			if got != want {
 				t.Fatalf("reported slots = %+v, want %+v", got, want)
 			}

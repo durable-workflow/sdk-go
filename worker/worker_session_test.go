@@ -146,7 +146,7 @@ func echoActivity(_ context.Context, in input) (string, error) { return in.Value
 func TestWorkerSessionRegistration(t *testing.T) {
 	server := newSessionServer(t)
 	registration, err := registerSessionWorker(t, server, echoActivity, Config{
-		WorkerSessions: true, MaxConcurrentWorkerSessions: 3, SessionCapabilities: []string{"fs:documents", "gpu:l4", "fs:documents"},
+		MaxConcurrentWorkerSessions: 3, SessionCapabilities: []string{"fs:documents", "gpu:l4", "fs:documents"},
 	})
 	if err != nil || registration.sessions == nil || registration.sessions.limit != 3 {
 		t.Fatalf("registration = %+v, %v", registration, err)
@@ -166,29 +166,29 @@ func TestWorkerSessionRegistration(t *testing.T) {
 		t.Fatalf("session registration offer = %+v", offer)
 	}
 
-	// Without the opt-in nothing is declared.
+	// Without a number the worker holds as many as the Server's default.
 	plain := newSessionServer(t)
-	registration, err = registerSessionWorker(t, plain, echoActivity, Config{SessionCapabilities: []string{"gpu:l4"}})
-	if err != nil || registration.sessions != nil {
-		t.Fatalf("registration without sessions = %v", err)
+	registration, err = registerSessionWorker(t, plain, echoActivity, Config{})
+	if err != nil || registration.sessions == nil || registration.sessions.limit != defaultWorkerSessions {
+		t.Fatalf("registration by default = %v", err)
 	}
 	frame, _ = json.Marshal(plain.register)
 	offer.Capabilities, offer.Manifest, offer.Limit = nil, nil, 0
-	if err := json.Unmarshal(frame, &offer); err != nil || slices.Contains(offer.Capabilities, "worker_sessions") ||
-		slices.Contains(offer.Capabilities, "gpu:l4") || offer.Manifest["worker_sessions"].Supported || offer.Limit != 0 {
-		t.Fatalf("registration without sessions offered %+v", offer)
+	if err := json.Unmarshal(frame, &offer); err != nil || !slices.Contains(offer.Capabilities, "worker_sessions") ||
+		!offer.Manifest["worker_sessions"].Supported || offer.Limit != defaultWorkerSessions {
+		t.Fatalf("the default registration offered %+v", offer)
 	}
 }
 
 func TestWorkerSessionConfigIsCheckedBeforeContactingTheServer(t *testing.T) {
 	for name, config := range map[string]Config{
-		"negative limit":       {WorkerSessions: true, MaxConcurrentWorkerSessions: -1},
-		"empty capability":     {WorkerSessions: true, SessionCapabilities: []string{""}},
-		"padded capability":    {WorkerSessions: true, SessionCapabilities: []string{" gpu"}},
-		"protocol capability":  {WorkerSessions: true, SessionCapabilities: []string{"local_activities"}},
-		"protocol prefix":      {WorkerSessions: true, SessionCapabilities: []string{"avro_json_activity_arguments_v3"}},
-		"overlong capability":  {WorkerSessions: true, SessionCapabilities: []string{strings.Repeat("x", 256)}},
-		"session capabilities": {WorkerSessions: true, SessionCapabilities: []string{"worker_sessions"}},
+		"negative limit":       {MaxConcurrentWorkerSessions: -1},
+		"empty capability":     {SessionCapabilities: []string{""}},
+		"padded capability":    {SessionCapabilities: []string{" gpu"}},
+		"protocol capability":  {SessionCapabilities: []string{"local_activities"}},
+		"protocol prefix":      {SessionCapabilities: []string{"avro_json_activity_arguments_v3"}},
+		"overlong capability":  {SessionCapabilities: []string{strings.Repeat("x", 256)}},
+		"session capabilities": {SessionCapabilities: []string{"worker_sessions"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			server := newSessionServer(t)
@@ -212,7 +212,7 @@ func TestSessionActivityClosesItsSessionBeforeTheReport(t *testing.T) {
 			t.Error(err)
 		}
 		return in.Value, nil
-	}, Config{WorkerSessions: true, SessionCapabilities: []string{"fs:documents"}})
+	}, Config{SessionCapabilities: []string{"fs:documents"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +240,7 @@ func TestSessionActivityClosesItsSessionBeforeTheReport(t *testing.T) {
 // slot is reported, and the worker closes it as it stops.
 func TestHeldSessionIsRenewedReportedAndClosedAtShutdown(t *testing.T) {
 	server := newSessionServer(t)
-	registration, err := registerSessionWorker(t, server, echoActivity, Config{WorkerSessions: true, MaxConcurrentWorkerSessions: 2})
+	registration, err := registerSessionWorker(t, server, echoActivity, Config{MaxConcurrentWorkerSessions: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,7 +294,7 @@ func TestHeldSessionIsRenewedReportedAndClosedAtShutdown(t *testing.T) {
 func TestRefusedSessionRenewalReleasesTheSession(t *testing.T) {
 	server := newSessionServer(t)
 	server.refuse = http.StatusConflict
-	registration, err := registerSessionWorker(t, server, echoActivity, Config{WorkerSessions: true, MaxConcurrentWorkerSessions: 2})
+	registration, err := registerSessionWorker(t, server, echoActivity, Config{MaxConcurrentWorkerSessions: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,31 +319,6 @@ func TestRefusedSessionRenewalReleasesTheSession(t *testing.T) {
 	}
 	if slices.Contains(server.log(), "DELETE /api/worker/sessions/documents:1") {
 		t.Fatal("the worker closed a session it no longer holds")
-	}
-}
-
-// Without the opt-in the worker runs a session activity it is given but
-// does not hold the session, and an activity outside a session can't close
-// one.
-func TestSessionActivityWithoutTheOptIn(t *testing.T) {
-	server := newSessionServer(t)
-	registration, err := registerSessionWorker(t, server, func(ctx context.Context, in input) (string, error) {
-		if !errors.Is(CloseWorkerSession(ctx), ErrNoWorkerSession) {
-			t.Error("a worker without sessions accepted a close request")
-		}
-		return in.Value, nil
-	}, Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if worked, err := registration.RunOneActivity(t.Context()); !worked || err != nil {
-		t.Fatalf("activity: worked=%v err=%v", worked, err)
-	}
-	if slots := registration.availableTaskSlots(); slots.SessionAvailable != nil {
-		t.Fatalf("a worker without sessions reported session slots: %+v", slots)
-	}
-	if !errors.Is(CloseWorkerSession(t.Context()), ErrNoWorkerSession) {
-		t.Fatal("a plain context accepted a close request")
 	}
 }
 
@@ -415,20 +390,6 @@ func TestSessionActivityCommandAndNegotiation(t *testing.T) {
 		`"max_concurrent_activities":2,"create_if_missing":true,"allow_reacquire_after_failure":false}`
 	if command.Queue != "gpu" || string(command.Session) != want {
 		t.Fatalf("session command = %s", frame)
-	}
-
-	// Native refuses a session command from a worker that did not declare
-	// sessions, so the worker fails the task instead of sending it.
-	var plain Registration
-	if err := plain.prepareWorkflowCommands([]workflowCommand{*got.command}); !errors.Is(err, errWorkerSessionsNotNegotiated) {
-		t.Fatalf("session command without negotiation = %v", err)
-	}
-	negotiated := Registration{sessions: newWorkerSessions(1)}
-	if err := negotiated.prepareWorkflowCommands([]workflowCommand{*got.command}); err != nil {
-		t.Fatal(err)
-	}
-	if err := plain.prepareWorkflowCommands([]workflowCommand{{Type: "schedule_activity"}}); err != nil {
-		t.Fatal(err)
 	}
 }
 

@@ -85,8 +85,8 @@ func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 					t.Errorf("workflow %s declared protected signal contracts without a protector: %+v", name, commands.SignalContracts)
 				}
 			}
-			for _, name := range []string{"local_activities", "sticky_execution", "worker_sessions"} {
-				if got := declaration.Affinities[name]; got.Supported || got.MinimumProtocolVersion != "1.18" {
+			for name, supported := range map[string]bool{"local_activities": true, "sticky_execution": false, "worker_sessions": true} {
+				if got := declaration.Affinities[name]; got.Supported != supported || got.MinimumProtocolVersion != "1.18" {
 					t.Errorf("worker declared unexpected %s capability: %+v", name, got)
 				}
 			}

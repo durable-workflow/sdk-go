@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,7 +17,7 @@ func TestSignalPreservesSelectedRunAndTypedInput(t *testing.T) {
 		Decision string `json:"decision"`
 	}
 	var calls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/api/workflows/order-42/runs/selected-run/signal/order.approve" ||
 			r.Header.Get("X-Durable-Workflow-Control-Plane-Version") != "2" {
 			t.Error("signal lost its selected run or control-plane version")
@@ -83,7 +82,7 @@ func TestSignalPreservesSelectedRunAndTypedInput(t *testing.T) {
 func TestSignalWithRequestIDVerifiesAdmissionAndRetainedReceipt(t *testing.T) {
 	const requestID = "approval-2026-42"
 	var signals atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/api/workflows/order-42/runs/selected-run/signal/order.approve" {
 			t.Errorf("unexpected keyed signal request %s %s", r.Method, r.URL.Path)
 		}
@@ -136,7 +135,7 @@ func TestSignalWithRequestIDVerifiesAdmissionAndRetainedReceipt(t *testing.T) {
 
 func TestSignalWithRequestIDRefusesInvalidKeys(t *testing.T) {
 	var calls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls.Add(1) }))
+	server := ServerWithoutStorage(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls.Add(1) }))
 	defer server.Close()
 	sdk, err := New(Config{Endpoint: server.URL})
 	if err != nil {

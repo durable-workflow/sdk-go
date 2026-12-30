@@ -7,7 +7,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -58,7 +57,7 @@ func TestMissingWorkerTextsThatAllSDKsShare(t *testing.T) {
 
 func waitingHandle(t *testing.T, logs io.Writer, queueStatus int, questions *atomic.Int32) *Handle[string] {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if strings.HasPrefix(request.URL.Path, "/api/task-queues/") {
 			questions.Add(1)

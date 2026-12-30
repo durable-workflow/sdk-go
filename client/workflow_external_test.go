@@ -112,8 +112,12 @@ func TestClientReadsVerifiedExternalResults(t *testing.T) {
 			if tc.mixed {
 				want = 0
 			}
-			if fetches.Load() != want || discovers.Load() != want {
-				t.Fatalf("discovery requests=%d fetches=%d; want %d", discovers.Load(), fetches.Load(), want)
+			wantDiscovers := want
+			if tc.update {
+				wantDiscovers++ // for the update's input
+			}
+			if fetches.Load() != want || discovers.Load() != wantDiscovers {
+				t.Fatalf("discovery requests=%d fetches=%d; want %d and %d", discovers.Load(), fetches.Load(), wantDiscovers, want)
 			}
 		})
 	}

@@ -48,6 +48,15 @@ func cancelledLocalWorkflow(ctx workflow.Context, in cancelledLocalInput) (strin
 				_, err = workflow.SideEffect(ctx, func() (int, error) { return 1, nil })
 			case 'q':
 				_, err = workflow.Parallel(ctx, local(3), local(3))
+			case 'f':
+				_, err = workflow.Parallel(ctx, local(3), func(ctx workflow.Context) (string, error) {
+					return workflow.CallActivityWithOptions(ctx, cancelledLocalActivity, cancelledLocalStep{Fail: true},
+						workflow.ActivityOptions{RetryPolicy: &workflow.ActivityRetryPolicy{MaxAttempts: 1}})
+				})
+				var failed *dw.ActivityError
+				if errors.As(err, &failed) {
+					err = nil // The workflow goes on, although the local activity still runs.
+				}
 			}
 			if err != nil {
 				return err
@@ -86,19 +95,21 @@ func cancelledLocalRegistry(t *testing.T) *Registry {
 	return &registry
 }
 
-// Native 3.74.0 recorded these runs. The cancellation was requested while a
-// local activity ran, or before the workflow reached one.
+// Native recorded these runs. The cancellation was requested while a local
+// activity ran, or before the workflow reached one. In the failed group, the
+// other member had failed before, so a later step got the cancellation.
 func TestCancellationAtALocalActivityReplays(t *testing.T) {
 	t.Parallel()
 	for name, want := range map[string]cancellationBoundary{
-		"running":       {Operation: 1, Kind: localActivityKind},
-		"before":        {Operation: 2, Kind: localActivityKind},
-		"finished":      {Operation: 3, Kind: "timer"},
-		"group-running": {Operation: 1, Kind: "parallel", Span: 2},
+		"3.74.0-cancelled-local-running":       {Operation: 1, Kind: localActivityKind},
+		"3.74.0-cancelled-local-before":        {Operation: 2, Kind: localActivityKind},
+		"3.74.0-cancelled-local-finished":      {Operation: 3, Kind: "timer"},
+		"3.74.0-cancelled-local-group-running": {Operation: 1, Kind: "parallel", Span: 2},
+		"3.81.0-cancelled-local-failed-group":  {Operation: 3, Kind: "timer"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			export, err := os.ReadFile("testdata/native-3.74.0-cancelled-local-" + name + "-export.json")
+			export, err := os.ReadFile("testdata/native-" + name + "-export.json")
 			if err != nil {
 				t.Fatal(err)
 			}
