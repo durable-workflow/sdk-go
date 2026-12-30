@@ -28,7 +28,11 @@ func sideEffect[T any](ctx Context, source workflowcontext.Source, callback func
 			return avro.Value{}, err
 		}
 		defer workflowcontext.Pause(ctx.state())()
-		return avro.ValueOf(value)
+		encoded, err := avro.ValueOf(value)
+		if err != nil {
+			return avro.Value{}, &workflowcontext.UnencodableValue{Use: "the side effect's result", Cause: err}
+		}
+		return encoded, nil
 	}
 	err := workflowcontext.SideEffect(ctx.state(), compute, &result, source)
 	return result, err

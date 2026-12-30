@@ -78,10 +78,14 @@ func TestPublishedServerRunsNoLocalActivityAgainAfterAFailedTask(t *testing.T) {
 					break
 				}
 			}
-			if _, err := client.Start(ctx, sdk, flow, client.StartOptions{WorkflowID: queue, TaskQueue: queue}, number{1}); err != nil {
+			run, err := client.Start(ctx, sdk, flow, client.StartOptions{WorkflowID: queue, TaskQueue: queue}, number{1})
+			if err != nil {
 				t.Fatal(err)
 			}
 			time.Sleep(10 * time.Second)
+			if open, err := run.Describe(ctx); err != nil || open.ClosedReason != "" {
+				t.Fatalf("the run ended over a mistake in its code: %+v, %v", open, err)
+			}
 			if charged.Load() != 2 {
 				t.Fatalf("two local activities ran %d times\n%s", charged.Load(), logged.String())
 			}

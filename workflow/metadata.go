@@ -65,7 +65,7 @@ func UpsertMemo(ctx Context, entries map[string]any) error {
 		}
 		encoded, err := avro.ValueOf(value)
 		if err != nil {
-			return fmt.Errorf("memo entry %q: %w", key, err)
+			return workflowcontext.Refuse(ctx.state(), &workflowcontext.UnencodableValue{Use: fmt.Sprintf("memo entry %q", key), Cause: err})
 		}
 		if size, err := avroSize(encoded); err != nil || size > maxMemoValueBytes {
 			return fmt.Errorf("memo entry %q exceeds the %d-byte value limit", key, maxMemoValueBytes)

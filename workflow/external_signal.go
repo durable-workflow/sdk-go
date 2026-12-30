@@ -3,12 +3,12 @@ package workflow
 import (
 	"errors"
 	"reflect"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"go.durable-workflow.com/sdk"
-	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/names"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
@@ -82,13 +82,9 @@ func SignalExternalWorkflow[In any](ctx Context, workflowID, runID string, ref d
 	if !validExternalID(workflowID) || (runID != "" && !validExternalID(runID)) {
 		return errors.New("external signal target requires a workflow ID and optional run ID of 1 to 191 characters")
 	}
-	arguments, err := avro.ValueOf([]any{input})
+	blob, err := encodeInput("the input of external signal "+strconv.Quote(name), input)
 	if err != nil {
-		return err
-	}
-	blob, err := avro.EncodeBlob(arguments)
-	if err != nil {
-		return err
+		return workflowcontext.Refuse(ctx.state(), err)
 	}
 	outcome, err := workflowcontext.SignalExternalWorkflow(ctx.state(), workflowcontext.ExternalSignal{
 		WorkflowID: workflowID, RunID: runID, SignalName: name, Arguments: blob,

@@ -39,7 +39,7 @@ func ParallelBranch(parent Context, sleep func(time.Duration, Source) error, act
 		localActivity = refuseParallelLocalActivity
 	}
 	return Context{view: parent.view, logger: parent.logger, offline: parent.offline, sleep: sleep, activity: activity,
-		localActivity: localActivity, child: child, condition: condition, parallel: nested, scopes: parent.scopes}
+		localActivity: localActivity, child: child, condition: condition, parallel: nested, scopes: parent.scopes, refuse: parent.refuse}
 }
 
 func refuseParallelLocalActivity(string, string, ActivityOptions, any, Source) error {

@@ -18,6 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A value that can't be encoded no longer ends a run** ([.github#1058](https://github.com/durable-workflow/.github/issues/1058)).
+  If an input can't be encoded, a workflow that returned the error failed for good, and one that ignored it went on
+  without the step. That is a mistake in the code, so now the workflow task fails with the reason `payload_encode_failed`,
+  also if the workflow handles the error, and the run goes on with corrected code. This applies to activities, local
+  activities, child workflows, signals to other runs, service operations, continue-as-new, streams and memos. A future
+  with such an input fails the task when the workflow uses it, so its `Prepare` function returns no error for that.
 - **A local activity doesn't run again when its workflow task fails**
   ([.github#1052](https://github.com/durable-workflow/.github/issues/1052)). After a panic, an argument that can't be
   encoded or any other mistake in the workflow, each new try ran the local activities of that task again. Now the worker

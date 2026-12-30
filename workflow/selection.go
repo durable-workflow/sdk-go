@@ -89,6 +89,11 @@ func Select(ctx Context, futures ...Awaitable) (Selection, error) {
 		return Selection{}, errors.New("workflow selection takes an activity and a timer, a child workflow and a signal, two signals with different names, " +
 			"a child workflow or child group and a condition, a child group and a signal, a child workflow or child group and a timer, or a timer and a condition")
 	}
+	for _, future := range futures {
+		if err := future.prepared().refusal(); err != nil {
+			return Selection{}, workflowcontext.Refuse(ctx.state(), err)
+		}
+	}
 	for i, future := range futures {
 		if err := future.claimSelection(); err != nil {
 			for _, claimed := range futures[:i] {

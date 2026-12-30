@@ -493,6 +493,7 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 		ctx = workflowcontext.WithScheduleOrigin(ctx, *r.scheduleOrigin)
 	}
 	ctx = workflowcontext.WithInterruption(ctx, func() bool { return r.suspended || r.fault != nil })
+	ctx = workflowcontext.WithRefusal(ctx, r.refuse)
 	if r.logHandler != nil {
 		ctx = workflowcontext.WithLogger(ctx, r.logGate.logger(r.logHandler))
 	}
@@ -721,6 +722,18 @@ func (r *workflowReplay) currentTurn() workflowTaskTurn {
 		index = sort.Search(len(r.turns), func(i int) bool { return r.turns[i].HistoryStart >= opened })
 	}
 	return r.turns[max(index-1, 0)]
+}
+
+// refuse fails the task over a mistake in the workflow's code. The first fault
+// counts, and a workflow that is already suspended only unwinds.
+func (r *workflowReplay) refuse(err error) error {
+	if r.suspended {
+		return errWorkflowSuspended
+	}
+	if r.fault == nil {
+		r.fault = err
+	}
+	return r.fault
 }
 
 func (r *workflowReplay) canExecute() error {

@@ -93,7 +93,9 @@ type Context struct {
 	pause         func() func()
 	atOperation   func(ReadOnlyContext)
 	interrupted   func() bool
-	scopes        *ScopeRuntime
+	// refuse fails the workflow task.
+	refuse func(error) error
+	scopes *ScopeRuntime
 }
 
 var silentLogger = slog.New(slog.DiscardHandler)
