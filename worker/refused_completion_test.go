@@ -21,6 +21,7 @@ func TestARefusedCompletionIsReportedOnlyWhileTheTaskIsOurs(t *testing.T) {
 	}{
 		"an invalid command":           {422, "invalid_command", true},
 		"a conflict about the command": {409, "cancellation_delivery_required", true},
+		"an ability the worker lacks":  {409, "worker_capability_not_supported", true},
 		"an expired lease":             {409, "lease_expired", false},
 		"another attempt":              {409, "workflow_task_attempt_mismatch", false},
 		"a closed run":                 {409, "run_closed", false},

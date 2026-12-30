@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -26,7 +25,7 @@ func TestSelectedRunUpdateReadsTheOutcomeWithoutResubmitting(t *testing.T) {
 		t.Fatal(err)
 	}
 	var posts, reads atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		switch request.Method + " " + request.URL.Path {
 		case "POST /api/workflows/fixture.invoice/runs/run-1/update/approve":
 			posts.Add(1)
@@ -84,7 +83,7 @@ func TestSelectedRunUpdateReadsTheOutcomeWithoutResubmitting(t *testing.T) {
 }
 
 func TestUpdateFailureRetainsTheSubmissionKey(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusConflict)
 		_, _ = io.WriteString(w, `{"reason":"request_id_conflict"}`)
 	}))
@@ -109,7 +108,7 @@ func TestRetainedCompletedUpdateReturnsIndependentValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodPost {
 			t.Error("reading a retained completed result made a request")
 		}
@@ -141,7 +140,7 @@ func TestRetainedCompletedUpdateReturnsIndependentValues(t *testing.T) {
 }
 
 func TestStartUpdateRefusesInvalidLocalInputWithoutSending(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		t.Errorf("invalid local input sent %s %s", request.Method, request.URL.Path)
 		w.WriteHeader(http.StatusBadRequest)
 	}))
@@ -191,7 +190,7 @@ func TestStartUpdateRefusesMismatchedReceipts(t *testing.T) {
 		{name: "failed without identity", change: func(r *updateReceipt) { r.Status = "failed" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				receipt := updateReceipt{
 					WorkflowID: "fixture.invoice", RunID: "run-1", RequestedRunID: "run-1",
 					UpdateID: "update-1", Name: "approve", Status: "accepted", RequestID: "fixture-update-1",
@@ -219,7 +218,7 @@ func TestUpdateFailedOutcomeKeepsItsIdentity(t *testing.T) {
 	const failureMessage = "fixture application rejected the proposed value"
 	const requestID = "fixture-update-1"
 	var posts atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		switch request.Method + " " + request.URL.Path {
 		case "POST /api/workflows/fixture.invoice/runs/run-1/update/approve":
 			if posts.Add(1) == 1 {
@@ -296,7 +295,7 @@ func TestUpdateResultRefusals(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var reads atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+			server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 				switch request.URL.Path {
 				case "/api/workflows/fixture.invoice/updates/update-1":
 					reads.Add(1)
@@ -324,7 +323,7 @@ func TestUpdateResultRefusals(t *testing.T) {
 
 func TestUpdateResultKeepsTheContextDeadline(t *testing.T) {
 	var reads atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		reads.Add(1)
 		<-request.Context().Done()
 	}))
@@ -373,7 +372,7 @@ func TestUpdateRejectionKeepsTheValidatorMessageAndUpdateID(t *testing.T) {
 				"validation_errors":{"input":["The input field is required."]}}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+			server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 				if request.Method+" "+request.URL.Path != "POST /api/workflows/fixture.invoice/runs/run-1/update/approve" {
 					t.Errorf("unexpected update request %s %s", request.Method, request.URL.Path)
 				}
@@ -410,7 +409,7 @@ func TestUpdateRejectionKeepsTheValidatorMessageAndUpdateID(t *testing.T) {
 }
 
 func TestUpdateRejectionForAnotherWorkflowIsInvalid(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		_, _ = io.WriteString(w, `{"workflow_id":"fixture.other","run_id":"run-1","update_id":"update-9","update_status":"rejected","reason":"update_validator_rejected"}`)
 	}))

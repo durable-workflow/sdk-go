@@ -6,8 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- **`worker.Config.LocalActivities`, `worker.Config.WorkerSessions` and `OffloadLargePayloads` of the worker and the client are
+  gone** ([#628](https://github.com/durable-workflow/sdk-go/issues/628)). Every worker now runs local activities and activities
+  in a worker session. If the namespace has payload storage, inputs and results above its threshold go there, otherwise nothing
+  changes. The client asks the Server for the storage at most once a minute. Delete the fields. `MaxConcurrentWorkerSessions`
+  stays, and its default is 10.
+
 ### Fixed
 
+- **A run no longer fails every task at its first local activity or session activity** because the worker didn't set an option.
+- **A run whose task the Server refuses because of a missing ability shows the reason.** Before, the worker left the task to
+  its lease.
+- **A poll answer that conflicts with something else, or that the worker can't read, no longer ends the worker.** It logs the
+  answer and polls again.
 - **`CancelLosers` in a signal or update handler returns an error** ([#622](https://github.com/durable-workflow/sdk-go/issues/622)).
   Before, every attempt of the task failed, and the run stood still. Only the workflow function can cancel the losers of a
   race: let the handler set a flag, and wait for it there.

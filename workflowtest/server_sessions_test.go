@@ -194,7 +194,7 @@ func TestPublishedDevServerRunsWorkerSessions(t *testing.T) {
 		}
 		config := worker.Config{
 			Endpoint: server.Endpoint(), Token: server.Token(), TaskQueue: queue, WorkerID: id,
-			WorkerSessions: true, SessionCapabilities: []string{"fs:documents"},
+			SessionCapabilities:        []string{"fs:documents"},
 			MaxConcurrentActivityTasks: 1, HTTPClient: &http.Client{Transport: transport},
 		}
 		config.Logger = slog.New(&lostWorkerFilter{lost: transport.lost.Load, next: slog.Default().Handler()})

@@ -103,7 +103,7 @@ func TestPublishedServerRunsLocalActivities(t *testing.T) {
 		t.Fatal(err)
 	}
 	running := worker.New(&registry, worker.Config{
-		Endpoint: endpoint, Token: token, TaskQueue: queue, WorkerID: queue, LocalActivities: true, MaxConcurrentWorkflowTasks: 6,
+		Endpoint: endpoint, Token: token, TaskQueue: queue, WorkerID: queue, MaxConcurrentWorkflowTasks: 6,
 	})
 	stopped := make(chan error, 1)
 	workerCtx, stopWorker := context.WithCancel(context.Background())

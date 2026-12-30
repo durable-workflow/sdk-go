@@ -7,7 +7,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"go.durable-workflow.com/sdk"
@@ -15,7 +14,7 @@ import (
 )
 
 func TestClientRequestLogsOnlyOperationalFields(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := client.ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_, _ = io.WriteString(w, `{"reason":"backend_unavailable","retry_after_seconds":1}`)
 	}))
@@ -33,8 +32,12 @@ func TestClientRequestLogsOnlyOperationalFields(t *testing.T) {
 		t.Fatal("the expected refusal did not reach the caller")
 	}
 	var event map[string]any
-	if err := json.NewDecoder(&logs).Decode(&event); err != nil {
-		t.Fatal(err)
+	records := json.NewDecoder(&logs)
+	for event["operation"] != "start workflow" { // after the question for the payload storage
+		clear(event)
+		if err := records.Decode(&event); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if event["level"] != "DEBUG" || event["operation"] != "start workflow" ||
 		event["status"] != float64(http.StatusServiceUnavailable) || event["failed"] != true {

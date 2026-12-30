@@ -213,7 +213,7 @@ func TestPublishedServerRunsStepsWithAStagedPatch(t *testing.T) {
 				t.Fatalf("staging the patch returned %d", status)
 			}
 			var logged lockedBuffer
-			running := worker.New(&registry, worker.Config{Endpoint: endpoint, Token: token, TaskQueue: queue, WorkerID: queue, SupportedPatchIDs: []string{patch}, LocalActivities: name == "local activity",
+			running := worker.New(&registry, worker.Config{Endpoint: endpoint, Token: token, TaskQueue: queue, WorkerID: queue, SupportedPatchIDs: []string{patch},
 				Logger: slog.New(slog.NewTextHandler(&logged, nil))})
 			workerCtx, stop := context.WithCancel(context.Background())
 			stopped := make(chan struct{})

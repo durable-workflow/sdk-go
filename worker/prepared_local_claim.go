@@ -122,7 +122,7 @@ func (r *Registration) runPrepared(ctx context.Context, path string, claim *work
 	intent *preparedIntent, local *localActivities,
 ) (workflowHistoryPage, error) {
 	if local == nil {
-		return workflowHistoryPage{}, errors.New("a local activity needs a worker with LocalActivities")
+		return workflowHistoryPage{}, errors.New("a local activity needs a claimed workflow task")
 	}
 	switch {
 	case slices.ContainsFunc(intent.checkpoint, func(command workflowCommand) bool { return command.Type == localActivityCommand }):

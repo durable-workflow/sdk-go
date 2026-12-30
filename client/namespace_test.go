@@ -7,7 +7,6 @@ import (
 	"io"
 	"maps"
 	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -45,7 +44,7 @@ type namespaceRequest struct{ method, path, body string }
 func namespaceServer(t *testing.T, status int, response string) (*Client, *[]namespaceRequest) {
 	t.Helper()
 	requests := &[]namespaceRequest{}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+	server := ServerWithoutStorage(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		body, _ := io.ReadAll(request.Body)
 		if request.Header.Get("X-Durable-Workflow-Control-Plane-Version") != "2" {
 			t.Errorf("%s %s lost the control-plane version", request.Method, request.URL.Path)

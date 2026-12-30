@@ -27,8 +27,7 @@ const maxWorkerSessionActivities = 1000
 // polls it, and that worker keeps it, renewing its lease, until the session
 // is closed or its TTL passes. Use worker sessions when activities share
 // something one process holds, such as files on its disk or a model in its
-// GPU memory. The workflow and activity workers must set
-// worker.Config.WorkerSessions.
+// GPU memory. Every worker takes them.
 //
 // A session never makes that state durable. When the holder stops renewing
 // the lease (it crashed, or lost its registration), the session expires or

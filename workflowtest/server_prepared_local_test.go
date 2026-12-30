@@ -27,7 +27,7 @@ func runLocalWorker(t *testing.T, server *DevServer, registry *worker.Registry, 
 	ctx, cancel := context.WithCancel(context.Background())
 	running := worker.New(registry, worker.Config{
 		Endpoint: server.Endpoint(), Token: server.Token(), TaskQueue: queue, WorkerID: id,
-		LocalActivities: true, ShutdownTimeout: time.Second,
+		ShutdownTimeout: time.Second,
 	})
 	stopped := make(chan error, 1)
 	go func() { stopped <- running.Run(ctx) }()
@@ -231,7 +231,7 @@ func TestPublishedDevServerRunsPreparedLocalActivities(t *testing.T) {
 		// The first worker stops answering without deregistering, as a
 		// killed process does. Its claim's lease runs out.
 		first, err := worker.Register(ctx, &registry, worker.Config{
-			Endpoint: server.Endpoint(), Token: server.Token(), TaskQueue: queue, WorkerID: queue + ".lost", LocalActivities: true,
+			Endpoint: server.Endpoint(), Token: server.Token(), TaskQueue: queue, WorkerID: queue + ".lost",
 		})
 		if err != nil {
 			t.Fatal(err)

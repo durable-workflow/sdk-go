@@ -28,7 +28,7 @@ func TestWorkflowResultUploadKeepsTheCompletionFence(t *testing.T) {
 	const refID = "ep_01M6AMBC6WGHS4SECC1QCWFC39"
 	const storage = `{"name":"fixture","exists":true,"external_payload_storage":{
 		"schema":"durable-workflow.v2.runtime-external-payload-reference.v1","version":1,"configured":true,"enabled":true,
-		"threshold_bytes":0,"status":"available","transport":{
+		"threshold_bytes":%d,"status":"available","transport":{
 			"schema":"durable-workflow.v2.runtime-external-payload-transport.v1","version":1,
 			"reference_schema":"durable-workflow.v2.runtime-external-payload-reference.v1",
 			"upload":{"method":"POST","path":"/api/external-payloads/v1","content_type":"application/octet-stream"},
@@ -136,7 +136,11 @@ func TestWorkflowResultUploadKeepsTheCompletionFence(t *testing.T) {
 				t.Fatal(err)
 			}
 			r := Registration{http: httpClient, namespace: "fixture"}
-			if err := json.Unmarshal([]byte(storage), &r.payloadStorage); err != nil {
+			threshold := 1024
+			if tc.protected {
+				threshold = 0
+			}
+			if err := json.Unmarshal(fmt.Appendf(nil, storage, threshold), &r.payloadStorage); err != nil {
 				t.Fatal(err)
 			}
 			if tc.protected {

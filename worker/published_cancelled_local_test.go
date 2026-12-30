@@ -145,7 +145,7 @@ func TestPublishedServerCancelsDuringALocalActivity(t *testing.T) {
 				t.Fatal(err)
 			}
 			close(started)
-			running := worker.New(&registry, worker.Config{Endpoint: endpoint, Token: token, TaskQueue: queue, WorkerID: queue, LocalActivities: true})
+			running := worker.New(&registry, worker.Config{Endpoint: endpoint, Token: token, TaskQueue: queue, WorkerID: queue})
 			workerCtx, stop := context.WithCancel(context.Background())
 			stopped := make(chan struct{})
 			go func() { defer close(stopped); _ = running.Run(workerCtx) }()
