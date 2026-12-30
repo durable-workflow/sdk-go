@@ -121,6 +121,9 @@ func registerWorkflow[In, Out any](
 // run. A signal that arrives while the workflow waits for something else, such
 // as an activity, runs its handler and is also kept for an AwaitSignal that
 // comes before the next condition.
+//
+// A nil handler only declares the signal. AwaitSignal then takes each one, also
+// one that came before a condition.
 func RegisterSignal[WI, WO, In any](registry *Registry, target durableworkflow.WorkflowRef[WI, WO], ref durableworkflow.SignalRef[In], handler func(workflow.Context, In) error) error {
 	_, file, line, _ := runtime.Caller(1)
 	var callback func(workflow.Context, In) (durableworkflow.Unit, error)
@@ -189,7 +192,7 @@ func registerCommand[C, In, Out any](
 	if !ok {
 		return registry.reject(&RegistrationError{Kind: kind, Name: name, Site: site, reason: "target workflow is not registered"})
 	}
-	if err := checkHandler[In](kind, name, site, handler != nil); err != nil {
+	if err := checkHandler[In](kind, name, site, handler != nil || kind == "signal"); err != nil {
 		return registry.reject(err)
 	}
 	if kind == "signal" && names.Reserved(name) {
@@ -202,7 +205,11 @@ func registerCommand[C, In, Out any](
 	}); err != nil {
 		return registry.reject(err)
 	}
-	commands[name] = bindHandler(site, handler)
+	bound := bindHandler(site, handler)
+	if handler == nil {
+		bound.execute = nil
+	}
+	commands[name] = bound
 	return nil
 }
 
