@@ -24,10 +24,10 @@ type HistoryOptions struct {
 	NextPageToken string
 	// WaitNewEvent asks the Server to hold a page that would be empty until
 	// an event follows NextPageToken, for at most its long-poll timeout. A
-	// page with events is answered at once. It doesn't follow an open run:
-	// the page that reaches the end of the history has no NextPageToken to
-	// wait after, so to follow a run, read its history again. When it is
-	// set, a finite http.Client timeout must exceed the Server's long poll.
+	// page with events is answered at once. While the run is open, each page
+	// has a NextPageToken to wait after, also an empty one, so HistoryEvents
+	// follows the run until it closes. When it is set, a finite http.Client
+	// timeout must exceed the Server's long poll.
 	WaitNewEvent bool
 }
 
@@ -185,8 +185,9 @@ func (h *Handle[Out]) History(ctx context.Context, options HistoryOptions) (Hist
 // ends. A page token the Server repeats yields an *Error with Code
 // "repeated_page_token". Breaking out of the loop stops further requests.
 //
-// It ends at the last event recorded so far, also while the run is open, and
-// doesn't follow continue-as-new. A run whose history retention pruned yields
+// It ends at the last event recorded so far, also while the run is open. With
+// options.WaitNewEvent, it ends when the run closes. It doesn't follow
+// continue-as-new. A run whose history retention pruned yields
 // nothing; History tells it apart with HistoryPage.Complete.
 func (h *Handle[Out]) HistoryEvents(ctx context.Context, options HistoryOptions) iter.Seq2[HistoryEvent, error] {
 	if h == nil || h.client == nil || h.client.http == nil || !workflowIDPattern.MatchString(h.WorkflowID) || h.RunID == "" {
@@ -197,6 +198,9 @@ func (h *Handle[Out]) HistoryEvents(ctx context.Context, options HistoryOptions)
 	return follow(h.client, "read workflow history", options.NextPageToken, func(token string) ([]HistoryEvent, string, error) {
 		options.NextPageToken = token
 		page, err := h.History(ctx, options)
+		for err == nil && options.WaitNewEvent && len(page.Events) == 0 && token != "" && page.NextPageToken == token {
+			page, err = h.History(ctx, options) // nothing happened during this long poll
+		}
 		return page.Events, page.NextPageToken, err
 	})
 }

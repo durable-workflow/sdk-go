@@ -293,3 +293,37 @@ func TestHistoryExposesServerRefusalsAndCancellation(t *testing.T) {
 		t.Fatalf("cancelled iteration = %v, %v", sequences, last)
 	}
 }
+
+func TestHistoryEventsFollowsAnOpenRunUntilItCloses(t *testing.T) {
+	var tokens []string
+	pages := []string{
+		`"events":[{"sequence":1,"event_type":"A"}],"next_page_token":"MQ=="`,
+		`"events":[],"next_page_token":"MQ=="`, // the long poll ended without an event
+		`"events":[],"next_page_token":"MQ=="`,
+		`"events":[{"sequence":2,"event_type":"B"}],"next_page_token":null`,
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"workflow_id":"order-1","run_id":"run-1",` + pages[len(tokens)] + `}`))
+		tokens = append(tokens, r.URL.Query().Get("next_page_token"))
+	}))
+	defer server.Close()
+	c, err := New(Config{Endpoint: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle, err := SelectRun[string](c, "order-1", "run-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sequences []int64
+	for event, err := range handle.HistoryEvents(t.Context(), HistoryOptions{WaitNewEvent: true}) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		sequences = append(sequences, event.Sequence)
+	}
+	if !slices.Equal(sequences, []int64{1, 2}) || !slices.Equal(tokens, []string{"", "MQ==", "MQ==", "MQ=="}) {
+		t.Fatalf("events = %v, tokens = %q", sequences, tokens)
+	}
+}

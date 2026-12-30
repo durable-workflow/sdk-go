@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`CancelLosers` in a signal or update handler returns an error** ([#622](https://github.com/durable-workflow/sdk-go/issues/622)).
   Before, every attempt of the task failed, and the run stood still. Only the workflow function can cancel the losers of a
   race: let the handler set a flag, and wait for it there.
+- **`HistoryEvents` with `WaitNewEvent` follows an open run until it closes.** Before, it ended with
+  `repeated_page_token` if no event came during one long poll of the Server.
 
 ## [1.29.0] - 2026-12-30
 
