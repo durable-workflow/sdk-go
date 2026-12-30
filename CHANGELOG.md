@@ -4,7 +4,7 @@ All notable changes to the Durable Workflow Go SDK are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.29.0] - 2026-12-26
+## [1.29.0] - 2026-12-30
 
 **This release belongs to Server 3.81.0. Update both together:** stop the workers, update the Server and start the new
 workers. A worker of an older version whose clock is ahead can miss activities of a cleanup on Server 3.81.0, and this
