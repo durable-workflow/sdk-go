@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -54,10 +55,16 @@ func TestAWaitForAnUndeclaredSignalFailsTheTask(t *testing.T) {
 			_, err = decision.Get(ctx)
 			return err
 		},
-		"scope":     inScope(workflow.CancellationScopeOptions{}, await),
-		"shield":    inScope(workflow.CancellationScopeOptions{Shielded: true}, await),
-		"child":     race(func() (workflow.Awaitable, error) { return workflow.PrepareChildWorkflow(stepChild, number{1}) }),
-		"signals":   race(func() (workflow.Awaitable, error) { return workflow.PrepareSignal(stepOther) }),
+		"scope":   inScope(workflow.CancellationScopeOptions{}, await),
+		"shield":  inScope(workflow.CancellationScopeOptions{Shielded: true}, await),
+		"child":   race(func() (workflow.Awaitable, error) { return workflow.PrepareChildWorkflow(stepChild, number{1}) }),
+		"signals": race(func() (workflow.Awaitable, error) { return workflow.PrepareSignal(stepOther) }),
+		"after a local activity": func(ctx workflow.Context) error {
+			if _, err := workflow.CallLocalActivity(ctx, stepActivity, number{1}); err != nil {
+				return err
+			}
+			return await(ctx)
+		},
 		"unchecked": func(ctx workflow.Context) error { _ = await(ctx); return nil },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -99,14 +106,19 @@ func TestPublishedServerFailsAWaitForAnUndeclaredSignal(t *testing.T) {
 		t.Fatal(err)
 	}
 	queue := "undeclared-" + strings.ToLower(rand.Text())
-	flow, release := dw.Workflow[number, string](queue), dw.Signal[word]("release")
+	flow, release, charge := dw.Workflow[number, string](queue), dw.Signal[word]("release"), dw.Activity[number, int]("charge")
 	var logged lockedBuffer
+	var charged atomic.Int32
 	start := func(declared bool) func() {
 		var registry worker.Registry
 		err := worker.RegisterWorkflow(&registry, flow, func(ctx workflow.Context, _ number) (string, error) {
+			if _, err := workflow.CallLocalActivity(ctx, charge, number{1}); err != nil {
+				return "", err
+			}
 			got, err := workflow.AwaitSignal(ctx, release)
 			return got.Text, err
 		})
+		err = errors.Join(err, worker.RegisterActivity(&registry, charge, func(context.Context, number) (int, error) { return int(charged.Add(1)), nil }))
 		if declared {
 			err = errors.Join(err, worker.RegisterSignal(&registry, flow, release, func(workflow.Context, word) error { return nil }))
 		}
@@ -154,6 +166,8 @@ func TestPublishedServerFailsAWaitForAnUndeclaredSignal(t *testing.T) {
 		}
 		reported = string(debug)
 	}
+	// Let the failed task come again: it may not run the step before it again.
+	time.Sleep(5 * time.Second)
 	stop()
 	defer start(true)()
 	for waiting := false; !waiting; time.Sleep(50 * time.Millisecond) {
@@ -169,5 +183,8 @@ func TestPublishedServerFailsAWaitForAnUndeclaredSignal(t *testing.T) {
 	}
 	if result, err := run.Result(ctx); err != nil || result != "released" {
 		t.Fatalf("the run ended with %q, %v\n%s", result, err, logged.String())
+	}
+	if charged.Load() != 1 {
+		t.Fatalf("the local activity before the wait ran %d times", charged.Load())
 	}
 }

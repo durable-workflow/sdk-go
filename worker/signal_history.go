@@ -61,6 +61,11 @@ func (r *workflowReplay) signalDeclared(name string) error {
 	if _, declared := r.signalHandlers[name]; declared || name == messageStreamSignal || r.offline || r.observing {
 		return nil
 	}
+	if len(r.prefix) != 0 {
+		// What the workflow did before is recorded first, so that a new try of
+		// the task doesn't run a local activity again.
+		return r.yield(nil)
+	}
 	r.fault = &undeclaredSignal{name: name}
 	return r.fault
 }
