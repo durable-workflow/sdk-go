@@ -4,6 +4,25 @@ All notable changes to the Durable Workflow Go SDK are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **A workflow that waits for a signal its worker doesn't declare says so**
+  ([.github#986](https://github.com/durable-workflow/.github/issues/986)). The Server refuses such a signal, so the run
+  waited for ever without a word. Now the workflow task fails with an error that names the signal, also if the workflow
+  handles the error. Declare it with `worker.RegisterSignal`, and the run goes on. This applies to `AwaitSignal` and
+  `PrepareSignal`, and to `RunWorkflowInProcess` too, so a test finds it. A wait that is already open isn't affected.
+- **`worker.RegisterSignal` takes `nil` in place of a handler.** That only declares the signal for `AwaitSignal`, and no
+  condition uses it up.
+
+### Fixed
+
+- **A local activity doesn't run again when its workflow task fails**
+  ([.github#1052](https://github.com/durable-workflow/.github/issues/1052)). After a panic, an argument that can't be
+  encoded or any other mistake in the workflow, each new try ran the local activities of that task again. Now the worker
+  records them first, with everything before them, and the next try fails at the same place without running them.
+
 ## [workflowtest 1.19.25] - 2026-12-30
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.25,

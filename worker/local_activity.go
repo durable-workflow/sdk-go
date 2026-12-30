@@ -541,7 +541,7 @@ func (r *workflowReplay) callLocalActivity(name, arguments string, options workf
 			r.fault = err
 			return r.fault
 		}
-		outcome.command.source = source
+		outcome.command.source, outcome.command.read = source, r.inbox.completion()
 		r.prefix = append(r.prefix, outcome.command)
 		if outcome.failure != nil {
 			return outcome.failure

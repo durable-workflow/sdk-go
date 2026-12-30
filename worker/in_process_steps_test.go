@@ -60,7 +60,9 @@ func double(_ context.Context, input number) (int, error) { return 2 * input.N, 
 // the result.
 func runSteps(t *testing.T, code func(workflow.Context, number) (string, error), options ...worker.InProcessOption) (worker.InProcessRun[string], error) {
 	t.Helper()
-	run, registry, err := runStepsWith(t, code, nil, options...)
+	run, registry, err := runStepsWith(t, code, func(registry *worker.Registry) error {
+		return errors.Join(declareSignal(registry, stepDecision), declareSignal(registry, stepOther))
+	}, options...)
 	if err != nil {
 		return run, err
 	}
@@ -68,6 +70,10 @@ func runSteps(t *testing.T, code func(workflow.Context, number) (string, error),
 		t.Errorf("replay the history of the test: %v\n%s", err, kinds(run.History))
 	}
 	return run, nil
+}
+
+func declareSignal[In any](registry *worker.Registry, signal dw.SignalRef[In]) error {
+	return worker.RegisterSignal(registry, stepFlow, signal, func(workflow.Context, In) error { return nil })
 }
 
 func runStepsWith(t *testing.T, code func(workflow.Context, number) (string, error), register func(*worker.Registry) error, options ...worker.InProcessOption) (worker.InProcessRun[string], *worker.Registry, error) {
@@ -406,7 +412,8 @@ func TestInProcessCancellation(t *testing.T) {
 				}
 				return "", cause
 			}, func(registry *worker.Registry) error {
-				return worker.RegisterActivity(registry, stepFlaky, func(context.Context, number) (int, error) { return 0, errors.New("not yet") })
+				return errors.Join(declareSignal(registry, stepDecision),
+					worker.RegisterActivity(registry, stepFlaky, func(context.Context, number) (int, error) { return 0, errors.New("not yet") }))
 			}, worker.InProcessNeverFinishes(stepSlow), worker.InProcessNeverFinishes(stepChild), worker.InProcessCancellation("withdrawn", time.Hour))
 			var cancelled *workflow.CancellationError
 			if !errors.As(err, &cancelled) || cancelled.Reason != "withdrawn" {
@@ -667,7 +674,7 @@ func TestInProcessShapes(t *testing.T) {
 			run, registry, err := runStepsWith(t, func(ctx workflow.Context, input number) (string, error) {
 				return test.code(workflow.WithValue(ctx, "inbox", &inbox{}), input)
 			}, func(registry *worker.Registry) error {
-				return errors.Join(worker.RegisterSignal(registry, stepFlow, stepDecision, func(ctx workflow.Context, value word) error {
+				return errors.Join(declareSignal(registry, stepOther), declareSignal(registry, stepLast), worker.RegisterSignal(registry, stepFlow, stepDecision, func(ctx workflow.Context, value word) error {
 					box := ctx.Value("inbox").(*inbox)
 					box.got = append(box.got, value.Text)
 					return nil

@@ -115,7 +115,7 @@ func TestWorkflowTakesASignalOnceItIsApplied(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	replay := func(events []historyEvent) replayResult {
-		got, abandoned := runWorkflowReplay(ctx, events, start, wfInput, handler, replayOptions{})
+		got, abandoned := runWorkflowReplay(ctx, events, start, wfInput, handler, replayOptions{signalHandlers: map[string]registeredHandler[workflow.Context]{"advance": {}}})
 		if abandoned {
 			t.Fatal("fixture abandoned its coroutine")
 		}
@@ -124,6 +124,14 @@ func TestWorkflowTakesASignalOnceItIsApplied(t *testing.T) {
 	opened := replay(history[:2])
 	if opened.err != nil || opened.command == nil || opened.command.Type != "open_signal_wait" || opened.command.SignalName != "advance" {
 		t.Fatalf("first wait produced %+v", opened)
+	}
+	// A recorded wait goes on without a declaration; only a new one needs it.
+	if got, _ := runWorkflowReplay(ctx, history, start, wfInput, handler, replayOptions{}); got.err != nil {
+		t.Fatalf("a recorded wait for an undeclared signal: %v", got.err)
+	}
+	var undeclared *undeclaredSignal
+	if got, _ := runWorkflowReplay(ctx, history[:2], start, wfInput, handler, replayOptions{}); !errors.As(got.err, &undeclared) {
+		t.Fatalf("a new wait for an undeclared signal: %+v", got)
 	}
 	received := replay(history[:4])
 	if received.err != nil || received.command != nil {

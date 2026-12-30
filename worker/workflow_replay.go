@@ -160,6 +160,9 @@ type workflowCommand struct {
 	TargetBuild string `json:"target_build,omitempty"`
 	scopeCommand
 	source workflowcontext.Source
+	// read is how far the workflow had read its message streams when this
+	// local activity ran.
+	read messageStreamCompletion
 }
 
 // interruptedBy says that a failure is only the cancellation of the run.
@@ -446,6 +449,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		select {
 		case result := <-done:
 			if result.err != nil {
+				result.prefix, result.messages = r.prefix, r.inbox.completion()
 				return result, false
 			}
 			return replayResult{

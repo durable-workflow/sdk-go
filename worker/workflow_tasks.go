@@ -256,6 +256,9 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 		return true, replay.err // The Server would refuse a report too.
 	}
 	if replay.err != nil {
+		if ran := replay.ranLocally(); len(ran.prefix) != 0 && !replay.workflowReturnedError {
+			return true, r.completeWorkflowTask(report, path, claim, ran)
+		}
 		var unsupported *unsupportedStagedPatch
 		if errors.As(replay.err, &unsupported) {
 			return true, r.releaseUnsupportedStagedPatch(report, path, claim, unsupported)
@@ -544,8 +547,14 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 	if replay.command != nil {
 		request.Commands = append(request.Commands, *replay.command)
 	}
+	fail := func(fault error) error {
+		if ran := replay.ranLocally(); len(ran.prefix) != 0 && len(ran.prefix) < len(request.Commands) {
+			return r.completeWorkflowTask(ctx, path, claim, ran)
+		}
+		return errors.Join(fault, r.failWorkflowTask(ctx, path, claim, fault))
+	}
 	if err := r.prepareWorkflowCommands(request.Commands); err != nil {
-		return errors.Join(err, r.failWorkflowTask(ctx, path, claim, err))
+		return fail(err)
 	}
 	request.StickyCache = r.stickyCompletionClaim(claim, request.Commands)
 	if err := r.uploadWorkflowResults(ctx, claim, request.Commands); err != nil {
@@ -566,7 +575,7 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 		}
 		if len(frame) > limit {
 			fault := &workflowPayloadTooLarge{part: "workflow task completion", bytes: len(frame), limit: limit}
-			return errors.Join(fault, r.failWorkflowTask(ctx, path, claim, fault))
+			return fail(fault)
 		}
 		body = json.RawMessage(frame)
 	}
@@ -584,6 +593,7 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 		return releaseErr
 	}
 	if err != nil {
+		// The Server has kept the local activities of a completion that it refused.
 		return errors.Join(err, r.failRefusedCompletion(ctx, path, claim, err))
 	}
 	confirmed := receipt.Recorded || (retried && receipt.Reason == "already_completed")
@@ -611,6 +621,19 @@ func refuseLargestUpdate(commands []workflowCommand) bool {
 	}
 	commands[largest] = *oversizedUpdateResult(commands[largest].UpdateID)
 	return true
+}
+
+// ranLocally is the turn up to the last local activity that ran in it. If the
+// task fails, that is recorded first, or each new try would run the activity
+// again (durable-workflow/.github#1052). The next try comes to the same fault.
+// A message that the workflow read after that doesn't count as read.
+func (replay replayResult) ranLocally() replayResult {
+	for index := len(replay.prefix); index > 0; index-- {
+		if replay.prefix[index-1].Type == localActivityCommand {
+			return replayResult{prefix: replay.prefix[:index], messages: replay.prefix[index-1].read}
+		}
+	}
+	return replayResult{}
 }
 
 type workflowCompletionReceipt struct {
@@ -678,6 +701,12 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 		failure.Message = "Go workflow update handler is not registered"
 		failure.Reason = updateHandlerUnavailableReason
 		failure.Sequence = unavailable.sequence
+	}
+	var undeclared *undeclaredSignal
+	if errors.As(fault, &undeclared) {
+		failure.Type = "GoWorkflowSignalNotDeclared"
+		failure.Message = undeclared.Error()
+		failure.Reason = "undeclared_signal"
 	}
 	var panicFailure *workflowPanicError
 	if errors.As(fault, &panicFailure) {

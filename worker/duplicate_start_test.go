@@ -99,7 +99,8 @@ func TestReplaySkipsRefusedDuplicateStarts(t *testing.T) {
 		_, err := workflow.AwaitSignal(ctx, durableworkflow.Signal[durableworkflow.Unit](fixture.Workflow.Signal))
 		return "released", err
 	})
-	result, _ := runWorkflowReplay(t.Context(), open, open[1].Recorded, frame, handler, replayOptions{})
+	result, _ := runWorkflowReplay(t.Context(), open, open[1].Recorded, frame, handler,
+		replayOptions{signalHandlers: map[string]registeredHandler[workflow.Context]{fixture.Workflow.Signal: {}}})
 	if result.err != nil || result.command == nil || result.command.Type != "open_signal_wait" {
 		t.Fatalf("open run replay = %+v, %v", result.command, result.err)
 	}

@@ -87,6 +87,9 @@ func ExampleSelect() {
 		}
 		return "shipped", nil
 	})
+	if err := worker.RegisterSignal(registry, fulfill, approve, func(workflow.Context, order) error { return nil }); err != nil {
+		panic(err)
+	}
 	run, err := worker.RunWorkflowInProcess(context.Background(), registry, fulfill, order{"order-1"}, start,
 		worker.InProcessNeverFinishes(ship),
 		worker.InProcessSignal(approve, order{"order-1"}, time.Hour))
@@ -182,6 +185,9 @@ func ExampleCancellationError() {
 		}
 		return workflow.CallActivity(ctx, charge, input)
 	})
+	if err := worker.RegisterSignal(registry, fulfill, approve, func(workflow.Context, order) error { return nil }); err != nil {
+		panic(err)
+	}
 	_, err := worker.RunWorkflowInProcess(context.Background(), registry, fulfill, order{"order-1"}, start,
 		worker.InProcessCancellation("the customer withdrew", time.Hour))
 	var cancelled *workflow.CancellationError
@@ -209,6 +215,9 @@ func ExampleWithCancellationScope() {
 		_, err = workflow.AwaitSignal(ctx, approve)
 		return "", err
 	})
+	if err := worker.RegisterSignal(registry, fulfill, approve, func(workflow.Context, order) error { return nil }); err != nil {
+		panic(err)
+	}
 	_, err := worker.RunWorkflowInProcess(context.Background(), registry, fulfill, order{"order-1"}, start,
 		worker.InProcessCancellation("the customer withdrew", time.Second))
 	var cancelled *workflow.CancellationError
