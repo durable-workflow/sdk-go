@@ -399,7 +399,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		identity:      options.identity,
 		historyBudget: options.historyBudget,
 	}
-	if unfit := r.checkSignals(recorded.log); unfit != nil {
+	if unfit := r.checkSignals(history, recorded.log); unfit != nil {
 		return replayResult{err: unfit}, false
 	}
 	if r.observing && r.cancellation != nil && r.cancellation.delivery == 0 {

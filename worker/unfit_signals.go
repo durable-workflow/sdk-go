@@ -26,13 +26,20 @@ func (unfit *unfitSignal) Error() string {
 	return fmt.Sprintf("Signal %s: %s", unfit.name, unfit.reason)
 }
 
-// checkSignals finds the first signal that this task applied and that doesn't
-// fit. That's before the workflow runs, so the signal has ended no wait, decided
-// no race and run no handler. A signal that a recorded step follows stays: the
-// workflow may have acted on it.
-func (r *workflowReplay) checkSignals(log *messageLog) *unfitSignal {
+// checkSignals finds the first signal that is new to the workflow and that
+// doesn't fit. That's before the workflow runs, so the signal has ended no wait,
+// decided no race and run no handler. A signal that a recorded step follows
+// stays: the workflow may have acted on it.
+func (r *workflowReplay) checkSignals(history []historyEvent, log *messageLog) *unfitSignal {
 	if r.offline || r.observing || r.taskID == "" {
 		return nil
+	}
+	// A task that rejected a signal didn't finish. What it applied is still new.
+	open := []string{r.taskID}
+	for _, event := range history {
+		if event.Kind == "SignalRejected" {
+			open = append(open, selectionTaskID(event.TaskID))
+		}
 	}
 	messages, last := slices.Clone(log.messages), 0
 	for _, step := range r.steps {
@@ -43,7 +50,7 @@ func (r *workflowReplay) checkSignals(log *messageLog) *unfitSignal {
 	}
 	slices.SortFunc(messages, func(one, other *workflowMessage) int { return one.applied - other.applied })
 	for _, message := range messages {
-		if message.signal == nil || message.taskID != r.taskID || message.applied < last {
+		if message.signal == nil || message.taskID == "" || !slices.Contains(open, message.taskID) || message.applied < last {
 			continue
 		}
 		handler, declared := r.signalHandlers[message.signal.SignalName]

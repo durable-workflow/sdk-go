@@ -69,19 +69,20 @@ func TestPublishedServerWithdrawsASignalThatDoesNotFit(t *testing.T) {
 		rejects int
 		want    int
 	}{
-		"wait":                   {body: "wait", times: 1, rejects: 1, want: 7},
-		"wait, three times":      {body: "wait", times: 3, rejects: 3, want: 7},
-		"race":                   {body: "race", times: 1, rejects: 1, want: 7},
-		"race, the child wins":   {body: "slow race", times: 1, rejects: 1, want: 40},
-		"condition":              {body: "condition", times: 1, rejects: 1, want: 7},
-		"after a local activity": {body: "local", times: 1, rejects: 1, want: 7},
-		"never read":             {body: "never", times: 1, rejects: 1, want: 1},
-		"encrypted":              {body: "wait", codec: key, sender: key, times: 1, rejects: 1, want: 7},
-		"not encrypted":          {body: "wait", codec: key, fits: true, times: 1, rejects: 1, want: 7},
-		"forged":                 {body: "wait", codec: key, sender: payload.Codec{Protector: keyProtector{key: "k1", forged: true}}, fits: true, times: 1, rejects: 1, want: 7},
-		"key missing":            {body: "wait", codec: key, sender: payload.Codec{Protector: keyProtector{key: "k2"}}, fits: true, times: 1, waits: true},
-		// A handler reads each signal that a worker declares, so the run waits here, too.
-		"no keys": {body: "never", sender: key, fits: true, times: 1, waits: true},
+		"wait":                    {body: "wait", times: 1, rejects: 1, want: 7},
+		"wait, three times":       {body: "wait", times: 3, rejects: 3, want: 7},
+		"race":                    {body: "race", times: 1, rejects: 1, want: 7},
+		"race, the child wins":    {body: "slow race", times: 1, rejects: 1, want: 40},
+		"condition":               {body: "condition", times: 1, rejects: 1, want: 7},
+		"after a local activity":  {body: "local", times: 1, rejects: 1, want: 7},
+		"never read":              {body: "never", times: 1, rejects: 1, want: 1},
+		"encrypted":               {body: "wait", codec: key, sender: key, times: 1, rejects: 1, want: 7},
+		"not encrypted":           {body: "wait", codec: key, fits: true, times: 1, rejects: 1, want: 7},
+		"forged":                  {body: "wait", codec: key, sender: payload.Codec{Protector: keyProtector{key: "k1", forged: true}}, fits: true, times: 1, rejects: 1, want: 7},
+		"key missing":             {body: "wait", codec: key, sender: payload.Codec{Protector: keyProtector{key: "k2"}}, fits: true, times: 1, waits: true},
+		"key missing, condition":  {body: "condition", codec: key, sender: payload.Codec{Protector: keyProtector{key: "k2"}}, fits: true, times: 1, waits: true},
+		"key missing, never read": {body: "never", codec: key, sender: payload.Codec{Protector: keyProtector{key: "k2"}}, fits: true, times: 1, want: 1},
+		"no keys, never read":     {body: "never", sender: key, fits: true, times: 1, want: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -93,6 +94,15 @@ func TestPublishedServerWithdrawsASignalThatDoesNotFit(t *testing.T) {
 			type stateKey struct{}
 			var charged atomic.Int32
 			var registry worker.Registry
+			handler := func(ctx workflow.Context, in amount) error {
+				if held, ok := ctx.Value(stateKey{}).(*state); ok {
+					held.got = append(held.got, in.N)
+				}
+				return nil
+			}
+			if form.body != "condition" {
+				handler = nil
+			}
 			err := errors.Join(
 				worker.RegisterWorkflow(&registry, flow, func(ctx workflow.Context, _ amount) (int, error) {
 					held := &state{}
@@ -141,12 +151,7 @@ func TestPublishedServerWithdrawsASignalThatDoesNotFit(t *testing.T) {
 					got, err := workflow.AwaitSignal(ctx, proceed)
 					return got.N, err
 				}),
-				worker.RegisterSignal(&registry, flow, proceed, func(ctx workflow.Context, in amount) error {
-					if held, ok := ctx.Value(stateKey{}).(*state); ok {
-						held.got = append(held.got, in.N)
-					}
-					return nil
-				}),
+				worker.RegisterSignal(&registry, flow, proceed, handler),
 				worker.RegisterSignal(&registry, flow, other, func(workflow.Context, amount) error { return nil }),
 				worker.RegisterActivity(&registry, charge, func(context.Context, amount) (int, error) { return int(charged.Add(1)), nil }),
 				worker.RegisterWorkflow(&registry, slow, func(ctx workflow.Context, in amount) (int, error) {
