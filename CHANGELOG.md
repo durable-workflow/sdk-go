@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **A run no longer fails every task at its first local activity or session activity** because the worker didn't set an option.
+- **A run no longer stands still if it's cancelled while a local activity runs in a group that has already failed.** If the
+  workflow caught the group's error and went on, the worker refused the run's history on every attempt.
 - **A run whose task the Server refuses because of a missing ability shows the reason.** Before, the worker left the task to
   its lease.
 - **A poll answer that conflicts with something else, or that the worker can't read, no longer ends the worker.** It logs the

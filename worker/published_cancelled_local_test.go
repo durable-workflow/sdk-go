@@ -29,7 +29,7 @@ func TestPublishedServerCancelsDuringALocalActivity(t *testing.T) {
 		Case string `json:"case"`
 	}
 	local, other := dw.Activity[input, string]("local"), dw.Activity[input, string]("other")
-	cleanup := dw.Activity[input, string]("cleanup")
+	cleanup, broken := dw.Activity[input, string]("cleanup"), dw.Activity[input, string]("broken")
 	call := func(ref dw.ActivityRef[input, string], in input) func(workflow.Context) (string, error) {
 		policy := &workflow.ActivityRetryPolicy{MaxAttempts: 1}
 		if in.Case == "between attempts" {
@@ -44,7 +44,7 @@ func TestPublishedServerCancelsDuringALocalActivity(t *testing.T) {
 	wants := map[string]string{
 		"alone": "ended", "failing": "failed", "before another": "cancelled", "long": "cancelled", "stubborn": "ended",
 		"between attempts": "cancelled", "twice": "cancelled",
-		"in a scope": "cancelled", "in a group": "cancelled",
+		"in a scope": "cancelled", "in a group": "cancelled", "in a failed group": "failed",
 	}
 	sdk, err := client.New(client.Config{Endpoint: endpoint, Token: token})
 	if err != nil {
@@ -75,6 +75,10 @@ func TestPublishedServerCancelsDuringALocalActivity(t *testing.T) {
 						})
 					case "in a group":
 						_, err = workflow.Parallel(ctx, call(local, in), call(other, in))
+					case "in a failed group":
+						_, err = workflow.Parallel(ctx, call(local, in), func(ctx workflow.Context) (string, error) {
+							return workflow.CallActivityWithOptions(ctx, broken, in, workflow.ActivityOptions{RetryPolicy: &workflow.ActivityRetryPolicy{MaxAttempts: 1}})
+						})
 					case "twice":
 						if _, err = call(other, in)(ctx); err == nil {
 							_, err = call(local, in)(ctx)
@@ -87,10 +91,14 @@ func TestPublishedServerCancelsDuringALocalActivity(t *testing.T) {
 					}
 					outcome := "ended"
 					var failed *dw.ActivityError
-					if errors.As(err, &failed) {
+					var cancelled *workflow.CancellationError
+					switch {
+					case errors.As(err, &failed):
 						outcome = "failed"
-					} else if err != nil {
+					case errors.As(err, &cancelled):
 						outcome = "cancelled"
+					case err != nil:
+						return "", err // The task ends here, and the next one goes on.
 					}
 					lock.Lock()
 					seen = append(seen, outcome)
@@ -113,6 +121,12 @@ func TestPublishedServerCancelsDuringALocalActivity(t *testing.T) {
 					attempts++
 					lock.Unlock()
 					<-started
+					if in.Case == "in a failed group" {
+						// The other member's failure is recorded before the cancellation.
+						if err := recorded(ctx, run, "ActivityFailed"); err != nil {
+							t.Error(err)
+						}
+					}
 					if _, err := run.Cancel(ctx, client.CancelOptions{Reason: "enough"}); err != nil {
 						t.Error(err)
 					}
@@ -122,7 +136,7 @@ func TestPublishedServerCancelsDuringALocalActivity(t *testing.T) {
 					switch in.Case {
 					case "failing", "between attempts":
 						return "", errors.New("no")
-					case "long", "twice":
+					case "long", "twice", "in a failed group":
 						<-activity.Done()
 						return "", context.Cause(activity)
 					case "stubborn":
@@ -131,6 +145,7 @@ func TestPublishedServerCancelsDuringALocalActivity(t *testing.T) {
 					return "done", nil
 				}),
 				worker.RegisterActivity(&registry, other, func(context.Context, input) (string, error) { return "done", nil }),
+				worker.RegisterActivity(&registry, broken, func(context.Context, input) (string, error) { return "", errors.New("no") }),
 				worker.RegisterActivity(&registry, cleanup, func(context.Context, input) (string, error) {
 					lock.Lock()
 					cleaned = time.Now()
@@ -167,13 +182,28 @@ func TestPublishedServerCancelsDuringALocalActivity(t *testing.T) {
 			if waited := cleaned.Sub(asked); waited > 5*time.Second {
 				t.Errorf("the cleanup started %s after the cancellation", waited)
 			}
-			if recorded := slices.Contains(kinds, "ActivityScheduled") && slices.Index(kinds, "ActivityScheduled") < slices.Index(kinds, "CooperativeCancellationDelivered"); recorded == (name == "long" || name == "between attempts") {
-				t.Errorf("the local activity's outcome is recorded: %t", recorded)
+			if scheduled := slices.Contains(kinds, "ActivityScheduled") && slices.Index(kinds, "ActivityScheduled") < slices.Index(kinds, "CooperativeCancellationDelivered"); scheduled == (name == "long" || name == "between attempts") {
+				t.Errorf("the local activity's outcome is recorded: %t", scheduled)
 			}
 			if attempts != 1 || slices.ContainsFunc(seen, func(outcome string) bool { return outcome != want }) {
 				t.Errorf("the local activity ran %d times and the workflow saw %v, want %q: %v", attempts, seen, want, kinds)
 			}
 			t.Log(attempts, seen, kinds)
 		})
+	}
+}
+
+// recorded waits until the run's history has an event of the kind.
+func recorded(ctx context.Context, run *client.Handle[string], kind string) error {
+	for {
+		for event, err := range run.HistoryEvents(ctx, client.HistoryOptions{}) {
+			if err != nil {
+				return err
+			}
+			if event.EventType == kind {
+				return nil
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }

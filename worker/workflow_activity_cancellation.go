@@ -3,6 +3,7 @@ package worker
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 )
 
@@ -34,7 +35,7 @@ func recordActivityStop(event historyEvent, payload stepEvent, steps []replaySte
 		single := payload.Index == len(steps) &&
 			(cancel.delivery == 0 || (payload.Index == cancel.Operation && cancel.Kind == "activity"))
 		member := step.inLastGroup(len(steps))
-		if cancel.delivery != 0 {
+		if cancel.delivery != 0 && !(member && failedBefore(steps, step.parallelBarrier, cancel.request)) {
 			member = cancel.covers(payload.Index) && len(steps) == cancel.Operation+cancel.Span-1
 		}
 		if activity.stop != nil || !step.resolved.IsZero() || (!single && !member) ||
@@ -72,6 +73,19 @@ func (step *replayStep) inLastGroup(count int) bool {
 		return group.base+group.size-1 == count
 	}
 	return step.selectionHistory != nil && step.selection.base+selectionSize-1 == count
+}
+
+// failedBefore reports whether an activity had already failed the group when
+// the cancellation was requested. The workflow then goes on with that error,
+// and a later step gets the cancellation. Native still stops the group's local
+// activities, which run in the workflow's own task.
+func failedBefore(steps []replayStep, group parallelBarrierMember, request int) bool {
+	if group.base == 0 || group.policy == groupPolicySettle {
+		return false
+	}
+	return slices.ContainsFunc(steps[group.base-1:], func(step replayStep) bool {
+		return step.activity != nil && step.activity.failure != nil && step.resolvedAt != 0 && step.resolvedAt < request
+	})
 }
 
 func (step *replayStep) validateActivityStop() error {

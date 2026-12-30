@@ -44,7 +44,7 @@ jobs:
         run: |
           test "$(go list -m)" = go.durable-workflow.com/sdk
           test "$(cd otel && go list -m)" = go.durable-workflow.com/sdk/otel
-          test "$(cd workflowtest && go list -m)" = go.durable-workflow.com/sdk/workflowtest
+          test "$(cd workflowtest && GOWORK=off go list -m)" = go.durable-workflow.com/sdk/workflowtest
           test "$(cd analyzer && go list -m)" = go.durable-workflow.com/sdk/analyzer
           test "$(cd payloadcrypto && go list -m)" = go.durable-workflow.com/sdk/payloadcrypto
       - name: Check formatting

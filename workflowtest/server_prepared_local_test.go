@@ -163,11 +163,10 @@ func TestPublishedDevServerRunsPreparedLocalActivities(t *testing.T) {
 				return err
 			})
 			var cancelled *workflow.CancellationError
-			if !errors.As(err, &cancelled) || cancelled.ScopeID == "" {
+			// The run's own cancellation arrives with the scope's.
+			if !errors.As(err, &cancelled) || cancelled.ScopeID == "" || !cancelled.RunCancelled {
 				return "", fmt.Errorf("%s: scope returned %v", in.Case, err)
 			}
-			// The run's own cancellation reaches the next root wait.
-			err = workflow.Sleep(ctx, time.Hour)
 			return "", err
 		case "parallel":
 			// Two local members, one of which retries, and a remote member.
