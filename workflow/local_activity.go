@@ -87,7 +87,7 @@ func callLocalActivity[In, Out any](ctx Context, ref durableworkflow.ActivityRef
 	}
 	name, blob, err := activityArguments(ref, input)
 	if err != nil {
-		return out, err
+		return out, workflowcontext.Refuse(ctx.state(), err)
 	}
 	err = workflowcontext.CallLocalActivity(ctx.state(), name, blob, prepared, &out, source)
 	return out, err

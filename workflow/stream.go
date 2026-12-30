@@ -68,11 +68,11 @@ func appendStream(ctx Context, source workflowcontext.Source, name string, optio
 			return fmt.Errorf("workflow stream item %d: set a payload or a payload reference, not both", index)
 		case item.PayloadReference == "":
 			value, err := avro.ValueOf(item.Payload)
-			if err != nil {
-				return fmt.Errorf("workflow stream item %d: %w", index, err)
+			if err == nil {
+				encoded.Blob, err = avro.EncodeBlob(value)
 			}
-			if encoded.Blob, err = avro.EncodeBlob(value); err != nil {
-				return fmt.Errorf("workflow stream item %d: %w", index, err)
+			if err != nil {
+				return workflowcontext.Refuse(ctx.state(), &workflowcontext.UnencodableValue{Use: fmt.Sprintf("workflow stream item %d", index), Cause: err})
 			}
 		}
 		directive.Items = append(directive.Items, encoded)

@@ -4,10 +4,10 @@ import (
 	"errors"
 	"reflect"
 	"regexp"
+	"strconv"
 	"time"
 
 	"go.durable-workflow.com/sdk"
-	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/names"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
@@ -176,7 +176,7 @@ func callChildWorkflow[In, Out any](ctx Context, ref durableworkflow.WorkflowRef
 	var result Out
 	name, blob, prepared, err := childCall(ref, input, options)
 	if err != nil {
-		return result, err
+		return result, workflowcontext.Refuse(ctx.state(), err)
 	}
 	err = workflowcontext.CallChildWorkflow(ctx.state(), name, blob, prepared, &result, source)
 	return result, err
@@ -199,11 +199,7 @@ func childCall[In, Out any](ref durableworkflow.WorkflowRef[In, Out], input In, 
 	if !names.Valid(name) || len(name) > 191 || reflect.TypeFor[In]().Kind() != reflect.Struct {
 		return "", "", prepared, errors.New("child workflow requires a name of at most 191 bytes and one input struct")
 	}
-	arguments, err := avro.ValueOf([]any{input})
-	if err != nil {
-		return "", "", prepared, err
-	}
-	blob, err := avro.EncodeBlob(arguments)
+	blob, err := encodeInput("the input of child workflow "+strconv.Quote(name), input)
 	if err != nil {
 		return "", "", prepared, err
 	}

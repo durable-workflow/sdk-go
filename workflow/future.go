@@ -74,6 +74,30 @@ type preparedOperation struct {
 	condition workflowcontext.Condition
 	predicate func() bool
 	children  []Awaitable
+	// unencodable is the error of an input that no payload can hold. The
+	// future has no context to fail the task with, so its first use does.
+	unencodable error
+}
+
+// refusal returns the error of the first member whose input can't be encoded.
+func (operation preparedOperation) refusal() error {
+	if operation.unencodable != nil {
+		return operation.unencodable
+	}
+	for _, child := range operation.children {
+		if err := child.prepared().refusal(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func unencodableFuture[T any](kind operationKind, err error) (*Future[T], error) {
+	var unencodable *workflowcontext.UnencodableValue
+	if !errors.As(err, &unencodable) {
+		return nil, err
+	}
+	return &Future[T]{operation: preparedOperation{kind: kind, unencodable: err}}, nil
 }
 
 // Awaitable is a future of any result type. Select takes Awaitable values so
@@ -102,7 +126,7 @@ func PrepareActivityWithOptions[In, Out any](ref durableworkflow.ActivityRef[In,
 	}
 	name, arguments, err := activityArguments(ref, input)
 	if err != nil {
-		return nil, err
+		return unencodableFuture[Out](activityOperation, err)
 	}
 	return &Future[Out]{operation: preparedOperation{
 		kind: activityOperation, name: name, arguments: arguments, options: prepared,
@@ -121,7 +145,7 @@ func PrepareChildWorkflow[In, Out any](ref durableworkflow.WorkflowRef[In, Out],
 func PrepareChildWorkflowWithOptions[In, Out any](ref durableworkflow.WorkflowRef[In, Out], input In, options ChildWorkflowOptions) (*Future[Out], error) {
 	name, arguments, prepared, err := childCall(ref, input, options)
 	if err != nil {
-		return nil, err
+		return unencodableFuture[Out](childOperation, err)
 	}
 	return &Future[Out]{operation: preparedOperation{
 		kind: childOperation, name: name, arguments: arguments, child: prepared,
@@ -354,6 +378,9 @@ func allFutures[T any](ctx Context, source workflowcontext.Source, policy string
 func (future *Future[T]) call(ctx Context, source workflowcontext.Source) (T, error) {
 	defer workflowcontext.Pause(ctx.state())()
 	var out T
+	if err := future.operation.refusal(); err != nil {
+		return out, workflowcontext.Refuse(ctx.state(), err)
+	}
 	var err error
 	switch operation := future.operation; operation.kind {
 	case timerOperation:

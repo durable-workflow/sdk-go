@@ -4,12 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"go.durable-workflow.com/sdk"
-	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
@@ -207,7 +207,7 @@ func CallServiceOperation[In, Out any](ctx Context, ref durableworkflow.ServiceO
 	defer workflowcontext.Pause(ctx.state())()
 	operation, err := serviceOperation(ref, input, options)
 	if err != nil {
-		return ServiceOperationResult[Out]{}, err
+		return ServiceOperationResult[Out]{}, workflowcontext.Refuse(ctx.state(), err)
 	}
 	return callServiceOperation[Out](ctx, operation, workflowcontext.Caller())
 }
@@ -219,7 +219,7 @@ func CallServiceOperation[In, Out any](ctx Context, ref durableworkflow.ServiceO
 func PrepareServiceOperation[In, Out any](ref durableworkflow.ServiceOperationRef[In, Out], input In, options ServiceOperationOptions) (*Future[ServiceOperationResult[Out]], error) {
 	operation, err := serviceOperation(ref, input, options)
 	if err != nil {
-		return nil, err
+		return unencodableFuture[ServiceOperationResult[Out]](serviceOperationKind, err)
 	}
 	future := &Future[ServiceOperationResult[Out]]{operation: preparedOperation{kind: serviceOperationKind, name: ref.Name()}}
 	future.run = func(ctx Context, source workflowcontext.Source) (ServiceOperationResult[Out], error) {
@@ -283,11 +283,7 @@ func serviceOperation[In, Out any](ref durableworkflow.ServiceOperationRef[In, O
 		seconds := int64(options.WaitTimeout / time.Second)
 		operation.WaitTimeoutSeconds = &seconds
 	}
-	arguments, err := avro.ValueOf([]any{input})
-	if err != nil {
-		return operation, err
-	}
-	request, err := avro.EncodeBlob(arguments)
+	request, err := encodeInput("the input of service operation "+strconv.Quote(ref.Name()), input)
 	if err != nil {
 		return operation, err
 	}
