@@ -758,3 +758,12 @@ These are unmodified history exports of runs on a build of Server 3.77.0 before 
 | `native-3.77.0-cancelled-wait-taken-export.json` | `c0144a7ea150589b8245adc4bdd59ba0481266dce140ab060b5323991685dd8e` | The Server applies the signal to the wait, and then the cancellation is delivered there. The cleanup reads the signal. |
 | `native-3.77.0-decided-race-export.json` | `cce8fdc68e7f1d0da8828d57498255fddc626ca0f71fa603d7beb1d0849981ce` | An activity wins a race against a timer. The run is cancelled before the workflow goes on. |
 | `native-3.77.0-lost-wait-export.json` | `797ef281674507cb1d091fce8beb56db11c88eea1032d21168cdf1dc8bdb46e1` | One signal decides a race of two. The next one names the wait that lost, and the third one names the wait that is open. |
+
+## Cancelling a race's losers in a handler
+
+This is an unmodified history export of a run on Server 3.81.0. `cancel_in_handler_test.go`
+defines the workflow and replays the export.
+
+| File | SHA-256 | History |
+| --- | --- | --- |
+| `native-3.81.0-cancel-losers-in-handlers-export.json` | `01b371f76e17c0d3b48a1e55faaad6100cd8b3b30f30b2b636b8bb0823fd1fe5` | An update handler and a signal handler call `CancelLosers`, which returns an error. Then the workflow function calls it, and the open activity is cancelled. |
