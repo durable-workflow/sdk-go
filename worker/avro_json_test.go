@@ -277,6 +277,8 @@ func TestAvroJSONWorkerRunsAWorkflowAndAnActivity(t *testing.T) {
 				"lease_expires_at": expiry, "activity_type": "example.echo", "payload_codec": "avro",
 				"arguments": avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, []any{input{Value: "sent"}})},
 			}})
+		case "/api/worker/activity-tasks/task-1/status": // the worker asks if the activity still runs then
+			_, _ = io.WriteString(w, `{"task_id":"task-1","activity_attempt_id":"attempt-1","lease_owner":"fixture-worker","can_continue":true,"cancel_requested":false,"heartbeat_recorded":false}`)
 		case "/api/worker/activity-tasks/task-1/complete":
 			activityResult = body
 			_, _ = io.WriteString(w, `{"task_id":"task-1","activity_attempt_id":"attempt-1","recorded":true,"outcome":"completed"}`)

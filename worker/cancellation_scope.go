@@ -604,18 +604,7 @@ func (r *workflowReplay) openScope(parent string, authored *bool, source workflo
 			"the run's cancellation was requested, so no new cancellation scope can open")
 	}
 	if r.cursor < len(r.steps) {
-		step := r.steps[r.cursor]
-		if !opening {
-			return "", r.wrongCommand("cancellation scope", step.kind(), source)
-		}
-		recorded := step.scopeStep.scope
-		if recorded == nil || recorded.parent != parent {
-			r.fault = shapeMismatch(r.cursor+1, "cancellation scope", "cancellation scope", "recorded_command_detail_mismatch",
-				"workflow changed the scope's parent", source)
-			return "", r.fault
-		}
-		r.advanceReplayCursor()
-		return recorded.id, nil
+		return r.reopenScope(parent, source)
 	}
 	if r.offline {
 		// Offline, a scope that history did not record was refused when the
@@ -628,6 +617,22 @@ func (r *workflowReplay) openScope(parent string, authored *bool, source workflo
 		checkpoint: slices.Clone(r.prefix), start: len(r.steps) + 1,
 	}
 	return "", r.yield(nil)
+}
+
+// reopenScope returns the scope that the next recorded step opened.
+func (r *workflowReplay) reopenScope(parent string, source workflowcontext.Source) (string, error) {
+	step := r.steps[r.cursor]
+	if step.scopeStep == nil || step.scopeStep.request {
+		return "", r.wrongCommand("cancellation scope", step.kind(), source)
+	}
+	recorded := step.scopeStep.scope
+	if recorded == nil || recorded.parent != parent {
+		r.fault = shapeMismatch(r.cursor+1, "cancellation scope", "cancellation scope", "recorded_command_detail_mismatch",
+			"workflow changed the scope's parent", source)
+		return "", r.fault
+	}
+	r.advanceReplayCursor()
+	return recorded.id, nil
 }
 
 // canOpenAfterRequest reports whether the claim should ask the Server for a
