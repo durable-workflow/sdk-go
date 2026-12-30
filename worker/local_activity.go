@@ -18,6 +18,7 @@ import (
 
 	dw "go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/framelimit"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	"go.durable-workflow.com/sdk/worker/internal/failure"
 )
@@ -531,6 +532,10 @@ func (r *workflowReplay) callLocalActivity(name, arguments string, options workf
 			return r.yield(nil)
 		}
 		defer r.watch.pause()()
+		if err := framelimit.CheckBlob(r.reader.codec.DecodeOptions, arguments); err != nil {
+			r.fault = &workflowcontext.UnencodableValue{Use: "the input of local activity " + strconv.Quote(name), Cause: err}
+			return r.fault
+		}
 		outcome, err := r.local.run(name, arguments, options, len(r.prefix))
 		if errors.Is(err, errLocalCancelled) && len(r.prefix) != 0 {
 			// What the workflow did before is recorded first, so that the

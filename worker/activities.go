@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/internal/framelimit"
 	"go.durable-workflow.com/sdk/internal/tracewire"
 	"go.durable-workflow.com/sdk/internal/transport"
 	"go.durable-workflow.com/sdk/payload"
@@ -383,8 +384,13 @@ func invokeActivity(ctx context.Context, handler registeredHandler[context.Conte
 		if err != nil {
 			return &handlerInputError{cause: err}
 		}
-		result, err = handler.call(ctx, argument)
-		return err
+		if result, err = handler.call(ctx, argument); err != nil {
+			return err
+		}
+		if err := framelimit.Check(reader.codec.DecodeOptions, result); err != nil {
+			return &handlerOutputError{cause: err}
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err

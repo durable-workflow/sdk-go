@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"go.durable-workflow.com/sdk/internal/framelimit"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	"go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/worker/internal/failure"
@@ -98,6 +99,10 @@ func (r *workflowReplay) answerUpdate(update *workflowUpdate, live bool) (comman
 				}
 			}
 		}
+		return failed, nil, nil
+	}
+	if live && framelimit.Check(r.reader.codec.DecodeOptions, output) != nil {
+		failed.ExceptionClass, failed.Message = "GoUpdateEncodeFailure", "Go update result could not be encoded"
 		return failed, nil, nil
 	}
 	if limit := r.payloadLimits.payload(); live && limit > 0 && base64.StdEncoding.EncodedLen(len(output)) > limit {

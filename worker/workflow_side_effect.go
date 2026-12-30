@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/framelimit"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	"go.durable-workflow.com/sdk/payload"
 )
@@ -81,8 +82,11 @@ func (r *workflowReplay) recordSideEffect(callback func() (avro.Value, error), d
 	}
 	defer r.watch.pause()()
 	frame, err := avro.EncodeValue(value)
+	if err == nil {
+		err = framelimit.Check(r.reader.codec.DecodeOptions, frame)
+	}
 	if err != nil {
-		r.fault = fmt.Errorf("encode side effect: %w", err)
+		r.fault = &workflowcontext.UnencodableValue{Use: "the side effect's result", Cause: err}
 		return r.fault
 	}
 	size := base64.StdEncoding.EncodedLen(len(frame))
