@@ -60,7 +60,7 @@ func TestClientAndWorkerEmitTheSharedInstruments(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
 		case "/api/cluster/info":
-			_, _ = io.WriteString(w, `{"version":"3.77.0","worker_protocol":{"version":"1.20","server_capabilities":{
+			_, _ = io.WriteString(w, `{"version":"3.82.0","worker_protocol":{"version":"1.20","server_capabilities":{
 				}}}`)
 		case "/api/worker/register":
 			w.WriteHeader(http.StatusCreated)

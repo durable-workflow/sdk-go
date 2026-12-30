@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**This release needs Durable Workflow Server 3.82.0 or later.** Stop the workers, update the Server, then start the
+workers with this release. A worker doesn't start with an older Server and says which version it found:
+
+```text
+this SDK needs Durable Workflow Server 3.82.0 or later, and the Server at http://localhost:8080 is 3.81.0
+```
+
 ### Removed
 
 - **`worker.Config.LocalActivities`, `worker.Config.WorkerSessions` and `OffloadLargePayloads` of the worker and the client are
@@ -29,7 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`HistoryEvents` with `WaitNewEvent` follows an open run until it closes.** Before, it ended with
   `repeated_page_token` if no event came during one long poll of the Server.
 - **A cancellation scope can open right behind `CancelLosers`, or behind the cancellation of an earlier scope**
-  ([#625](https://github.com/durable-workflow/sdk-go/issues/625)). This needs Server 3.82.0. Before, every attempt of the
+  ([#625](https://github.com/durable-workflow/sdk-go/issues/625)). Before, every attempt of the
   task failed, and the run stood still. The same steps can now also stand before a local activity.
 
 ## [1.29.0] - 2026-12-30

@@ -28,20 +28,20 @@ platforms match the published assets for Linux and macOS amd64 and arm64, and
 Windows amd64.
 
 Run `go test -race ./...` from this directory. The tests use local fixtures.
-CLI 2.44.0's development server embeds Server 3.78.0, so tests can use
+CLI 2.47.0's development server embeds Server 3.81.0, so tests can use
 `workflow.Select` (Native 3.49.0) and workflow cancellation (Native 3.42.0).
 It offers workers the same capabilities as the published Server, except that
 Avro JSON is on. The published Server has it off by default.
 Run `DW_TEST_DEV_SERVER=1 go test -race ./...` to include a live check of the
-pinned binary with the published Go SDK, including a selection, a
+pinned binary with the SDK of this checkout, including a selection, a
 workflow cancellation, a saga, a redrive, a version usage report,
 cancellation delivered at a parallel group and a selection, an update
 applied at a parallel group, and large payloads stored in the dev server's
 local external payload storage, and large update and side-effect results
-stored by reference. CLI 2.44.0's development server reports its embedded
+stored by reference. CLI 2.47.0's development server reports its embedded
 Native release ([cli#202](https://github.com/durable-workflow/cli/issues/202)),
 which the result offload needs. The live checks also cover the Go SDK v1.27.0
-features against Server 3.78.0: repair, cancel, memo and search
+features against Server 3.81.0: repair, cancel, memo and search
 attribute upserts, ranged versions, continue-as-new options, the history
 budget, timeout cleanup, child workflow options, parallel failure policies,
 heartbeat resume, run history and Server discovery, namespace administration,

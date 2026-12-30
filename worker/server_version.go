@@ -9,7 +9,7 @@ import (
 // minimumServerVersion is the oldest Server that this SDK works with. The
 // worker checks it once, when it starts, and then uses everything that this
 // Server has.
-const minimumServerVersion = "3.77.0"
+const minimumServerVersion = "3.82.0"
 
 // checkServerVersion returns an error when the Server is too old. A Server
 // built from source calls itself 0.0.0 and passes.

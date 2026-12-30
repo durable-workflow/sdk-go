@@ -203,7 +203,7 @@ func causeRegistrationServer(t *testing.T, descriptor string, wantReader bool) *
 		switch r.URL.Path {
 		case "/api/cluster/info":
 			// Discovery alone never enables sending.
-			_, _ = io.WriteString(w, `{"version":"3.77.0","worker_protocol":{"version":"1.20","server_capabilities":{
+			_, _ = io.WriteString(w, `{"version":"3.82.0","worker_protocol":{"version":"1.20","server_capabilities":{
 				"activity_failure_cause_chain":`+causeDescriptor+`}}}`)
 		case "/api/worker/register":
 			var request struct {
