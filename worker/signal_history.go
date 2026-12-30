@@ -51,7 +51,7 @@ type undeclaredSignal struct{ name string }
 
 func (err *undeclaredSignal) Error() string {
 	return fmt.Sprintf("the workflow waits for the signal %q, but its worker doesn't declare it, so the Server refuses it: "+
-		"declare it with worker.RegisterSignal, and the run goes on", err.name)
+		"declare it with worker.RegisterSignal (without a handler, pass nil), and the run goes on", err.name)
 }
 
 // signalDeclared fails the task at a new wait for a signal that the worker

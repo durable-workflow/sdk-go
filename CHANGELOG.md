@@ -21,6 +21,9 @@ this SDK needs Durable Workflow Server 3.82.0 or later, and the Server at http:/
   handles the error. Declare it with `worker.RegisterSignal`, and the run goes on. This applies to `AwaitSignal` and
   `PrepareSignal`, and to `RunWorkflowInProcess` too, so a test finds it. A wait that is already open isn't affected.
 
+- **`worker.RegisterSignal` takes `nil` in place of a handler.** That only declares the signal for `AwaitSignal`, and no
+  condition uses it up.
+
 ### Fixed
 
 - **A signal that doesn't fit no longer blocks its run** ([server#2331](https://github.com/durable-workflow/server/issues/2331)).

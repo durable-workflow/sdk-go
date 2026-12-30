@@ -93,6 +93,27 @@ func TestAWaitForAnUndeclaredSignalFailsTheTask(t *testing.T) {
 	}
 }
 
+// A condition uses up the signals that a handler got, and none that is only declared.
+func TestASignalWithoutAHandlerWaitsForAwaitSignal(t *testing.T) {
+	run, _, err := runStepsWith(t, func(ctx workflow.Context, _ number) (string, error) {
+		if err := workflow.Sleep(ctx, time.Hour); err != nil {
+			return "", err
+		}
+		if _, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "a", Revision: "1", Timeout: time.Hour}, func() bool { return false }); err != nil {
+			return "", err
+		}
+		early, err := workflow.AwaitSignal(ctx, stepDecision)
+		if err != nil {
+			return "", err
+		}
+		during, err := workflow.AwaitSignal(ctx, stepDecision)
+		return early.Text + during.Text, err
+	}, func(registry *worker.Registry) error {
+		return worker.RegisterSignal(registry, stepFlow, stepDecision, nil)
+	}, worker.InProcessSignal(stepDecision, word{"yes "}, time.Minute), worker.InProcessSignal(stepDecision, word{"again"}, 90*time.Minute))
+	wantResult(t, run, err, "yes again")
+}
+
 // The run goes on once a worker that declares the signal takes over.
 func TestPublishedServerFailsAWaitForAnUndeclaredSignal(t *testing.T) {
 	endpoint, token := os.Getenv("DW_TEST_SERVER_URL"), os.Getenv("DW_TEST_SERVER_TOKEN")

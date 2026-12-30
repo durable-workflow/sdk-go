@@ -344,8 +344,8 @@ func (r *workflowReplay) decodeSignal(receipt *signalReceipt, destination any) e
 
 // runSignalHandler runs the signal's handler, if the workflow has one.
 func (r *workflowReplay) runSignalHandler(message *workflowMessage) error {
-	handler, registered := r.signalHandlers[message.signal.SignalName]
-	if !registered {
+	handler := r.signalHandlers[message.signal.SignalName]
+	if handler.execute == nil {
 		return nil
 	}
 	message.handled = true
