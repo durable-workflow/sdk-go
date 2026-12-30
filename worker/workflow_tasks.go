@@ -291,6 +291,12 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 			return true, errors.Join(replay.err, refused)
 		}
 		refused := r.failWorkflowTask(report, path, claim, replay.err)
+		var unfit *unfitSignal
+		if errors.As(replay.err, &unfit) && refused == nil {
+			r.logger.WarnContext(taskParent, "A signal doesn't fit, and the run goes on without it", append([]any{"worker_id", r.workerID},
+				append((&claimedTask{workflow: claim}).attrs(), "signal_name", unfit.name, "signal_id", unfit.id, "reason", unfit.reason)...)...)
+			return true, nil
+		}
 		if registrationUnknown(refused) {
 			// The worker then only says that it registers again.
 			attrs := append([]any{"worker_id", r.workerID}, (&claimedTask{workflow: claim}).attrs()...)
@@ -694,6 +700,13 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 		failure.Message = "Go workflow history payload could not be decoded"
 		failure.Reason = decodeFailure.reason
 		failure.Sequence = decodeFailure.sequence
+	}
+	var unfit *unfitSignal
+	if errors.As(fault, &unfit) {
+		failure.Type = "InvalidSignalArguments"
+		failure.Message = unfit.Error()
+		failure.Reason = invalidSignalArguments
+		failure.Sequence = unfit.sequence
 	}
 	var unavailable *updateHandlerUnavailable
 	if errors.As(fault, &unavailable) {

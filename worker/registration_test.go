@@ -81,9 +81,6 @@ func TestRegisterAndDeregisterTheSameIncarnation(t *testing.T) {
 				if len(commands.QueryContracts) != 1 || !commands.QueryContracts[0].matches(goOpenQueryContract("status")) {
 					t.Errorf("workflow %s query contract = %+v", name, commands.QueryContracts)
 				}
-				if len(commands.SignalContracts) != 0 {
-					t.Errorf("workflow %s declared protected signal contracts without a protector: %+v", name, commands.SignalContracts)
-				}
 			}
 			for name, supported := range map[string]bool{"local_activities": true, "sticky_execution": false, "worker_sessions": true} {
 				if got := declaration.Affinities[name]; got.Supported != supported || got.MinimumProtocolVersion != "1.18" {

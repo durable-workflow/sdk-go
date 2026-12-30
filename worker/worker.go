@@ -467,7 +467,7 @@ func (r *Registration) startPollers(ctx, taskContext context.Context, abandonAct
 	if len(r.queries) > 0 {
 		start(1, r.runOneQuery)
 	}
-	if r.protectedSignals || r.protectedUpdates || len(r.validators) > 0 {
+	if r.protectedUpdates || len(r.validators) > 0 {
 		start(1, r.runOneUpdateValidation)
 	}
 	return started

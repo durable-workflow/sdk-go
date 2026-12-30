@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([.github#1056](https://github.com/durable-workflow/.github/issues/1056)). After a scope with a waiting activity was
   cancelled, the workflow task went on asking until the activity had stopped, and kept one of the worker's slots. Now it
   ends at once, and the Server wakes the run.
+- **A signal that doesn't fit no longer blocks its run** ([server#2331](https://github.com/durable-workflow/server/issues/2331)).
+  If a signal's arguments have the wrong number or type, or they can't be opened although the worker has the keys, every try
+  of the task failed, and the right signal afterwards didn't help. Now the Server withdraws the signal, and the run goes on as
+  if it hadn't come. The type in `worker.RegisterSignal` decides. The worker logs a warning with the signal's name and ID and
+  the reason, never the value. If a key is missing, the run waits, as before.
 - **A local activity doesn't run again when its workflow task fails**
   ([.github#1052](https://github.com/durable-workflow/.github/issues/1052)). After a panic, an argument that can't be
   encoded or any other mistake in the workflow, each new try ran the local activities of that task again. Now the worker
