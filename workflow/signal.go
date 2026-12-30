@@ -11,8 +11,10 @@ import (
 
 // AwaitSignal waits for the next input of the given signal. Return any error
 // promptly so the worker can join the coroutine at a task boundary.
-// Declare the signal with worker.RegisterSignal before starting the worker so
-// the Server can admit it.
+// Declare the signal with worker.RegisterSignal: the Server refuses a signal
+// that the worker doesn't declare. A new wait for one fails the workflow task
+// with an error that names the signal, and the run goes on once a worker
+// declares it.
 // A signal that arrived earlier, while the workflow waited on an activity,
 // timer or child, returns at once in arrival order without opening a wait,
 // unless a condition came in between. Inside a cancellation scope the wait joins the scope. The scope's cancellation returns a *CancellationError. See

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"go.durable-workflow.com/sdk/avro"
@@ -44,6 +45,26 @@ func (signal *signalStep) resolution() time.Time {
 	return later(signal.opened, signal.receipt.at)
 }
 
+// undeclaredSignal is a new wait for a signal without worker.RegisterSignal.
+// The Server refuses such a signal, so the wait would never end.
+type undeclaredSignal struct{ name string }
+
+func (err *undeclaredSignal) Error() string {
+	return fmt.Sprintf("the workflow waits for the signal %q, but its worker doesn't declare it, so the Server refuses it: "+
+		"declare it with worker.RegisterSignal, and the run goes on", err.name)
+}
+
+// signalDeclared fails the task at a new wait for a signal that the worker
+// doesn't declare, also if the workflow handles the error. The signal of the
+// message streams needs no declaration.
+func (r *workflowReplay) signalDeclared(name string) error {
+	if _, declared := r.signalHandlers[name]; declared || name == messageStreamSignal || r.offline || r.observing {
+		return nil
+	}
+	r.fault = &undeclaredSignal{name: name}
+	return r.fault
+}
+
 func (r *workflowReplay) awaitSignal(name string, destination any, source workflowcontext.Source) error {
 	_, err := r.awaitSignalReceipt(name, destination, source)
 	return err
@@ -69,6 +90,9 @@ func (r *workflowReplay) awaitSignalReceipt(name string, destination any, source
 		return receipt.sequence, r.decodeSignal(receipt, destination)
 	}
 	if r.cursor == len(r.steps) {
+		if err := r.signalDeclared(name); err != nil {
+			return 0, err
+		}
 		return 0, r.yield(&workflowCommand{
 			Type: "open_signal_wait", Sequence: r.nextSequence(), SignalName: name, source: source,
 			scopeCommand: memberScope(scope),

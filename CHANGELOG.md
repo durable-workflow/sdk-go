@@ -13,6 +13,14 @@ workers with this release. A worker doesn't start with an older Server and says 
 this SDK needs Durable Workflow Server 3.82.0 or later, and the Server at http://localhost:8080 is 3.81.0
 ```
 
+### Changed
+
+- **A workflow that waits for a signal its worker doesn't declare says so**
+  ([.github#986](https://github.com/durable-workflow/.github/issues/986)). The Server refuses such a signal, so the run
+  waited for ever without a word. Now the workflow task fails with an error that names the signal, also if the workflow
+  handles the error. Declare it with `worker.RegisterSignal`, and the run goes on. This applies to `AwaitSignal` and
+  `PrepareSignal`, and to `RunWorkflowInProcess` too, so a test finds it. A wait that is already open isn't affected.
+
 ### Removed
 
 - **`worker.Config.LocalActivities`, `worker.Config.WorkerSessions` and `OffloadLargePayloads` of the worker and the client are

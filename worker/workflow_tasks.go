@@ -679,6 +679,12 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 		failure.Reason = updateHandlerUnavailableReason
 		failure.Sequence = unavailable.sequence
 	}
+	var undeclared *undeclaredSignal
+	if errors.As(fault, &undeclared) {
+		failure.Type = "GoWorkflowSignalNotDeclared"
+		failure.Message = undeclared.Error()
+		failure.Reason = "undeclared_signal"
+	}
 	var panicFailure *workflowPanicError
 	if errors.As(fault, &panicFailure) {
 		failure.Message = "Go workflow handler panicked"

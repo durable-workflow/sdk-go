@@ -135,7 +135,7 @@ func TestCancellationScopeWaitsJoinTheScope(t *testing.T) {
 		}, "open_signal_wait"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			result := runScopeWorkflow(t, history, replayOptions{},
+			result := runScopeWorkflow(t, history, replayOptions{signalHandlers: map[string]registeredHandler[workflow.Context]{scopeTestSignal.Name(): {}}},
 				func(ctx workflow.Context, _ *workflow.CancellationScope) error { return test.body(ctx) })
 			if result.err != nil || result.command == nil || result.command.Type != test.command ||
 				result.command.Sequence != 2 || result.command.MemberScope != "scope-1" {

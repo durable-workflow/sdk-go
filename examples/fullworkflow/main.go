@@ -80,6 +80,8 @@ func register(registry *worker.Registry, sideEffects *atomic.Int32) error {
 			}
 			return dw.Unit{}, workflow.ContinueAsNew(ctx, workflowInput{Successor: true, Total: state.Total})
 		}),
+		// The Server only takes a signal that the worker declares.
+		worker.RegisterSignal(registry, fullWorkflow, advance, func(workflow.Context, dw.Unit) error { return nil }),
 		worker.RegisterActivity(registry, price, func(_ context.Context, input amount) (int64, error) {
 			return input.Value + 1, nil
 		}),

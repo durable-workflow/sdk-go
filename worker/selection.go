@@ -256,6 +256,13 @@ func (r *workflowReplay) scheduleSelection(leaves []selectionLeaf, delays []int6
 	if r.offline {
 		return r.yield(nil)
 	}
+	for _, leaf := range leaves {
+		if leaf.Kind == "signal" {
+			if err := r.signalDeclared(leaf.Name); err != nil {
+				return err
+			}
+		}
+	}
 	base := leaves[0].planned.base
 	if err := r.requestGroupCancellation(base, len(leaves)); err != nil {
 		return err
