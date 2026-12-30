@@ -623,9 +623,6 @@ func (r *workflowReplay) openScope(parent string, authored *bool, source workflo
 		return "", r.refuseStep(workflow.CancellationScopeNotSupported,
 			"history doesn't record this cancellation scope")
 	}
-	if err := r.checkpointable(); err != nil {
-		return "", err
-	}
 	r.scopeIntent = &scopeIntent{
 		route: "open", sequence: r.nextSequence(), parent: parent, shielded: shielded,
 		checkpoint: slices.Clone(r.prefix), start: len(r.steps) + 1,
@@ -639,32 +636,7 @@ func (r *workflowReplay) openScope(parent string, authored *bool, source workflo
 // refused before, as Servers before 3.77.0 did after the delivery.
 func (r *workflowReplay) canOpenAfterRequest() bool {
 	return r.cursor == len(r.steps) && !r.offline &&
-		r.cancellation.scopeRefused != r.nextSequence() && checkpointBlocker(r.prefix) == nil
-}
-
-// checkpointable refuses a turn whose earlier commands cannot commit
-// before a scope protocol call.
-func (r *workflowReplay) checkpointable() error {
-	if err := checkpointBlocker(r.prefix); err != nil {
-		r.fault = err
-		return r.fault
-	}
-	return nil
-}
-
-func checkpointBlocker(commands []workflowCommand) error {
-	for index, command := range commands {
-		switch command.Type {
-		case "open_condition_wait":
-			if index+1 < len(commands) && commands[index+1].Type == resolveConditionCommand && commands[index+1].Sequence == command.Sequence {
-				continue
-			}
-			return errors.New("cancellation scope opening or delivery cannot follow an open condition wait in the same workflow task")
-		case cancelSelectionCommand, scopeRequestCommand, "open_signal_wait":
-			return fmt.Errorf("cancellation scope opening or delivery cannot follow %s in the same workflow task", command.Type)
-		}
-	}
-	return nil
+		r.cancellation.scopeRefused != r.nextSequence()
 }
 
 func (r *workflowReplay) requestScope(scopeID string, request workflowcontext.ScopeRequest, source workflowcontext.Source) error {
@@ -843,9 +815,6 @@ func (r *workflowReplay) requestScopeDelivery(kind, scope string, sequence int, 
 	if target.prepared != nil && target.prepared.Operation != sequence {
 		r.fault = errors.New("cancellation scope delivery was prepared at another operation")
 		return r.fault
-	}
-	if err := r.checkpointable(); err != nil {
-		return err
 	}
 	route := "prepare"
 	if target.prepared != nil {

@@ -223,7 +223,7 @@ func (r *workflowReplay) settleConditions() (settling bool) {
 		}
 	}
 	commands := r.prefix[:last+1]
-	if len(commands) == 0 || checkpointBlocker(commands) != nil {
+	if len(commands) == 0 {
 		return false
 	}
 	r.scopeIntent = &scopeIntent{route: settleRoute, checkpoint: slices.Clone(commands), start: len(r.steps) + 1}

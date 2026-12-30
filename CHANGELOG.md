@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   race: let the handler set a flag, and wait for it there.
 - **`HistoryEvents` with `WaitNewEvent` follows an open run until it closes.** Before, it ended with
   `repeated_page_token` if no event came during one long poll of the Server.
+- **A cancellation scope can open right behind `CancelLosers`, or behind the cancellation of an earlier scope**
+  ([#625](https://github.com/durable-workflow/sdk-go/issues/625)). This needs Server 3.82.0. Before, every attempt of the
+  task failed, and the run stood still. The same steps can now also stand before a local activity.
 
 ## [1.29.0] - 2026-12-30
 
