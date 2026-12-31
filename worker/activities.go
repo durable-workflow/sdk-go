@@ -300,24 +300,26 @@ func (r *Registration) completeActivity(ctx context.Context, claim *activityClai
 		Result     avroEnvelope `json:"result"`
 	}{
 		AttemptID: claim.AttemptID, LeaseOwner: claim.LeaseOwner,
-		Result: envelope,
 	}
+	empty, err := json.Marshal(request)
+	if err != nil {
+		return err
+	}
+	rest := len(empty)
 	sealed := envelope.Blob
 	if r.payloadCodec.Protector != nil {
-		var err error
 		sealed, err = r.payloadCodec.Commit(payload.Context{Namespace: r.namespace, Boundary: payload.ActivityResult}, envelope.Blob)
 		if err != nil {
 			return err
 		}
 	}
-	store := payloadStore{r: r, optional: len(sealed) <= r.payloadLimits.payload(), attrs: (&claimedTask{activity: claim}).attrs(), upload: func(ctx context.Context, capability transport.ExternalPayloadTransport, blob string) (json.RawMessage, error) {
+	store := payloadStore{r: r, rest: rest, optional: len(sealed)+rest <= r.payloadLimits.payload(), attrs: (&claimedTask{activity: claim}).attrs(), upload: func(ctx context.Context, capability transport.ExternalPayloadTransport, blob string) (json.RawMessage, error) {
 		if claim.Namespace == "" || !strings.EqualFold(claim.Namespace, r.namespace) {
 			return nil, r.http.WrapError("upload activity result", "invalid_activity_claim", nil)
 		}
 		return r.http.UploadExternalActivityResult(ctx, capability, blob,
 			transport.ActivityUploadFence{TaskID: claim.TaskID, AttemptID: claim.AttemptID, Owner: claim.LeaseOwner})
 	}}
-	var err error
 	request.Result, err = store.place(ctx, "the activity's result", avroEnvelope{Codec: envelope.Codec, Blob: sealed})
 	if err != nil {
 		return err

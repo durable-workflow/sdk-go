@@ -42,17 +42,23 @@ func (r *Registration) readStorage(ctx context.Context) error {
 
 // storesPayload decides whether an encoded value goes to the storage or
 // inline. It asks the Server once more before it refuses a value.
-func (r *Registration) storesPayload(ctx context.Context, part string, size int) (bool, error) {
+func (r *Registration) storesPayload(ctx context.Context, part string, size int) (stored bool, err error) {
+	return r.storesPayloadBeside(ctx, part, size, 0)
+}
+
+// storesPayloadBeside is the same for a value whose request has rest more
+// bytes and has to keep the limit as a whole.
+func (r *Registration) storesPayloadBeside(ctx context.Context, part string, size, rest int) (stored bool, err error) {
 	limit := r.payloadLimits.payload()
 	for asked := false; ; asked = true {
 		namespace := r.storage()
 		storage := namespace.Storage
 		available := namespace.AvailableFor(r.namespace) && storage.ThresholdBytes != nil && *storage.ThresholdBytes >= 0
 		capacity := storage.Transport.Limits.MaxBytes
-		if available && int64(size) <= capacity && (int64(size) > *storage.ThresholdBytes || size > limit) {
+		if available && int64(size) <= capacity && (int64(size) > *storage.ThresholdBytes || size+rest > limit) {
 			return true, nil
 		}
-		if size <= limit {
+		if size+rest <= limit {
 			return false, nil
 		}
 		if asked {
@@ -62,7 +68,7 @@ func (r *Registration) storesPayload(ctx context.Context, part string, size int)
 			case storage.Configured && storage.Enabled:
 				return false, errStorageAway
 			}
-			return false, &workflowPayloadTooLarge{part: part, bytes: size, limit: limit, storable: true}
+			return false, &workflowPayloadTooLarge{part: part, bytes: size + rest, limit: limit, storable: true}
 		}
 		if err := r.readStorage(ctx); err != nil && transientReportFailure(err) {
 			return false, err
@@ -74,6 +80,9 @@ func (r *Registration) storesPayload(ctx context.Context, part string, size int)
 type payloadStore struct {
 	r     *Registration
 	attrs []any
+	// rest is what the request has besides the value, if the limit for one
+	// value holds for the whole request.
+	rest int
 	// away is set once a value couldn't be stored. What fits then goes
 	// inline without another try.
 	away bool
@@ -89,13 +98,13 @@ type payloadStore struct {
 // place returns the envelope to send: the value itself, or the reference to
 // it. A value that doesn't fit inline waits for the storage.
 func (s *payloadStore) place(ctx context.Context, part string, envelope avroEnvelope) (avroEnvelope, error) {
-	fits := len(envelope.Blob) <= s.r.payloadLimits.payload()
+	fits := len(envelope.Blob)+s.rest <= s.r.payloadLimits.payload()
 	if len(envelope.External) != 0 || fits && s.away {
 		return envelope, nil
 	}
 	placed := envelope
 	send := func(ctx context.Context, _ bool) error {
-		stored, err := s.r.storesPayload(ctx, part, len(envelope.Blob))
+		stored, err := s.r.storesPayloadBeside(ctx, part, len(envelope.Blob), s.rest)
 		if err != nil || !stored {
 			return err
 		}

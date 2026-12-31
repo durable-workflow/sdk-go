@@ -216,6 +216,33 @@ func TestWhereAValueOfTheWorkflowGoes(t *testing.T) {
 	}
 }
 
+// The request with a result has to keep the limit as a whole.
+func TestWhereAResultGoesThatOnlyFitsAlone(t *testing.T) {
+	for status, want := range map[string]string{
+		"available":          "",
+		"unconfigured":       "the activity's result is 220 bytes and exceeds the Server's limit of 200 bytes",
+		"driver_unavailable": errStorageAway.Error(),
+	} {
+		state := &storageServer{status: status, threshold: 1000, holds: 5000}
+		server := httptest.NewServer(state)
+		defer server.Close()
+		r := activityTestRegistration(t, server, registeredHandler[context.Context]{})
+		r.namespace, r.payloadLimits.PayloadBytes = "fixture", 200
+		if err := json.Unmarshal([]byte(state.discovery()), &r.payloadStorage); err != nil {
+			t.Fatal(err)
+		}
+		value := avroEnvelope{Codec: "avro", Blob: strings.Repeat("x", 190)}
+		store := payloadStore{r: r, rest: 30, once: true, upload: func(ctx context.Context, capability transport.ExternalPayloadTransport, blob string) (json.RawMessage, error) {
+			_, reference, err := r.http.UploadExternalPayload(ctx, capability, blob)
+			return reference, err
+		}}
+		placed, err := store.place(t.Context(), "the activity's result", value)
+		if want == "" && (err != nil || len(placed.External) == 0) || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Fatalf("%s: placed = %+v, error = %v", status, placed, err)
+		}
+	}
+}
+
 // A storage that hangs costs one short try, whatever the number of values.
 func TestAStorageThatHangsLeavesTimeForTheReport(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
