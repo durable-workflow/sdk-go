@@ -559,8 +559,8 @@ func (r *workflowReplay) callLocalActivity(name, arguments string, options workf
 			// The Server admits a scoped local activity before it runs.
 			return r.prepareLocal(name, arguments, options, scope)
 		}
-		if r.settleConditions() {
-			return r.yield(nil)
+		if slices.ContainsFunc(r.prefix, r.refusable) {
+			return r.recordPrefix()
 		}
 		if large, err := r.unrecordedIsLarge(); err != nil {
 			r.fault = err

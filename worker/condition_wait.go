@@ -225,18 +225,14 @@ func (r *workflowReplay) resolveConditions(waits []*conditionWait, span int) err
 }
 
 // settleConditions has the Server record the ends of conditions that it may
-// refuse, before the task runs a local activity or a side effect. Another
+// refuse, before the task runs a side effect. Another
 // member of the condition's race or group, or its time limit, can end while
 // the task runs. The Server then hands the task out again, and what it ran
 // would run a second time. The claim replays once the ends are recorded.
 func (r *workflowReplay) settleConditions() (settling bool) {
 	last := -1
 	for index, command := range r.prefix {
-		if command.Type != resolveConditionCommand || command.Sequence > len(r.steps) {
-			continue
-		}
-		step := r.steps[command.Sequence-1]
-		if step.selectionHistory != nil || step.parallelCondition.base != 0 || step.condition.Timeout != nil {
+		if command.Type == resolveConditionCommand && r.contested(command) {
 			last = index
 		}
 	}
@@ -276,6 +272,31 @@ func (command *workflowCommand) events() int {
 		events += 2 + len(attempt.Heartbeats)
 	}
 	return events
+}
+
+// contested says that something else can have ended the condition: its race or
+// group, or its time limit.
+func (r *workflowReplay) contested(end workflowCommand) bool {
+	if end.Sequence > len(r.steps) {
+		return false
+	}
+	step := r.steps[end.Sequence-1]
+	return step.selectionHistory != nil || step.parallelCondition.base != 0 || step.condition.Timeout != nil
+}
+
+// refusable says that the Server can refuse the command. No local activity runs
+// behind one before the Server has recorded it: the outcome would be lost with
+// the refusal, and the activity would run again on every try.
+func (r *workflowReplay) refusable(command workflowCommand) bool {
+	switch command.Type {
+	case localActivityCommand, versionMarkerCommand, cancelSelectionCommand:
+		return false
+	case resolveConditionCommand:
+		return r.contested(command)
+	case "record_side_effect":
+		return command.WorkflowStream != nil
+	}
+	return true
 }
 
 // recordPrefix has the Server record what this task did so far. The workflow
