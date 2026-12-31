@@ -23,11 +23,20 @@ func (r *Registration) failRefusedCompletion(ctx context.Context, path string, c
 	if refusal == nil {
 		return nil
 	}
-	return r.reportWorkflowTaskFailure(ctx, path, claim, workflowTaskFailure{
-		Type:    "WorkflowTaskCompletionRefused",
-		Message: fmt.Sprintf("The Server refused the workflow task's completion: %s (HTTP %d)", refusal.Code, refusal.StatusCode),
-		Reason:  workflowTaskCompletionRefused,
+	message := fmt.Sprintf("The Server refused the workflow task's completion: %s (HTTP %d)", refusal.Code, refusal.StatusCode)
+	if refusal.Detail != "" {
+		message += ": " + refusal.Detail // with the size and the limit, if there is one
+	}
+	report := r.reportWorkflowTaskFailure(ctx, path, claim, workflowTaskFailure{
+		Type: "WorkflowTaskCompletionRefused", Message: message, Reason: workflowTaskCompletionRefused,
 	})
+	// With local activities in the completion, the Server has recorded them and
+	// put the task back into its queue already.
+	var late *transport.Error
+	if errors.As(report, &late) && late.Code == "workflow_task_attempt_mismatch" {
+		return nil
+	}
+	return report
 }
 
 // refusedCompletion returns the refusal when the Server read the completion
