@@ -45,8 +45,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     couldn't report the result, so the activity ran again when its lease ended.
   - The heartbeats of a local activity may have 16 MB together. The one that exceeds this returns
     `ErrActivityHeartbeatTooLarge`.
-  - When the finished local activities of a workflow task have more than 2 MB together, the worker records them before
-    the workflow goes on. Before, the Server refused them all, and they ran again.
+  - A local activity can send any number of heartbeats. The Server takes 1,000 for all its attempts, and the 1,001st made
+    it fail for good. Now the newest one then takes the place of the attempt's last one.
+  - When a workflow task has done more than 2 MB that isn't recorded yet, or its steps make more than 1,000 events, the
+    worker records it before the next local activity runs, and goes on in the same task. Before, the Server refused it
+    all, and the local activities ran again. The Server writes at most 5,000 events at once by default.
   - A failure whose details are too large is reported without them, and the log says so.
   - An update whose encoded answer has more than 262,144 bytes fails with the type `UpdateResultTooLarge`, which was
     `GoUpdateResultTooLarge`. Before, the worker allowed 2 MB, which the Server doesn't take, and the run stood still.
@@ -56,10 +59,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - With external payload storage, the arguments of activities and the arguments and result of local activities go there
     too. In a scope or in `Parallel`, those of a local activity still have to fit inline. A side effect may have more than
     2 MB with storage.
-  - A local activity doesn't run if its arguments are too large.
+  - A local activity doesn't run if its arguments are too large. If they have to go to the storage, they are stored
+    before its code runs.
 - **If a payload can't be stored, everything that fits inline goes inline.** Before, a payload over the namespace's
   threshold waited for the storage, and a local activity in the same workflow task ran again and again meanwhile. If all
-  payloads of a request fit inline, storing them may take 5 seconds.
+  payloads of a request fit inline, storing them may take 5 seconds. What ran before a larger payload is recorded without
+  it, and no local activity starts until it is stored.
 - **Storage that is set up or comes back while a worker runs is used at once.** The worker read the namespace's policy only
   when it started. Now it reads it again before it refuses a value.
 - **A worker reads history pages of up to 128 MB.** With 16 MB, it couldn't go on with a run whose history had several

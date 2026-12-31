@@ -86,13 +86,14 @@ type localHeartbeat struct {
 // localHeartbeats collects one attempt's heartbeats. The attempt's
 // callback records them through RecordActivityHeartbeat.
 type localHeartbeats struct {
-	mu       sync.Mutex
-	active   bool
-	started  time.Time
-	last     time.Time
-	reports  []localHeartbeat
+	mu      sync.Mutex
+	active  bool
+	started time.Time
+	last    time.Time
+	reports []localHeartbeat
+	// capacity is what is left of maxLocalHeartbeats. After that, the newest
+	// heartbeat takes the place of the attempt's last one.
 	capacity int
-	overflow bool
 	maxBytes int
 	// room is what is left of total, for the heartbeats of all attempts.
 	room, total int
@@ -111,16 +112,20 @@ func (beats *localHeartbeats) record(progress ActivityProgress) error {
 	if !beats.active {
 		return errLocalAttemptClosed
 	}
-	if len(beats.reports) >= beats.capacity {
-		beats.overflow = true
-		return errors.New("local_activity_heartbeat_limit_exceeded: at most 1000 heartbeat reports per local activity")
+	now := time.Now()
+	kept, room := beats.reports, beats.room
+	if len(kept) >= beats.capacity {
+		if len(kept) == 0 { // Earlier attempts had them all.
+			beats.last = now
+			return nil
+		}
+		kept, room = kept[:len(kept)-1], room+len(kept[len(kept)-1].Details)
 	}
-	if len(details) > beats.room {
+	if len(details) > room {
 		return heartbeatTooLarge("all heartbeats of the local activity together exceed the limit", beats.total)
 	}
-	beats.room -= len(details)
-	now := time.Now()
-	beats.reports = append(beats.reports, localHeartbeat{ElapsedMS: now.Sub(beats.started).Milliseconds(), Details: details})
+	beats.room = room - len(details)
+	beats.reports = append(kept, localHeartbeat{ElapsedMS: now.Sub(beats.started).Milliseconds(), Details: details})
 	beats.last = now
 	return nil
 }
@@ -133,7 +138,7 @@ func (beats *localHeartbeats) lastBeat() time.Time {
 
 // close ends the attempt. A callback still running after its attempt timed
 // out records nothing more.
-func (beats *localHeartbeats) close() ([]localHeartbeat, bool) {
+func (beats *localHeartbeats) close() []localHeartbeat {
 	beats.mu.Lock()
 	defer beats.mu.Unlock()
 	beats.active = false
@@ -141,7 +146,7 @@ func (beats *localHeartbeats) close() ([]localHeartbeat, bool) {
 	if reports == nil {
 		reports = []localHeartbeat{}
 	}
-	return reports, beats.overflow
+	return reports
 }
 
 // workflowLease cancels a workflow task's context when its lease expires.
@@ -263,6 +268,17 @@ func (local *localActivities) run(name, arguments string, options workflowcontex
 	if err != nil {
 		return localOutcome{}, err
 	}
+	if len(arguments) > r.payloadLimits.payload() {
+		// Stored before the code runs, or the activity couldn't be recorded
+		// while the storage is away.
+		store := r.workflowPayloadStore(local.claim)
+		store.once = index > 0 // what the task did before is recorded first
+		placed, err := store.place(local.ctx, "the input of local activity "+strconv.Quote(name), *command.Arguments)
+		if err != nil {
+			return localOutcome{}, err
+		}
+		command.Arguments = &placed
+	}
 	policy := options.RetryPolicy
 	maxAttempts := 1
 	if policy != nil {
@@ -308,14 +324,8 @@ func (local *localActivities) run(name, arguments string, options workflowcontex
 				return localOutcome{}, errLocalCancelled
 			}
 		}
-		heartbeats, overflow := beats.close()
+		heartbeats := beats.close()
 		used, room = used+len(heartbeats), beats.room
-		if overflow {
-			result, timeoutKind = nil, ""
-			failed = &dw.ApplicationError{
-				Type: "LocalActivityHeartbeatLimit", Message: "local activity exceeded 1000 heartbeat reports", NonRetryable: true,
-			}
-		}
 		report := localAttemptReport{
 			AttemptID: attemptID, AttemptNumber: number,
 			DurationMS: time.Since(attemptStart).Milliseconds(), Heartbeats: heartbeats,
@@ -534,10 +544,11 @@ func (r *workflowReplay) callLocalActivity(name, arguments string, options workf
 		if r.settleConditions() {
 			return r.yield(nil)
 		}
-		if r.unrecorded > r.payloadLimits.payload() {
-			// Record what has run. The next task goes on from here, and no
-			// completion outgrows the Server's limit.
-			return r.yield(nil)
+		if large, err := r.unrecordedIsLarge(); err != nil {
+			r.fault = err
+			return r.fault
+		} else if large {
+			return r.recordPrefix()
 		}
 		defer r.watch.pause()()
 		if err := framelimit.CheckBlob(r.reader.codec.DecodeOptions, arguments); err != nil {
@@ -552,20 +563,14 @@ func (r *workflowReplay) callLocalActivity(name, arguments string, options workf
 		if errors.Is(err, errLocalCancelled) && len(r.prefix) != 0 {
 			// What the workflow did before is recorded first, so that the
 			// outcomes of earlier local activities aren't lost.
-			return r.yield(nil)
+			return r.recordPrefix()
 		}
 		if err != nil {
 			r.fault = err
 			return r.fault
 		}
-		outcome.command.source, outcome.command.read = source, r.inbox.completion()
+		outcome.command.source = source
 		r.prefix = append(r.prefix, outcome.command)
-		frame, err := json.Marshal(outcome.command)
-		if err != nil {
-			r.fault = err
-			return r.fault
-		}
-		r.unrecorded += len(frame)
 		if outcome.failure != nil {
 			return outcome.failure
 		}
