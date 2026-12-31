@@ -544,10 +544,6 @@ func (r *workflowReplay) callLocalActivity(name, arguments string, options workf
 			r.fault = &workflowcontext.UnencodableValue{Use: "the input of local activity " + strconv.Quote(name), Cause: err}
 			return r.fault
 		}
-		if limit := r.payloadLimits.payload(); len(arguments) > limit && !r.storage {
-			r.fault = &workflowPayloadTooLarge{part: "the input of local activity " + strconv.Quote(name), bytes: len(arguments), limit: limit}
-			return r.fault
-		}
 		outcome, err := r.local.run(name, arguments, options, len(r.prefix))
 		if errors.Is(err, errLocalCancelled) && len(r.prefix) != 0 {
 			// What the workflow did before is recorded first, so that the
