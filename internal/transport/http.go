@@ -408,7 +408,7 @@ func (c *HTTP) send(ctx context.Context, operation, method, path, header, versio
 		request.Header.Set(header, version)
 	}
 	if header == workerProtocolHeader {
-		c.capabilities.ask(request)
+		c.capabilities.ask(request, path)
 	}
 	for _, extra := range extras {
 		request.Header.Set(extra.Name, extra.Value)

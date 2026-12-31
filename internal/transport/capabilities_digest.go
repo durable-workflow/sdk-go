@@ -23,11 +23,11 @@ const (
 // capabilitiesDigest is the digest that the Server's last worker answer named.
 type capabilitiesDigest struct{ current atomic.Value }
 
-// ask sets the header of a worker request. A registration needs the full
+// ask sets the header of a worker request to path. A registration needs the full
 // capabilities, and so does a worker that knows no digest yet.
-func (d *capabilitiesDigest) ask(request *http.Request) {
+func (d *capabilitiesDigest) ask(request *http.Request, path string) {
 	digest, known := d.current.Load().(string)
-	if !known || request.URL.Path == registerPath {
+	if !known || path == registerPath {
 		digest = "none"
 	}
 	request.Header.Set(CapabilitiesDigestHeader, digest)

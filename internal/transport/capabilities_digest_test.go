@@ -9,7 +9,8 @@ import (
 )
 
 // The worker asks with the digest of the last answer, also after it changes,
-// and a registration always asks for the capabilities in full.
+// and a registration always asks for the capabilities in full, also when the
+// Server is behind a path of its own.
 func TestWorkerRequestsNameTheServersLastDigest(t *testing.T) {
 	const control = "X-Durable-Workflow-Control-Plane-Version"
 	current := "sha256:one"
@@ -30,7 +31,7 @@ func TestWorkerRequestsNameTheServersLastDigest(t *testing.T) {
 		})
 	}))
 	defer server.Close()
-	sdk, err := New(Config{Endpoint: server.URL, Plane: "worker"})
+	sdk, err := New(Config{Endpoint: server.URL + "/workflows", Plane: "worker"})
 	if err != nil {
 		t.Fatal(err)
 	}
