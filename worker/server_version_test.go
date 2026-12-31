@@ -21,18 +21,18 @@ const clusterInfo = `{"version":"` + minimumServerVersion + `"}`
 
 func TestServerVersionCheck(t *testing.T) {
 	const endpoint = "http://localhost:8080"
-	for _, version := range []string{minimumServerVersion, "3.82.1", "3.82.0-rc.1", "3.82.0+build.7", "3.90.0", "4.0.0", "0.0.0", "0.0.0-dev"} {
+	for _, version := range []string{minimumServerVersion, "3.83.1", "3.83.0-rc.1", "3.83.0+build.7", "3.90.0", "4.0.0", "0.0.0", "0.0.0-dev"} {
 		if err := checkServerVersion(endpoint, version); err != nil {
 			t.Errorf("%s: %v", version, err)
 		}
 	}
-	for _, version := range []string{"3.81.0", "3.81.9", "3.9.0", "2.99.0"} {
-		want := "this SDK needs Durable Workflow Server 3.82.0 or later, and the Server at http://localhost:8080 is " + version
+	for _, version := range []string{"3.82.0", "3.82.9", "3.9.0", "2.99.0"} {
+		want := "this SDK needs Durable Workflow Server 3.83.0 or later, and the Server at http://localhost:8080 is " + version
 		if err := checkServerVersion(endpoint, version); err == nil || err.Error() != want {
 			t.Errorf("%s: %v", version, err)
 		}
 	}
-	for _, version := range []string{"", "3.82", "v3.82.0", "latest", "3.82.x", "3.-82.0"} {
+	for _, version := range []string{"", "3.83", "v3.83.0", "latest", "3.83.x", "3.-83.0"} {
 		if err := checkServerVersion(endpoint, version); err == nil || !strings.HasSuffix(err.Error(), "didn't say which version it is") {
 			t.Errorf("%q: %v", version, err)
 		}
@@ -44,13 +44,13 @@ func TestWorkerDoesNotRegisterWithAnOlderServer(t *testing.T) {
 		if r.URL.Path != "/api/cluster/info" {
 			t.Errorf("unexpected request %s", r.URL.Path)
 		}
-		_, _ = fmt.Fprint(w, `{"version":"3.81.0"}`)
+		_, _ = fmt.Fprint(w, `{"version":"3.82.0"}`)
 	}))
 	defer server.Close()
 	var registry Registry
 	offerActivity(t, &registry)
 	registration, err := Register(t.Context(), &registry, Config{Endpoint: server.URL, WorkerID: "fixture-worker", TaskQueue: "queue"})
-	if registration != nil || err == nil || !strings.Contains(err.Error(), "or later, and the Server at "+server.URL+" is 3.81.0") {
+	if registration != nil || err == nil || !strings.Contains(err.Error(), "or later, and the Server at "+server.URL+" is 3.82.0") {
 		t.Fatalf("registration = %v, err = %v", registration, err)
 	}
 }

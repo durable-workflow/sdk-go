@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**This release needs Durable Workflow Server 3.83.0 or later.** Stop the workers, update the Server, then start the
+workers with this release. A worker doesn't start with an older Server and says which version it found:
+
+```text
+this SDK needs Durable Workflow Server 3.83.0 or later, and the Server at http://localhost:8080 is 3.82.0
+```
+
 ### Changed
 
 - **A workflow that waits for a signal its worker doesn't declare says so**
@@ -18,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A signal that doesn't fit no longer blocks its run** ([server#2331](https://github.com/durable-workflow/server/issues/2331)).
+  If a signal's arguments have the wrong number or type, or they can't be opened although the worker has the keys, every try
+  of the task failed, and the right signal afterwards didn't help. Now the Server withdraws the signal, and the run goes on as
+  if it hadn't come. The type in `worker.RegisterSignal` decides. The worker logs a warning with the signal's name and ID and
+  the reason, never the value. If a key is missing, the run waits, as before.
 - **A value that can't be encoded no longer ends a run** ([.github#1058](https://github.com/durable-workflow/.github/issues/1058)).
   If an input can't be encoded, a workflow that returned the error failed for good, and one that ignored it went on
   without the step. That is a mistake in the code, so now the workflow task fails with the reason `payload_encode_failed`,

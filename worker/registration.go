@@ -285,7 +285,6 @@ type Registration struct {
 
 	validationSlot    chan struct{}
 	validationRetired bool
-	protectedSignals  bool
 	protectedUpdates  bool
 
 	protectedQueries     bool
@@ -422,7 +421,6 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 	}
 	offered := discovery.WorkerProtocol.ServerCapabilities
 	protected := config.PayloadCodec.Protector != nil
-	protectedSignals := protected && len(declaration.SignalHandlers) != 0
 	protectedUpdates := protected && len(declaration.UpdateHandlers) != 0
 	protectedQueries := protected && len(declaration.QueryHandlers) != 0
 	// A workflow with payload protection refuses local activities itself.
@@ -504,21 +502,13 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 	if len(declaration.UpdateHandlers) > 0 {
 		request.Capabilities = append(request.Capabilities, "workflow_updates", "condition_wait_update_settlement")
 	}
-	if protectedSignals || protectedUpdates || len(declaration.UpdateValidators) > 0 {
+	if protectedUpdates || len(declaration.UpdateValidators) > 0 {
 		request.Capabilities = append(request.Capabilities, "update_validation_tasks")
 	}
 	if protectedUpdates {
 		request.Capabilities = append(request.Capabilities, protectedUpdateCapability)
 	}
-	if protectedSignals {
-		request.Capabilities = append(request.Capabilities, protectedSignalCapability)
-	}
 	for workflow, declaration := range request.WorkflowCommands {
-		if protectedSignals {
-			for _, name := range declaration.Signals {
-				declaration.SignalContracts = append(declaration.SignalContracts, goSignalContract(name))
-			}
-		}
 		// Every query gets a contract. The Server treats a workflow whose
 		// declared queries lack contracts as having no durable contract, and
 		// then admits its updates without running their validators.
@@ -654,7 +644,6 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		metrics:              config.Metrics,
 		payloadLimits:        discovery.Limits,
 		payloadCodec:         config.PayloadCodec,
-		protectedSignals:     protectedSignals,
 		protectedUpdates:     protectedUpdates,
 		protectedQueries:     protectedQueries,
 		workflowFingerprints: declaration.DefinitionFingerprints,

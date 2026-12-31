@@ -215,7 +215,6 @@ func registerCommand[C, In, Out any](
 
 type commandContract struct {
 	Signals          []string                   `json:"signals"`
-	SignalContracts  []protectedCommandContract `json:"signal_contracts,omitempty"`
 	Queries          []string                   `json:"queries"`
 	QueryContracts   []protectedCommandContract `json:"query_contracts,omitempty"`
 	Updates          []string                   `json:"updates"`
