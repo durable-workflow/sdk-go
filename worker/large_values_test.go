@@ -87,11 +87,11 @@ func TestAFailureLeavesOutTooLargeDetails(t *testing.T) {
 
 func TestALocalActivityWithTooLargeAReportFailsOnce(t *testing.T) {
 	for _, tc := range []struct {
-		name, kind string
-		run        func(context.Context) (string, error)
+		name, kind, says string
+		run              func(context.Context) (string, error)
 	}{
-		{"result", "ActivityResultTooLarge", func(context.Context) (string, error) { return large, nil }},
-		{"heartbeats", "ActivityCodecError", func(ctx context.Context) (string, error) {
+		{"result", "ActivityResultTooLarge", "limit of 2097152 bytes", func(context.Context) (string, error) { return large, nil }},
+		{"heartbeats", "ActivityCodecError", "together exceed the limit of 16777216 bytes", func(ctx context.Context) (string, error) {
 			// Each one fits, but together they may take half of a completion.
 			for range 32 {
 				if err := RecordActivityHeartbeat(ctx, ActivityProgress{Message: large[:1_000_000]}); err != nil {
@@ -112,6 +112,9 @@ func TestALocalActivityWithTooLargeAReportFailsOnce(t *testing.T) {
 					t.Errorf("error = %v", err)
 					return "", nil
 				}
+				if !strings.Contains(failed.Message, tc.says) {
+					t.Errorf("message = %q", failed.Message)
+				}
 				return failed.Type, nil
 			}, func(ctx context.Context, _ localInput) (string, error) {
 				runs++
@@ -131,20 +134,26 @@ func TestALocalActivityWithTooLargeAReportFailsOnce(t *testing.T) {
 // No request outgrows the Server's limit, however many local activities run.
 func TestLocalActivitiesAreRecordedInBetween(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		next func(workflow.Context) error
+		name   string
+		input  localInput
+		result string
+		next   func(workflow.Context) error
 	}{
-		{"before another", func(ctx workflow.Context) error {
+		{"for their arguments", localInput{Order: large[:1_000_000]}, "", func(ctx workflow.Context) error {
 			_, err := workflow.CallLocalActivity(ctx, localRef, localInput{})
 			return err
 		}},
-		{"before a scope", func(ctx workflow.Context) error {
+		{"before another", localInput{}, large[:1_000_000], func(ctx workflow.Context) error {
+			_, err := workflow.CallLocalActivity(ctx, localRef, localInput{})
+			return err
+		}},
+		{"before a scope", localInput{}, large[:1_000_000], func(ctx workflow.Context) error {
 			return workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
 				_, err := workflow.CallLocalActivity(ctx, localRef, localInput{})
 				return err
 			})
 		}},
-		{"before a group", func(ctx workflow.Context) error {
+		{"before a group", localInput{}, large[:1_000_000], func(ctx workflow.Context) error {
 			member := func(ctx workflow.Context) (string, error) {
 				return workflow.CallLocalActivity(ctx, localRef, localInput{})
 			}
@@ -156,14 +165,14 @@ func TestLocalActivitiesAreRecordedInBetween(t *testing.T) {
 			runs := 0
 			server, err := runLocalWorkflow(t, &localServer{}, func(ctx workflow.Context) (string, error) {
 				for range 2 {
-					if _, err := workflow.CallLocalActivity(ctx, localRef, localInput{}); err != nil {
+					if _, err := workflow.CallLocalActivity(ctx, localRef, tc.input); err != nil {
 						return "", err
 					}
 				}
 				return "", tc.next(ctx)
 			}, func(context.Context, localInput) (string, error) {
 				runs++
-				return large[:1_000_000], nil
+				return tc.result, nil
 			})
 			if err != nil {
 				t.Fatal(err)

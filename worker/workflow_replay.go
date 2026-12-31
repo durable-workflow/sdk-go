@@ -274,6 +274,7 @@ type workflowReplay struct {
 	cancelledSteps      int             // steps ended by stepAfterDelivery at cancelledStepsAt
 	cancelledStepsAt    int
 	payloadLimits       workerPayloadLimits
+	storage             bool // external payload storage is available
 	reader              replayPayloadReader
 	sideEffectBytes     int
 	unrecorded          int // bytes of the local activities that ran in this turn
@@ -340,6 +341,7 @@ type replayOptions struct {
 	watch          *workflowWatch
 	offline        bool
 	payloadLimits  workerPayloadLimits
+	storage        bool
 	behaviorFlags  *replayBehaviorFlags
 	updateHandlers map[string]registeredHandler[workflow.Context]
 	signalHandlers map[string]registeredHandler[workflow.Context]
@@ -387,7 +389,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		taskContext: ctx, steps: steps, now: start, historySize: len(history),
 		yielded: make(chan *workflowCommand), unwind: make(chan struct{}),
 		watch: options.watch, offline: options.offline, observing: options.observeContext,
-		payloadLimits: options.payloadLimits, reader: options.reader,
+		payloadLimits: options.payloadLimits, storage: options.storage, reader: options.reader,
 		behaviorFlags:  options.behaviorFlags,
 		updateHandlers: options.updateHandlers, signalHandlers: options.signalHandlers,
 		messages: recorded.log.messages, undelivered: recorded.log.undelivered(),

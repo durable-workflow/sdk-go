@@ -388,7 +388,7 @@ func (r *Registration) claimReplayOptions(claim *workflowClaim, history workflow
 	}
 	budget := claim.historyBudgetClaim.record(claim.LastSequence)
 	options := replayOptions{
-		payloadLimits: r.payloadLimits, behaviorFlags: flags,
+		payloadLimits: r.payloadLimits, storage: r.payloadStorage.AvailableFor(r.namespace), behaviorFlags: flags,
 		updateHandlers: r.updates[claim.Type], runID: claim.RunID, taskID: claim.TaskID, taskStarted: claim.Started,
 		identity:       workflowcontext.Identity{WorkflowID: claim.WorkflowID, RunID: claim.RunID},
 		signalHandlers: r.signals[claim.Type],

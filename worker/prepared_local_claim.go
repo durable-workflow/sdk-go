@@ -401,7 +401,7 @@ type preparedHeartbeats struct {
 
 func (beats *preparedHeartbeats) record(ctx context.Context, progress ActivityProgress) error {
 	if len(progress.Details) > beats.maxBytes || len(progress.Message) > beats.maxBytes || len(progress.Unit) > beats.maxBytes {
-		return heartbeatTooLarge(beats.maxBytes)
+		return heartbeatTooLarge(ErrActivityHeartbeatTooLarge.Error(), beats.maxBytes)
 	}
 	body := struct {
 		workflowFence

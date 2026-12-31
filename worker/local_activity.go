@@ -83,20 +83,6 @@ type localHeartbeat struct {
 	Details   json.RawMessage `json:"details,omitempty"`
 }
 
-// localBytes is about the size of a local activity's record.
-func (command *workflowCommand) localBytes() int {
-	size := 0
-	if command.Result != nil {
-		size = len(command.Result.Blob)
-	}
-	for _, attempt := range command.Attempts {
-		for _, beat := range attempt.Heartbeats {
-			size += len(beat.Details)
-		}
-	}
-	return size
-}
-
 // localHeartbeats collects one attempt's heartbeats. The attempt's
 // callback records them through RecordActivityHeartbeat.
 type localHeartbeats struct {
@@ -108,8 +94,8 @@ type localHeartbeats struct {
 	capacity int
 	overflow bool
 	maxBytes int
-	// room is how many bytes the heartbeats of this activity may still add.
-	room int
+	// room is what is left of total, for the heartbeats of all attempts.
+	room, total int
 }
 
 func (beats *localHeartbeats) record(progress ActivityProgress) error {
@@ -118,7 +104,7 @@ func (beats *localHeartbeats) record(progress ActivityProgress) error {
 		return err
 	}
 	if len(details) > beats.maxBytes {
-		return heartbeatTooLarge(beats.maxBytes)
+		return heartbeatTooLarge(ErrActivityHeartbeatTooLarge.Error(), beats.maxBytes)
 	}
 	beats.mu.Lock()
 	defer beats.mu.Unlock()
@@ -130,7 +116,7 @@ func (beats *localHeartbeats) record(progress ActivityProgress) error {
 		return errors.New("local_activity_heartbeat_limit_exceeded: at most 1000 heartbeat reports per local activity")
 	}
 	if len(details) > beats.room {
-		return heartbeatTooLarge(beats.maxBytes)
+		return heartbeatTooLarge("all heartbeats of the local activity together exceed the limit", beats.total)
 	}
 	beats.room -= len(details)
 	now := time.Now()
@@ -287,7 +273,8 @@ func (local *localActivities) run(name, arguments string, options workflowcontex
 	if options.ScheduleToClose > 0 {
 		total = started.Add(time.Duration(options.ScheduleToClose) * time.Second)
 	}
-	used, room := 0, r.payloadLimits.completion()/2
+	budget := r.payloadLimits.completion() / 2
+	used, room := 0, budget
 	for number := 1; ; number++ {
 		if err := local.renew(); err != nil {
 			return localOutcome{}, err
@@ -298,7 +285,7 @@ func (local *localActivities) run(name, arguments string, options workflowcontex
 		attemptStart := time.Now()
 		beats := &localHeartbeats{
 			active: true, started: attemptStart, last: attemptStart,
-			capacity: maxLocalHeartbeats - used, maxBytes: r.payloadLimits.payload(), room: room,
+			capacity: maxLocalHeartbeats - used, maxBytes: r.payloadLimits.payload(), room: room, total: budget,
 		}
 		attemptID := localAttemptID(local.claim.TaskID, local.claim.Attempt, index, number)
 		var result []byte
@@ -557,6 +544,10 @@ func (r *workflowReplay) callLocalActivity(name, arguments string, options workf
 			r.fault = &workflowcontext.UnencodableValue{Use: "the input of local activity " + strconv.Quote(name), Cause: err}
 			return r.fault
 		}
+		if limit := r.payloadLimits.payload(); len(arguments) > limit && !r.storage {
+			r.fault = &workflowPayloadTooLarge{part: "the input of local activity " + strconv.Quote(name), bytes: len(arguments), limit: limit}
+			return r.fault
+		}
 		outcome, err := r.local.run(name, arguments, options, len(r.prefix))
 		if errors.Is(err, errLocalCancelled) && len(r.prefix) != 0 {
 			// What the workflow did before is recorded first, so that the
@@ -569,7 +560,12 @@ func (r *workflowReplay) callLocalActivity(name, arguments string, options workf
 		}
 		outcome.command.source, outcome.command.read = source, r.inbox.completion()
 		r.prefix = append(r.prefix, outcome.command)
-		r.unrecorded += outcome.command.localBytes()
+		frame, err := json.Marshal(outcome.command)
+		if err != nil {
+			r.fault = err
+			return r.fault
+		}
+		r.unrecorded += len(frame)
 		if outcome.failure != nil {
 			return outcome.failure
 		}
