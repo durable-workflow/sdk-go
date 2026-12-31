@@ -86,7 +86,7 @@ func TestUpsertSearchAttributesRefusesWhatTheServerRefuses(t *testing.T) {
 		"none":           nil,
 		"untyped":        {{key: "Stage"}},
 		"integer key":    {SearchAttributeInt("7", 1)},
-		"invalid key":    {SearchAttributeInt("a/b", 1)},
+		"key with a dot": {SearchAttributeInt("a.b", 1)},
 		"repeated key":   {SearchAttributeInt("A", 1), RemoveSearchAttribute("A")},
 		"infinite":       {SearchAttributeFloat("A", math.Inf(1))},
 		"not a number":   {SearchAttributeFloat("A", math.NaN())},

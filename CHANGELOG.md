@@ -20,16 +20,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   limit of one payload** if the namespace has external payload storage. The worker stores them there, like results. Before,
   the workflow task failed on every try
   ([server#2341](https://github.com/durable-workflow/server/issues/2341)).
-- **A condition that a workflow awaits has to be in the run's history, also if it already holds.** Replay used to
-  skip such a wait if it wasn't there, so a workflow with a new `AwaitCondition` went on in an old run without a word.
-  Now it's a mismatch, as for every other step. Put a new wait behind `workflow.Patched`.
+- **`worker.ReplayExport` compares only the type of a failed run's failure**, as the other SDKs do. Its message, its details
+  and whether it can be retried may differ.
+- **`worker.ReplayExport` replays a run that continued as new.** It checks that the workflow still does. To compare what the
+  next run got, use `worker.ReplayContinuation`.
 - **A search attribute's text is sent as it is, and never without the spaces around it to make it fit.**
 
 ### Fixed
 
-- **A search attribute's text that is too long gives an error in the workflow.** The limits are 2,048 bytes for a string
-  and 255 bytes for a keyword. The SDK counted characters, and let a keyword have 2,048 of them, so the Server refused
-  the workflow task on every try.
+- **A new `AwaitCondition` in an old run is a mismatch, also if the condition already holds.** Replay skipped such a wait
+  if history didn't have it, so the changed workflow went on without a word. Put a new wait behind `workflow.Patched`.
+- **A search attribute that the Server can't take gives an error in the workflow.** Before, the Server refused the
+  workflow task on every try. A string has at most 2,048 bytes and a keyword 255; the SDK counted characters, and let a
+  keyword have 2,048 of them. A key begins with a letter and has only letters, digits and `_`; the SDK also let `.`, `:`,
+  `-` and a digit at the beginning through.
 
 ## [1.34.0] - 2026-12-31
 

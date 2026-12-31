@@ -264,6 +264,7 @@ type workflowReplay struct {
 	unwind           chan struct{}
 	watch            *workflowWatch
 	offline          bool
+	decided          bool
 	observing        bool
 	undelivered      map[string]bool // signals received and not yet applied
 	observedRequest  int             // the pending request for the run's cancellation
@@ -332,9 +333,12 @@ type workflowReplay struct {
 }
 
 type replayOptions struct {
-	logger         *slog.Logger
-	watch          *workflowWatch
-	offline        bool
+	logger  *slog.Logger
+	watch   *workflowWatch
+	offline bool
+	// decided is set for a run that ended by its workflow's own decision, so
+	// history has every step before it.
+	decided        bool
 	payloadLimits  workerPayloadLimits
 	stores         func(ctx context.Context, part string, size int) (bool, error)
 	updateHandlers map[string]registeredHandler[workflow.Context]
@@ -383,7 +387,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 	r := workflowReplay{
 		taskContext: ctx, steps: steps, now: start, historySize: len(history),
 		yielded: make(chan *workflowCommand), unwind: make(chan struct{}),
-		watch: options.watch, offline: options.offline, observing: options.observeContext,
+		watch: options.watch, offline: options.offline, decided: options.decided, observing: options.observeContext,
 		payloadLimits: options.payloadLimits, stores: options.stores, reader: options.reader,
 		updateHandlers: options.updateHandlers, signalHandlers: options.signalHandlers,
 		messages: recorded.log.messages, undelivered: recorded.log.undelivered(),

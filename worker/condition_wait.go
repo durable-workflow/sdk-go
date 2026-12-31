@@ -159,6 +159,11 @@ func (r *workflowReplay) conditionHolds(wait *conditionWait, scope string) (bool
 	if r.cursor < len(r.steps) {
 		return false, r.wrongCondition(wait)
 	}
+	if r.decided {
+		r.fault = shapeMismatch(r.cursor+1, "condition wait", "end of the run", "recorded_command_mismatch",
+			"workflow authored a condition wait that history doesn't have", wait.source)
+		return false, r.fault
+	}
 	if r.offline || r.observing {
 		return true, nil
 	}

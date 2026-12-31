@@ -14,7 +14,7 @@ import (
 
 var (
 	memoKeyPattern            = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,64}$`)
-	searchAttributeKeyPattern = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,64}$`)
+	searchAttributeKeyPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,63}$`)
 	integerKeyPattern         = regexp.MustCompile(`^-?[0-9]+$`)
 )
 
@@ -206,11 +206,10 @@ func avroSize(value avro.Value) (int, error) {
 // "search_attribute_value_mismatch" or "search_attribute_type_mismatch"
 // when the workflow authors a different change at that point.
 //
-// Keys are 1 to 64 letters, digits, ".", "_", ":" and "-", and not an
-// integer, and each key appears once. A string or keyword is at most 2,048
-// characters and a list item at most 255, after trimming, and the
-// constructors record an error for a longer value that UpsertSearchAttributes
-// returns. A run holds at most 100 attributes and 65,536 bytes of them, and
+// Keys are 1 to 64 letters, digits or "_", begin with a letter, and each key
+// appears once. A string is at most 2,048 bytes, and a keyword or a list item
+// at most 255. The constructors record an error for a longer value that
+// UpsertSearchAttributes returns. A run holds at most 100 attributes and 65,536 bytes of them, and
 // the Server refuses values that its registered attribute types or its
 // configured byte limits don't accept.
 func UpsertSearchAttributes(ctx Context, updates ...SearchAttributeUpdate) error {
@@ -224,8 +223,8 @@ func UpsertSearchAttributes(ctx Context, updates ...SearchAttributeUpdate) error
 	attributes := make(map[string]any, len(updates))
 	types := make(map[string]string, len(updates))
 	for _, update := range updates {
-		if !searchAttributeKeyPattern.MatchString(update.key) || integerKeyPattern.MatchString(update.key) {
-			return fmt.Errorf("search attribute key %q must be 1 to 64 letters, digits, \".\", \"_\", \":\" or \"-\", and not an integer", update.key)
+		if !searchAttributeKeyPattern.MatchString(update.key) {
+			return fmt.Errorf("search attribute key %q must be 1 to 64 letters, digits or \"_\", and begin with a letter", update.key)
 		}
 		if update.kind == "" && !update.removal {
 			return fmt.Errorf("search attribute %q needs a typed update", update.key)

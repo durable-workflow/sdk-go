@@ -337,8 +337,7 @@ func TestInProcessExecutionExportsClassifiedWorkflowFailure(t *testing.T) {
 		err  error
 		wait bool
 	}{
-		{"changed retry decision", classified, true},
-		{"changed details", &dw.ApplicationError{Type: classified.Type, Message: classified.Message, NonRetryable: true, Details: map[string]int64{"balance": 8}}, true},
+		{"changed type", &dw.ApplicationError{Type: "fixture.refused", Message: classified.Message, NonRetryable: true, Details: classified.Details}, true},
 		{"different terminal outcome", nil, true},
 		{"unconsumed timer", outcome, false},
 	} {
@@ -400,8 +399,7 @@ func TestInProcessExecutionExportsUnclassifiedWorkflowFailure(t *testing.T) {
 		name string
 		err  error
 	}{
-		{"changed text", errors.New("fixture inventory moved")},
-		{"classified instead", &dw.ApplicationError{Type: "GoWorkflowFailure", Message: returned.Error(), NonRetryable: true}},
+		{"classified instead", &dw.ApplicationError{Type: "fixture.moved", Message: returned.Error()}},
 		{"completed instead", nil},
 	} {
 		t.Run(control.name, func(t *testing.T) {

@@ -373,6 +373,7 @@ func replayDecodedExport(ctx context.Context, registry *Registry, options []Repl
 	}
 	replayed, _ := runWorkflowReplay(execution, history, startedAt, input, handler, replayOptions{
 		offline:        true,
+		decided:        !serverClosed && recordedCancellation == nil,
 		updateHandlers: declaration.UpdateHandlers[bundle.Workflow.Type],
 		signalHandlers: declaration.SignalHandlers[bundle.Workflow.Type],
 		reader:         reader,

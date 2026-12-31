@@ -25,6 +25,10 @@ func TestReplayExportComparesHowARunEnded(t *testing.T) {
 	}
 	continues := func(ctx workflow.Context) (string, error) { return "", workflow.ContinueAsNew(ctx, struct{}{}) }
 	waits := func(ctx workflow.Context) (string, error) { return "done", workflow.Sleep(ctx, time.Second) }
+	holds := func(ctx workflow.Context) (string, error) {
+		_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "true", Revision: "v1"}, func() bool { return true })
+		return "done", err
+	}
 	for name, test := range map[string]struct {
 		file    string
 		now     func(workflow.Context) (string, error)
@@ -36,6 +40,7 @@ func TestReplayExportComparesHowARunEnded(t *testing.T) {
 		"continue":                    {"continue", continues, false},
 		"another result":              {"complete", returns("changed"), true},
 		"a timer before the end":      {"complete", waits, true},
+		"a condition that holds":      {"complete", holds, true},
 		"a failure, not a result":     {"complete", fails("Refused", "not today"), true},
 		"another failure":             {"fail", fails("Declined", "not today"), true},
 		"a result, not a failure":     {"fail", returns("done"), true},

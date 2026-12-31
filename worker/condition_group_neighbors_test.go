@@ -55,6 +55,10 @@ func awaitBesideGroup(ctx workflow.Context, input besideGroupInput) ([]bool, err
 	results = append(results, members...)
 	if after != 0 {
 		for want := after; want < after+2; want++ {
+			if want > after && count >= want { // The recorded runs don't have a wait that already held.
+				results = append(results, true)
+				continue
+			}
 			if err := add(atLeast(want)(ctx)); err != nil {
 				return nil, err
 			}

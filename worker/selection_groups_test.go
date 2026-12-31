@@ -112,8 +112,7 @@ func selectGroupsRegistry(t *testing.T, swap bool) *Registry {
 				return "", err
 			}
 			state := ctx.Value(selectGroupsStateKey{}).(*selectGroupsState)
-			ok, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "after", Revision: "v1"}, func() bool { return state.approved })
-			return fmt.Sprintf("%s; then %t", picked, ok), err
+			return fmt.Sprintf("%s; then %t", picked, state.approved), nil
 		},
 		"condition-timeout": func(ctx workflow.Context) (string, error) {
 			return pick(ctx, group("slow", "slow"), approved(ctx, 3*time.Second))
