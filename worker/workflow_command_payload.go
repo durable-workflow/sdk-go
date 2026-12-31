@@ -112,13 +112,9 @@ func (r *Registration) offloadsWorkflowResult(kind string, result *avroEnvelope)
 	if r.payloadCodec.Protector == nil && !r.storesUnprotectedResult(kind) {
 		return false
 	}
-	if result == nil || !r.payloadStorage.AvailableFor(r.namespace) || storage.ThresholdBytes == nil || *storage.ThresholdBytes < 0 {
-		return false
-	}
-	// A local activity has run already. If the storage is away for too long,
-	// it runs again, so a result that fits doesn't depend on the storage.
-	overThreshold := kind != localActivityCommand && int64(len(result.Blob)) > *storage.ThresholdBytes
-	return overThreshold || len(result.Blob) > r.payloadLimits.payload()
+	return result != nil && r.payloadStorage.AvailableFor(r.namespace) &&
+		storage.ThresholdBytes != nil && *storage.ThresholdBytes >= 0 &&
+		(int64(len(result.Blob)) > *storage.ThresholdBytes || len(result.Blob) > r.payloadLimits.payload())
 }
 
 // storesUnprotectedResult reports whether the Server stores an unprotected

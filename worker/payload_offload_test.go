@@ -128,7 +128,7 @@ func TestUnprotectedWorkflowResultsAreOffloadedAboveTheThreshold(t *testing.T) {
 		"complete_update":    true,
 		"record_side_effect": true,
 		"schedule_activity":  false,
-		localActivityCommand: false, // it fits inline
+		localActivityCommand: true,
 	} {
 		if got := r.offloadsWorkflowResult(kind, large); got != want {
 			t.Errorf("offloads %s = %t, want %t", kind, got, want)
@@ -136,9 +136,5 @@ func TestUnprotectedWorkflowResultsAreOffloadedAboveTheThreshold(t *testing.T) {
 		if r.offloadsWorkflowResult(kind, small) {
 			t.Errorf("%s at or below the threshold is offloaded", kind)
 		}
-	}
-	r.payloadLimits.PayloadBytes = len(large.Blob) - 1
-	if !r.offloadsWorkflowResult(localActivityCommand, large) {
-		t.Error("a local activity's result above the inline limit isn't offloaded")
 	}
 }
