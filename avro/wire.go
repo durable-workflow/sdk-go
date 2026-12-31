@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"math"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -127,6 +128,17 @@ func DecodeBlob(blob string) (Value, error) {
 // DecodeValue decodes one single-object frame as the package DecodeValue
 // does, within o's limits.
 func (o DecodeOptions) DecodeValue(frame []byte) (Value, error) {
+	return o.read(frame, false)
+}
+
+// CheckValue returns the error that [DecodeOptions.DecodeValue] would return
+// for the frame. It builds no Value, so it takes little time and memory.
+func (o DecodeOptions) CheckValue(frame []byte) error {
+	_, err := o.read(frame, true)
+	return err
+}
+
+func (o DecodeOptions) read(frame []byte, check bool) (Value, error) {
 	if len(frame) < frameHeaderLen || frame[0] != singleObjectMagic[0] || frame[1] != singleObjectMagic[1] {
 		return Value{}, framingError("expected Avro single-object magic c301")
 	}
@@ -138,7 +150,7 @@ func (o DecodeOptions) DecodeValue(frame []byte) (Value, error) {
 	default:
 		return Value{}, newError(CodeUnsupportedPayloadSchema, "", "unknown CRC-64-AVRO fingerprint %x", fingerprint[:])
 	}
-	d := decoder{data: frame[frameHeaderLen:], maxValues: o.maxValues(), maxDepth: o.maxDepth()}
+	d := decoder{data: frame[frameHeaderLen:], maxValues: o.maxValues(), maxDepth: o.maxDepth(), check: check}
 	v, err := d.value(0)
 	if err != nil {
 		return Value{}, err
@@ -152,18 +164,28 @@ func (o DecodeOptions) DecodeValue(frame []byte) (Value, error) {
 // DecodeBlob decodes the strict standard base64 text of a single-object
 // frame as the package DecodeBlob does, within o's limits.
 func (o DecodeOptions) DecodeBlob(blob string) (Value, error) {
+	frame, err := BlobFrame(blob)
+	if err != nil {
+		return Value{}, err
+	}
+	return o.DecodeValue(frame)
+}
+
+// BlobFrame returns the bytes of a payload envelope's blob, which is strict
+// standard base64 text. It doesn't look at the frame in them.
+func BlobFrame(blob string) ([]byte, error) {
 	if blob == "" {
-		return Value{}, framingError("Avro payload is empty")
+		return nil, framingError("Avro payload is empty")
 	}
 	frame, err := base64.StdEncoding.Strict().DecodeString(blob)
 	if err != nil {
-		return Value{}, framingError("payload blob is not strict base64 Avro single-object bytes: %v", err)
+		return nil, framingError("payload blob is not strict base64 Avro single-object bytes: %v", err)
 	}
 	// Strict decoding still skips line breaks; a blob is only the canonical text.
-	if base64.StdEncoding.EncodeToString(frame) != blob {
-		return Value{}, framingError("payload blob is not canonical base64 Avro single-object bytes")
+	if strings.ContainsAny(blob, "\r\n") {
+		return nil, framingError("payload blob is not canonical base64 Avro single-object bytes")
 	}
-	return o.DecodeValue(frame)
+	return frame, nil
 }
 
 // Unmarshal decodes a single-object frame within o's limits into the Go
@@ -185,6 +207,8 @@ type decoder struct {
 	values    int
 	maxValues int
 	maxDepth  int
+	// check reads the datum without keeping any of it.
+	check bool
 }
 
 var errTruncated = framingError("truncated Avro Value datum")
@@ -325,7 +349,10 @@ func (d *decoder) value(depth int) (Value, error) {
 		if err != nil {
 			return Value{}, err
 		}
-		v := Value{kind: KindBytes, text: string(d.data[d.pos : d.pos+n])}
+		v := Value{kind: KindBytes}
+		if !d.check {
+			v.text = string(d.data[d.pos : d.pos+n])
+		}
 		d.pos += n
 		return v, nil
 	case branchString:
@@ -348,12 +375,15 @@ func (d *decoder) text() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	s := string(d.data[d.pos : d.pos+n])
+	text := d.data[d.pos : d.pos+n]
 	d.pos += n
-	if !utf8.ValidString(s) {
+	if !utf8.Valid(text) {
 		return "", framingError("Avro Value string is not valid UTF-8")
 	}
-	return s, nil
+	if d.check {
+		return "", nil
+	}
+	return string(text), nil
 }
 
 func (d *decoder) array(depth int) (Value, error) {
@@ -375,7 +405,9 @@ func (d *decoder) array(depth int) (Value, error) {
 			if err != nil {
 				return Value{}, err
 			}
-			items = append(items, item)
+			if !d.check {
+				items = append(items, item)
+			}
 		}
 		if err := d.endBlock(start, size); err != nil {
 			return Value{}, err
@@ -409,6 +441,9 @@ func (d *decoder) mapValue(depth int) (Value, error) {
 			item, err := d.value(depth + 1)
 			if err != nil {
 				return Value{}, err
+			}
+			if d.check {
+				continue
 			}
 			// A repeated key keeps its last value, as the other SDKs'
 			// Avro readers do.

@@ -14,7 +14,7 @@ import (
 )
 
 type sideEffectStep struct {
-	result   avro.Value
+	result   recordedValue
 	sequence int
 }
 
@@ -22,7 +22,7 @@ func recordedSideEffect(ctx context.Context, event historyEvent, result json.Raw
 	if event.Recorded.IsZero() {
 		return replayStep{}, errors.New("side-effect history has no recording time")
 	}
-	value, err := reader.readEnvelope(ctx, payload.SideEffectResult, result)
+	value, err := reader.recordEnvelope(ctx, payload.SideEffectResult, result)
 	if err != nil {
 		return replayStep{}, &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence, cause: err}
 	}

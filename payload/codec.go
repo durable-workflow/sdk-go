@@ -2,6 +2,7 @@
 package payload
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -147,43 +148,78 @@ func (codec Codec) seal(ctx Context, frame []byte) (string, error) {
 
 // Decode reads at the same boundary used to encode the value.
 func (codec Codec) Decode(ctx Context, blob string) (avro.Value, error) {
-	if codec.Protector == nil {
-		return codec.DecodeOptions.DecodeBlob(blob)
-	}
-	if !ctx.valid() {
-		return avro.Value{}, ErrInvalidContext
-	}
-	frame, err := base64.StdEncoding.Strict().DecodeString(blob)
-	if err != nil {
-		return avro.Value{}, &avro.Error{Code: avro.CodeInvalidPayloadFraming, Message: "invalid base64 Avro frame"}
-	}
-	if !avro.IsProtectedValue(frame) {
-		if base64.StdEncoding.EncodeToString(frame) != blob {
-			return avro.Value{}, &avro.Error{Code: avro.CodeInvalidPayloadFraming, Message: "non-canonical base64 Avro frame"}
-		}
-		plain, err := codec.DecodeOptions.DecodeValue(frame)
-		if err == nil && !codec.AllowPlainRead {
-			return avro.Value{}, ErrProtectionRequired
-		}
-		return plain, err
-	}
-	if base64.StdEncoding.EncodeToString(frame) != blob {
-		return avro.Value{}, &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported, Message: "protected frame requires canonical base64"}
-	}
-	protected, err := avro.DecodeProtectedValue(frame)
+	var value avro.Value
+	err := codec.open(ctx, blob, func(frame []byte) (err error) {
+		value, err = codec.DecodeOptions.DecodeValue(frame)
+		return err
+	})
 	if err != nil {
 		return avro.Value{}, err
 	}
+	return value, nil
+}
+
+// Open returns the plain frame of a value that Decode can read, and otherwise
+// Decode's error. It builds no Value. DecodeOptions.DecodeValue reads the frame.
+func (codec Codec) Open(ctx Context, blob string) ([]byte, error) {
+	var opened []byte
+	err := codec.open(ctx, blob, func(frame []byte) error {
+		opened = frame
+		if codec.Protector != nil {
+			// The Protector may use its buffer again.
+			opened = bytes.Clone(frame)
+		}
+		return codec.DecodeOptions.CheckValue(frame)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return opened, nil
+}
+
+func (codec Codec) open(ctx Context, blob string, read func(frame []byte) error) error {
+	if codec.Protector == nil {
+		frame, err := avro.BlobFrame(blob)
+		if err != nil {
+			return err
+		}
+		return read(frame)
+	}
+	if !ctx.valid() {
+		return ErrInvalidContext
+	}
+	frame, err := base64.StdEncoding.Strict().DecodeString(blob)
+	if err != nil {
+		return &avro.Error{Code: avro.CodeInvalidPayloadFraming, Message: "invalid base64 Avro frame"}
+	}
+	if !avro.IsProtectedValue(frame) {
+		if base64.StdEncoding.EncodeToString(frame) != blob {
+			return &avro.Error{Code: avro.CodeInvalidPayloadFraming, Message: "non-canonical base64 Avro frame"}
+		}
+		if err := read(frame); err != nil {
+			return err
+		}
+		if !codec.AllowPlainRead {
+			return ErrProtectionRequired
+		}
+		return nil
+	}
+	if base64.StdEncoding.EncodeToString(frame) != blob {
+		return &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported, Message: "protected frame requires canonical base64"}
+	}
+	protected, err := avro.DecodeProtectedValue(frame)
+	if err != nil {
+		return err
+	}
 	plaintext, err := codec.Protector.Open(ctx, protected)
 	if errors.Is(err, ErrKeyUnavailable) {
-		return avro.Value{}, ErrKeyUnavailable
+		return ErrKeyUnavailable
 	}
 	if err != nil {
-		return avro.Value{}, ErrAuthenticationFailed
+		return ErrAuthenticationFailed
 	}
-	value, err := codec.DecodeOptions.DecodeValue(plaintext)
-	if err != nil {
-		return avro.Value{}, ErrPlaintextInvalid
+	if read(plaintext) != nil {
+		return ErrPlaintextInvalid
 	}
-	return value, nil
+	return nil
 }

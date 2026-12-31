@@ -6,11 +6,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.33.0] - 2026-12-31
+
 ### Fixed
 
+- **A worker could run out of memory with many large results in one run**
+  ([#647](https://github.com/durable-workflow/sdk-go/issues/647)). It decoded every recorded result at the start of each
+  workflow task and kept them all until its end. With results of 1.6 MB, fewer than 90 were enough to use up 2 GB. The
+  worker now decodes a value when the workflow reads it. The same holds for the results of local activities, child
+  workflows, side effects and Nexus operations, for signals, and for the members of a group.
 - **Values with 1,024 nested arrays and maps can be encoded, also as `map[string]any` and `[]any`.** Before, each `any`
   and each pointer around a value counted as a level too, so such values ended at 512, and a workflow task with a deeper
   one failed.
+
+### Added
+
+- `payload.Codec.Open` returns the plain Avro frame of a payload after the same checks as `Decode`, without building the
+  value. `avro.DecodeOptions.CheckValue` checks a frame the same way, and `avro.BlobFrame` returns the frame of a
+  payload's text.
 
 ## [1.32.0] - 2026-12-31
 

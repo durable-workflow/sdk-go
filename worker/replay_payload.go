@@ -173,22 +173,46 @@ func (r replayPayloadReader) readEnvelope(ctx context.Context, boundary payload.
 }
 
 func (r replayPayloadReader) openEnvelope(ctx context.Context, boundary payload.Boundary, envelope replayEnvelope) (avro.Value, string, error) {
-	blob := envelope.blob
+	return openPayload(ctx, r, envelope, func(blob string) (avro.Value, error) { return r.read(boundary, blob) })
+}
+
+// recordEnvelope is readEnvelope for a value that the workflow reads later.
+func (r replayPayloadReader) recordEnvelope(ctx context.Context, boundary payload.Boundary, raw json.RawMessage) (recordedValue, error) {
+	envelope, err := parseReplayEnvelope(raw)
+	if err != nil {
+		return recordedValue{}, err
+	}
+	recorded, _, err := r.recordPayload(ctx, boundary, envelope)
+	return recorded, err
+}
+
+// recordPayload is openEnvelope for a value that the workflow reads later.
+func (r replayPayloadReader) recordPayload(ctx context.Context, boundary payload.Boundary, envelope replayEnvelope) (recordedValue, string, error) {
+	return openPayload(ctx, r, envelope, func(blob string) (recordedValue, error) {
+		frame, err := r.codec.Open(payload.Context{Namespace: r.namespace, Boundary: boundary}, blob)
+		return recordedValue{frame: frame, limits: r.codec.DecodeOptions}, err
+	})
+}
+
+// openPayload reads a payload from its envelope or from external storage, and
+// returns its blob too.
+func openPayload[T any](ctx context.Context, r replayPayloadReader, envelope replayEnvelope, read func(blob string) (T, error)) (T, string, error) {
+	var none T
 	if envelope.reference.ID == "" {
-		value, err := r.read(boundary, blob)
-		return value, blob, err
+		value, err := read(envelope.blob)
+		return value, envelope.blob, err
 	}
 	if r.fetchExternal == nil {
-		return avro.Value{}, "", &payloadReferenceReadError{cause: errors.New("external_payload_unsupported")}
+		return none, "", &payloadReferenceReadError{cause: errors.New("external_payload_unsupported")}
 	}
 	body, err := r.fetchExternal(ctx, envelope.reference)
 	if err != nil {
-		return avro.Value{}, "", &payloadReferenceReadError{cause: err}
+		return none, "", &payloadReferenceReadError{cause: err}
 	}
-	blob = string(body)
-	value, err := r.read(boundary, blob)
+	blob := string(body)
+	value, err := read(blob)
 	if err != nil {
-		return avro.Value{}, "", &payloadReferenceReadError{cause: err}
+		return none, "", &payloadReferenceReadError{cause: err}
 	}
 	return value, blob, nil
 }

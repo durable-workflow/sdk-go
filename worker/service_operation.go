@@ -82,7 +82,7 @@ type serviceCallStep struct {
 	endpoint  string
 	service   string
 	operation string
-	request   avro.Value
+	request   recordedValue
 	namespace string
 	caller    string
 	mode      string
@@ -91,7 +91,7 @@ type serviceCallStep struct {
 	// event is also the call's outcome.
 	admittedAt     int
 	outcome        workflowcontext.ServiceOperationOutcome
-	result         avro.Value
+	result         recordedValue
 	resultSequence int
 }
 
@@ -131,7 +131,7 @@ func recordedServiceCall(ctx context.Context, event historyEvent, reader replayP
 		return replayStep{}, &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence,
 			cause: errors.New("service call request must be an inline Avro payload")}
 	}
-	request, err := reader.codec.DecodeOptions.DecodeBlob(envelope.blob)
+	request, err := recordedPlainValue(reader.codec.DecodeOptions, envelope.blob)
 	if err != nil {
 		return replayStep{}, &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence, cause: err}
 	}
@@ -179,7 +179,7 @@ func (step *replayStep) resolveServiceCall(ctx context.Context, event historyEve
 		}
 		call.outcome = serviceOutcome(payload, true)
 		if len(payload.Response) != 0 && string(payload.Response) != "null" {
-			result, err := reader.readEnvelope(ctx, payloadcodec.WorkflowResult, payload.Response)
+			result, err := reader.recordEnvelope(ctx, payloadcodec.WorkflowResult, payload.Response)
 			if err != nil {
 				return &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence, reason: "payload_type_mismatch", cause: err}
 			}
@@ -230,7 +230,10 @@ func (call *serviceCallStep) mismatch(operation workflowcontext.ServiceOperation
 		return "workflow changed the service operation's endpoint, service or operation"
 	}
 	request, err := decode.DecodeBlob(operation.Request)
-	if err != nil || !call.request.Equal(request) {
+	if err != nil {
+		return "workflow changed the service operation's request"
+	}
+	if recorded, err := call.request.value(); err != nil || !recorded.Equal(request) {
 		return "workflow changed the service operation's request"
 	}
 	target := strings.ToLower(operation.Namespace)
@@ -289,7 +292,7 @@ func (r *workflowReplay) callServiceOperation(operation workflowcontext.ServiceO
 	}
 	// A signal operation completes with the codec's null, which an empty
 	// result struct such as durableworkflow.Unit takes as no value.
-	if call.outcome.Completed && call.resultSequence != 0 && (!call.result.IsNull() || !emptyStructPointer(destination)) {
+	if call.outcome.Completed && call.resultSequence != 0 && (!emptyStructPointer(destination) || !call.result.isNull()) {
 		if err := call.result.Decode(destination); err != nil {
 			r.fault = &workflowHistoryDecodeError{event: "ServiceCallCompleted", sequence: call.resultSequence, reason: "payload_type_mismatch", cause: err}
 			return none, r.fault

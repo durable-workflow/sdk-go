@@ -670,7 +670,7 @@ func recordedStep(ctx context.Context, event historyEvent, payload stepEvent, re
 			activity.argumentsUnread = true
 			return replayStep{id: payload.ActivityID, activity: activity}, nil
 		}
-		arguments, blob, err := reader.openEnvelope(ctx, payloadcodec.ActivityInput, args)
+		arguments, blob, err := reader.recordPayload(ctx, payloadcodec.ActivityInput, args)
 		if err != nil && ctx.Err() == nil && reader.arguments != nil && reader.arguments.test {
 			activity.argumentsUnread = true
 			return replayStep{id: payload.ActivityID, activity: activity}, nil
@@ -753,7 +753,7 @@ func (step *replayStep) record(ctx context.Context, event historyEvent, payload 
 		step.resolved = recorded
 		return nil
 	}
-	result, err := reader.readEnvelope(ctx, payloadcodec.ActivityResult, payload.Result)
+	result, err := reader.recordEnvelope(ctx, payloadcodec.ActivityResult, payload.Result)
 	if err != nil {
 		return &workflowHistoryDecodeError{event: kind, sequence: event.Sequence, reason: "payload_type_mismatch", cause: err}
 	}
@@ -858,7 +858,7 @@ func reusedActivityStep(ctx context.Context, event historyEvent, payload stepEve
 			return replayStep{}, err
 		}
 	}
-	result, err := reader.readEnvelope(ctx, payloadcodec.ActivityResult, payload.Result)
+	result, err := reader.recordEnvelope(ctx, payloadcodec.ActivityResult, payload.Result)
 	if err != nil {
 		return replayStep{}, &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence, reason: "payload_type_mismatch", cause: err}
 	}
