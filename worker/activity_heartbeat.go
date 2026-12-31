@@ -44,9 +44,9 @@ var ErrActivityHeartbeatTooLarge = errors.New("activity heartbeat exceeds the pa
 // included. The Server refuses requests with much deeper JSON.
 const maxHeartbeatLevels = 16
 
-func heartbeatTooLarge(maxBytes int) error {
+func heartbeatTooLarge(problem string, maxBytes int) error {
 	return &durableworkflow.ApplicationError{
-		Type: "ActivityHeartbeatTooLarge", Message: fmt.Sprintf("%v of %d bytes", ErrActivityHeartbeatTooLarge, maxBytes),
+		Type: "ActivityCodecError", Message: fmt.Sprintf("%s of %d bytes", problem, maxBytes),
 		NonRetryable: true, Cause: ErrActivityHeartbeatTooLarge,
 	}
 }
@@ -171,14 +171,14 @@ func (progress ActivityProgress) check() error {
 
 func encodeActivityHeartbeat(fence activityFence, progress ActivityProgress, maxBytes int) ([]byte, error) {
 	if len(progress.Details) > maxBytes || len(progress.Message) > maxBytes || len(progress.Unit) > maxBytes {
-		return nil, heartbeatTooLarge(maxBytes)
+		return nil, heartbeatTooLarge(ErrActivityHeartbeatTooLarge.Error(), maxBytes)
 	}
 	body, err := json.Marshal(struct {
 		activityFence
 		ActivityProgress
 	}{activityFence: fence, ActivityProgress: progress})
 	if len(body) > maxBytes {
-		return nil, heartbeatTooLarge(maxBytes)
+		return nil, heartbeatTooLarge(ErrActivityHeartbeatTooLarge.Error(), maxBytes)
 	}
 	return body, err
 }

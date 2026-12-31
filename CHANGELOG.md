@@ -28,7 +28,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([.github#1058](https://github.com/durable-workflow/.github/issues/1058)), before anything is sent: `Details` that are
   no JSON object or array, nest more than 16 levels, or have more values than a payload may have, and a `Current` or
   `Total` that isn't finite. An activity that returned such an error ran again without end before. Now it fails for good,
-  and so does one that returns `ErrActivityHeartbeatTooLarge`, with the type `ActivityHeartbeatTooLarge`.
+  and so does one that returns `ErrActivityHeartbeatTooLarge`. `errors.Is` still finds that error.
+- **A value that is too large no longer stops a run** ([.github#1060](https://github.com/durable-workflow/.github/issues/1060)).
+  The Server takes 2 MB for one encoded value by default. The error names the size and the limit, and mentions external
+  payload storage where it helps.
+  - An activity whose result is larger fails once with `ActivityResultTooLarge`, a local one too. Before, the worker
+    couldn't report the result, so the activity ran again when its lease ended.
+  - The heartbeats of a local activity may have 16 MB together. The one that exceeds this returns
+    `ErrActivityHeartbeatTooLarge`.
+  - When the finished local activities of a workflow task have more than 2 MB together, the worker records them before
+    the workflow goes on. Before, the Server refused them all, and they ran again.
+  - A failure whose details are too large is reported without them, and the log says so.
+  - An update whose encoded answer has more than 262,144 bytes fails with the type `UpdateResultTooLarge`, which was
+    `GoUpdateResultTooLarge`. Before, the worker allowed 2 MB, which the Server doesn't take, and the run stood still.
+  - A query whose answer is larger than that still fails, and its message now has the size and the limit.
+  - Any other value of the workflow fails the task with the reason `payload_encode_failed`, which was
+    `payload_too_large`, and the run goes on with corrected code.
+  - With external payload storage, the result of a local activity goes there too. In a scope or in `Parallel`, it still
+    has to fit inline.
+- **A worker reads history pages of up to 128 MB.** With 16 MB, it couldn't go on with a run whose history had several
+  large values.
 - **An activity's failure keeps its type if its details can't be encoded.** It's reported without the details, and the log
   says so. Before, it became a `GoActivityFailure`, so the workflow and the retry policy didn't recognize it.
 - **A payload with too many values no longer stops a run for good**

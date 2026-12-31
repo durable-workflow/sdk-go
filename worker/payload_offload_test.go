@@ -128,6 +128,7 @@ func TestUnprotectedWorkflowResultsAreOffloadedAboveTheThreshold(t *testing.T) {
 		"complete_update":    true,
 		"record_side_effect": true,
 		"schedule_activity":  false,
+		localActivityCommand: true,
 	} {
 		if got := r.offloadsWorkflowResult(kind, large); got != want {
 			t.Errorf("offloads %s = %t, want %t", kind, got, want)

@@ -425,9 +425,9 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 		{name: "complete"},
 		{name: "protected complete", protected: true},
 		{name: "protected frame exceeds limit", protected: true, limit: 6,
-			reason: "query_result_exceeds_budget", message: "Go query result exceeds the Server limit"},
+			reason: "query_result_exceeds_budget", message: "the query's result is 120 bytes and exceeds the Server's limit of 6 bytes"},
 		{name: "protected body exceeds limit", protected: true, limit: 130,
-			reason: "query_result_exceeds_budget", message: "Go query result exceeds the Server limit"},
+			reason: "query_result_exceeds_budget", message: "the query's result is 211 bytes and exceeds the Server's limit of 130 bytes"},
 		{name: "protected handler error", protected: true,
 			reason: "query_rejected", message: "Go query handler failed"},
 		{name: "empty workflow arguments"},
@@ -443,7 +443,7 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 		{name: "panic", reason: "query_rejected", message: "Go query handler panicked"},
 		{name: "handler error", reason: "query_rejected", message: longMessage[:4095]},
 		{name: "invalid output", reason: "query_rejected", message: "Go query result could not be encoded"},
-		{name: "advertised limit", reason: "query_result_exceeds_budget", message: "Go query result exceeds the Server limit"},
+		{name: "advertised limit", reason: "query_result_exceeds_budget", message: "the query's result is 284 bytes and exceeds the Server's limit of 180 bytes"},
 		{name: "server limit", reason: "query_result_exceeds_budget", message: "Go query result exceeds the Server limit"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -532,7 +532,7 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 					err := json.NewDecoder(request.Body).Decode(&body)
 					if err != nil || body.queryFence != claim.queryFence || body.Failure.Type != "GoQueryFailure" ||
 						body.Failure.Reason != tc.reason || body.Failure.Message != tc.message || !utf8.ValidString(body.Failure.Message) {
-						t.Errorf("invalid fenced query failure, reason=%q, message bytes=%d", body.Failure.Reason, len(body.Failure.Message))
+						t.Errorf("invalid fenced query failure, reason=%q, message %q", body.Failure.Reason, body.Failure.Message)
 					}
 					_, _ = io.WriteString(w, `{"query_task_id":"query-1","query_task_attempt":2,"outcome":"failed","recorded":true}`)
 				default:

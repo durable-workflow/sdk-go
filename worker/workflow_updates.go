@@ -39,11 +39,18 @@ type updateCommand struct {
 	NonRetryable   *bool  `json:"non_retryable,omitempty"`
 }
 
-func oversizedUpdateResult(id string) *workflowCommand {
+// maxAnswerBytes is what the Server takes for the encoded result of an update
+// or a query.
+const maxAnswerBytes = 256 << 10
+
+// oversizedUpdateResult fails an update whose answer no request can hold.
+// External payload storage doesn't help: the limit goes for a reference too.
+func oversizedUpdateResult(id string, fault *workflowPayloadTooLarge) *workflowCommand {
+	nonRetryable := true
 	return &workflowCommand{
 		Type: "fail_update",
 		updateCommand: updateCommand{
-			UpdateID: id, Message: "Go update result exceeds the Server limit", ExceptionClass: "GoUpdateResultTooLarge",
+			UpdateID: id, Message: fault.Error(), ExceptionClass: "UpdateResultTooLarge", ExceptionType: "UpdateResultTooLarge", NonRetryable: &nonRetryable,
 		},
 	}
 }
@@ -105,8 +112,9 @@ func (r *workflowReplay) answerUpdate(update *workflowUpdate, live bool) (comman
 		failed.ExceptionClass, failed.Message = "GoUpdateEncodeFailure", "Go update result could not be encoded"
 		return failed, nil, nil
 	}
-	if limit := r.payloadLimits.payload(); live && limit > 0 && base64.StdEncoding.EncodedLen(len(output)) > limit {
-		return oversizedUpdateResult(update.ID), nil, nil
+	limit, size := min(r.payloadLimits.payload(), maxAnswerBytes), base64.StdEncoding.EncodedLen(len(output))
+	if live && size > limit {
+		return oversizedUpdateResult(update.ID, &workflowPayloadTooLarge{part: "the update's result", bytes: size, limit: limit}), nil, nil
 	}
 	return &workflowCommand{
 		Type: "complete_update", updateCommand: updateCommand{UpdateID: update.ID},

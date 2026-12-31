@@ -120,7 +120,7 @@ func (r *Registration) offloadsWorkflowResult(kind string, result *avroEnvelope)
 // storesUnprotectedResult reports whether the Server stores an unprotected
 // result of this command kind by reference.
 func (r *Registration) storesUnprotectedResult(kind string) bool {
-	return kind == "complete_workflow" || kind == "complete_update" || kind == "record_side_effect"
+	return kind == "complete_workflow" || kind == "complete_update" || kind == "record_side_effect" || kind == localActivityCommand
 }
 
 func (r *Registration) uploadWorkflowResults(ctx context.Context, claim *workflowClaim, commands []workflowCommand) error {

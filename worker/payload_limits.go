@@ -1,6 +1,11 @@
 package worker
 
-import "fmt"
+import (
+	"encoding/base64"
+	"fmt"
+
+	durableworkflow "go.durable-workflow.com/sdk"
+)
 
 type workerPayloadLimits struct {
 	PayloadBytes    int `json:"max_payload_bytes"`
@@ -28,5 +33,26 @@ type workflowPayloadTooLarge struct {
 }
 
 func (err *workflowPayloadTooLarge) Error() string {
-	return fmt.Sprintf("%s is %d bytes and exceeds the Server limit of %d bytes", err.part, err.bytes, err.limit)
+	return fmt.Sprintf("%s is %d bytes and exceeds the Server's limit of %d bytes", err.part, err.bytes, err.limit)
+}
+
+const storageLifts = "; external payload storage for the namespace takes larger ones"
+
+// activityResultTooLarge fails an activity whose result no request can hold.
+// Another attempt would return the same.
+func activityResultTooLarge(fault *workflowPayloadTooLarge, advice string) error {
+	return &durableworkflow.ApplicationError{
+		Type: "ActivityResultTooLarge", Message: fault.Error() + advice,
+		NonRetryable: true, Cause: fault,
+	}
+}
+
+// checkLocalResult refuses an encoded result that the Server neither takes
+// inline nor stores by reference.
+func (r *Registration) checkLocalResult(result []byte) error {
+	limit, size := r.payloadLimits.payload(), base64.StdEncoding.EncodedLen(len(result))
+	if storage := r.payloadStorage.Storage; size <= limit || (storage.Configured && storage.Enabled) {
+		return nil
+	}
+	return activityResultTooLarge(&workflowPayloadTooLarge{part: "the activity's result", bytes: size, limit: limit}, storageLifts)
 }

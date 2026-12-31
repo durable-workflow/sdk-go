@@ -276,6 +276,7 @@ type workflowReplay struct {
 	payloadLimits       workerPayloadLimits
 	reader              replayPayloadReader
 	sideEffectBytes     int
+	unrecorded          int // bytes of the local activities that ran in this turn
 	patchDecisions      map[string]bool
 	versionDecisions    map[string]int
 	computingSideEffect bool
@@ -862,6 +863,11 @@ func (r *workflowReplay) advanceBy(count int, resolved time.Time) error {
 // yield ends the workflow's part of the task at an operation that waits. By
 // then the workflow has seen everything applied so far.
 func (r *workflowReplay) yield(command *workflowCommand) error {
+	if r.unrecorded > r.payloadLimits.payload() {
+		// The task's completion records the local activities. The next task
+		// asks for the checkpoint again, and then it's small.
+		r.scopeIntent, r.preparedIntent = nil, nil
+	}
 	if err := r.runMessages(len(r.steps)-r.cursor, 0); err != nil {
 		return err
 	}

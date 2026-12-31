@@ -567,7 +567,7 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 			return err
 		}
 		limit := r.payloadLimits.completion()
-		for len(frame) > limit && refuseLargestUpdate(request.Commands) {
+		for len(frame) > limit && refuseLargestUpdate(request.Commands, len(frame), limit) {
 			frame, err = json.Marshal(request)
 			if err != nil {
 				return err
@@ -609,7 +609,7 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 
 // refuseLargestUpdate replaces the update result that takes the most room in
 // an oversized completion. That caller gets an error, and the workflow goes on.
-func refuseLargestUpdate(commands []workflowCommand) bool {
+func refuseLargestUpdate(commands []workflowCommand, size, limit int) bool {
 	largest := -1
 	for index, command := range commands {
 		if command.Type == "complete_update" && (largest < 0 || len(command.Result.Blob) > len(commands[largest].Result.Blob)) {
@@ -619,7 +619,9 @@ func refuseLargestUpdate(commands []workflowCommand) bool {
 	if largest < 0 {
 		return false
 	}
-	commands[largest] = *oversizedUpdateResult(commands[largest].UpdateID)
+	commands[largest] = *oversizedUpdateResult(commands[largest].UpdateID, &workflowPayloadTooLarge{
+		part: "the workflow task's completion with this result", bytes: size, limit: limit,
+	})
 	return true
 }
 
@@ -722,8 +724,9 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 	}
 	var oversized *workflowPayloadTooLarge
 	if errors.As(fault, &oversized) {
-		failure.Message = "Go workflow payload exceeds the Server limit"
-		failure.Reason = "payload_too_large"
+		failure.Type = "GoWorkflowPayloadEncodeFailure"
+		failure.Message = "A value of the Go workflow is too large: " + oversized.Error()
+		failure.Reason = "payload_encode_failed"
 	}
 	var signalFault *signalHandlerFault
 	if errors.As(fault, &signalFault) {

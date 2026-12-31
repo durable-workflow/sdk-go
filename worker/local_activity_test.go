@@ -53,7 +53,8 @@ func (server *localServer) ServeHTTP(w http.ResponseWriter, request *http.Reques
 	}
 	switch request.URL.Path {
 	case "/api/cluster/info":
-		_, _ = io.WriteString(w, clusterInfo)
+		_, _ = io.WriteString(w, strings.TrimSuffix(clusterInfo, "}")+
+			`,"limits":{"max_payload_bytes":2097152,"max_workflow_task_completion_bytes":33554432}}`)
 	case "/api/worker/register":
 		server.mu.Lock()
 		server.registration = decode()

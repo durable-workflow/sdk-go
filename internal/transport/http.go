@@ -469,7 +469,7 @@ func (c *HTTP) newRequest(ctx context.Context, method, path string, body io.Read
 }
 
 const (
-	maxResponseBytes = 16 << 20
+	maxResponseBytes = 128 << 20
 	maxErrorBytes    = 64 << 10
 )
 
