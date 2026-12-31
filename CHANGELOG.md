@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.34.0] - 2026-12-31
+
 ### Removed
 
 - **`worker.Config.SupportedPatchIDs` and staged patches.** `workflow.Patched` and `workflow.GetVersion` need no option:
@@ -4197,7 +4199,9 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.32.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.34.0...HEAD
+[1.34.0]: https://github.com/durable-workflow/sdk-go/compare/v1.33.0...v1.34.0
+[1.33.0]: https://github.com/durable-workflow/sdk-go/compare/v1.32.0...v1.33.0
 [1.32.0]: https://github.com/durable-workflow/sdk-go/compare/v1.31.0...v1.32.0
 [1.31.0]: https://github.com/durable-workflow/sdk-go/compare/v1.30.0...v1.31.0
 [1.30.0]: https://github.com/durable-workflow/sdk-go/compare/v1.29.0...v1.30.0
