@@ -36,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   attribute that is too long and then called a local activity, the activity ran again on every try. The worker now has the
   Server record such steps before it runs the activity. That is one more request, and none if there are only local
   activities, side effects and patches before it.
+- **`task_attention` says why the Server refused a step in front of a group of local activities,** from the first refusal on.
 - **A new `AwaitCondition` in an old run is a mismatch, also if the condition already holds.** Replay skipped such a wait
   if history didn't have it, so the changed workflow went on without a word. Put a new wait behind `workflow.Patched`.
 
