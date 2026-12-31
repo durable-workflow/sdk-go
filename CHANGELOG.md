@@ -6,6 +6,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- **Support for Servers before 3.84.0.** The worker says so when it starts. With it go the checks for runs that began on
+  a Server before 3.77.1.
+- **`workflow.CancellationScopeRunNotActive`.** Nothing returns it any more. The Server refuses a new cancellation scope
+  only when the time for the run's cleanup or the run's own time is over, and then it closes the run by itself.
+  Workflow code needs nothing instead.
+
+### Changed
+
+- **Arguments of child workflows, of `ContinueAsNew` and of signals to other workflows can be larger than the Server's
+  limit of one payload** if the namespace has external payload storage. The worker stores them there, like results. Before,
+  the workflow task failed on every try
+  ([server#2341](https://github.com/durable-workflow/server/issues/2341)).
+- **A condition that a workflow awaits has to be in the run's history, also if it already holds.** Replay used to
+  skip such a wait if it wasn't there, so a workflow with a new `AwaitCondition` went on in an old run without a word.
+  Now it's a mismatch, as for every other step. Put a new wait behind `workflow.Patched`.
+- **A search attribute's text is sent as it is, and never without the spaces around it to make it fit.**
+
+### Fixed
+
+- **A search attribute's text that is too long gives an error in the workflow.** The limits are 2,048 bytes for a string
+  and 255 bytes for a keyword. The SDK counted characters, and let a keyword have 2,048 of them, so the Server refused
+  the workflow task on every try.
+
 ## [1.34.0] - 2026-12-31
 
 ### Removed

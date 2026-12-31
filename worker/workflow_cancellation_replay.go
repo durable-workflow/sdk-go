@@ -71,9 +71,6 @@ type cancellationReplay struct {
 	deliveryID   string
 	deliveryTask cancellationTask
 	outcome      string // of the cleanup, in an export of a closed run
-	// scopeRefused is the sequence at which the Server refused this claim a
-	// new scope because of the request.
-	scopeRefused int
 }
 
 type cancellationTask struct {
@@ -515,7 +512,7 @@ func (r *workflowReplay) cancellationAtWait(step replayStep) error {
 		// cancellation there and not the outcome.
 		return r.yield(nil)
 	}
-	if r.cancellation != nil && !step.passed(r.cancellation.request) && !r.wentOn() {
+	if r.cancellation != nil && !step.passed(r.cancellation.request) {
 		return r.requestCancellation(step.cancellationKind())
 	}
 	return nil
@@ -534,15 +531,6 @@ func (step replayStep) passed(request int) bool {
 		return step.activity.local && (step.activity.resultSequence != 0 || step.activity.failure != nil)
 	}
 	return step.condition != nil && !step.condition.fired && step.waitStop == nil
-}
-
-// wentOn reports whether a later step is recorded, so that the workflow has
-// left the one at the cursor. A Server before 3.77.0 applied a signal at the
-// end of a task, and so could record it after a request that the workflow had
-// yet to see. A scope's cancel request doesn't count: an update handler can
-// record it while the workflow waits.
-func (r *workflowReplay) wentOn() bool {
-	return slices.ContainsFunc(r.steps[r.cursor+1:], func(step replayStep) bool { return step.scopeStep == nil || !step.scopeStep.request })
 }
 
 func (r *workflowReplay) requestCancellation(kind string) error {

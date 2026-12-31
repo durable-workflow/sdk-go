@@ -452,22 +452,21 @@ history with the payload fields replay reads.
 
 ## Native metadata upserts
 
-These two files are unmodified Native 3.71.0 history exports (the published
-`ghcr.io/durable-workflow/server:3.71.0` image, SQLite, default settings).
-workflowtest's `TestPublishedDevServerUpsertsTheMemoAndSearchAttributes`
-recorded them, and `workflow_metadata_test.go` defines the same workflow.
-`fixture.dev-server-metadata` starts with the memo `{"origin":"start"}`,
-upserts a memo and one search attribute of each type, waits for an `advance`
-signal, upserts a memo that removes `owner` and search attributes that remove
-`Attempts`, waits for a second signal and returns the first signal's text.
-The recorded `Note` value is the trimmed `first pass`.
+This file is an unmodified Native 3.77.1 history export (the published
+`ghcr.io/durable-workflow/server:3.77.1` image, SQLite, default settings).
+`workflow_metadata_test.go` defines the workflow. `fixture.dev-server-metadata`
+starts with the memo `{"origin":"start"}`, upserts a memo and one search
+attribute of each type, waits for an `advance` signal, upserts a memo that
+removes `owner` and search attributes that remove `Attempts`, waits for a
+second signal and returns the first signal's text. The recorded `Note` value has
+its spaces.
 
 | File | SHA-256 | History |
 | --- | --- | --- |
-| `native-3.71.0-metadata-upserts-export.json` | `da6ef34a75866d972ee2118086099bc5038db045703d2f601c89c72f15c736e8` | Schema 2. `MemoUpserted` and `SearchAttributesUpserted` at sequences 3, 4, 9 and 10. |
+| `native-3.77.1-metadata-upserts-export.json` | `f1bab4635a213c3d801596f6e7f5e50eb3be5aca5cf7d5c7210b4aff9f014364` | Schema 2. `MemoUpserted` and `SearchAttributesUpserted` at sequences 3, 4, 9 and 10. |
 
 `../../testdata/replay-regressions/workflow-metadata-upserts.json` keeps the
-schema 2 history's events, without their task and command records. Go
+events of an earlier recording, without their task and command records. Go
 v1.19.0 refuses its first `MemoUpserted` as unsupported by sequential replay.
 
 ## Native immediate cancel and terminate
@@ -612,7 +611,7 @@ defines the workflow and the signal that recorded them.
 
 | File | SHA-256 | History |
 | --- | --- | --- |
-| `native-3.73.0-condition-group-after-held-wait-export.json` | `835ae5295cdefc1c94dc54c88a16bf1ec5b26010aa8677507c6e8395491e6d15` | A wait that already holds records nothing, and a group of two waits follows and times out. |
+| `native-3.73.0-condition-group-after-held-wait-export.json` | `835ae5295cdefc1c94dc54c88a16bf1ec5b26010aa8677507c6e8395491e6d15` | A group of two waits times out. The wait before it already held, and workers of that time recorded nothing for it. |
 | `native-3.73.0-condition-group-after-woken-wait-export.json` | `1d2ca21de8b7d43988f7ef9bea1d6d6f86f7588ac945decec8ff8f430ad644b1` | A signal satisfies a wait, and a group of two waits follows and times out. |
 | `native-3.73.0-condition-group-signal-after-timeout-export.json` | `a84ff4efc517719b785ba63931e94e764eaf8a70c164eeeb18fc3ae500f61bf7` | The same, with the signal after both timeouts. |
 | `native-3.73.0-condition-group-signals-around-timeout-export.json` | `50b0a77975ee7cc2106a985a8b57340b3c32f82d903284a26f3ab59f21fc47a6` | The same, with one signal before the timeouts and one after them. |
@@ -638,7 +637,6 @@ workflows and replays the exports.
 | File | SHA-256 | History |
 | --- | --- | --- |
 | `native-3.75.0-go-decided-race-signals-export.json` | `4506473c2c4a4ca25644ff22409e614316d13d14ffa6a2a561349021a223f047` | The signal decides the first race against a child. The second race starts both members, and the child wins. |
-| `native-3.75.0-go-decided-race-then-step-export.json` | `cc3e8b5ebc1bb91b7f70692ce75953968190c009a637b39997a64d6336cb33d6` | A condition decides one race against a timer, and an activity follows. The Server records nothing of the race. |
 | `native-3.75.0-go-v1.23.0-race-signals-export.json` | `c9b554a6602c4bc6b6b4ea4950fd1909974b54c1d8fc7cd6a6a07e1e96d3874d` | A run by Go v1.23.0, which started the first race although the signal was there. |
 
 ## Runs that go on after an upgrade

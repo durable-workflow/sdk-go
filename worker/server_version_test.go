@@ -21,18 +21,18 @@ const clusterInfo = `{"version":"` + minimumServerVersion + `"}`
 
 func TestServerVersionCheck(t *testing.T) {
 	const endpoint = "http://localhost:8080"
-	for _, version := range []string{minimumServerVersion, "3.83.1", "3.83.0-rc.1", "3.83.0+build.7", "3.90.0", "4.0.0", "0.0.0", "0.0.0-dev"} {
+	for _, version := range []string{minimumServerVersion, "3.84.1", "3.84.0-rc.1", "3.84.0+build.7", "3.90.0", "4.0.0", "0.0.0", "0.0.0-dev"} {
 		if err := checkServerVersion(endpoint, version); err != nil {
 			t.Errorf("%s: %v", version, err)
 		}
 	}
-	for _, version := range []string{"3.82.0", "3.82.9", "3.9.0", "2.99.0"} {
-		want := "this SDK needs Durable Workflow Server 3.83.0 or later, and the Server at http://localhost:8080 is " + version
+	for _, version := range []string{"3.83.0", "3.83.9", "3.9.0", "2.99.0"} {
+		want := "this SDK needs Durable Workflow Server 3.84.0 or later, and the Server at http://localhost:8080 is " + version
 		if err := checkServerVersion(endpoint, version); err == nil || err.Error() != want {
 			t.Errorf("%s: %v", version, err)
 		}
 	}
-	for _, version := range []string{"", "3.83", "v3.83.0", "latest", "3.83.x", "3.-83.0"} {
+	for _, version := range []string{"", "3.84", "v3.84.0", "latest", "3.84.x", "3.-83.0"} {
 		if err := checkServerVersion(endpoint, version); err == nil || !strings.HasSuffix(err.Error(), "didn't say which version it is") {
 			t.Errorf("%q: %v", version, err)
 		}

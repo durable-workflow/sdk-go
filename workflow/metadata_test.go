@@ -92,8 +92,8 @@ func TestUpsertSearchAttributesRefusesWhatTheServerRefuses(t *testing.T) {
 		"not a number":   {SearchAttributeFloat("A", math.NaN())},
 		"zero time":      {SearchAttributeDatetime("A", time.Time{})},
 		"invalid UTF-8":  {SearchAttributeKeyword("A", "\xff")},
-		"long string":    {SearchAttributeString("A", strings.Repeat("é", maxAttributeString+1))},
-		"long list item": {SearchAttributeKeywordList("A", "ok", strings.Repeat("x", maxAttributeItem+1))},
+		"long string":    {SearchAttributeString("A", strings.Repeat("é", maxAttributeString/2+1))},
+		"long list item": {SearchAttributeKeywordList("A", "ok", strings.Repeat("x", maxAttributeWord+1))},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var upserts []workflowcontext.MetadataUpsert
@@ -104,21 +104,26 @@ func TestUpsertSearchAttributesRefusesWhatTheServerRefuses(t *testing.T) {
 	}
 }
 
-// A text keeps its spaces, unless it's too long for the Server only because of
-// them. Servers before 3.77.0 trimmed every text.
-func TestSearchAttributeTextsAreTrimmedOnlyToFit(t *testing.T) {
-	text, item := strings.Repeat("x", maxAttributeString), strings.Repeat("x", maxAttributeItem)
+// The Server counts the bytes of a text, and spaces too.
+func TestSearchAttributeTextsAreSentAsTheyAre(t *testing.T) {
+	text, word := strings.Repeat("é", maxAttributeString/2), " "+strings.Repeat("é", maxAttributeWord/2)
 	var upserts []workflowcontext.MetadataUpsert
 	if err := UpsertSearchAttributes(metadataContext(&upserts),
-		SearchAttributeString("Text", "  x  "), SearchAttributeString("LongText", text+"  "),
-		SearchAttributeKeyword("Keyword", " \t"), SearchAttributeKeyword("LongKeyword", " "+item+"\n"),
-		SearchAttributeKeywordList("List", " x ", "", "  "+item+"  "),
+		SearchAttributeString("Text", text), SearchAttributeString("Empty", ""),
+		SearchAttributeKeyword("Keyword", word), SearchAttributeKeywordList("List", word, "", " x "),
 	); err != nil {
 		t.Fatal(err)
 	}
 	if want := (map[string]any{
-		"Text": "  x  ", "LongText": text, "Keyword": " \t", "LongKeyword": item, "List": []any{" x ", "", item},
+		"Text": text, "Empty": "", "Keyword": word, "List": []any{word, "", " x "},
 	}); len(upserts) != 1 || !reflect.DeepEqual(upserts[0].Attributes, want) {
 		t.Fatalf("upserts = %v", upserts)
+	}
+	for name, update := range map[string]SearchAttributeUpdate{
+		"text": SearchAttributeString("A", text+" "), "keyword": SearchAttributeKeyword("A", word+" "), "list": SearchAttributeKeywordList("A", "", word+" "),
+	} {
+		if err := UpsertSearchAttributes(metadataContext(&upserts), update); err == nil || len(upserts) != 1 {
+			t.Errorf("%s: one byte too much gives %v", name, err)
+		}
 	}
 }

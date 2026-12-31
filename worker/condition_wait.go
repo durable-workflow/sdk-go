@@ -153,7 +153,13 @@ func (r *workflowReplay) conditionHolds(wait *conditionWait, scope string) (bool
 	if !r.evaluateCondition(wait.predicate) || r.fault != nil {
 		return false, r.fault
 	}
-	if r.cursor < len(r.steps) || r.offline || r.observing || r.scopes.delivered(scope, r.cursor) != nil {
+	if r.scopes.delivered(scope, r.cursor) != nil {
+		return true, nil
+	}
+	if r.cursor < len(r.steps) {
+		return false, r.wrongCondition(wait)
+	}
+	if r.offline || r.observing {
 		return true, nil
 	}
 	command := wait.open(r.nextSequence())

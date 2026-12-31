@@ -85,35 +85,32 @@ func besideGroupExport(name string) string {
 	return "testdata/native-3.73.0-condition-group-" + name + "-export.json"
 }
 
-// A wait that already holds records nothing, and a wait that a signal
-// satisfies ends its own record. The next recorded step can be a group's
+// A signal ends a wait's own record. The next recorded step can be a group's
 // (sdk-go#495).
 func TestConditionBeforeConditionGroupReplays(t *testing.T) {
-	for _, name := range []string{"after-held-wait", "after-woken-wait"} {
-		t.Run(name, func(t *testing.T) {
-			export, err := os.ReadFile(besideGroupExport(name))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := ReplayExport(t.Context(), besideGroupRegistry(t), export); err != nil {
-				t.Fatal(err)
-			}
-		})
+	export, err := os.ReadFile(besideGroupExport("after-woken-wait"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ReplayExport(t.Context(), besideGroupRegistry(t), export); err != nil {
+		t.Fatal(err)
 	}
 }
 
-// A wait that would have to open still can't stand in for a recorded group.
-func TestOpenConditionBeforeRecordedConditionGroupIsRefused(t *testing.T) {
-	registry := besideGroupRegistry(t)
-	fixture := loadRecordedRun(t, besideGroupExport("after-held-wait"), registry)
-	fixture.options.offline = true
-	fixture.handler = bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ besideGroupInput) ([]bool, error) {
-		ready, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "same", Revision: "r"}, func() bool { return false })
-		return []bool{ready}, err
-	})
-	result := fixture.replay(t, len(fixture.history)-1)
-	if result.err == nil || !strings.Contains(result.err.Error(), "workflow authored condition wait but history has parallel condition") {
-		t.Fatalf("replay = %+v", result)
+// A wait records its own step, also if its condition already holds. So it
+// can't stand in for a recorded group.
+func TestConditionBeforeRecordedConditionGroupIsRefused(t *testing.T) {
+	for _, holds := range []bool{false, true} {
+		fixture := loadRecordedRun(t, besideGroupExport("after-held-wait"), besideGroupRegistry(t))
+		fixture.options.offline = true
+		fixture.handler = bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ besideGroupInput) ([]bool, error) {
+			ready, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "same", Revision: "r"}, func() bool { return holds })
+			return []bool{ready}, err
+		})
+		result := fixture.replay(t, len(fixture.history)-1)
+		if result.err == nil || !strings.Contains(result.err.Error(), "workflow authored condition wait but history has parallel condition") {
+			t.Fatalf("a condition that is %t: replay = %+v", holds, result)
+		}
 	}
 }
 

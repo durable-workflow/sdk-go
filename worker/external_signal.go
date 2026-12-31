@@ -1,12 +1,12 @@
 package worker
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 
-	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
@@ -38,17 +38,19 @@ type externalSignalEvent struct {
 	Message    *string         `json:"message"`
 }
 
-func recordedExternalSignal(event historyEvent, decode avro.DecodeOptions) (replayStep, error) {
+func recordedExternalSignal(ctx context.Context, event historyEvent, reader replayPayloadReader) (replayStep, error) {
 	var request externalSignalEvent
 	if json.Unmarshal(event.Payload, &request) != nil || request.Sequence < 1 || request.WorkflowID == "" ||
 		request.SignalName == "" || request.RequestID == "" || event.Recorded.IsZero() {
 		return replayStep{}, errors.New("invalid recorded external signal request")
 	}
 	envelope, err := parseReplayEnvelope(request.Arguments)
-	if err != nil || envelope.blob == "" {
-		return replayStep{}, &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence, cause: errors.New("external signal arguments must be an inline Avro envelope")}
+	var arguments recordedValue
+	if err == nil {
+		arguments, _, err = openPayload(ctx, reader, envelope, func(blob string) (recordedValue, error) {
+			return recordedPlainValue(reader.codec.DecodeOptions, blob)
+		})
 	}
-	arguments, err := recordedPlainValue(decode, envelope.blob)
 	if err != nil {
 		return replayStep{}, &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence, cause: err}
 	}
