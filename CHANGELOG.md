@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The Server alone checks search attributes.** The SDK sends keys and values as they are, also with the spaces around a
   text. If the Server refuses one, the run waits, names the attribute and the reason under `task_attention`, and goes on
   with corrected code. Some mistakes used to end the run with an error of the SDK, and others didn't.
+- `StartDevServer` runs CLI 2.50.0 with Server 3.84.0 (was CLI 2.49.0 with Server 3.83.0).
 
 ### Fixed
 
