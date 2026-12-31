@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A query and an update validation read the run's history like a workflow task**
   ([server#2345](https://github.com/durable-workflow/server/issues/2345)): page by page, however large the history is.
   With `StickyExecution`, a worker that still has the run reads only the events after the ones that it has.
+- **Many short local activities run faster.** The worker renews the workflow task's lease at most once a second between
+  them. Before, it did so twice for each.
 
 ### Fixed
 
@@ -18,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   failed and the Server sent it again. If events kept arriving, the run stood still until a pause came.
 - **A worker that can't replay a run for an update's validator reports it at once.** Before, it only wrote a log line,
   and the caller waited until the time was over.
+- The request metrics name the routes of update validations. Before, they counted as `unknown`.
 
 ## [workflowtest 1.19.26] - 2026-12-31
 

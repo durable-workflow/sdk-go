@@ -198,6 +198,56 @@ func localCommands(t *testing.T, completion map[string]any) []map[string]any {
 	return commands
 }
 
+// Many short local activities cost about one renewal a second, not two each.
+func TestShortLocalActivitiesShareARenewal(t *testing.T) {
+	start := time.Now()
+	server, err := runLocalWorkflow(t, &localServer{}, func(ctx workflow.Context) (string, error) {
+		for range 100 {
+			if _, err := workflow.CallLocalActivity(ctx, localRef, localInput{}); err != nil {
+				return "", err
+			}
+		}
+		return "done", nil
+	}, func(context.Context, localInput) (string, error) { return "done", nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if renewals, most := server.renewals.Load(), 1+int32(time.Since(start)/localLeaseRenewal); renewals < 1 || renewals > most {
+		t.Errorf("renewals = %d, want 1 to %d", renewals, most)
+	}
+	if commands := localCommands(t, server.completion); len(commands) != 101 {
+		t.Errorf("the task has %d commands, want 101", len(commands))
+	}
+}
+
+// After a long local activity the worker asks again, also if the last renewal
+// during the activity was only a moment ago. So no other one starts on a lost claim.
+func TestNoLocalActivityStartsOnAClaimThatALongOneLost(t *testing.T) {
+	previous := localLeaseRenewal
+	localLeaseRenewal = 40 * time.Millisecond
+	t.Cleanup(func() { localLeaseRenewal = previous })
+	var calls atomic.Int32
+	server := &localServer{}
+	_, _ = runLocalWorkflow(t, server, func(ctx workflow.Context) (string, error) {
+		for range 2 {
+			if _, err := workflow.CallLocalActivity(ctx, localRef, localInput{}); err != nil {
+				return "", err
+			}
+		}
+		return "done", nil
+	}, func(context.Context, localInput) (string, error) {
+		calls.Add(1)
+		for renewals := server.renewals.Load(); server.renewals.Load() < renewals+2; {
+			time.Sleep(time.Millisecond)
+		}
+		server.refuseRenew.Store(true)
+		return "done", nil
+	})
+	if calls.Load() != 1 || server.completion != nil {
+		t.Errorf("%d activities ran, completion = %v", calls.Load(), server.completion)
+	}
+}
+
 func TestLocalActivityRunsInlineRetriesAndRecordsItsAttempts(t *testing.T) {
 	previous := localLeaseRenewal
 	localLeaseRenewal = 10 * time.Millisecond
