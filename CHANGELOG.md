@@ -24,6 +24,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   also if the workflow handles the error, and the run goes on with corrected code. This applies to activities, local
   activities, child workflows, signals to other runs, service operations, continue-as-new, streams and memos. A future
   with such an input fails the task when the workflow uses it, so its `Prepare` function returns no error for that.
+- **A payload with too many values no longer stops a run for good**
+  ([.github#1058](https://github.com/durable-workflow/.github/issues/1058)). A worker reads at most 1,048,576 values and
+  map keys from one payload, but it wrote more, and then no worker could read the history. Now the encoder keeps the
+  same limits, `payload.Codec.DecodeOptions` included. An activity with such a result fails with `ActivityCodecError`. A
+  value of the workflow's code fails the workflow task with `payload_encode_failed`, and the run goes on with corrected
+  code. A client's call returns the error.
 - **A local activity doesn't run again when its workflow task fails**
   ([.github#1052](https://github.com/durable-workflow/.github/issues/1052)). After a panic, an argument that can't be
   encoded or any other mistake in the workflow, each new try ran the local activities of that task again. Now the worker
