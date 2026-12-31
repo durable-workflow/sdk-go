@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**This release needs Durable Workflow Server 3.83.0 or later.** Stop the workers, update the Server, then start the
+workers with this release. A worker doesn't start with an older Server and says which version it found:
+
+```text
+this SDK needs Durable Workflow Server 3.83.0 or later, and the Server at http://localhost:8080 is 3.82.0
+```
+
 ### Changed
 
 - **A workflow that waits for a signal its worker doesn't declare says so**
