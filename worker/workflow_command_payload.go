@@ -5,12 +5,19 @@ import (
 	"encoding/json"
 
 	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/framelimit"
+	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	"go.durable-workflow.com/sdk/payload"
 )
 
 // prepareWorkflowCommands transforms new commands on the completion request's
 // copy. The replay matcher keeps its original frames for comparing history.
 func (r *Registration) prepareWorkflowCommands(commands []workflowCommand) error {
+	for i := range commands {
+		if err := r.checkCommandValues(&commands[i]); err != nil {
+			return err
+		}
+	}
 	if r.payloadCodec.Protector == nil {
 		return nil
 	}
@@ -56,6 +63,29 @@ func (r *Registration) prepareWorkflowCommands(commands []workflowCommand) error
 			if err := r.checkInlinePayload(result, command.Result); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// checkCommandValues refuses a value of the workflow's code that no worker
+// could read back from the history.
+func (r *Registration) checkCommandValues(command *workflowCommand) error {
+	values := []*avroEnvelope{command.Arguments, command.Result, command.Entries}
+	if command.serviceOperationFields != nil {
+		values = append(values, command.Request)
+	}
+	if command.WorkflowStream != nil {
+		for _, item := range command.WorkflowStream.Items {
+			values = append(values, item.Payload)
+		}
+	}
+	for _, value := range values {
+		if value == nil {
+			continue
+		}
+		if err := framelimit.CheckBlob(r.payloadCodec.DecodeOptions, value.Blob); err != nil {
+			return &workflowcontext.UnencodableValue{Use: "a value of the command " + command.Type, Cause: err}
 		}
 	}
 	return nil

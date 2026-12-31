@@ -159,6 +159,13 @@ func TestCodecAppliesDecodeOptions(t *testing.T) {
 		t.Fatalf("plain read at the limit: %v", err)
 	}
 
+	if _, err := (Codec{DecodeOptions: tight}).Encode(ctx, value); !errors.Is(err, &avro.Error{Code: avro.CodeValueLimitExceeded}) {
+		t.Fatalf("write over the limit: %v", err)
+	}
+	if written, err := (Codec{DecodeOptions: roomy}).Encode(ctx, value); err != nil || written != blob {
+		t.Fatalf("write at the limit: %v", err)
+	}
+
 	sealed := avro.ProtectedValue{KeyID: "key-1", Nonce: make([]byte, 24), Ciphertext: make([]byte, 16)}
 	provider := &vectorProtector{t: t, context: ctx, plaintext: plain, value: sealed}
 	protected := Codec{Protector: provider, AllowPlainRead: true, DecodeOptions: tight}

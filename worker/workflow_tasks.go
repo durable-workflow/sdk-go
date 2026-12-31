@@ -721,6 +721,13 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 		failure.Message = undeclared.Error()
 		failure.Reason = "undeclared_signal"
 	}
+	var unencodable *workflowcontext.UnencodableValue
+	var output *handlerOutputError
+	if errors.As(fault, &unencodable) || errors.As(fault, &output) {
+		failure.Type = "GoWorkflowPayloadEncodeFailure"
+		failure.Message = "A value of the Go workflow can't be encoded"
+		failure.Reason = "payload_encode_failed"
+	}
 	var panicFailure *workflowPanicError
 	if errors.As(fault, &panicFailure) {
 		failure.Message = "Go workflow handler panicked"

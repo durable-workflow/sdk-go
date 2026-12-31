@@ -4,7 +4,6 @@ import (
 	"errors"
 	"reflect"
 
-	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/names"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
@@ -80,13 +79,9 @@ func continueAsNew[In any](ctx Context, options ContinueAsNewOptions, input In, 
 	default:
 		return errors.New("continue-as-new target build must be inherited or promoted")
 	}
-	args, err := avro.ValueOf([]any{input})
+	blob, err := encodeInput("the input of continue-as-new", input)
 	if err != nil {
-		return err
-	}
-	blob, err := avro.EncodeBlob(args)
-	if err != nil {
-		return err
+		return workflowcontext.Refuse(ctx.state(), err)
 	}
 	return workflowcontext.ContinueAsNew(ctx.state(), blob, prepared, source)
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"runtime/debug"
@@ -13,6 +14,8 @@ import (
 	"time"
 
 	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/framelimit"
 	"go.durable-workflow.com/sdk/internal/tracewire"
 	"go.durable-workflow.com/sdk/internal/transport"
 	"go.durable-workflow.com/sdk/payload"
@@ -383,8 +386,13 @@ func invokeActivity(ctx context.Context, handler registeredHandler[context.Conte
 		if err != nil {
 			return &handlerInputError{cause: err}
 		}
-		result, err = handler.call(ctx, argument)
-		return err
+		if result, err = handler.call(ctx, argument); err != nil {
+			return err
+		}
+		if err := framelimit.Check(reader.codec.DecodeOptions, result); err != nil {
+			return &handlerOutputError{cause: err}
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -416,7 +424,7 @@ func (r *Registration) activityAttemptInfo(claim *activityClaim) ActivityAttempt
 
 // classifyActivityFailure also reports whether the failure's own
 // ApplicationError supplied the report, which is when causes may follow it.
-func classifyActivityFailure(failed error) (report failure.Application, classified, applicationReport bool) {
+func classifyActivityFailure(logger *slog.Logger, limits avro.DecodeOptions, failed error) (report failure.Application, classified, applicationReport bool) {
 	var codecKind string
 	switch failed.(type) {
 	case *handlerInputError:
@@ -430,6 +438,17 @@ func classifyActivityFailure(failed error) (report failure.Application, classifi
 		}, true, false
 	}
 	report, classified, err := failure.ReportApplication(failed)
+	var details *failure.DetailsError
+	if report.Details != nil {
+		if unreadable := framelimit.CheckBlob(limits, report.Details.Blob); unreadable != nil {
+			report.Details, err = nil, &failure.DetailsError{Err: unreadable}
+		}
+	}
+	if errors.As(err, &details) {
+		logger.Warn("Go worker reported an activity's failure without its details, because they can't be encoded",
+			"failure_type", report.Type, "error", details.Err)
+		return report, true, true
+	}
 	if err != nil || !classified {
 		report.Type, report.Message = "GoActivityFailure", failure.Message(failed.Error(), fmt.Sprintf("%T", failed))
 		return report, classified, false
@@ -439,7 +458,7 @@ func classifyActivityFailure(failed error) (report failure.Application, classifi
 
 func (r *Registration) failActivity(ctx context.Context, claim *activityClaim, failed error, interrupted bool) error {
 	protected := r.payloadCodec.Protector != nil
-	report, classified, applicationReport := classifyActivityFailure(failed)
+	report, classified, applicationReport := classifyActivityFailure(r.logger, r.payloadCodec.DecodeOptions, failed)
 	if protected && report.Details != nil {
 		report.Details = nil
 		r.leaveOutDetails()

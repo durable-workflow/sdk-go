@@ -3,9 +3,9 @@ package workflow
 import (
 	"errors"
 	"reflect"
+	"strconv"
 
 	"go.durable-workflow.com/sdk"
-	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/names"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
@@ -41,7 +41,7 @@ func callActivity[In, Out any](ctx Context, ref durableworkflow.ActivityRef[In, 
 	var out Out
 	name, blob, err := activityArguments(ref, input)
 	if err != nil {
-		return out, err
+		return out, workflowcontext.Refuse(ctx.state(), err)
 	}
 	err = workflowcontext.CallActivity(ctx.state(), name, blob, options, &out, source)
 	return out, err
@@ -52,10 +52,6 @@ func activityArguments[In, Out any](ref durableworkflow.ActivityRef[In, Out], in
 	if !names.Valid(name) || reflect.TypeFor[In]().Kind() != reflect.Struct {
 		return "", "", errors.New("workflow activity requires a name and one input struct")
 	}
-	args, err := avro.ValueOf([]any{input})
-	if err != nil {
-		return "", "", err
-	}
-	blob, err := avro.EncodeBlob(args)
+	blob, err := encodeInput("the input of activity "+strconv.Quote(name), input)
 	return name, blob, err
 }

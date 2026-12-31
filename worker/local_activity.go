@@ -1,7 +1,6 @@
 package worker
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -18,6 +17,7 @@ import (
 
 	dw "go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/framelimit"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	"go.durable-workflow.com/sdk/worker/internal/failure"
 )
@@ -97,18 +97,12 @@ type localHeartbeats struct {
 }
 
 func (beats *localHeartbeats) record(progress ActivityProgress) error {
-	if len(progress.Details) > 0 {
-		details := bytes.TrimSpace(progress.Details)
-		if !json.Valid(details) || (details[0] != '{' && details[0] != '[') {
-			return errors.New("activity heartbeat details must be a JSON object or array")
-		}
-	}
 	details, err := json.Marshal(progress)
 	if err != nil {
 		return err
 	}
 	if len(details) > beats.maxBytes {
-		return fmt.Errorf("%w of %d bytes", ErrActivityHeartbeatTooLarge, beats.maxBytes)
+		return heartbeatTooLarge(beats.maxBytes)
 	}
 	beats.mu.Lock()
 	defer beats.mu.Unlock()
@@ -334,7 +328,7 @@ func (local *localActivities) run(name, arguments string, options workflowcontex
 		if timeoutKind != "" {
 			app = failure.Application{Type: "LocalActivityTimeout", Message: "local activity exceeded its " + strings.ReplaceAll(timeoutKind, "_", "-") + " timeout"}
 		} else {
-			app, _, _ = classifyActivityFailure(failed)
+			app, _, _ = classifyActivityFailure(local.registration.logger, local.registration.payloadCodec.DecodeOptions, failed)
 		}
 		message := boundedHandlerText(app.Message, localMessageBytes)
 		if strings.TrimSpace(message) == "" {
@@ -531,6 +525,10 @@ func (r *workflowReplay) callLocalActivity(name, arguments string, options workf
 			return r.yield(nil)
 		}
 		defer r.watch.pause()()
+		if err := framelimit.CheckBlob(r.reader.codec.DecodeOptions, arguments); err != nil {
+			r.fault = &workflowcontext.UnencodableValue{Use: "the input of local activity " + strconv.Quote(name), Cause: err}
+			return r.fault
+		}
 		outcome, err := r.local.run(name, arguments, options, len(r.prefix))
 		if errors.Is(err, errLocalCancelled) && len(r.prefix) != 0 {
 			// What the workflow did before is recorded first, so that the

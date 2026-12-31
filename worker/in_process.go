@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -348,7 +349,7 @@ func inProcessAttemptID(prefix string, activity, number int) string {
 // inProcessFailure is what a worker would report for the fake's error, and
 // whether the retry policy allows another attempt.
 func inProcessFailure(failed error, policy *workflowcontext.ActivityRetryPolicy, number int) (failure.Application, bool) {
-	report, _, applicationReport := classifyActivityFailure(failed)
+	report, _, applicationReport := classifyActivityFailure(slog.Default(), avro.DecodeOptions{}, failed)
 	if applicationReport {
 		report.Causes = failure.PortableChain(failed)
 	}

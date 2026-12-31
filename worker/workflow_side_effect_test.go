@@ -244,3 +244,41 @@ func TestSideEffectFaultDoesNotCommitAnUnrecordedDecision(t *testing.T) {
 		})
 	}
 }
+
+// The Server and Waterline show the reason of a failed task.
+func TestAValueThatCantBeEncodedIsTheReasonOfTheFailedTask(t *testing.T) {
+	type order struct{ Value any }
+	for name, code := range map[string]func(workflow.Context) (order, error){
+		"argument": func(ctx workflow.Context) (order, error) {
+			_, err := workflow.CallActivity(ctx, durableworkflow.Activity[order, int]("ship"), order{func() {}})
+			return order{}, err
+		},
+		"result": func(workflow.Context) (order, error) { return order{func() {}}, nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			claim := newWorkflowClaimFixture(t)
+			var reason string
+			registration := newWorkflowTaskHTTPWorker(t, func(ctx workflow.Context, _ durableworkflow.Unit) (order, error) {
+				return code(ctx)
+			}, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == workflowTaskPath+"/poll" {
+					writeWorkflowClaimFixture(w, claim)
+					return
+				}
+				var body struct {
+					Failure struct {
+						Reason string `json:"reason"`
+					} `json:"failure"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil || r.URL.Path != workflowFixturePath+"/fail" {
+					t.Errorf("unexpected request %s, %v", r.URL.Path, err)
+				}
+				reason = body.Failure.Reason
+				_, _ = io.WriteString(w, `{"recorded":true}`)
+			})
+			if _, err := registration.RunOneWorkflow(t.Context()); err == nil || reason != "payload_encode_failed" {
+				t.Fatalf("reason %q, error %v", reason, err)
+			}
+		})
+	}
+}

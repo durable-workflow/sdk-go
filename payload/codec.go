@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/framelimit"
 )
 
 // Boundary identifies a logical payload independently of its storage location.
@@ -88,16 +89,20 @@ type Protector interface {
 //
 // DecodeOptions bounds every frame the codec decodes, plain or opened, and
 // the clients and workers that hold the codec apply it to every payload they
-// decode. Its zero value applies the avro package defaults.
+// decode or encode. Its zero value applies the avro package defaults.
 type Codec struct {
 	Protector      Protector
 	AllowPlainRead bool
 	DecodeOptions  avro.DecodeOptions
 }
 
-// Encode encodes a new value at its admission or commit boundary.
+// Encode encodes a new value at its admission or commit boundary. It refuses a
+// value that Decode would refuse, because it exceeds DecodeOptions.
 func (codec Codec) Encode(ctx Context, value avro.Value) (string, error) {
 	frame, err := avro.EncodeValue(value)
+	if err == nil {
+		err = framelimit.Check(codec.DecodeOptions, frame)
+	}
 	if err != nil {
 		return "", err
 	}
