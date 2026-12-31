@@ -241,7 +241,9 @@ func TestPublishedDevServerReceivesMessageStreams(t *testing.T) {
 		original := exportRun(ctx, t, server, handle.WorkflowID, handle.RunID)
 		keepExport(t, "native-3.71.0-message-stream-continue", original)
 		keepStreamRun(ctx, t, server, successor, "native-3.71.0-message-stream-continue-successor")
-		replayContinuation(ctx, t, messageStreamRegistry(t, flow), original, exportRun(ctx, t, server, successor.WorkflowID, successor.RunID))
+		if err := worker.ReplayContinuation(ctx, messageStreamRegistry(t, flow), original, exportRun(ctx, t, server, successor.WorkflowID, successor.RunID)); err != nil {
+			t.Fatalf("replay the continuation: %v", err)
+		}
 	})
 
 	t.Run("worker_is_replaced_mid_stream", func(t *testing.T) {

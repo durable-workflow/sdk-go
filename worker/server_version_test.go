@@ -87,7 +87,6 @@ func TestWorkerOffers(t *testing.T) {
 		targetBuildCapability, groupPoliciesCapability, timeoutCleanupCapability,
 		"local_activities", preparedLocalCapability, preparedLocalGroupsCapability, preparedLocalPoliciesCapability,
 	}
-	turns := []string{workflowTurnsCapability, flagReaderCapability, childTurnInputCapability, outcomeInputCapability}
 	for name, test := range map[string]struct {
 		add          []func(*testing.T, *Registry)
 		config       Config
@@ -99,19 +98,19 @@ func TestWorkerOffers(t *testing.T) {
 		},
 		"workflows": {
 			add: []func(*testing.T, *Registry){offerWorkflow}, capabilities: [][]string{always, workflows, {messageStreamsCapability}},
-			manifest: slices.Concat(workflowManifest, turns),
+			manifest: workflowManifest,
 		},
 		"both with a payload protector": {
 			add:          []func(*testing.T, *Registry){offerActivity, offerWorkflow},
 			config:       Config{PayloadCodec: payload.Codec{Protector: avroJSONProtector{}}},
 			capabilities: [][]string{always, activities, workflows},
-			manifest:     slices.Concat(workflowManifest, turns),
+			manifest:     workflowManifest,
 		},
-		"patches and the history cache": {
+		"the history cache": {
 			add:          []func(*testing.T, *Registry){offerWorkflow},
-			config:       Config{SupportedPatchIDs: []string{"new-tax"}, StickyExecution: true},
+			config:       Config{StickyExecution: true},
 			capabilities: [][]string{always, workflows, {messageStreamsCapability, stickyCapability, stickySuffixCapability}},
-			manifest:     slices.Concat(workflowManifest, turns, []string{stagedPatchesCapability, stickyCapability, stickySuffixCapability}),
+			manifest:     slices.Concat(workflowManifest, []string{stickyCapability, stickySuffixCapability}),
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

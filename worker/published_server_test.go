@@ -3,9 +3,7 @@ package worker_test
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
-	"net/http"
 	"os"
 	"sync/atomic"
 	"testing"
@@ -28,7 +26,6 @@ func TestPublishedServerRunsLocalActivities(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
-	requireTurnHistory(t, ctx, endpoint, token)
 
 	type call struct {
 		Form string `json:"form"`
@@ -136,33 +133,5 @@ func TestPublishedServerRunsLocalActivities(t *testing.T) {
 	})
 	if quickCalls.Load() != 4 || flakyCalls.Load() != 4 || slowCalls.Load() != 1 {
 		t.Errorf("ran quick %d, flaky %d and slow %d times, want 4, 4 and 1", quickCalls.Load(), flakyCalls.Load(), slowCalls.Load())
-	}
-}
-
-// requireTurnHistory fails unless the Server offers worker protocol 1.24, as
-// the published image does with its default settings.
-func requireTurnHistory(t *testing.T, ctx context.Context, endpoint, token string) {
-	t.Helper()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/api/cluster/info", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	request.Header.Set("Authorization", "Bearer "+token)
-	response, err := http.DefaultClient.Do(request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = response.Body.Close() }()
-	var info struct {
-		Worker struct {
-			Capabilities struct {
-				Turns struct {
-					Supported bool `json:"supported"`
-				} `json:"workflow_task_turns"`
-			} `json:"server_capabilities"`
-		} `json:"worker_protocol"`
-	}
-	if err := json.NewDecoder(response.Body).Decode(&info); err != nil || !info.Worker.Capabilities.Turns.Supported {
-		t.Fatalf("the Server doesn't advertise workflow_task_turns (HTTP %d, %v)", response.StatusCode, err)
 	}
 }

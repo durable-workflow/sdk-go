@@ -130,9 +130,8 @@ func TestPatchedDecidesAsInEveryOtherSDK(t *testing.T) {
 	}
 }
 
-// A staged change waits for the Server's activation, and an offline replay
-// at the end of an open run's history can't start the new code.
-func TestPatchedKeepsTheOldCodeForAStagedChangeAndOffline(t *testing.T) {
+// An offline replay at the end of an open run's history can't start the new code.
+func TestPatchedKeepsTheOldCodeOffline(t *testing.T) {
 	t.Parallel()
 	input, err := avro.Marshal(durableworkflow.Unit{})
 	if err != nil {
@@ -140,15 +139,12 @@ func TestPatchedKeepsTheOldCodeForAStagedChangeAndOffline(t *testing.T) {
 	}
 	start := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
 	history := []historyEvent{{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"}}
-	declared := map[string]struct{}{"pause": {}}
 	for name, row := range map[string]struct {
 		options replayOptions
 		want    bool
 	}{
-		"ordinary":          {replayOptions{}, true},
-		"staged, not ready": {replayOptions{stagedPatchIDs: declared}, false},
-		"another is staged": {replayOptions{stagedPatchIDs: map[string]struct{}{"other": {}}}, true},
-		"offline":           {replayOptions{offline: true}, false},
+		"live":    {replayOptions{}, true},
+		"offline": {replayOptions{offline: true}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

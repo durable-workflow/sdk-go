@@ -690,22 +690,17 @@ func TestStickyFallbackReadsFromTheFirstEventUnderTheClaim(t *testing.T) {
 	}
 }
 
-func TestStickyTurnClaimJoinsEventsAndKeepsTheDeliveredTurns(t *testing.T) {
-	// A tracked suffix carries the events after the boundary, but every turn
-	// and input application from the first (store.rs HistoryCursor).
+func TestStickyClaimJoinsItsEventsToTheKeptOnes(t *testing.T) {
 	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 	events := []historyEvent{{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"},
 		timerEvent(3, "TimerScheduled", 1, "timer-1", 1, start), timerEvent(4, "TimerFired", 1, "timer-1", 1, start.Add(time.Second)),
 		timerEvent(5, "TimerScheduled", 2, "timer-2", 1, start.Add(time.Second))}
-	end := 3
-	turns := []workflowTaskTurn{{Sequence: 1, HistoryStart: 2, HistoryEnd: &end}, {Sequence: 2, HistoryStart: 4}}
-	inputs := []workflowTaskTurnInput{{HistorySequence: 4, TurnSequence: 2}}
 	newClaim := func() workflowClaim {
 		claim := newWorkflowClaimFixture(t)
 		after, last := 3, 5
 		claim.WorkflowID, claim.StickyMode, claim.HistoryAfter, claim.HistoryLast = "workflow-1", stickyHitExpected, &after, &last
-		claim.LastSequence, claim.Turn = 5, &turns[1]
-		claim.Events, claim.Turns, claim.Inputs = slices.Clone(events[3:]), turns, inputs
+		claim.LastSequence = 5
+		claim.Events = slices.Clone(events[3:])
 		return claim
 	}
 	var reads []string
@@ -716,7 +711,7 @@ func TestStickyTurnClaimJoinsEventsAndKeepsTheDeliveredTurns(t *testing.T) {
 			reads = append(reads, string(request["next_history_page_token"]))
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"task_id": "task-1", "workflow_task_attempt": 2, "last_history_sequence": 5, "history_events": events,
-				"workflow_task_turns": turns, "workflow_task_turn_inputs": inputs, "next_history_page_token": nil,
+				"next_history_page_token": nil,
 			})
 		})
 	worker.sticky, worker.stickyBuild = newStickyHistoryCache(4, nil), "build"
@@ -734,7 +729,7 @@ func TestStickyTurnClaimJoinsEventsAndKeepsTheDeliveredTurns(t *testing.T) {
 	if err != nil || !slices.Equal(reads, []string{"null"}) {
 		t.Fatalf("fallback: %v, reads %v", err, reads)
 	}
-	want, _ := json.Marshal(workflowHistoryPage{workflowTurnProjection: workflowTurnProjection{Turns: turns, Inputs: inputs}, Events: events})
+	want, _ := json.Marshal(workflowHistoryPage{Events: events})
 	for name, history := range map[string]workflowHistoryPage{"hit": hit, "fallback": cold} {
 		if got, _ := json.Marshal(history); !bytes.Equal(got, want) {
 			t.Fatalf("%s history:\n%s\nwant\n%s", name, got, want)

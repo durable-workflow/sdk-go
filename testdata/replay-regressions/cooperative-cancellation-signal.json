@@ -1,6 +1,6 @@
 {
   "schema": "durable-workflow.v2.history-export",
-  "schema_version": 3,
+  "schema_version": 2,
   "history_complete": true,
   "workflow": {
     "run_id": "01M96BPWDZ3BSKR2YK6JT7ZXZR",
@@ -25,24 +25,6 @@
   "redaction": {
     "applied": false
   },
-  "workflow_task_turns": [
-    {
-      "turn_sequence": 1,
-      "history_start_sequence": 2,
-      "history_end_sequence": 3
-    },
-    {
-      "turn_sequence": 2,
-      "history_start_sequence": 4,
-      "history_end_sequence": 10
-    }
-  ],
-  "workflow_task_turn_inputs": [
-    {
-      "history_sequence": 8,
-      "turn_sequence": 2
-    }
-  ],
   "history_events": [
     {
       "id": "01M96BPWE2MJKEJPQN9EVV1RA2",

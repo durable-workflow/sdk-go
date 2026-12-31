@@ -60,8 +60,7 @@ func TestWorkflowCancellationUsesCanonicalDeliveryOnTheClaim(t *testing.T) {
 		missingDelivery  bool
 		wrongTask        bool
 		refused          bool
-		tracked          bool
-		changedTurn      bool
+		signal           bool
 		wantError        string
 	}{
 		{name: "durable delivery"},
@@ -70,25 +69,24 @@ func TestWorkflowCancellationUsesCanonicalDeliveryOnTheClaim(t *testing.T) {
 		{name: "receipt alone does not deliver", missingDelivery: true, wantError: "lacks matching committed history"},
 		{name: "delivery attributed to another attempt", wrongTask: true, wantError: "lacks matching committed history"},
 		{name: "stale attempt cannot deliver", refused: true, wantError: "workflow_task_attempt_mismatch"},
-		{name: "tracked signal preserves its pending input", tracked: true},
-		{name: "tracked replacement recovers the same delivery", tracked: true, alreadyDelivered: true, replacedAttempt: true},
-		{name: "refresh cannot rewrite a closed turn", tracked: true, changedTurn: true, wantError: "changed the claimed turns"},
+		{name: "a wait for a signal", signal: true},
+		{name: "a replacement in a wait for a signal", signal: true, alreadyDelivered: true, replacedAttempt: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			claim, pending, delivered, observation := cancellationClaimFixture(t, test.alreadyDelivered, test.wrongTask, test.tracked)
+			claim, pending, delivered, observation := cancellationClaimFixture(t, test.alreadyDelivered, test.wrongTask, test.signal)
 			if test.replacedAttempt {
 				claim.Attempt++
 			}
 			kind := "timer"
-			if test.tracked {
+			if test.signal {
 				kind = "signal"
 			}
 			var refreshes, deliveries, completions, cleanups atomic.Int32
 			worker := newWorkflowTaskHTTPWorker(t, func(ctx workflow.Context, _ dw.Unit) (dw.Unit, error) {
 				var cancelled *workflow.CancellationError
 				var err error
-				if test.tracked {
+				if test.signal {
 					_, err = workflow.AwaitSignal(ctx, dw.Signal[struct{ Value int }]("finish"))
 				} else {
 					err = workflow.Sleep(ctx, 600*time.Second)
@@ -116,33 +114,20 @@ func TestWorkflowCancellationUsesCanonicalDeliveryOnTheClaim(t *testing.T) {
 					if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.workflowFence != claim.workflowFence {
 						t.Errorf("wrong history fence: %+v, %v", body, err)
 					}
-					snapshot := workflowHistoryPage{Events: pending, workflowTurnProjection: claim.workflowTurnProjection}
+					snapshot := workflowHistoryPage{Events: pending}
 					if test.alreadyDelivered || (deliveries.Load() != 0 && !test.missingDelivery) {
 						snapshot.Events = delivered
 					}
 					last := len(snapshot.Events)
-					if test.tracked {
+					if test.signal {
 						switch body.Token {
 						case observation.Refresh:
 							refreshes.Add(1)
-							snapshot.Events = snapshot.Events[:2]
-							snapshot.Turns = []workflowTaskTurn{}
-							snapshot.Inputs = []workflowTaskTurnInput{}
-							snapshot.Next = "turns"
-						case "turns":
-							snapshot.Events = []historyEvent{}
-							snapshot.Next = "events"
-							if deliveries.Load() != 0 && test.changedTurn {
-								snapshot.Turns = append([]workflowTaskTurn(nil), snapshot.Turns...)
-								changedEnd := 2
-								snapshot.Turns[0].HistoryEnd = &changedEnd
-							}
-						case "events":
+							snapshot.Events, snapshot.Next = snapshot.Events[:2], "rest"
+						case "rest":
 							snapshot.Events = snapshot.Events[2:]
-							snapshot.Turns = []workflowTaskTurn{}
-							snapshot.Inputs = []workflowTaskTurnInput{}
 						default:
-							t.Errorf("unexpected tracked history cursor %q", body.Token)
+							t.Errorf("unexpected history cursor %q", body.Token)
 						}
 					} else {
 						if body.Token != observation.Refresh {
@@ -223,7 +208,7 @@ func TestWorkflowCancellationUsesCanonicalDeliveryOnTheClaim(t *testing.T) {
 	}
 }
 
-func TestTrackedCancellationContinuesAfterACommittedPrefix(t *testing.T) {
+func TestCancellationContinuesAfterACommittedPrefix(t *testing.T) {
 	claim, pending, _, observation := cancellationClaimFixture(t, false, false, false)
 	request := pending[len(pending)-1]
 	request.Sequence = 3
@@ -240,12 +225,8 @@ func TestTrackedCancellationContinuesAfterACommittedPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	previousEnd := 4
-	claim.Turn = &workflowTaskTurn{Sequence: 2, HistoryStart: previousEnd}
 	claim.ResumeKind = "cancellation_request"
-	history := workflowHistoryPage{Events: events, workflowTurnProjection: workflowTurnProjection{
-		Turns: []workflowTaskTurn{{Sequence: 1, HistoryStart: 3, HistoryEnd: &previousEnd}, *claim.Turn},
-	}}
+	history := workflowHistoryPage{Events: events}
 	handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ dw.Unit) (dw.Unit, error) {
 		value, err := workflow.SideEffect(ctx, func() (int, error) {
 			return 0, errors.New("re-executed the committed prefix")
@@ -296,11 +277,11 @@ func TestCancellationReleaseReceiptRequiresTheClaimAndWait(t *testing.T) {
 	}
 }
 
-func cancellationClaimFixture(t *testing.T, alreadyDelivered, wrongTask, tracked bool) (workflowClaim, []historyEvent, []historyEvent, cancellationObservation) {
+func cancellationClaimFixture(t *testing.T, alreadyDelivered, wrongTask, signal bool) (workflowClaim, []historyEvent, []historyEvent, cancellationObservation) {
 	t.Helper()
 	name := "cooperative-cancellation-timer.json"
-	if tracked {
-		name = "cooperative-cancellation-tracked.json"
+	if signal {
+		name = "cooperative-cancellation-signal.json"
 	}
 	body, err := os.ReadFile("../testdata/replay-regressions/" + name)
 	if err != nil {
@@ -337,14 +318,8 @@ func cancellationClaimFixture(t *testing.T, alreadyDelivered, wrongTask, tracked
 		ID: original.cause.RequestID, RequestedAt: original.cause.RequestedAt, Deadline: original.cause.CleanupDeadline, Refresh: "MA==",
 	}
 	pending := events[:4]
-	if tracked {
+	if signal {
 		pending = events[:5]
-		if err := json.Unmarshal(bundle.Turns, &claim.Turns); err != nil {
-			t.Fatal(err)
-		}
-		claim.Turn = &claim.Turns[len(claim.Turns)-1]
-		claim.Turn.HistoryEnd = nil
-		claim.Inputs = []workflowTaskTurnInput{}
 		claim.ResumeKind = "workflow_signal"
 	}
 	claim.Events = pending

@@ -164,30 +164,27 @@ func selectGroupsRegistry(t *testing.T, swap bool) *Registry {
 
 // Native 3.62.0 records Select over a condition and a child workflow or a
 // child group, and over a child group and a signal, with each winner. A group
-// wins when its last child completes, or at its first child failure. The
-// -turns exports come from a server with DW_WORKFLOW_TURN_ENROLLMENT=true
+// wins when its last child completes, or at its first child failure
 // (sdk-go#292).
 func TestSelectionGroupsReplayNativeExports(t *testing.T) {
 	for _, name := range []string{
 		"condition-loses-to-child", "condition-timeout",
 		"group-wins-condition", "signal-wins-group", "group-wins-signal", "group-fails",
 	} {
-		for _, suffix := range []string{"", "-turns"} {
-			t.Run(name+suffix, func(t *testing.T) {
-				export, err := os.ReadFile("testdata/native-3.62.0-select-" + name + suffix + "-export.json")
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := ReplayExport(t.Context(), selectGroupsRegistry(t, false), export); err != nil {
-					t.Fatalf("replay: %v", err)
-				}
-				err = ReplayExport(t.Context(), selectGroupsRegistry(t, true), export)
-				var mismatch *ShapeMismatch
-				if !errors.As(err, &mismatch) {
-					t.Fatalf("replay with swapped members = %v", err)
-				}
-			})
-		}
+		t.Run(name, func(t *testing.T) {
+			export, err := os.ReadFile("testdata/native-3.62.0-select-" + name + "-export.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := ReplayExport(t.Context(), selectGroupsRegistry(t, false), export); err != nil {
+				t.Fatalf("replay: %v", err)
+			}
+			err = ReplayExport(t.Context(), selectGroupsRegistry(t, true), export)
+			var mismatch *ShapeMismatch
+			if !errors.As(err, &mismatch) {
+				t.Fatalf("replay with swapped members = %v", err)
+			}
+		})
 	}
 }
 

@@ -52,10 +52,8 @@ func (task *updateValidationClaim) historyRequest(token *string) any {
 }
 
 type updateValidationFailure struct {
-	Message         string `json:"message"`
-	Reason          string `json:"reason,omitempty"`
-	ChangeID        string `json:"change_id,omitempty"`
-	RecordedVersion *int   `json:"recorded_version,omitempty"`
+	Message string `json:"message"`
+	Reason  string `json:"reason,omitempty"`
 }
 
 // RunOneUpdateValidation polls one validation task and reports its verdict.
@@ -93,7 +91,7 @@ func (r *Registration) runOneUpdateValidation(pollContext, taskParent context.Co
 	}
 	start := time.Now()
 	poll, answered := r.pollRequest(pollContext)
-	err := r.pollTransport().Request(poll, "poll update validation", http.MethodPost, updateValidationPath+"/poll", protocolHeader, workflowTurnsProtocol, request, &response)
+	err := r.pollTransport().Request(poll, "poll update validation", http.MethodPost, updateValidationPath+"/poll", protocolHeader, protocolVersion, request, &response)
 	answered()
 	r.validationPollRequest.answered(err, response.Status)
 	r.recordPoll(pollContext, "update_validation", start, response.Task != nil, err)
@@ -128,12 +126,6 @@ func (r *Registration) runOneUpdateValidation(pollContext, taskParent context.Co
 	}
 	if err := ctx.Err(); err != nil {
 		return true, err
-	}
-	var patch *unsupportedStagedPatch
-	if errors.As(fault, &patch) {
-		failure := &updateValidationFailure{Reason: unsupportedStagedPatchReason, Message: "Worker lacks support for this patch.",
-			ChangeID: patch.changeID, RecordedVersion: &patch.version}
-		return true, r.reportUpdateValidation(ctx, task, failure, "released")
 	}
 	var unread *payloadReferenceReadError
 	if errors.As(fault, &unread) {
@@ -277,7 +269,7 @@ func (r *Registration) reportUpdateValidation(ctx context.Context, task *updateV
 		action = "reject"
 	}
 	path := task.path() + "/" + action
-	if err := r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, workflowTurnsProtocol, request, &receipt); err != nil {
+	if err := r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, protocolVersion, request, &receipt); err != nil {
 		return err
 	}
 	if receipt.Task != task.ID || receipt.UpdateID != task.UpdateID || receipt.Attempt != task.Attempt || receipt.Outcome != outcome {

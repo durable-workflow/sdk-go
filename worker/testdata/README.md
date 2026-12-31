@@ -75,16 +75,6 @@ no command or history of its own.
 The SHA-256 is `081d98ec6f5f6e3812f81ddbe8d2589d75e7c6e457c580dc6631d7857594516a`.
 The client and worker tests read the exact retained bytes.
 
-## Workflow task turns
-
-`workflow-task-turn-v1-vectors.json` copies Workflow's
-[merged vectors](https://github.com/durable-workflow/workflow/blob/f19cf62f5a46670f5efb4adadd5d91e085db28a8/resources/protocol/workflow-task-turn-v1-vectors.json).
-The SHA-256 is `aa0270e989c6a5f8ffe638024d6fe6ae04af29d40331d8c05a5687e3caa7707e`.
-The normalized replay tests group `SignalApplied` and `UpdateApplied` events
-by the applying turn ordinal. They also cover a signal-linked
-`ConditionWaitSatisfied` when that signal has no separate `SignalApplied`.
-The live claim and export adapter depends on the versioned producer.
-
 ## Payload decode recovery
 
 `payload-decode-recovery-v1.json` is the exact five-case baseline from
@@ -127,7 +117,7 @@ same workflow when it authors the default policy.
 | `native-3.56.0-parent-close-terminate-export.json` | `98a5917482bb740bad336f410c966e7fedea4df17815466b1b5e9a1f1471a14c` | Terminated |
 ## Native external signals
 
-These two files are unmodified Native 3.56.0 history exports (published index
+This file is an unmodified Native 3.56.0 history export (published index
 `sha256:4d0ee7137991f961e5cb584b6a1e6e2e334c70472b7a4d2fe8880a6326b55c60`,
 SQLite). `goparity.sender.plan` first waits for two parallel one-second timers,
 then calls `workflow.SignalExternalWorkflow` seven times:
@@ -139,12 +129,11 @@ then calls `workflow.SignalExternalWorkflow` seven times:
 - an unknown run (`target_not_found`/`run_not_found`).
 
 It then sleeps one second and returns the outcomes.
-`external_signal_test.go` defines the same workflow and replays both exports.
+`external_signal_test.go` defines the same workflow and replays the export.
 
 | File | SHA-256 | Server |
 | --- | --- | --- |
 | `native-3.56.0-external-signal-export.json` | `98618e2de95a60fd642c1915cd731420dc2ce438b21a5a053e458ae06d17703a` | Default settings (schema version 2) |
-| `native-3.56.0-external-signal-turns-export.json` | `5178a8758b0afb99d120df117f822739817e80fb83c8ea62ab78de8427d4c34c` | `DW_WORKFLOW_TURN_ENROLLMENT=true`, exported with `schema_version=3`. Each external signal resumes on the turn after its command's turn, with no recorded input application. |
 ## Native redrive
 
 Native 3.57.0 (default settings) recorded these two exports of `live286.order`,
@@ -161,7 +150,7 @@ bare `ActivityCompleted` and completed with `reserved-o1+charged-o1`.
 ## Native group cancellation
 
 Native 3.57.0 recorded these exports of the `live285.*` workflows (default
-settings, plus two with `DW_WORKFLOW_TURN_ENROLLMENT=true`). A client
+settings). A client
 requested cooperative cancellation about four seconds after each start, or at
 once for `before-group`. The worker asked for delivery at the open group, and
 each cancelled run then called `live285.cleanup`.
@@ -182,17 +171,15 @@ each cancelled run then called `live285.cleanup`.
 | `native-3.57.0-group-cancellation-after-select-export.json` | `231daf627d96c9b1fc22209995604535c8fa9a56f0d3d54c456093f8420e73e1` |
 | `native-3.57.0-group-cancellation-before-group-export.json` | `fd6124a452baf3a9bacc7ca1f029e1f8bb524077a3168f864a4b5b9eb4334000` |
 | `native-3.57.0-group-cancellation-par-activities-export.json` | `052eb71c0d2eeb8d9d8c34a57255996ce30d0140b8cf805ff1d01c07eba36d65` |
-| `native-3.57.0-group-cancellation-par-activities-turns-export.json` | `7103c41414f3f354298108d3b271bbe73cf7b6c1513c89c8705772e26ca7a063` |
 | `native-3.57.0-group-cancellation-par-partial-export.json` | `33ecdecfdc9fccf062d025628b5382a278f6a584670ae47621ce7017c80774d3` |
 | `native-3.57.0-group-cancellation-par-timers-export.json` | `8e80853c255077d486ed438d63278dc18ca0f4764e92b2512da744a448e5afae` |
 | `native-3.57.0-group-cancellation-select-export.json` | `274ddcefc8ee26e20a7f04e1cf76e21c2f7796a97007826dde50295dbae1304a` |
-| `native-3.57.0-group-cancellation-select-turns-export.json` | `2f1ac6b337faaa692949d4a56be82bcf78da9ba61690b509040a32146a6645db` |
 
 ## Native group updates
 
 Native 3.57.0 (`sha256:50e353f1dc3b243867200b2573fffe047c2b567655e2dc2e57d8ab94175fd3ac`)
 recorded these exports of the `live325.*` workflows (#325), with default
-settings and, for the `-turns` files, `DW_WORKFLOW_TURN_ENROLLMENT=true`.
+settings.
 A client sent the `bump` update about 1.5 s after each start, and a second
 one at 3 s for the two-update cases. The handler adds 1 to workflow state
 that the run returns after its group. The cancel cases requested cooperative
@@ -215,22 +202,17 @@ cancellation at 3.5 s, after the update.
 | `native-3.57.0-group-update-par-activities-export.json` | `0dfa2fb795cb6dce13dd8ffd7df852cff968c2cd65295e7c47cf0cffaed6bc24` |
 | `native-3.57.0-group-update-par-failure-export.json` | `95ea12db55b673f56751bc2b488a75aa55664f4fb9d6781442a864e3c43ce9c5` |
 | `native-3.57.0-group-update-par-partial-two-updates-export.json` | `458aca50b31ae7dc3efd21651a8fee906c01df74defcddd2cfd1737cc336561f` |
-| `native-3.57.0-group-update-par-partial-two-updates-turns-export.json` | `474e12f8627725ad1da0efa034cfdf75c97a8554b6c23894263107246f31acc7` |
 | `native-3.57.0-group-update-par-timers-export.json` | `81d8b4ae6498055c72b4f52553a23f412cc0be5b46b883465335cbe9d09b56da` |
-| `native-3.57.0-group-update-par-timers-turns-export.json` | `5abd7556261ed701136d5a6ef14e76d57018df69f3448deb052fe5717d5306e7` |
 | `native-3.57.0-group-update-par-update-then-cancel-export.json` | `c2bd7fbc3e86a7c2c3b978f0248b147abee52d427fbb94f60f866d0996870cfe` |
-| `native-3.57.0-group-update-par-update-then-cancel-turns-export.json` | `ff9c6f4507ffdd802155eefb62d72b74418eef505eaf0c3646f8646658159ca3` |
 | `native-3.57.0-group-update-select-activity-wins-export.json` | `0e1cda47acf90b99763b3a6b45cd44e19f8e4b77cd681ecacd0bcf7b13cda187` |
 | `native-3.57.0-group-update-select-timer-wins-export.json` | `293e53065963263cb43a5eba6b0fcbe36992a536f59a4ccc7a8bbf82d1de8fc6` |
 | `native-3.57.0-group-update-select-two-updates-export.json` | `322c646994495d81c5c7465654e8362801257959cd40a16fe02c96e505839861` |
-| `native-3.57.0-group-update-select-two-updates-turns-export.json` | `3a865cb60a3af5d89680af48a4c3eba95228fd435fdcf79b6a393f36dc02d417` |
 | `native-3.57.0-group-update-select-update-then-cancel-export.json` | `e0505f794c1a5aebf3960f529db5e0ade668943877e0361c54264f823cd1c0f6` |
 
 ## Native payload offload
 
 Native 3.57.0 (`sha256:50e353f1dc3b243867200b2573fffe047c2b567655e2dc2e57d8ab94175fd3ac`)
-recorded these runs of `offload.flow` (#287), with default settings and, for
-the `-turns` file, `DW_WORKFLOW_TURN_ENROLLMENT=true`. The `default`
+recorded these runs of `offload.flow` (#287), with default settings. The `default`
 namespace had local external payload storage with `threshold_bytes: 4096`,
 and the client and the worker offloaded large payloads. Each file is
 `{"export": …, "objects": …}`: the unmodified export, and the stored bytes of
@@ -246,11 +228,10 @@ protected frame (server#1802).
 | File | SHA-256 |
 | --- | --- |
 | `native-3.57.0-payload-offload-export.json` | `2e1c8f348154be4e354ed77cecaff2a5624773f464fb745d73cce16006da62fd` |
-| `native-3.57.0-payload-offload-turns-export.json` | `3e7f7f6a8cdc2059ab92a2b354fd7fdcc270cd0126e1c8e40bf8cb8892e8b957` |
 
 Native 3.58.0 (`sha256:fed9099ad2d2afb8c91ba89d6915397df998f946259d12d254dcc7e2c92ee39f`)
 recorded the same run of `offload.flow` (#343), on SQLite with default
-settings and, for the `-turns` file, `DW_WORKFLOW_TURN_ENROLLMENT=true`. The
+settings. The
 storage, threshold and options are the same, and each export is the portable
 history envelope (`ExportPortableHistory`). Native 3.58.0 stores an
 unprotected update or side-effect result by reference (server#1805), so the
@@ -261,7 +242,6 @@ Native 3.57.0 kept both inline and the run completed.
 | File | SHA-256 |
 | --- | --- |
 | `native-3.58.0-payload-offload-export.json` | `9bf05d0486a96306bd1f22b38ad2781b4834536aa882422600aa2801cf52580d` |
-| `native-3.58.0-payload-offload-turns-export.json` | `49dbd4d22258efdd4cc9fa41cee365e4ea5856815cd31e058fe1c6ac303243b7` |
 
 ## Native selection pairs
 
@@ -285,10 +265,7 @@ the members are authored in the other order.
 
 The `native-3.62.0-select-*-export.json` files are unmodified history exports
 from the dev server pinned by CLI 2.26.0 (Native 3.62.0, schema version 2).
-The `-turns-export.json` files come from the
-`ghcr.io/durable-workflow/server:3.62.0` image on SQLite with
-`DW_WORKFLOW_TURN_ENROLLMENT=true`, exported with `schema_version=3`. Both sets
-were recorded with the Go worker of the sdk-go#292 condition and group
+They were recorded with the Go worker of the sdk-go#292 condition and group
 branch. `selectGroupsRegistry` in `selection_groups_test.go` defines the same
 workflows.
 
@@ -297,14 +274,14 @@ A condition member waits for `approved`, which signal `approve` sets. A group me
 `medium` child 3 seconds, a `fast` child returns at once and a `fail` child
 fails.
 
-| Export | Workflow | SHA-256 (default) | SHA-256 (`-turns`) |
-| --- | --- | --- | --- |
-| `condition-loses-to-child` | Selects an untimed condition and a fast child; the child wins. `approve` arrives during a five-second sleep, and Native satisfies the losing wait. The next `AwaitCondition` runs the handler and returns true. | `1b37cd340dd7788a03de30bc895088cd2062757cb45a399540f1b00aa1b00164` | `928b6db27d71911d0445084eaeed2a0fdbb60bd61010e5494c22d7a4626b7539` |
-| `condition-timeout` | Selects a group of two slow children and a condition with a three-second timeout; the timeout wins and the condition returns false. | `aecacc098a19684c0376d597c65bf1b45df99e8624e9fe895ab88faf85992c19` | `43aa317cece2342c005a4a54992f5381a9060975ba74118973122e9484d467ea` |
-| `group-wins-condition` | Selects a group of a fast and a medium child and a condition; the group wins when the medium child completes. | `3b28557603baa20328065b1e10b1537de1eeeba13faf5e5b8f3a02e02839c446` | `ff95e4f75821b1e3bcebe0824b8fc8fba7139290ccd582bb9c3ca6bc207ef1eb` |
-| `signal-wins-group` | Selects signal `first` and a group of two slow children; the signal wins. | `9d6d42c905e3b568faf011d5720ff962583b72ae7ade733e28f99e6905e46e2b` | `2d34bab346dda90adfcc244da86b0d2b5f9a91ec7e1d508f44035500afa69ea8` |
-| `group-wins-signal` | Selects a group of a fast and a medium child and signal `first`; the group wins, then `AwaitSignal(first)` opens a new wait. | `f23f79cb10887687349f0d282adea890a8ad171f7fbe7620bf0543826eba5a6a` | `c5adfe10ff6298de67bda18925066873f4a5da6ecf2ff431bf06adc186036525` |
-| `group-fails` | Selects signal `first` and a group of a failing and a slow child; the group wins with the child's failure. | `db4dccfe77d9e7b929673dd2c6ed9c69960fa54548d8fb86ff0713e8fbd78ba2` | `d1c4c2f7402ebbadf9e0eedbaeaf826933351bddb3bb592182e1123cd7705722` |
+| Export | Workflow | SHA-256 |
+| --- | --- | --- |
+| `condition-loses-to-child` | Selects an untimed condition and a fast child; the child wins. `approve` arrives during a five-second sleep, and Native satisfies the losing wait. The next `AwaitCondition` runs the handler and returns true. | `1b37cd340dd7788a03de30bc895088cd2062757cb45a399540f1b00aa1b00164` |
+| `condition-timeout` | Selects a group of two slow children and a condition with a three-second timeout; the timeout wins and the condition returns false. | `aecacc098a19684c0376d597c65bf1b45df99e8624e9fe895ab88faf85992c19` |
+| `group-wins-condition` | Selects a group of a fast and a medium child and a condition; the group wins when the medium child completes. | `3b28557603baa20328065b1e10b1537de1eeeba13faf5e5b8f3a02e02839c446` |
+| `signal-wins-group` | Selects signal `first` and a group of two slow children; the signal wins. | `9d6d42c905e3b568faf011d5720ff962583b72ae7ade733e28f99e6905e46e2b` |
+| `group-wins-signal` | Selects a group of a fast and a medium child and signal `first`; the group wins, then `AwaitSignal(first)` opens a new wait. | `f23f79cb10887687349f0d282adea890a8ad171f7fbe7620bf0543826eba5a6a` |
+| `group-fails` | Selects signal `first` and a group of a failing and a slow child; the group wins with the child's failure. | `db4dccfe77d9e7b929673dd2c6ed9c69960fa54548d8fb86ff0713e8fbd78ba2` |
 
 `TestSelectionGroupsReplayNativeExports` replays each one and refuses it when
 the members are authored in the other order.
@@ -371,11 +348,7 @@ portable history exports (`client.Handle.ExportPortableHistory`) from
 schema version 2, SQLite), recorded for
 [#295](https://github.com/durable-workflow/sdk-go/issues/295) by the Go
 workers of this change (branched from
-`b5535aabc0c57e7f0bdfed4061d460990a670c52`). The `-turns` files come from the
-same image with `DW_WORKFLOW_TURN_ENROLLMENT=true`. Their bodies carry
-`workflow_task_turns` and no `workflow_task_turn_inputs`: Native records no
-input application for a service call, so each call resolves on the first
-turn at or after its outcome.
+`b5535aabc0c57e7f0bdfed4061d460990a670c52`).
 
 The caller, `go295.caller` on queue `go295.caller` in namespace `default`,
 is `svcCallerWorkflow` in `native_service_operation_test.go`. Every call
@@ -392,17 +365,17 @@ Go worker serves queue `go295.billing`:
 | `approve` | `signal_workflow` of `approve` on `go295.ledger`. |
 | `notify` | `invocable_http`. |
 
-| Export | What the run recorded | Default SHA-256 | `-turns` SHA-256 |
-| --- | --- | --- | --- |
-| `start` | `invoice` waits for completion: `ServiceCallStarted`, then `ServiceCallCompleted` at sequence 1 with the receipt. | `fc2c64abd140fae53f0982aeb7331bd6dce8b6fb0aedc119ce90a69496901908` | `74ad37efe2ec2dd926cf71494520f11ec5393e51dc22f8f9dcdd3a7832282e83` |
-| `signal-update` | `adjust` on a running ledger returns its total, `150`. `approve` then completes at admission with one `ServiceCallCompleted` whose result is Avro null. | `6fc28d5edd0a5524516c2523633dd0706eb40abdc6d67182ac8e48c8dc1919e9` | `890d2a47bc1d76e8e2764f6d49c740e5df4217b2414233c58740f9cf03980163` |
-| `activity` | `charge` runs as a standalone activity in `billing` and completes with `charged:o-3`. | `7f1651320da52238ac766bcae6059fefb0f78b54bf66eade6ea78eac84c7bacb` | `1d86bfdcef5b60e70609348d819d69165ebafdf84452086614abc94e326db3ef` |
-| `failure` | `decline` fails with `handler_failed`, type `CardDeclined`. `notify` and the unknown `missing` fail at admission with `invocable_carrier_unavailable` and `unknown_target` (`rejected_not_found`). | `af5d2ef03ab54848ab55de44c30261aec012678ecab72e390c42249c1caeea21` | `ecdcec00d5e12c531f8e48d236b05ff190c04452626cab99c82d4b4a45a9e14e` |
-| `accepted` | `invoice` with `WaitFor` accepted resolves at `ServiceCallStarted`. No terminal event follows. | `4bd2a32df93c3312e495933ccc14d864f2dc1d179ba8b2f735fdda5f9fe1db7b` | `9aef7a2c562e77c162a2ccf327d05240d2a5310c240835227cfbcd10e5cceb91` |
-| `cancellation` | A cooperative cancellation is requested while `hold` waits. The caller's delivery at the call waits (`cancellation_waiting_for_service_operation`) while Native cancels the target under the same request. `ServiceCallCancelled` and then `CooperativeCancellationDelivered` follow, and the run closes cancelled. | `5760b29a42f117459efe799102782eed172123ca1dd189d14b40cc216d771cc6` | `57577d30d8e7b691194980d84cdd1909679f30ae908b0e583478c3db37d5544e` |
-| `restart` | `hold` through `PrepareServiceOperation` and `Get`. The caller's worker process is killed (SIGKILL) once the call is started, the target is released, and a new worker process replays the run from `ServiceCallStarted` and `ServiceCallCompleted` and completes it. | `60ac463a379f28f837a17ce5ec00c55ca0fbfbb166f986be2c441b3afd501446` | `a2d3fca0c3ec8a19eed15ebcd5f1ddbd8362f7d0564e183e80c314d358f1b756` |
+| Export | What the run recorded | SHA-256 |
+| --- | --- | --- |
+| `start` | `invoice` waits for completion: `ServiceCallStarted`, then `ServiceCallCompleted` at sequence 1 with the receipt. | `fc2c64abd140fae53f0982aeb7331bd6dce8b6fb0aedc119ce90a69496901908` |
+| `signal-update` | `adjust` on a running ledger returns its total, `150`. `approve` then completes at admission with one `ServiceCallCompleted` whose result is Avro null. | `6fc28d5edd0a5524516c2523633dd0706eb40abdc6d67182ac8e48c8dc1919e9` |
+| `activity` | `charge` runs as a standalone activity in `billing` and completes with `charged:o-3`. | `7f1651320da52238ac766bcae6059fefb0f78b54bf66eade6ea78eac84c7bacb` |
+| `failure` | `decline` fails with `handler_failed`, type `CardDeclined`. `notify` and the unknown `missing` fail at admission with `invocable_carrier_unavailable` and `unknown_target` (`rejected_not_found`). | `af5d2ef03ab54848ab55de44c30261aec012678ecab72e390c42249c1caeea21` |
+| `accepted` | `invoice` with `WaitFor` accepted resolves at `ServiceCallStarted`. No terminal event follows. | `4bd2a32df93c3312e495933ccc14d864f2dc1d179ba8b2f735fdda5f9fe1db7b` |
+| `cancellation` | A cooperative cancellation is requested while `hold` waits. The caller's delivery at the call waits (`cancellation_waiting_for_service_operation`) while Native cancels the target under the same request. `ServiceCallCancelled` and then `CooperativeCancellationDelivered` follow, and the run closes cancelled. | `5760b29a42f117459efe799102782eed172123ca1dd189d14b40cc216d771cc6` |
+| `restart` | `hold` through `PrepareServiceOperation` and `Get`. The caller's worker process is killed (SIGKILL) once the call is started, the target is released, and a new worker process replays the run from `ServiceCallStarted` and `ServiceCallCompleted` and completes it. | `60ac463a379f28f837a17ce5ec00c55ca0fbfbb166f986be2c441b3afd501446` |
 
-`TestNativeServiceOperationExportsReplay` replays all fourteen, and
+`TestNativeServiceOperationExportsReplay` replays all seven, and
 `TestNativeServiceOperationClaimsReplayTheirRecordedCommands` replays every
 workflow task of each default export from the history it claimed.
 `TestServiceOperationReplayRefusesAChangedCall` and
@@ -443,56 +416,6 @@ condition.
 selection with its members in the other order.
 `TestNative367SelectionPairReplayRefusesChangedHistory` refuses edited loser
 coordinates and winners.
-
-## Native 3.67.0 command outcome turn inputs
-
-The `native-3.67.0-*-turn-inputs-export.json` files are unmodified portable
-history exports (`client.Handle.ExportPortableHistory`) from
-`ghcr.io/durable-workflow/server:3.67.0` (digest
-`sha256:84fb7f553cac110169e07e5e21e355325ac251b65752ce037236131188cbd70e`,
-schema version 2, SQLite, `DW_WORKFLOW_TURN_ENROLLMENT=true`), recorded for
-[#415](https://github.com/durable-workflow/sdk-go/issues/415) by the Go
-workers of this change (branched from
-`d75ee44d6197d6b71fa142596fddd425d47ea3ba`). The caller's worker negotiated
-`command_outcome_turn_inputs`, so Native recorded each service call's or
-external signal's outcome as the input of the turn it resumed
-(durable-workflow/server#1906): the first turn that starts at or after the
-outcome. The live worker read each one as its claim's pending input.
-
-The service-operation files repeat the seven
-[Native service operations](#native-service-operations) runs, with the same
-caller, service workers, endpoint and operations. Each run has the turn
-table and event types of its 3.64.0 `-turns` export, and adds the inputs:
-
-| Export | Recorded outcome inputs (`history_sequence` → `turn_sequence`) | SHA-256 |
-| --- | --- | --- |
-| `service-operation-start` | `ServiceCallCompleted` 4 → 2 | `e912faf1741ed3d7371cd24941fe04ada8cc526adaab7349a025befe33a24030` |
-| `service-operation-signal-update` | `ServiceCallCompleted` 4 → 2, 5 → 3 | `5bbeaeba6e5d0aa62c4b3d17f7025e4f67543660defe04ca92300b2eb68e8563` |
-| `service-operation-activity` | `ServiceCallCompleted` 4 → 2 | `f9872d0cac498a1bc3c02cbeca49b6f4ca842c2f56589df6f84000f8f6c5a2b3` |
-| `service-operation-failure` | `ServiceCallFailed` 4 → 2, 5 → 3, 6 → 4 | `0735f161b20c24621f8618358256e970be82f8c5f19d0ee2864e5c04f28e2419` |
-| `service-operation-accepted` | `ServiceCallStarted` 3 → 2 (the call resolves at admission) | `96b40d1d5354020ee3169c39e2cb3b7f3e905675b7cdc97dde002c0480ae1452` |
-| `service-operation-cancellation` | `ServiceCallCancelled` 5 → 3, the turn that also applies `CooperativeCancellationDelivered` | `189a8104db3a6729da57f2bac4534f27db8a2b793023393aa3c5a42bd368c82d` |
-| `service-operation-restart` | `ServiceCallCompleted` 4 → 2, read by the replacement worker | `bc33dc825cae5a91f8f0198507be44d4cddb2f641077cbf66d4574974bb585ee` |
-
-`external-signal` is `goparity.sender.plan` from
-[Native external signals](#native-external-signals) with `Parallel` set. Its
-target declares the `release` signal, so the undeclared `nope` is
-`rejected`/`unknown_signal` here. It records `TimerFired` 6 → 2 for the
-timer barrier, the seven outcomes `ExternalSignalFailed` or
-`ExternalSignalDelivered` at 8, 10, …, 20 → turns 3 to 9, and `TimerFired`
-22 → 10. SHA-256
-`b743d91d0480eaf19ccae60fee9173f4748362b7c35dbab28dd6faccec2af79e`.
-
-`TestNativeCommandOutcomeTurnInputExportsReplay` replays each export, then
-again without its outcome inputs, through the inferred turns.
-`TestCommandOutcomeTurnInputsMatchOlderHistories` places the recorded
-inputs on the 3.64.0 `-turns` histories, which replay too.
-`TestCommandOutcomeTurnInputClaimsMatchInference` replays every task an
-outcome resumed, except the cancellation delivery, as a live claim with the
-input pending, and checks it authors the command the same claim authors
-without any outcome input. `TestCommandOutcomeTurnInputOnAnotherTurnIsRefused`
-refuses each input moved to the turn before or after, an admission that
-doesn't resolve its call, and an outcome outside the applying turn's window.
 
 ## Native workflow identity
 
@@ -542,7 +465,6 @@ The recorded `Note` value is the trimmed `first pass`.
 | File | SHA-256 | History |
 | --- | --- | --- |
 | `native-3.71.0-metadata-upserts-export.json` | `da6ef34a75866d972ee2118086099bc5038db045703d2f601c89c72f15c736e8` | Schema 2. `MemoUpserted` and `SearchAttributesUpserted` at sequences 3, 4, 9 and 10. |
-| `native-3.71.0-metadata-upserts-turns-export.json` | `47f55180b4459b56bd1bc212dc53dfc361688d91b94b5788b211ad84e989d411` | `DW_WORKFLOW_TURN_ENROLLMENT=true`, exported with `schema_version=3`. The same history with the workflow task turns. |
 
 `../../testdata/replay-regressions/workflow-metadata-upserts.json` keeps the
 schema 2 history's events, without their task and command records. Go
@@ -550,48 +472,39 @@ v1.19.0 refuses its first `MemoUpserted` as unsupported by sequential replay.
 
 ## Native immediate cancel and terminate
 
-These four files are unmodified Native 3.71.0 history exports (the published
+These two files are unmodified Native 3.71.0 history exports (the published
 `ghcr.io/durable-workflow/server:3.71.0` image, SQLite, default settings).
 workflowtest's `TestPublishedDevServerCancelsARun` recorded them, and
 `server_close_replay_test.go` defines the same workflow.
-`fixture.dev-server-cancel` waits for a `release` signal. The `-turns` files
-were recorded with `DW_WORKFLOW_TURN_ENROLLMENT=true` and exported with
-`schema_version=3`.
+`fixture.dev-server-cancel` waits for a `release` signal.
 
 | File | SHA-256 | History |
 | --- | --- | --- |
 | `native-3.71.0-cancel-export.json` | `033548b7611e58524a69e83655c1d471966d7efe9f18154e0cb654946ad65653` | `Handle.Cancel` with a reason: `CancelRequested` and `WorkflowCancelled` after the signal wait. |
-| `native-3.71.0-cancel-turns-export.json` | `67fc86cd5904568c04fb16067427ee3b99a5ab73c854dc6324729076c5fcb04b` | The same, with workflow task turns. |
 | `native-3.71.0-terminate-export.json` | `3535881d8a446636214a9dae5230d4bddcf4eb4085ee0b6db00caa88a359363f` | `Handle.Terminate`: `TerminateRequested` and `WorkflowTerminated` after the signal wait. |
-| `native-3.71.0-terminate-turns-export.json` | `bd860f6e9a34447baff4d8872e83879ac6a34803d6eb960beaa15b9cfb91261f` | The same, with workflow task turns. |
 
 ## Native ranged versions
 
-These four files are unmodified Native 3.71.0 history exports (the published
+These two files are unmodified Native 3.71.0 history exports (the published
 `ghcr.io/durable-workflow/server:3.71.0` image, SQLite, default settings).
 workflowtest's `TestPublishedDevServerSelectsRangedVersions` recorded them,
 and `replay_get_version_test.go` defines the same workflow.
 `fixture.dev-server-version` calls `GetVersion("pricing", -1, 2)`, waits for a
 `release` signal, then calls `GetVersion("zero", 0, 0)` and
 `GetVersion("pricing", -1, 2)` again. The legacy run started on a deploy
-without the first call, so the current code reads `DefaultVersion` there. The
-`-turns` files were recorded with `DW_WORKFLOW_TURN_ENROLLMENT=true` and
-exported with `schema_version=3`.
+without the first call, so the current code reads `DefaultVersion` there.
 
 | File | SHA-256 | History |
 | --- | --- | --- |
 | `native-3.71.0-version-new-export.json` | `848b3c0e78094461d33dea4e50decb62ad0bfbaa7a6bfd236751e517ab3e7bb4` | `VersionMarkerRecorded` for `pricing` (2 in -1..2) at sequence 3 and `zero` (0 in 0..0) at sequence 8. The result is `2/0/2/b`. |
-| `native-3.71.0-version-new-turns-export.json` | `4df807869fcd506182afd4331806397d99b79240804289e3a85083c679ffc448` | The same, with workflow task turns. |
 | `native-3.71.0-version-legacy-export.json` | `b06468dc7920923201d37b88376f0d11b514b900f1a9d64c2a66e68883a0c3bf` | No `pricing` marker; `zero` at sequence 7. The result is `-1/0/-1/a`. |
-| `native-3.71.0-version-legacy-turns-export.json` | `866aed12d1c45f7adf64c230d7aaf6374a4a6eb438fc4fc97c193ce59342ac16` | The same, with workflow task turns. |
 
 ## Native timeout cleanup
 
-These eight files are unmodified Native 3.71.0 history exports (the
+These four files are unmodified Native 3.71.0 history exports (the
 published `ghcr.io/durable-workflow/server:3.71.0` image, SQLite, with the
-maintenance loop on and a one-second repair throttle). Each name has a
-schema 2 export and a schema 3 export recorded with
-`DW_WORKFLOW_TURN_ENROLLMENT=true`. workflowtest's
+maintenance loop on and a one-second repair throttle).
+workflowtest's
 `TestPublishedDevServerCleansUpBeforeATimeout` recorded them, and
 `timeout_cleanup_test.go` defines the same workflow: it sleeps for an hour,
 checks that the wait returned timeout cleanup, then acts on its mode. Unless
@@ -599,79 +512,66 @@ noted, the run has a 5 s run timeout with 3 s of cleanup.
 
 | Files | SHA-256 | History |
 | --- | --- | --- |
-| `native-3.71.0-timeout-cleanup-complete-export.json`, `native-3.71.0-timeout-cleanup-complete-turns-export.json` | `1cdb5c70251863fc1c453f1722388c6242d85520eac3e6628a9f8d4cd9a988d5`, `e90664c973e91617a51db8caab1268aab6a48185c613f28f359e264da84f68de` | Mode `complete`: the workflow runs the cleanup activity and returns the delivered cancellation. `WorkflowTimedOut` records cleanup `completed`. |
-| `native-3.71.0-timeout-cleanup-fail-export.json`, `native-3.71.0-timeout-cleanup-fail-turns-export.json` | `762f2293475e712671dd26e7742062e88f962700774e236464ec6fb7e761aae2`, `cf6f6d155e8c2352b44e171113ee31ad02a27009760090a798ad642bbc2f55e7` | Mode `fail`: the workflow runs the cleanup activity and returns another error. `WorkflowTimedOut` records cleanup `failed`. |
-| `native-3.71.0-timeout-expire-export.json`, `native-3.71.0-timeout-expire-turns-export.json` | `fe1147e4a7c7120ed4388cc2fbb0c7fcd366e0faef37ceb2dae7513332d3a315`, `4bde5ceb944fcde1def617b44432cccf4d9698b2192f4f6b7dc2b4c11561fd57` | Mode `expire`, 2 s of cleanup in a 4 s run timeout: the workflow sleeps again, and the Server cancels the timer and records cleanup `expired`. |
-| `native-3.71.0-timeout-hard-export.json`, `native-3.71.0-timeout-hard-turns-export.json` | `843a0859a6d8b088fc5a77eb550476f769f0cf3ab46259917e783024a79a56ac`, `39490c9166d33509e0e6a1222ef55e3313545714a944b96cc87292eca919eae1` | Mode `hard`, a 4 s run timeout without cleanup: the Server cancels the timer and records a plain run timeout. |
+| `native-3.71.0-timeout-cleanup-complete-export.json` | `1cdb5c70251863fc1c453f1722388c6242d85520eac3e6628a9f8d4cd9a988d5` | Mode `complete`: the workflow runs the cleanup activity and returns the delivered cancellation. `WorkflowTimedOut` records cleanup `completed`. |
+| `native-3.71.0-timeout-cleanup-fail-export.json` | `762f2293475e712671dd26e7742062e88f962700774e236464ec6fb7e761aae2` | Mode `fail`: the workflow runs the cleanup activity and returns another error. `WorkflowTimedOut` records cleanup `failed`. |
+| `native-3.71.0-timeout-expire-export.json` | `fe1147e4a7c7120ed4388cc2fbb0c7fcd366e0faef37ceb2dae7513332d3a315` | Mode `expire`, 2 s of cleanup in a 4 s run timeout: the workflow sleeps again, and the Server cancels the timer and records cleanup `expired`. |
+| `native-3.71.0-timeout-hard-export.json` | `843a0859a6d8b088fc5a77eb550476f769f0cf3ab46259917e783024a79a56ac` | Mode `hard`, a 4 s run timeout without cleanup: the Server cancels the timer and records a plain run timeout. |
 
 ## Native continue-as-new options
 
-These four files are unmodified Native 3.71.0 schema 3 history exports (the
-published `ghcr.io/durable-workflow/server:3.71.0` image, SQLite,
-`DW_WORKFLOW_TURN_ENROLLMENT=true`). workflowtest's
+These four files are unmodified history exports from the dev server of `dw`
+2.49.0 (Server 3.83.0, SQLite). workflowtest's
 `TestPublishedDevServerContinuesWithOptions` recorded them, and
 `continuation_target_test.go` defines the same workflows.
 
 | File | SHA-256 | History |
 | --- | --- | --- |
-| `native-3.71.0-continue-options-turns-export.json` | `a8f5c9c523bd9b91de2c083997298a8194edeccc9e49ea54ef99e8f00b9da724` | `fixture.dev-server-continue.first` continues as `fixture.dev-server-continue.second` on queue `fixture.dev-server-continue.next` with target `inherited`. `WorkflowContinuedAsNew` records resolution `inherited`. |
-| `native-3.71.0-continue-options-successor-turns-export.json` | `9d3b0f4965ed0583d99b748845cdab0efacb818ecfe2e1558e2dc745df9fcc59` | Its successor, which returns `second:first:start`. |
-| `native-3.71.0-continue-promoted-turns-export.json` | `067f6630bed07fcef37a1a5ba3ad167e7a71f5ee1eaabadd122a40e862406982` | `fixture.dev-server-continue.promoted` on build `build-1` continues with target `promoted`. Native refused the completion with `promoted_build_unavailable` until the test promoted `build-1`; `WorkflowContinuedAsNew` records resolution `promoted`. |
-| `native-3.71.0-continue-promoted-successor-turns-export.json` | `e9dae286dd9ec72f583b8dd993541a39649c9fe997a81359056d48d71f2e1e6b` | Its successor, which returns `promoted`. |
+| `native-3.83.0-continue-options-export.json` | `899f8c0208237287c80348fac3988bb9539f70c3bfb499b68c1d9193504a2fc6` | `fixture.dev-server-continue.first` continues as `fixture.dev-server-continue.second` on queue `fixture.dev-server-continue.next` with target `inherited`. `WorkflowContinuedAsNew` records resolution `inherited`. |
+| `native-3.83.0-continue-options-successor-export.json` | `b8776d0f6f4f511c3be90e5b6430140a477a89baa7ea82fee545093959e652b6` | Its successor, which returns `second:first:start`. |
+| `native-3.83.0-continue-promoted-export.json` | `21bd25d04b06a6ad46ea828c815bae10f85bffc31e95b7e9252bee5bc34e0f73` | `fixture.dev-server-continue.promoted` on build `build-1` continues with target `promoted`. Native refused the completion with `promoted_build_unavailable` until the test promoted `build-1`; `WorkflowContinuedAsNew` records resolution `promoted`. |
+| `native-3.83.0-continue-promoted-successor-export.json` | `5c14621dea4c59fd9b473878e72e16fc6e22e0b0b583e9c6646cf8e2408557b6` | Its successor, which returns `promoted`. |
 
 ## Native message streams
 
-These fourteen files are unmodified Native 3.71.0 history exports (the
+These seven files are unmodified Native 3.71.0 history exports (the
 published `durable-workflow-server` 3.71.0 binary, SQLite, default settings).
 workflowtest's `TestPublishedDevServerReceivesMessageStreams` recorded them in
 the message stream conformance scenarios, and `message_stream_test.go`
 defines the same workflow. Messages arrive as the runtime signal
 `__durable_workflow_message_stream`, each receipt taken by a signal wait, and
 each completion that moved a cursor is followed by a `MessageCursorAdvanced`
-for the `orders` stream. The `-turns` files were recorded with
-`DW_WORKFLOW_TURN_ENROLLMENT=true` and exported with `schema_version=3`.
+for the `orders` stream.
 
 | File | SHA-256 | History |
 | --- | --- | --- |
 | `native-3.71.0-message-stream-ordered-export.json` | `5184712a6d0e5cdb9e473222147ab7252ec0e93a5010cbe4c7095733e5cf5aac` | Five messages appended while the run waits. Each wait takes one receipt, and the result is `m1@1:item-1,…,m5@5:item-5`. |
-| `native-3.71.0-message-stream-ordered-turns-export.json` | `b3496ae7120a8d842860f2b132d92d6249a26c4a684ca60ad7cb852d7545630a` | The same, with workflow task turns. |
 | `native-3.71.0-message-stream-batch-export.json` | `106791d2c7add009e3419a38a3758dd79544d2437a445298aba3b188a8bcf4fe` | Three messages appended while the run sleeps. One wait takes `b1` and the receive also takes `b2` and `b3`, received before the wait opened: the completion moves the cursor from 0 to 3, and Native rejects the two unapplied receipts after `WorkflowCompleted`. |
-| `native-3.71.0-message-stream-batch-turns-export.json` | `ac419896dab0c6343c7b200beef40c309db42fa411ece804185808aa18b24a0c` | The same, with workflow task turns. |
 | `native-3.71.0-message-stream-duplicate-export.json` | `8c341b744c9ec551eff474b07f42c906519df9554cebf0d698b0945d9e567e19` | `order-1` appended twice with the same input and once refused with other input; the run receives three messages. |
-| `native-3.71.0-message-stream-duplicate-turns-export.json` | `8afd51822e8588cd263931e47546da21fa5b9ab1263bd1da11b98f8a620d52fb` | The same, with workflow task turns. |
 | `native-3.71.0-message-stream-continue-export.json` | `0ae3a765319f9d4918a9b3974ce512391185648508e61f30ae3454c5efbdad73` | The first run receives `c1` and continues as new while `c2` and `c3` are pending. |
-| `native-3.71.0-message-stream-continue-turns-export.json` | `43601f335b3e6421cda4bff9b19a28cfdff501e46bc1d72a20ea225cabd8a04e` | The same, with workflow task turns. |
 | `native-3.71.0-message-stream-continue-successor-export.json` | `93ce9ef7bcf1c427e0709e909be4c2672a220ed51b59a5d92a5fc658f39a1a39` | The next run receives the cursor checkpoint, `c2` and `c3` together, then `c4` at position 4. |
-| `native-3.71.0-message-stream-continue-successor-turns-export.json` | `347969a165db11c2c77d67821d62b161cf4edeb270482a6fc8dd11fd5ece1a64` | The same, with workflow task turns. |
 | `native-3.71.0-message-stream-replaced-export.json` | `5c13def5560505c915d4f65a4f48fb9a324444e618802c5aed813d028066f8ba` | Worker A receives `w1`; worker B replays the history and receives `w2` and `w3`. |
-| `native-3.71.0-message-stream-replaced-turns-export.json` | `0361f0a69f3b011d6ed7c2387066083112f85ab9ac85afac779fa907d2117692` | The same, with workflow task turns. |
 | `native-3.71.0-message-stream-restart-export.json` | `0361c2ea4a1a851f0cc8413326beaee8018aac27d565fbf55009ca785fd242c9` | Native restarted while the run waits after `r1`; the run receives `r2` at position 2 and `r3`. |
-| `native-3.71.0-message-stream-restart-turns-export.json` | `4b37c86b161fb46b5e6cb3514754e950ebe2e870357c4cbd64bd9d60a5a85427` | The same, with workflow task turns. |
 
 ## Native history budget
 
-These three files are unmodified Native 3.71.0 history exports (the
-published `ghcr.io/durable-workflow/server:3.71.0` image, SQLite,
-`DW_V2_CONTINUE_AS_NEW_EVENT_THRESHOLD=12`; the turns exports with
-`DW_WORKFLOW_TURN_ENROLLMENT=true`). workflowtest's
-`TestPublishedDevServerRecommendsContinueAsNew` recorded them, and
-`history_budget_test.go` defines the same loop: it reads the budget, runs
-one activity per reading, and continues as new when the Server recommends
-it.
+These two files are unmodified history exports from the dev server of `dw`
+2.49.0 (Server 3.83.0, SQLite, `DW_V2_CONTINUE_AS_NEW_EVENT_THRESHOLD=12`).
+workflowtest's `TestPublishedDevServerRecommendsContinueAsNew` recorded them,
+and `history_budget_test.go` defines the same loop: it reads the budget, runs
+one activity per reading, and continues as new when the Server recommends it.
 
 | File | SHA-256 | History |
 | --- | --- | --- |
-| `native-3.71.0-budget-turns-export.json` | `6d7486392a7554b3ee99679b704391d6ed3bdc789e1b1f1f6b6ae896153724f7` | Four readings recorded as side effects, at 2, 6, 10 and 14 events. The last recommends continuing as new on `event_count`, and the run continues. |
-| `native-3.71.0-budget-successor-turns-export.json` | `7620aa0bb5ae2dd0cd9b059ae7de854e82b33bd3afe06f197d11ac7649553a82` | Its successor, which reads an `ok` budget and returns `done`. |
-| `native-3.71.0-budget-successor-export.json` | `262c1273af49c14947e383306eb454e2c2e70f9d9433547802bae8dc49e3895f` | The same successor from a run without turn enrollment (schema 2). |
+| `native-3.83.0-budget-export.json` | `d6d35fba20cf0e8b2fcd11953790285bff66a762192a39576217468739626855` | Four readings recorded as side effects, at 2, 6, 10 and 14 events. The last recommends continuing as new on `event_count`, and the run continues. |
+| `native-3.83.0-budget-successor-export.json` | `a2be0dc10e15dd5c52eb2edf6215dbbd7771fc1da14044b4cf155443249613d6` | Its successor, which reads an `ok` budget and returns `done`. |
 
 ## Native child workflow options
 
-These eight files are unmodified Native 3.71.0 history exports (the
+These four files are unmodified Native 3.71.0 history exports (the
 published `ghcr.io/durable-workflow/server:3.71.0` image, SQLite, with the
 maintenance loop on and a one-second repair throttle) of parents whose
-child took options. Each name has a schema 2 export and a schema 3 export
-recorded with `DW_WORKFLOW_TURN_ENROLLMENT=true`. workflowtest's
+child took options.
+workflowtest's
 `TestPublishedDevServerStartsChildrenWithOptions` recorded them, and
 `child_options_test.go` defines the same parent: it starts
 `fixture.dev-server-child-options.child` on the
@@ -680,18 +580,17 @@ mode, and returns the child's result or its failure.
 
 | Files | SHA-256 | History |
 | --- | --- | --- |
-| `native-3.71.0-child-options-id-export.json`, `native-3.71.0-child-options-id-turns-export.json` | `56074128297812d09d8c6cf3a393b94761c2ce97baf88fb8e76a47a9303ff38f`, `7c54e36a4b6ccb4132057bfd9046f7e04496223b929c294898bb7bbc4d43fd25` | Mode `id`: `ChildWorkflowScheduled` records `requested_child_id` `child-options-named`, and the child completes. |
-| `native-3.71.0-child-options-retry-export.json`, `native-3.71.0-child-options-retry-turns-export.json` | `01ce61c41048a79f98d2fa7aa02993df4f8a923c598346e996f6b342e9a611c4`, `74abcdc0b253a9201b1558bc7e15ce76b3a47d88f9ed8be9b80f03c327aab6db` | Mode `retry`, two attempts with a 1 s backoff: the first run fails, and a second `ChildRunStarted` names it in `retry_of_child_workflow_run_id` before the child completes. |
-| `native-3.71.0-child-options-timeout-export.json`, `native-3.71.0-child-options-timeout-turns-export.json` | `7515c1828108bd06d42a6b0ccbe6eea0d3c79b7c548e08b489a2fbbd1a86c1aa`, `719f331c28768c0bfadf23b05baa2a2b14d2df6209b770d3e65991bb07996a4a` | Mode `timeout`, a 10 s execution and 3 s run timeout: the child sleeps, and `ChildRunFailed` records `timed_out`. |
-| `native-3.71.0-child-options-cleanup-export.json`, `native-3.71.0-child-options-cleanup-turns-export.json` | `41e5102bde9014a4bf00d379da215ca6cdab98693cd9d12b01041601c7609f71`, `54ebec233f09e0d170315af0f04296955f380d419f305f25cfa63a79f5d2258b` | Mode `cleanup`, ID `child-options-cleaned` with a 5 s run timeout and 2 s of cleanup: the child returns the timeout cancellation, and `ChildRunFailed` records `timed_out`. |
+| `native-3.71.0-child-options-id-export.json` | `56074128297812d09d8c6cf3a393b94761c2ce97baf88fb8e76a47a9303ff38f` | Mode `id`: `ChildWorkflowScheduled` records `requested_child_id` `child-options-named`, and the child completes. |
+| `native-3.71.0-child-options-retry-export.json` | `01ce61c41048a79f98d2fa7aa02993df4f8a923c598346e996f6b342e9a611c4` | Mode `retry`, two attempts with a 1 s backoff: the first run fails, and a second `ChildRunStarted` names it in `retry_of_child_workflow_run_id` before the child completes. |
+| `native-3.71.0-child-options-timeout-export.json` | `7515c1828108bd06d42a6b0ccbe6eea0d3c79b7c548e08b489a2fbbd1a86c1aa` | Mode `timeout`, a 10 s execution and 3 s run timeout: the child sleeps, and `ChildRunFailed` records `timed_out`. |
+| `native-3.71.0-child-options-cleanup-export.json` | `41e5102bde9014a4bf00d379da215ca6cdab98693cd9d12b01041601c7609f71` | Mode `cleanup`, ID `child-options-cleaned` with a 5 s run timeout and 2 s of cleanup: the child returns the timeout cancellation, and `ChildRunFailed` records `timed_out`. |
 
 ## Native parallel failure policies
 
-These ten files are unmodified Native 3.71.0 history exports (the
+These five files are unmodified Native 3.71.0 history exports (the
 published `ghcr.io/durable-workflow/server:3.71.0` image, SQLite, with the
-maintenance loop on and a one-second repair throttle). Each name has a
-schema 2 export and a schema 3 export recorded with
-`DW_WORKFLOW_TURN_ENROLLMENT=true`. workflowtest's
+maintenance loop on and a one-second repair throttle).
+workflowtest's
 `TestPublishedDevServerAppliesParallelFailurePolicies` recorded them, and
 `parallel_policy_test.go` defines the same workflow. Its
 `fixture.dev-server-parallel-policy.work` activity fails after one second
@@ -700,11 +599,11 @@ returns its input.
 
 | Files | SHA-256 | History |
 | --- | --- | --- |
-| `native-3.71.0-parallel-mixed-failure-export.json`, `native-3.71.0-parallel-mixed-failure-turns-export.json` | `3ff585d3c3e02b37e6d9d6ecc1cdeb7b0ebc47142014126b29bcd67637db9543`, `8062e37116e0a0632df93ca86cb8a92e5a20883450bc843d3e31a9cbc10838e0` | A group without a policy of a failing activity and a one-hour timer: the workflow returns after the failure, and the Server records `TimerCancelled` for the open timer as it closes the run. |
-| `native-3.71.0-parallel-policy-propagate-export.json`, `native-3.71.0-parallel-policy-propagate-turns-export.json` | `3670599033420c9f2d21982e8a092a16a8e124493493037be75dd632a288eecb`, `77e56736d1171d20db4e7a32f24886fc613b48e48a8a3a5376a501a3717ba982` | Two activities under `propagate`, which both complete. |
-| `native-3.71.0-parallel-policy-cancel-export.json`, `native-3.71.0-parallel-policy-cancel-turns-export.json` | `1765e93f5bc976fa5af988ce7160966c1dd3487c69b7cf2fbf4ccd111ec77cde`, `a0c37c8e321c56ac030a603c65a01397190260f7d2fae1f9761b4ab2b1acbc53` | `slow`, `fail` and a one-hour timer under `cancel_remaining`: after `ActivityFailed`, the Server records `ActivityCancelled` and `TimerCancelled` with a `parallel_group_cancellation` cause that names it. |
-| `native-3.71.0-parallel-policy-settle-export.json`, `native-3.71.0-parallel-policy-settle-turns-export.json` | `660983c73064e25639d181afc9177f76329711e925942899469ae726a90acc3c`, `de02e9518e752d11dac90264287677c3fce178f259bf1be0e40e430bb2fda696` | `ParallelSettled` over `fail`, a two-second timer, `ok` and a nested group of `ok` and `fail`: the group resumes after the timer, with two failed members. |
-| `native-3.71.0-parallel-policy-settle-futures-export.json`, `native-3.71.0-parallel-policy-settle-futures-turns-export.json` | `b309abf104fc0ba36c83b7e8299e530abee21d16ea798412d24bc337c15ad281`, `73efa3d2fcc1653ee567d59d7235001460041ed8c8a0f1b4aa7d3dfcf6f5a56b` | `AllSettled` over a failing and a passing activity future, with the failing one repeated. |
+| `native-3.71.0-parallel-mixed-failure-export.json` | `3ff585d3c3e02b37e6d9d6ecc1cdeb7b0ebc47142014126b29bcd67637db9543` | A group without a policy of a failing activity and a one-hour timer: the workflow returns after the failure, and the Server records `TimerCancelled` for the open timer as it closes the run. |
+| `native-3.71.0-parallel-policy-propagate-export.json` | `3670599033420c9f2d21982e8a092a16a8e124493493037be75dd632a288eecb` | Two activities under `propagate`, which both complete. |
+| `native-3.71.0-parallel-policy-cancel-export.json` | `1765e93f5bc976fa5af988ce7160966c1dd3487c69b7cf2fbf4ccd111ec77cde` | `slow`, `fail` and a one-hour timer under `cancel_remaining`: after `ActivityFailed`, the Server records `ActivityCancelled` and `TimerCancelled` with a `parallel_group_cancellation` cause that names it. |
+| `native-3.71.0-parallel-policy-settle-export.json` | `660983c73064e25639d181afc9177f76329711e925942899469ae726a90acc3c` | `ParallelSettled` over `fail`, a two-second timer, `ok` and a nested group of `ok` and `fail`: the group resumes after the timer, with two failed members. |
+| `native-3.71.0-parallel-policy-settle-futures-export.json` | `b309abf104fc0ba36c83b7e8299e530abee21d16ea798412d24bc337c15ad281` | `AllSettled` over a failing and a passing activity future, with the failing one repeated. |
 
 ## Conditions beside a condition group
 
@@ -749,15 +648,16 @@ durable-workflow/.github, whose README describes it. `shared_continued_runs_test
 
 ## Signals around a cancellation and a race
 
-These are unmodified history exports of runs on a build of Server 3.77.0 before its release.
+These are history exports of runs on a build of Server 3.77.0 before its release. The Server
+also listed the runs' workflow task turns, which were taken out here.
 `message_delivery_test.go` defines the workflows and replays the exports.
 
 | File | SHA-256 | History |
 | --- | --- | --- |
-| `native-3.77.0-cancelled-wait-export.json` | `b701eebdbb49a818f2efc719aea5d5172c06fe69d14225fa0dcdf10cc77372fa` | The run is cancelled while it waits for a signal. The signal arrives after the cancellation was delivered and before the cleanup opens its scope. |
-| `native-3.77.0-cancelled-wait-taken-export.json` | `c0144a7ea150589b8245adc4bdd59ba0481266dce140ab060b5323991685dd8e` | The Server applies the signal to the wait, and then the cancellation is delivered there. The cleanup reads the signal. |
-| `native-3.77.0-decided-race-export.json` | `cce8fdc68e7f1d0da8828d57498255fddc626ca0f71fa603d7beb1d0849981ce` | An activity wins a race against a timer. The run is cancelled before the workflow goes on. |
-| `native-3.77.0-lost-wait-export.json` | `797ef281674507cb1d091fce8beb56db11c88eea1032d21168cdf1dc8bdb46e1` | One signal decides a race of two. The next one names the wait that lost, and the third one names the wait that is open. |
+| `native-3.77.0-cancelled-wait-export.json` | `9135fa9e8d9fcbb2999ed305c40b032c34faecce76666727ef83b63c54eabb4e` | The run is cancelled while it waits for a signal. The signal arrives after the cancellation was delivered and before the cleanup opens its scope. |
+| `native-3.77.0-cancelled-wait-taken-export.json` | `925758259f66dc76bb8b32e82127bd6cf485178e162ba6cb20ac72e011c3fc89` | The Server applies the signal to the wait, and then the cancellation is delivered there. The cleanup reads the signal. |
+| `native-3.77.0-decided-race-export.json` | `8eda121e474919d5959875c6fb95e56e4699cdbb64ad5e618fc47b1104455426` | An activity wins a race against a timer. The run is cancelled before the workflow goes on. |
+| `native-3.77.0-lost-wait-export.json` | `67b9ca92c825f87a5b1a818a8232dcbc6e3eb19fd163ab7a6b82e6eb6386fb2a` | One signal decides a race of two. The next one names the wait that lost, and the third one names the wait that is open. |
 
 ## Cancelling a race's losers in a handler
 

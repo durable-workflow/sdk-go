@@ -22,7 +22,7 @@ type recordedContinuation struct {
 }
 
 // ReplayContinuation replays a continued run from a complete, unredacted
-// Native schema 3 export and compares its final command with the linked
+// history export and compares its final command with the linked
 // successor's recorded input. It verifies both exports before invoking workflow
 // code. Only the original run executes. The successor supplies the input.
 // MaxBundleBytes applies to each export. SigningKey requires both signatures.
@@ -78,11 +78,11 @@ func decodeNativeContinuationExport(wire []byte, signingKey string) (*exportedHi
 	if err := json.Unmarshal(wire, &bundle); err != nil {
 		return nil, err
 	}
-	if bundle.Schema != "durable-workflow.v2.history-export" || bundle.Version != 3 ||
+	if bundle.Schema != "durable-workflow.v2.history-export" || bundle.Version != 2 && bundle.Version != 3 ||
 		bundle.Workflow.SourceRuntime != "standalone_server" || bundle.ReplayBody != nil ||
 		!bundle.Complete || bundle.Redaction == nil || bundle.Redaction.Applied ||
 		len(bundle.Events) < 2 || bundle.Workflow.Last != len(bundle.Events) {
-		return nil, errors.New("continuation replay requires a complete, unredacted Native schema 3 export")
+		return nil, errors.New("continuation replay requires a complete, unredacted history export")
 	}
 	for index, event := range bundle.Events {
 		if event.Sequence != index+1 || event.Type == "" || (event.Kind != "" && event.Kind != event.Type) {

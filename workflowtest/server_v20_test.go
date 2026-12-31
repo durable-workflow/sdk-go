@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"os"
 	"testing"
@@ -336,20 +335,11 @@ func TestPublishedDevServerUpsertsTheMemoAndSearchAttributes(t *testing.T) {
 	}
 }
 
-// exportRun exports a run's history: schema 2, or schema 3 with the turn
-// projection for a run that Native tracks in workflow turns.
 func exportRun(ctx context.Context, t *testing.T, server *DevServer, workflowID, runID string) []byte {
 	t.Helper()
 	export, err := server.ExportHistory(ctx, workflowID, runID)
-	if err == nil {
-		return export
-	}
-	response := controlRequest(ctx, t, server, http.MethodGet,
-		"/api/workflows/"+workflowID+"/runs/"+runID+"/history/export?schema_version=3", nil)
-	defer response.Body.Close()
-	export, readErr := io.ReadAll(response.Body)
-	if readErr != nil || response.StatusCode != http.StatusOK {
-		t.Fatalf("export %s: %v; schema 3: HTTP %d, %v", runID, err, response.StatusCode, readErr)
+	if err != nil {
+		t.Fatalf("export %s: %v", runID, err)
 	}
 	return export
 }
@@ -361,9 +351,6 @@ func keepExport(t *testing.T, name string, export []byte) {
 	directory := os.Getenv("DW_TEST_EXPORT_DIR")
 	if directory == "" {
 		return
-	}
-	if os.Getenv("TURNS") == "true" {
-		name += "-turns"
 	}
 	if err := os.WriteFile(directory+"/"+name+"-export.json", export, 0o644); err != nil {
 		t.Fatal(err)
@@ -383,23 +370,5 @@ func currentRun(ctx context.Context, t *testing.T, sdk *client.Client, workflowI
 			t.Fatalf("%s did not continue as new: %v", workflowID, err)
 		case <-time.After(50 * time.Millisecond):
 		}
-	}
-}
-
-// replayContinuation replays a continuation from Native's schema 3 exports,
-// which Native serves only for runs in workflow turns.
-func replayContinuation(ctx context.Context, t *testing.T, registry *worker.Registry, original, successor []byte) {
-	t.Helper()
-	var bundle struct {
-		Version int `json:"schema_version"`
-	}
-	if err := json.Unmarshal(original, &bundle); err != nil {
-		t.Fatal(err)
-	}
-	if bundle.Version != 3 {
-		return
-	}
-	if err := worker.ReplayContinuation(ctx, registry, original, successor); err != nil {
-		t.Fatalf("replay the continuation: %v", err)
 	}
 }

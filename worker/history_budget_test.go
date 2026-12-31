@@ -53,19 +53,19 @@ func budgetRegistry(t *testing.T, readings *[]workflow.HistoryBudget) *Registry 
 
 func readBudgetFixture(t *testing.T, name string) []byte {
 	t.Helper()
-	export, err := os.ReadFile("testdata/native-3.71.0-" + name + "-export.json")
+	export, err := os.ReadFile("testdata/native-3.83.0-" + name + "-export.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	return export
 }
 
-// Replay returns the readings that Native 3.71.0's workflow tasks carried,
+// Replay returns the readings that Native 3.83.0's workflow tasks carried,
 // so the loop continues as new at the same point (sdk-go#449).
 func TestReplayPublishedNativeHistoryBudget(t *testing.T) {
 	var readings []workflow.HistoryBudget
-	if err := ReplayContinuation(t.Context(), budgetRegistry(t, &readings), readBudgetFixture(t, "budget-turns"),
-		readBudgetFixture(t, "budget-successor-turns")); err != nil {
+	if err := ReplayContinuation(t.Context(), budgetRegistry(t, &readings), readBudgetFixture(t, "budget"),
+		readBudgetFixture(t, "budget-successor")); err != nil {
 		t.Fatal(err)
 	}
 	if len(readings) != 4 {
@@ -85,14 +85,12 @@ func TestReplayPublishedNativeHistoryBudget(t *testing.T) {
 			t.Fatalf("reading %d = %+v", i, reading)
 		}
 	}
-	for _, name := range []string{"budget-successor", "budget-successor-turns"} {
-		readings = nil
-		if err := ReplayExport(t.Context(), budgetRegistry(t, &readings), readBudgetFixture(t, name)); err != nil {
-			t.Fatalf("replay %s: %v", name, err)
-		}
-		if len(readings) != 1 || readings[0].Pressure != workflow.HistoryBudgetOK {
-			t.Fatalf("%s readings = %+v", name, readings)
-		}
+	readings = nil
+	if err := ReplayExport(t.Context(), budgetRegistry(t, &readings), readBudgetFixture(t, "budget-successor")); err != nil {
+		t.Fatalf("replay the successor: %v", err)
+	}
+	if len(readings) != 1 || readings[0].Pressure != workflow.HistoryBudgetOK {
+		t.Fatalf("the successor's readings = %+v", readings)
 	}
 }
 

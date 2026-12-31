@@ -85,8 +85,8 @@ func TestObservationStopsAtASideEffectPastTheProcessedHistory(t *testing.T) {
 			Payload: json.RawMessage(`{"sequence":2,"result":{"codec":"avro","blob":"` + encodeHistoryValue(t, "recorded") + `"}}`)},
 		timerEvent(6, "TimerScheduled", 3, "timer-3", 1, wake),
 	)
-	observation := func(history []historyEvent, turns bool) workflowObservation {
-		task := workflowObservation{
+	observation := func(history []historyEvent) workflowObservation {
+		return workflowObservation{
 			Run: "run-1", Workflow: flow.Name(), Codec: "avro",
 			WorkflowArguments: json.RawMessage(`"` + arguments + `"`),
 			History:           history, LastSequence: history[len(history)-1].Sequence,
@@ -94,75 +94,57 @@ func TestObservationStopsAtASideEffectPastTheProcessedHistory(t *testing.T) {
 				Schema: "durable-workflow.worker-replay-clock/v1", Source: "run_started_at", RunID: "run-1", Start: start,
 			},
 		}
-		if turns {
-			// Turn enrollment: Native projects turns the history does not need (#334).
-			end := 3
-			task.Turns = []workflowTaskTurn{{Sequence: 1, HistoryStart: 2, HistoryEnd: &end}, {Sequence: 2, HistoryStart: 4}}
-			task.Inputs = []workflowTaskTurnInput{}
-		}
-		return task
 	}
 
-	for _, enrollment := range []struct {
-		name   string
-		worker *Registration
+	worker := &Registration{
+		queries: decl.QueryHandlers, workflows: decl.WorkflowHandlers,
+		updates: decl.UpdateHandlers, validators: decl.UpdateValidators,
+	}
+	for _, cut := range []struct {
+		name    string
+		history []historyEvent
+		want    view
 	}{
-		{name: "enrollment off", worker: &Registration{
-			queries: decl.QueryHandlers, workflows: decl.WorkflowHandlers,
-			updates: decl.UpdateHandlers, validators: decl.UpdateValidators,
-		}},
-		{name: "enrollment on", worker: &Registration{
-			queries: decl.QueryHandlers, workflows: decl.WorkflowHandlers,
-			updates: decl.UpdateHandlers, validators: decl.UpdateValidators,
-		}},
+		{name: "unprocessed wake", history: frontier, want: view{Time: wake.Format(time.RFC3339Nano), Phase: "woke"}},
+		{name: "processed wake", history: processed, want: view{Time: wake.Format(time.RFC3339Nano), Phase: "recorded"}},
 	} {
-		turns := enrollment.name == "enrollment on"
-		for _, cut := range []struct {
-			name    string
-			history []historyEvent
-			want    view
-		}{
-			{name: "unprocessed wake", history: frontier, want: view{Time: wake.Format(time.RFC3339Nano), Phase: "woke"}},
-			{name: "processed wake", history: processed, want: view{Time: wake.Format(time.RFC3339Nano), Phase: "recorded"}},
-		} {
-			t.Run(enrollment.name+"/"+cut.name+"/query", func(t *testing.T) {
-				queryArguments, err := json.Marshal(avroEnvelope{Codec: "avro", Blob: arguments})
-				if err != nil {
-					t.Fatal(err)
+		t.Run(cut.name+"/query", func(t *testing.T) {
+			queryArguments, err := json.Marshal(avroEnvelope{Codec: "avro", Blob: arguments})
+			if err != nil {
+				t.Fatal(err)
+			}
+			claim := queryClaim{Name: query.Name(), QueryArguments: queryArguments, workflowObservation: observation(cut.history)}
+			frame, fault, abandoned := worker.executeQuery(t.Context(), &claim)
+			if fault != nil || abandoned {
+				t.Fatalf("query failed at the snapshot's end: %+v, abandoned=%t", fault, abandoned)
+			}
+			var got view
+			if err := avro.Unmarshal(frame, &got); err != nil {
+				t.Fatal(err)
+			}
+			if got != cut.want {
+				t.Fatalf("query observed %+v, want %+v", got, cut.want)
+			}
+		})
+		t.Run(cut.name+"/validator", func(t *testing.T) {
+			for _, expected := range []string{cut.want.Phase, "elsewhere"} {
+				claim := updateValidationClaim{
+					workflowObservation: observation(cut.history),
+					ID:                  "validation-1", UpdateID: "validation-1", Kind: "update_validation", Name: update.Name(),
+					Arguments: json.RawMessage(`"` + encodeHistoryValue(t, []any{input{Phase: expected}}) + `"`),
 				}
-				claim := queryClaim{Name: query.Name(), QueryArguments: queryArguments, workflowObservation: observation(cut.history, turns)}
-				frame, fault, abandoned := enrollment.worker.executeQuery(t.Context(), &claim)
+				failure, fault, abandoned := worker.executeUpdateValidation(t.Context(), &claim)
 				if fault != nil || abandoned {
-					t.Fatalf("query failed at the snapshot's end: %+v, abandoned=%t", fault, abandoned)
+					t.Fatalf("validation failed at the snapshot's end: %v, abandoned=%t", fault, abandoned)
 				}
-				var got view
-				if err := avro.Unmarshal(frame, &got); err != nil {
-					t.Fatal(err)
+				if expected == cut.want.Phase && failure != nil {
+					t.Fatalf("validator rejected the observed phase %q: %s", expected, failure.Message)
 				}
-				if got != cut.want {
-					t.Fatalf("query observed %+v, want %+v", got, cut.want)
+				if expected != cut.want.Phase && (failure == nil || failure.Message != "phase is "+cut.want.Phase) {
+					t.Fatalf("validator verdict for %q = %+v, want phase is %s", expected, failure, cut.want.Phase)
 				}
-			})
-			t.Run(enrollment.name+"/"+cut.name+"/validator", func(t *testing.T) {
-				for _, expected := range []string{cut.want.Phase, "elsewhere"} {
-					claim := updateValidationClaim{
-						workflowObservation: observation(cut.history, turns),
-						ID:                  "validation-1", UpdateID: "validation-1", Kind: "update_validation", Name: update.Name(),
-						Arguments: json.RawMessage(`"` + encodeHistoryValue(t, []any{input{Phase: expected}}) + `"`),
-					}
-					failure, fault, abandoned := enrollment.worker.executeUpdateValidation(t.Context(), &claim)
-					if fault != nil || abandoned {
-						t.Fatalf("validation failed at the snapshot's end: %v, abandoned=%t", fault, abandoned)
-					}
-					if expected == cut.want.Phase && failure != nil {
-						t.Fatalf("validator rejected the observed phase %q: %s", expected, failure.Message)
-					}
-					if expected != cut.want.Phase && (failure == nil || failure.Message != "phase is "+cut.want.Phase) {
-						t.Fatalf("validator verdict for %q = %+v, want phase is %s", expected, failure, cut.want.Phase)
-					}
-				}
-			})
-		}
+			}
+		})
 	}
 	if computations.Load() != 0 {
 		t.Fatalf("an observation ran a side-effect callback %d times", computations.Load())
@@ -244,8 +226,8 @@ func TestObservationOfARunClosedByTheServerReadsTheStateBeforeTheClose(t *testin
 			historyEvent{Sequence: 6, Kind: terminal, Recorded: closed, Payload: json.RawMessage(`{` + command + `,"closed_reason":"x"}`)},
 		)
 	}
-	observation := func(history []historyEvent, turns bool) workflowObservation {
-		task := workflowObservation{
+	observation := func(history []historyEvent) workflowObservation {
+		return workflowObservation{
 			Run: "run-1", Workflow: flow.Name(), Codec: "avro",
 			WorkflowArguments: json.RawMessage(`"` + arguments + `"`),
 			History:           history, LastSequence: history[len(history)-1].Sequence,
@@ -253,72 +235,55 @@ func TestObservationOfARunClosedByTheServerReadsTheStateBeforeTheClose(t *testin
 				Schema: "durable-workflow.worker-replay-clock/v1", Source: "run_started_at", RunID: "run-1", Start: start,
 			},
 		}
-		if turns {
-			end := 3
-			task.Turns = []workflowTaskTurn{{Sequence: 1, HistoryStart: 2, HistoryEnd: &end}}
-			task.Inputs = []workflowTaskTurnInput{}
-		}
-		return task
 	}
-	for _, enrollment := range []struct {
-		name   string
-		worker *Registration
+	worker := &Registration{
+		queries: decl.QueryHandlers, workflows: decl.WorkflowHandlers,
+		updates: decl.UpdateHandlers, validators: decl.UpdateValidators,
+	}
+	for _, cut := range []struct {
+		name    string
+		history []historyEvent
 	}{
-		{name: "enrollment off", worker: &Registration{
-			queries: decl.QueryHandlers, workflows: decl.WorkflowHandlers,
-			updates: decl.UpdateHandlers, validators: decl.UpdateValidators,
-		}},
-		{name: "enrollment on", worker: &Registration{
-			queries: decl.QueryHandlers, workflows: decl.WorkflowHandlers,
-			updates: decl.UpdateHandlers, validators: decl.UpdateValidators,
-		}},
+		{name: "open", history: open},
+		{name: "terminated", history: closedBy("TerminateRequested", "WorkflowTerminated")},
+		{name: "cancelled", history: closedBy("CancelRequested", "WorkflowCancelled")},
 	} {
-		turns := enrollment.name == "enrollment on"
-		for _, cut := range []struct {
-			name    string
-			history []historyEvent
-		}{
-			{name: "open", history: open},
-			{name: "terminated", history: closedBy("TerminateRequested", "WorkflowTerminated")},
-			{name: "cancelled", history: closedBy("CancelRequested", "WorkflowCancelled")},
-		} {
-			t.Run(enrollment.name+"/"+cut.name+"/query", func(t *testing.T) {
-				queryArguments, err := json.Marshal(avroEnvelope{Codec: "avro", Blob: arguments})
-				if err != nil {
-					t.Fatal(err)
+		t.Run(cut.name+"/query", func(t *testing.T) {
+			queryArguments, err := json.Marshal(avroEnvelope{Codec: "avro", Blob: arguments})
+			if err != nil {
+				t.Fatal(err)
+			}
+			claim := queryClaim{Name: query.Name(), QueryArguments: queryArguments, workflowObservation: observation(cut.history)}
+			frame, fault, abandoned := worker.executeQuery(t.Context(), &claim)
+			if fault != nil || abandoned {
+				t.Fatalf("query failed: %+v, abandoned=%t", fault, abandoned)
+			}
+			var got string
+			if err := avro.Unmarshal(frame, &got); err != nil {
+				t.Fatal(err)
+			}
+			if got != "sleeping" {
+				t.Fatalf("query observed %q, want sleeping", got)
+			}
+		})
+		t.Run(cut.name+"/validator", func(t *testing.T) {
+			for _, expected := range []string{"sleeping", "woke"} {
+				claim := updateValidationClaim{
+					workflowObservation: observation(cut.history),
+					ID:                  "validation-1", UpdateID: "validation-1", Kind: "update_validation", Name: update.Name(),
+					Arguments: json.RawMessage(`"` + encodeHistoryValue(t, []any{input{Phase: expected}}) + `"`),
 				}
-				claim := queryClaim{Name: query.Name(), QueryArguments: queryArguments, workflowObservation: observation(cut.history, turns)}
-				frame, fault, abandoned := enrollment.worker.executeQuery(t.Context(), &claim)
+				failure, fault, abandoned := worker.executeUpdateValidation(t.Context(), &claim)
 				if fault != nil || abandoned {
-					t.Fatalf("query failed: %+v, abandoned=%t", fault, abandoned)
+					t.Fatalf("validation failed: %v, abandoned=%t", fault, abandoned)
 				}
-				var got string
-				if err := avro.Unmarshal(frame, &got); err != nil {
-					t.Fatal(err)
+				if expected == "sleeping" && failure != nil {
+					t.Fatalf("validator rejected the state before the close: %s", failure.Message)
 				}
-				if got != "sleeping" {
-					t.Fatalf("query observed %q, want sleeping", got)
+				if expected != "sleeping" && (failure == nil || failure.Message != "phase is sleeping") {
+					t.Fatalf("validator verdict for %q = %+v, want phase is sleeping", expected, failure)
 				}
-			})
-			t.Run(enrollment.name+"/"+cut.name+"/validator", func(t *testing.T) {
-				for _, expected := range []string{"sleeping", "woke"} {
-					claim := updateValidationClaim{
-						workflowObservation: observation(cut.history, turns),
-						ID:                  "validation-1", UpdateID: "validation-1", Kind: "update_validation", Name: update.Name(),
-						Arguments: json.RawMessage(`"` + encodeHistoryValue(t, []any{input{Phase: expected}}) + `"`),
-					}
-					failure, fault, abandoned := enrollment.worker.executeUpdateValidation(t.Context(), &claim)
-					if fault != nil || abandoned {
-						t.Fatalf("validation failed: %v, abandoned=%t", fault, abandoned)
-					}
-					if expected == "sleeping" && failure != nil {
-						t.Fatalf("validator rejected the state before the close: %s", failure.Message)
-					}
-					if expected != "sleeping" && (failure == nil || failure.Message != "phase is sleeping") {
-						t.Fatalf("validator verdict for %q = %+v, want phase is sleeping", expected, failure)
-					}
-				}
-			})
-		}
+			}
+		})
 	}
 }

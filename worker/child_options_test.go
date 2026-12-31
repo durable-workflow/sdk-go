@@ -63,25 +63,23 @@ func childOptionsRegistry(t *testing.T, change func(*workflow.ChildWorkflowOptio
 // checks the recorded requested child ID (sdk-go#452).
 func TestReplayPublishedNativeChildOptions(t *testing.T) {
 	for _, name := range []string{"id", "retry", "timeout", "cleanup"} {
-		for _, suffix := range []string{"", "-turns"} {
-			t.Run(name+suffix, func(t *testing.T) {
-				export, err := os.ReadFile("testdata/native-3.71.0-child-options-" + name + suffix + "-export.json")
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := ReplayExport(t.Context(), childOptionsRegistry(t, nil), export); err != nil {
-					t.Fatalf("replay: %v", err)
-				}
-				changed := childOptionsRegistry(t, func(options *workflow.ChildWorkflowOptions) {
-					options.WorkflowID = map[string]string{"": "child-options-renamed"}[options.WorkflowID]
-				})
-				var mismatch *ShapeMismatch
-				if err := ReplayExport(t.Context(), changed, export); !errors.As(err, &mismatch) ||
-					mismatch.Reason != "recorded_command_detail_mismatch" {
-					t.Fatalf("replay with a changed child ID = %v", err)
-				}
+		t.Run(name, func(t *testing.T) {
+			export, err := os.ReadFile("testdata/native-3.71.0-child-options-" + name + "-export.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := ReplayExport(t.Context(), childOptionsRegistry(t, nil), export); err != nil {
+				t.Fatalf("replay: %v", err)
+			}
+			changed := childOptionsRegistry(t, func(options *workflow.ChildWorkflowOptions) {
+				options.WorkflowID = map[string]string{"": "child-options-renamed"}[options.WorkflowID]
 			})
-		}
+			var mismatch *ShapeMismatch
+			if err := ReplayExport(t.Context(), changed, export); !errors.As(err, &mismatch) ||
+				mismatch.Reason != "recorded_command_detail_mismatch" {
+				t.Fatalf("replay with a changed child ID = %v", err)
+			}
+		})
 	}
 }
 

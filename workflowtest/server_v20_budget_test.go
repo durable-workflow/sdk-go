@@ -83,5 +83,7 @@ func TestPublishedDevServerRecommendsContinueAsNew(t *testing.T) {
 	if err := worker.ReplayExport(ctx, &registry, successor); err != nil {
 		t.Fatalf("replay the successor: %v", err)
 	}
-	replayContinuation(ctx, t, &registry, original, successor)
+	if err := worker.ReplayContinuation(ctx, &registry, original, successor); err != nil {
+		t.Fatalf("replay the continuation: %v", err)
+	}
 }

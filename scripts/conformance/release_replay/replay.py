@@ -318,9 +318,7 @@ def main():
         write_json(directory / f"{SWAPPED}.json", history)
         reports.append(replay_swapped(new, directory / f"{SWAPPED}.json"))
     for name in recorded["cases"]:
-        # Version 1 recorded a staged patch, which staged_patch_claim_test.go covers.
-        if name != "version-marker" or recorded.get("fixture_version", 1) == FIXTURE_VERSION:
-            subprocess.run([new, "replay", name, work / "set" / f"{name}.json"], check=True)
+        subprocess.run([new, "replay", name, work / "set" / f"{name}.json"], check=True)
         want = authored(decisions(previous / f"{name}.history.json"))
         for directory in (upgraded, current):
             require(authored(decisions(directory / f"{name}.history.json")) == want, f"{directory.name} {name} sent other commands")

@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"path/filepath"
 	"runtime/debug"
-	"sort"
 	"time"
 
 	"go.durable-workflow.com/sdk"
@@ -300,10 +299,6 @@ type workflowReplay struct {
 	taskStarted         time.Time
 	operationContext    workflow.ReadOnlyContext
 	identity            workflowcontext.Identity
-	turns               []workflowTaskTurn
-	behaviorFlags       *replayBehaviorFlags
-	patchStates         map[string]stagedPatchState
-	stagedPatchIDs      map[string]struct{}
 	logHandler          slog.Handler
 	logGate             *workflowLogGate
 	cancellation        *cancellationReplay
@@ -342,16 +337,12 @@ type replayOptions struct {
 	offline        bool
 	payloadLimits  workerPayloadLimits
 	stores         func(ctx context.Context, part string, size int) (bool, error)
-	behaviorFlags  *replayBehaviorFlags
 	updateHandlers map[string]registeredHandler[workflow.Context]
 	signalHandlers map[string]registeredHandler[workflow.Context]
 	taskID         string
 	taskStarted    time.Time
 	runID          string
 	reader         replayPayloadReader
-	turns          []workflowTaskTurn
-	patchStates    map[string]stagedPatchState
-	stagedPatchIDs map[string]struct{} // the worker's SupportedPatchIDs
 	cancellation   *cancellationReplay
 	continuation   *recordedContinuation
 	observeContext bool
@@ -389,19 +380,14 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 	if options.stores == nil {
 		options.stores = options.payloadLimits.inline
 	}
-	if err := options.behaviorFlags.validate(); err != nil {
-		return replayResult{err: err}, false
-	}
 	r := workflowReplay{
 		taskContext: ctx, steps: steps, now: start, historySize: len(history),
 		yielded: make(chan *workflowCommand), unwind: make(chan struct{}),
 		watch: options.watch, offline: options.offline, observing: options.observeContext,
 		payloadLimits: options.payloadLimits, stores: options.stores, reader: options.reader,
-		behaviorFlags:  options.behaviorFlags,
 		updateHandlers: options.updateHandlers, signalHandlers: options.signalHandlers,
 		messages: recorded.log.messages, undelivered: recorded.log.undelivered(),
 		taskID: options.taskID, taskStarted: options.taskStarted,
-		turns: options.turns, patchStates: options.patchStates,
 		cancellation: options.cancellation,
 		scopes:       recorded.scopes, runOpen: options.runOpen,
 		local: options.local, streamIdentity: options.streamIdentity,
@@ -421,7 +407,6 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 	}
 	r.inbox = seedStreamInbox(ctx, options.reader, history)
 	r.cancelSelections = cancelledSelections(steps)
-	r.stagedPatchIDs = options.stagedPatchIDs
 	if options.logger != nil && !options.offline {
 		r.logHandler = options.logger.Handler()
 		r.logGate = &workflowLogGate{task: ctx}
@@ -522,12 +507,10 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 	ctx = workflowcontext.WithHistoryBudgetRuntime(ctx, r.readHistoryBudget)
 	ctx = workflowcontext.WithParallelRuntime(ctx, r.parallel)
 	ctx = workflowcontext.WithSelectionRuntime(ctx, r.selectOne)
-	ctx = workflowcontext.WithPatchRuntime(ctx, func(id string, source workflowcontext.Source) (bool, error) {
-		return r.stagedPatch(id, r.currentTurn(), r.patchState(id), source)
-	})
+	ctx = workflowcontext.WithPatchRuntime(ctx, r.patched)
 	ctx = workflowcontext.WithGetVersionRuntime(ctx, r.getVersion)
 	ctx = workflowcontext.WithContinuationRuntime(ctx, r.continueAsNewWith)
-	if r.offline && len(r.turns) == 0 {
+	if r.offline {
 		ctx = workflowcontext.WithVersionReader(ctx, r.readRecordedVersion)
 	}
 	if r.observing || len(r.updateHandlers) != 0 || len(r.signalHandlers) != 0 {
@@ -621,15 +604,10 @@ func (r *workflowReplay) sleep(duration time.Duration, source workflowcontext.So
 }
 
 func (r *workflowReplay) timerDelay(duration time.Duration) (int64, error) {
-	remainder := duration % time.Second
-	if duration <= 0 || (remainder != 0 && !r.hasBehaviorFlag(timerCeilBehaviorFlag)) {
+	if duration <= 0 || duration%time.Second != 0 {
 		return 0, fmt.Errorf("timer duration must be whole seconds from 1s, not %s", duration)
 	}
-	seconds := int64(duration / time.Second)
-	if remainder != 0 {
-		seconds++
-	}
-	return seconds, nil
+	return int64(duration / time.Second), nil
 }
 
 func (r *workflowReplay) callActivity(name, arguments string, options workflowcontext.ActivityOptions, destination any, source workflowcontext.Source) error {
@@ -721,20 +699,6 @@ func (r *workflowReplay) canRun() error {
 		return r.fault
 	}
 	return r.runMessages(0, 0)
-}
-
-// currentTurn is the turn in which the workflow's code runs: the one that
-// recorded the next step, or the last one.
-func (r *workflowReplay) currentTurn() workflowTaskTurn {
-	if len(r.turns) == 0 {
-		return workflowTaskTurn{}
-	}
-	index := len(r.turns)
-	if r.cursor < len(r.steps) {
-		opened := r.steps[r.cursor].openedAt
-		index = sort.Search(len(r.turns), func(i int) bool { return r.turns[i].HistoryStart >= opened })
-	}
-	return r.turns[max(index-1, 0)]
 }
 
 // refuse fails the task over a mistake in the workflow's code. The first fault

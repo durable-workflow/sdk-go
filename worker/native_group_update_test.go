@@ -110,8 +110,6 @@ var groupUpdateWorkflows = map[string]func(workflow.Context, *groupUpdateState) 
 	"select-update-then-cancel": groupUpdateSelect(30, time.Minute, false),
 }
 
-var groupUpdateTurnExports = []string{"par-partial-two-updates", "select-two-updates", "par-update-then-cancel", "par-timers"}
-
 func groupUpdateRegistry(t *testing.T, workflows map[string]func(workflow.Context, *groupUpdateState) (string, error)) *Registry {
 	t.Helper()
 	var registry Registry
@@ -151,13 +149,6 @@ func TestNativeGroupUpdateExportsReplay(t *testing.T) {
 	for name := range groupUpdateWorkflows {
 		t.Run(name, func(t *testing.T) {
 			if err := ReplayExport(t.Context(), registry, groupUpdateExport(t, name)); err != nil {
-				t.Fatal(err)
-			}
-		})
-	}
-	for _, name := range groupUpdateTurnExports {
-		t.Run(name+" with turns", func(t *testing.T) {
-			if err := ReplayExport(t.Context(), registry, groupUpdateExport(t, name+"-turns")); err != nil {
 				t.Fatal(err)
 			}
 		})

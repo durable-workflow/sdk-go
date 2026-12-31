@@ -28,7 +28,6 @@ var (
 	externalSignalSender  = dw.Workflow[externalSignalPlan, string]("goparity.sender.plan")
 	externalSignalExports = []string{
 		"testdata/native-3.56.0-external-signal-export.json",
-		"testdata/native-3.56.0-external-signal-turns-export.json",
 	}
 )
 

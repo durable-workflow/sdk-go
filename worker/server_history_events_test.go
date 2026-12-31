@@ -42,7 +42,7 @@ var serverHistoryEvents = map[string]string{
 	"SideEffectRecorded": replayed, "VersionMarkerRecorded": replayed, "SearchAttributesUpserted": replayed, "MemoUpserted": replayed,
 	"ExternalSignalRequested": replayed, "ExternalSignalDelivered": replayed, "ExternalSignalFailed": replayed,
 	"ServiceCallStarted": replayed, "ServiceCallCompleted": replayed, "ServiceCallFailed": replayed, "ServiceCallCancelled": replayed,
-	"SelectionResolved": replayed, "SelectionOperationCancelled": replayed, "SdkBehaviorFlagsActivated": replayed,
+	"SelectionResolved": replayed, "SelectionOperationCancelled": replayed,
 
 	"CooperativeCancellationRequested": replayed, "CooperativeCancellationDelivered": replayed, "WorkflowTimeoutCleanupStarted": replayed,
 	"CancellationScopeOpened": replayed, "ScopeCancellationRequested": replayed, "CancellationScopeRequested": replayed,
@@ -60,6 +60,8 @@ var serverHistoryEvents = map[string]string{
 
 	// Go awaits a child through its own step, never through a selection handle.
 	"ChildWorkflowAwaited": refused,
+	// Only with SDK behavior flags, which the worker doesn't offer.
+	"SdkBehaviorFlagsActivated": refused,
 	// Go conditions don't request the input order that this needs.
 	"SelectionCandidateReady": refused,
 	// Only in runs imported from the PHP package.

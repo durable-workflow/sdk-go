@@ -61,7 +61,7 @@ func versionRegistry(t *testing.T, change versionChange) *Registry {
 
 // The Native 3.71.0 exports of a run that recorded ranged version markers,
 // and of a run that passed the change point before its marker existed,
-// replay without and with workflow turns (sdk-go#449).
+// replay (sdk-go#449).
 func TestReplayPublishedNativeRangedVersions(t *testing.T) {
 	current := versionChange{"pricing", workflow.DefaultVersion, 2}
 	for _, test := range []struct {
@@ -69,11 +69,9 @@ func TestReplayPublishedNativeRangedVersions(t *testing.T) {
 		renamed string
 	}{
 		{"native-3.71.0-version-new-export.json", "version_change_id_mismatch"},
-		{"native-3.71.0-version-new-turns-export.json", "version_change_id_mismatch"},
 		// The legacy run has no marker for the first change point, so its
 		// name doesn't matter.
 		{"native-3.71.0-version-legacy-export.json", ""},
-		{"native-3.71.0-version-legacy-turns-export.json", ""},
 	} {
 		t.Run(test.file, func(t *testing.T) {
 			export, err := os.ReadFile("testdata/" + test.file)
@@ -181,7 +179,7 @@ func TestGetVersionRefusesInvalidChangePoints(t *testing.T) {
 			workflow.Patched(ctx, "a")
 			_, err := workflow.GetVersion(ctx, "a", workflow.DefaultVersion, 1)
 			return err
-		}, "", "is a staged patch"},
+		}, "", "belongs to Patched"},
 		"ranged first": {func(ctx workflow.Context) error {
 			if _, err := workflow.GetVersion(ctx, "a", workflow.DefaultVersion, 1); err != nil {
 				return err

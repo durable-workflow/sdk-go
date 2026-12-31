@@ -82,10 +82,8 @@ func TestNativeOffloadedPayloadsReplay(t *testing.T) {
 	// Native 3.58.0 (server#1805) the worker stores them by reference too
 	// (#343).
 	for name, references := range map[string]int{
-		"native-3.57.0-payload-offload-export.json":       5,
-		"native-3.57.0-payload-offload-turns-export.json": 5,
-		"native-3.58.0-payload-offload-export.json":       7,
-		"native-3.58.0-payload-offload-turns-export.json": 7,
+		"native-3.57.0-payload-offload-export.json": 5,
+		"native-3.58.0-payload-offload-export.json": 7,
 	} {
 		t.Run(name, func(t *testing.T) {
 			raw, err := os.ReadFile("testdata/" + name)

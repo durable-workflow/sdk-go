@@ -12,8 +12,6 @@ import "go.durable-workflow.com/sdk/internal/workflowcontext"
 //	}
 //
 // The workflow keeps its first decision every time it reaches the same ID.
-// For an ID in the worker's SupportedPatchIDs, a staged change, Patched
-// returns false until the Server activates the change.
 func Patched(ctx Context, changeID string) bool {
 	defer workflowcontext.Pause(ctx.state())()
 	patched, _ := workflowcontext.PatchDecision(ctx.state(), changeID, workflowcontext.Caller())

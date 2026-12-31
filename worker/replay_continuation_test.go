@@ -127,10 +127,6 @@ func continuationExports(t *testing.T, successorLink string, successorArgument a
 					"available": true, "data": arguments,
 				},
 			},
-			"workflow_task_turns": []workflowTaskTurn{
-				{Sequence: 1, HistoryStart: end - 1, HistoryEnd: &end},
-			},
-			"workflow_task_turn_inputs": []any{},
 		}
 		raw, err := json.Marshal(document)
 		if err != nil {

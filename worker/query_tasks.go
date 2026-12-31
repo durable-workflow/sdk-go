@@ -93,7 +93,7 @@ func (r *Registration) runOneQuery(pollContext, taskParent context.Context, clai
 	}
 	pollStart := time.Now()
 	poll, answered := r.pollRequest(pollContext)
-	err = r.pollTransport().Request(poll, "poll query", http.MethodPost, queryTaskPath+"/poll", protocolHeader, workflowTurnsProtocol, request, &response)
+	err = r.pollTransport().Request(poll, "poll query", http.MethodPost, queryTaskPath+"/poll", protocolHeader, protocolVersion, request, &response)
 	answered()
 	r.queryPollRequest.answered(err, response.Status)
 	r.recordPoll(pollContext, "query", pollStart, response.Task != nil, err)
@@ -243,24 +243,6 @@ type queryReport struct {
 }
 
 func (r *Registration) reportQuery(ctx context.Context, task *queryClaim, result []byte, fault *queryFailure) error {
-	var unsupported *unsupportedStagedPatch
-	if fault != nil && errors.As(fault, &unsupported) {
-		request := struct {
-			queryFence
-			RegistrationToken string `json:"registration_token"`
-			Failure           struct {
-				queryFailure
-				ChangeID        string `json:"change_id"`
-				RecordedVersion int    `json:"recorded_version"`
-			} `json:"failure"`
-		}{queryFence: task.queryFence, RegistrationToken: r.token}
-		request.Failure.queryFailure = queryFailure{
-			Type: "worker_incompatibility", Message: "Worker lacks support for this patch.", Reason: unsupportedStagedPatchReason,
-		}
-		request.Failure.ChangeID = unsupported.changeID
-		request.Failure.RecordedVersion = unsupported.version
-		return r.sendQueryReport(ctx, task, "fail", "released", request)
-	}
 	request := queryReport{queryFence: task.queryFence}
 	if fault == nil {
 		err := r.completeQuery(ctx, task, request, result)
@@ -310,7 +292,7 @@ func (r *Registration) sendQueryReport(ctx context.Context, task *queryClaim, ac
 	var receipt queryReportReceipt
 	send := func() error {
 		receipt = queryReportReceipt{}
-		return r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, workflowTurnsProtocol, request, &receipt)
+		return r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, protocolVersion, request, &receipt)
 	}
 	err := send()
 	retried := task.Protected != nil && r.protectedQueries && (outcome == "completed" || outcome == "failed") &&
