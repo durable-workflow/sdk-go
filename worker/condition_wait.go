@@ -225,14 +225,14 @@ func (r *workflowReplay) resolveConditions(waits []*conditionWait, span int) err
 }
 
 // settleConditions has the Server record the ends of conditions that it may
-// refuse, before the task runs a side effect. Another
-// member of the condition's race or group, or its time limit, can end while
-// the task runs. The Server then hands the task out again, and what it ran
-// would run a second time. The claim replays once the ends are recorded.
+// refuse, before the task runs a side effect. Another member of the condition's
+// race or group, or its time limit, can end while the task runs. The Server
+// then hands the task out again, and what it ran would run a second time. The
+// claim replays once the ends are recorded.
 func (r *workflowReplay) settleConditions() (settling bool) {
 	last := -1
 	for index, command := range r.prefix {
-		if command.Type == resolveConditionCommand && r.contested(command) {
+		if command.Type == resolveConditionCommand && r.contested(&command) {
 			last = index
 		}
 	}
@@ -248,18 +248,23 @@ func (r *workflowReplay) settleConditions() (settling bool) {
 // one completion or checkpoint by default.
 const maxUnrecordedEvents = 1000
 
-// unrecordedIsLarge says that what this task did so far is larger than one
-// payload may be, or makes many events. It is recorded before the next local
-// activity runs, so no completion outgrows the Server's limits, and no local
-// activity runs behind a value that can't be recorded yet.
-func (r *workflowReplay) unrecordedIsLarge() (large bool, err error) {
+// recordsFirst says that what this task did so far is recorded before the next
+// local activity runs: the Server can refuse one of the steps, or together they
+// are larger than one payload may be, or make many events. So no completion
+// outgrows the Server's limits, and no local activity runs behind a step that
+// can't be recorded. It looks only at the steps since the last call.
+func (r *workflowReplay) recordsFirst() (bool, error) {
 	for ; r.measured < len(r.prefix); r.measured++ {
-		frame, err := json.Marshal(r.prefix[r.measured])
+		command := &r.prefix[r.measured]
+		if r.refusable(command) {
+			return true, nil
+		}
+		frame, err := json.Marshal(command)
 		if err != nil {
 			return false, err
 		}
 		r.unrecorded += len(frame)
-		r.unrecordedEvents += r.prefix[r.measured].events()
+		r.unrecordedEvents += command.events()
 	}
 	return r.unrecorded > r.payloadLimits.payload() || r.unrecordedEvents > maxUnrecordedEvents, nil
 }
@@ -276,7 +281,7 @@ func (command *workflowCommand) events() int {
 
 // contested says that something else can have ended the condition: its race or
 // group, or its time limit.
-func (r *workflowReplay) contested(end workflowCommand) bool {
+func (r *workflowReplay) contested(end *workflowCommand) bool {
 	if end.Sequence > len(r.steps) {
 		return false
 	}
@@ -287,7 +292,7 @@ func (r *workflowReplay) contested(end workflowCommand) bool {
 // refusable says that the Server can refuse the command. No local activity runs
 // behind one before the Server has recorded it: the outcome would be lost with
 // the refusal, and the activity would run again on every try.
-func (r *workflowReplay) refusable(command workflowCommand) bool {
+func (r *workflowReplay) refusable(command *workflowCommand) bool {
 	switch command.Type {
 	case localActivityCommand, versionMarkerCommand, cancelSelectionCommand:
 		return false
