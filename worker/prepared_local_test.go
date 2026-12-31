@@ -189,6 +189,8 @@ type preparedServer struct {
 	busy map[string]int
 	// live refuses this many recoveries while the lost attempt's lease runs.
 	live int
+	// limit refuses a larger outcome with 413.
+	limit int
 }
 
 func (server *preparedServer) ServeHTTP(w http.ResponseWriter, request *http.Request) {
@@ -240,6 +242,9 @@ func (server *preparedServer) ServeHTTP(w http.ResponseWriter, request *http.Req
 			return
 		}
 		_, _ = fmt.Fprintf(w, `{"active":true,"renewed":true,"reason":null,"workflow_lease_expires_at":%q}`, lease)
+	case strings.HasSuffix(path, "/outcome") && server.limit > 0 && len(body) > server.limit:
+		w.WriteHeader(http.StatusRequestEntityTooLarge)
+		_, _ = io.WriteString(w, `{"reason":"payload_too_large"}`)
 	case strings.HasSuffix(path, "/outcome"):
 		attempt := strings.Split(path, "/")[2]
 		if server.reports == nil {

@@ -401,7 +401,7 @@ type preparedHeartbeats struct {
 
 func (beats *preparedHeartbeats) record(ctx context.Context, progress ActivityProgress) error {
 	if len(progress.Details) > beats.maxBytes || len(progress.Message) > beats.maxBytes || len(progress.Unit) > beats.maxBytes {
-		return heartbeatTooLarge(beats.maxBytes)
+		return heartbeatTooLarge(ErrActivityHeartbeatTooLarge.Error(), beats.maxBytes)
 	}
 	body := struct {
 		workflowFence
@@ -624,6 +624,15 @@ func (s *preparedSupervisor) recordOutcome(attempt *preparedAttempt) {
 		if attempt.state == attemptReturned && s.err == nil {
 			s.err = errors.Join(errLocalClaimLost, refusal)
 		}
+		return
+	}
+	if errors.As(err, &refusal) && refusal.StatusCode == http.StatusRequestEntityTooLarge && attempt.report["outcome"] == "completed" {
+		// flush records the failure in its turn. The Server takes no
+		// reference here, so storage wouldn't help.
+		size := len(attempt.report["result"].(avroEnvelope).Blob)
+		attempt.report = localReport(s.r.logger, nil, activityResultTooLarge(&workflowPayloadTooLarge{
+			part: "the activity's result", bytes: size, limit: s.r.payloadLimits.payload(),
+		}, ""), s.r.payloadCodec.DecodeOptions)
 		return
 	}
 	if err != nil {

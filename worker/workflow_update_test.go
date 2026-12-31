@@ -68,7 +68,7 @@ func TestRunOneWorkflowReportsOneFencedUpdateOutcome(t *testing.T) {
 				t.Errorf("update completion lost the admitted ID or exact value: %+v", command)
 			}
 			if report == 2 && (command.Type != "fail_update" || command.UpdateID != "update-1" ||
-				command.Result != nil || command.ExceptionClass != "GoUpdateResultTooLarge") {
+				command.Result != nil || command.ExceptionClass != "UpdateResultTooLarge") {
 				t.Errorf("completion exceeding the advertised request limit did not produce a bounded failed update: %+v", command)
 			}
 			_, _ = io.WriteString(w, `{"task_id":"task-1","run_id":"run-1","workflow_task_attempt":2,"recorded":true,"outcome":"completed"}`)
@@ -83,9 +83,9 @@ func TestRunOneWorkflowReportsOneFencedUpdateOutcome(t *testing.T) {
 	if worked, err := registration.RunOneWorkflow(t.Context()); !worked || err != nil || reports.Load() != 1 {
 		t.Fatalf("update claim worked=%t reports=%d err=%v", worked, reports.Load(), err)
 	}
-	registration.payloadLimits = workerPayloadLimits{PayloadBytes: 1024, CompletionBytes: 256}
+	registration.payloadLimits = workerPayloadLimits{PayloadBytes: 1024, CompletionBytes: 512}
 	registration.updates[claim.Type]["record"] = bindHandler(RegistrationSite{}, func(_ workflow.Context, got input) (input, error) {
-		got.Comment = strings.Repeat("a", 256)
+		got.Comment = strings.Repeat("a", 600)
 		return got, nil
 	})
 	if worked, err := registration.RunOneWorkflow(t.Context()); !worked || err != nil || reports.Load() != 2 {
@@ -120,8 +120,12 @@ func TestClaimedWorkflowUpdateFailureOutcomes(t *testing.T) {
 			handler: wrap(func(workflow.Context, input) (string, error) { return "", errors.New(private) })},
 		{name: "durable operation", class: "GoUpdateHandlerFailure", message: "Go update handler failed",
 			handler: wrap(func(ctx workflow.Context, _ input) (string, error) { return "", workflow.Sleep(ctx, time.Second) })},
-		{name: "payload size", class: "GoUpdateResultTooLarge", message: "Go update result exceeds the Server limit", limit: 4,
+		{name: "payload size", class: "UpdateResultTooLarge", reason: "UpdateResultTooLarge", limit: 4,
+			message: "the update's result is 36 bytes and exceeds the Server's limit of 4 bytes",
 			handler: wrap(func(workflow.Context, input) (string, error) { return "longer result", nil })},
+		{name: "default size", class: "UpdateResultTooLarge", reason: "UpdateResultTooLarge", limit: 2 << 20,
+			message: "the update's result is 262164 bytes and exceeds the Server's limit of 262144 bytes",
+			handler: wrap(func(workflow.Context, input) (string, error) { return strings.Repeat("x", 196_608), nil })},
 		{name: "classified error", class: "InvoiceRejected", message: strings.Repeat("é", 2048),
 			handler: wrap(func(workflow.Context, input) (string, error) {
 				return "", &durableworkflow.ApplicationError{

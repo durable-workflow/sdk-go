@@ -283,7 +283,13 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 		outcome = "failed"
 		return true, r.failActivity(report, claim, failed, activityContext.Err() != nil)
 	}
-	return true, r.completeActivity(report, claim, result)
+	err = r.completeActivity(report, claim, result)
+	var oversized *workflowPayloadTooLarge
+	if storage := r.payloadStorage.Storage; errors.As(err, &oversized) && (!storage.Configured || !storage.Enabled) {
+		outcome = "failed"
+		return true, r.failActivity(report, claim, activityResultTooLarge(oversized, storageLifts), false)
+	}
+	return true, err
 }
 
 func (r *Registration) completeActivity(ctx context.Context, claim *activityClaim, result []byte) error {
@@ -331,10 +337,10 @@ func (r *Registration) completeActivity(ctx context.Context, claim *activityClai
 			return err
 		}
 	} else if len(sealed) > limit {
-		return &workflowPayloadTooLarge{part: string(payload.ActivityResult), bytes: len(sealed), limit: limit}
+		return &workflowPayloadTooLarge{part: "the activity's result", bytes: len(sealed), limit: limit}
 	}
 	if len(body) > limit {
-		return &workflowPayloadTooLarge{part: "activity completion", bytes: len(body), limit: limit}
+		return &workflowPayloadTooLarge{part: "the activity's result", bytes: len(body), limit: limit}
 	}
 	// The report may be sent again. Reuse the sealed frame and exact body.
 	return r.recordActivity(ctx, claim, "complete", "completed", json.RawMessage(body))
@@ -484,6 +490,12 @@ func (r *Registration) failActivity(ctx context.Context, claim *activityClaim, f
 		LeaseOwner string              `json:"lease_owner"`
 		Failure    failure.Application `json:"failure"`
 	}{AttemptID: claim.AttemptID, LeaseOwner: claim.LeaseOwner, Failure: report}
+	if limit := r.payloadLimits.payload(); report.Details != nil && len(report.Details.Blob)+localMessageBytes > limit {
+		// The Server would refuse the whole report.
+		request.Failure.Details = nil
+		r.logger.WarnContext(ctx, "Go worker reported an activity's failure without its details, because they are too large",
+			"activity_type", claim.Type, "details_bytes", len(report.Details.Blob), "limit_bytes", limit)
+	}
 	receipt := activityReceipt{refusal: &activityReceiptRefusal{}}
 	err := r.recordActivityReceipt(ctx, claim, "fail", "failed", request, &receipt)
 	if request.Failure.Causes != nil && r.resendWithoutCauses(ctx, claim, err, *receipt.refusal) {

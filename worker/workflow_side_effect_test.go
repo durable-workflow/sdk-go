@@ -67,8 +67,8 @@ func TestRunOneWorkflowBoundsTheSideEffectAndItsCompletion(t *testing.T) {
 					}
 					err := json.NewDecoder(r.Body).Decode(&body)
 					if err != nil || body.workflowFence != claim.workflowFence ||
-						body.Failure.Type != "GoWorkflowTaskFailure" || body.Failure.Reason != "payload_too_large" ||
-						body.Failure.Message != "Go workflow payload exceeds the Server limit" ||
+						body.Failure.Type != "GoWorkflowPayloadEncodeFailure" || body.Failure.Reason != "payload_encode_failed" ||
+						!strings.Contains(body.Failure.Message, "exceeds the Server's limit of ") ||
 						!strings.Contains(body.Failure.Stack, tc.refusedAt+" is ") {
 						t.Errorf("unexpected side-effect fault: %+v, %v", body, err)
 					}
