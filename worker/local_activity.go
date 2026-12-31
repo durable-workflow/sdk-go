@@ -328,7 +328,7 @@ func (local *localActivities) run(name, arguments string, options workflowcontex
 		if timeoutKind != "" {
 			app = failure.Application{Type: "LocalActivityTimeout", Message: "local activity exceeded its " + strings.ReplaceAll(timeoutKind, "_", "-") + " timeout"}
 		} else {
-			app, _, _ = classifyActivityFailure(failed)
+			app, _, _ = classifyActivityFailure(local.registration.logger, local.registration.payloadCodec.DecodeOptions, failed)
 		}
 		message := boundedHandlerText(app.Message, localMessageBytes)
 		if strings.TrimSpace(message) == "" {

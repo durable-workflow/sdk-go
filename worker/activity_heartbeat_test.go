@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
 )
 
 func TestActivityHeartbeatRecordsProgressAndRefreshesTheLease(t *testing.T) {
@@ -31,7 +33,7 @@ func TestActivityHeartbeatRecordsProgressAndRefreshesTheLease(t *testing.T) {
 		if err := RecordActivityHeartbeat(ctx, ActivityProgress{Message: escaped}); !errors.Is(err, ErrActivityHeartbeatTooLarge) ||
 			!strings.Contains(err.Error(), "256 bytes") {
 			t.Errorf("oversized encoded heartbeat = %v", err)
-		} else if report, _, _ := classifyActivityFailure(err); report.Type != "ActivityHeartbeatTooLarge" || !report.NonRetryable {
+		} else if report, _, _ := classifyActivityFailure(slog.Default(), avro.DecodeOptions{}, err); report.Type != "ActivityHeartbeatTooLarge" || !report.NonRetryable {
 			t.Errorf("an activity that returns it reports %+v", report)
 		}
 		current, total := 0.0, 8.0
@@ -173,7 +175,7 @@ func TestActivityHeartbeatRefusesWhatTheNextAttemptCouldNotRead(t *testing.T) {
 	nulls := func(count int) json.RawMessage { return json.RawMessage("[" + strings.Repeat("0,", count-1) + "0]") }
 	for name, progress := range map[string]ActivityProgress{
 		"nothing": {}, "progress": {Current: &number, Details: json.RawMessage(` {"cursor":[1,null,"a"]} `)},
-		"1,024 levels": {Details: nested(1024)}, "1,048,576 values": {Details: nulls(1<<20 - 1)},
+		"16 levels": {Details: nested(16)}, "1,048,576 values": {Details: nulls(1<<20 - 1)},
 	} {
 		if err := progress.check(); err != nil {
 			t.Errorf("%s: %v", name, err)
@@ -182,7 +184,7 @@ func TestActivityHeartbeatRefusesWhatTheNextAttemptCouldNotRead(t *testing.T) {
 	for name, progress := range map[string]ActivityProgress{
 		"NaN": {Current: &notANumber}, "infinite": {Total: &infinite},
 		"a scalar": {Details: json.RawMessage(`1`)}, "no JSON": {Details: json.RawMessage(`{"cursor":NaN}`)}, "no UTF-8": {Details: json.RawMessage("[\"\xff\"]")}, "only spaces": {Details: json.RawMessage(" ")},
-		"1,026 levels": {Details: nested(1026)}, "1,048,577 values": {Details: nulls(1 << 20)},
+		"17 levels": {Details: json.RawMessage("[" + string(nested(16)) + "]")}, "1,048,577 values": {Details: nulls(1 << 20)},
 	} {
 		var refused *durableworkflow.ApplicationError
 		if err := progress.check(); !errors.As(err, &refused) || refused.Type != "ActivityCodecError" || !refused.NonRetryable {

@@ -161,15 +161,15 @@ func TestLocalActivityOptionsRefuseAbandon(t *testing.T) {
 }
 
 func TestLocalReportKeepsTheFailureTypeAndRetryDecision(t *testing.T) {
-	completed := localReport(mustAvro(t, "done"), nil, avro.DecodeOptions{})
+	completed := localReport(slog.Default(), mustAvro(t, "done"), nil, avro.DecodeOptions{})
 	if completed["outcome"] != "completed" || completed["result"].(avroEnvelope).Codec != "avro" {
 		t.Fatalf("completed = %v", completed)
 	}
-	failed := localReport(nil, &dw.ApplicationError{Type: "ledger.closed", Message: "closed", NonRetryable: true}, avro.DecodeOptions{})
+	failed := localReport(slog.Default(), nil, &dw.ApplicationError{Type: "ledger.closed", Message: "closed", NonRetryable: true}, avro.DecodeOptions{})
 	if failed["outcome"] != "failed" || failed["exception_type"] != "ledger.closed" || failed["message"] != "closed" || failed["non_retryable"] != true {
 		t.Fatalf("failed = %v", failed)
 	}
-	if plain := localReport(nil, errors.New("plain"), avro.DecodeOptions{}); plain["outcome"] != "failed" || plain["message"] != "plain" || plain["exception_type"] == "" {
+	if plain := localReport(slog.Default(), nil, errors.New("plain"), avro.DecodeOptions{}); plain["outcome"] != "failed" || plain["message"] != "plain" || plain["exception_type"] == "" {
 		t.Fatalf("plain error = %v", plain)
 	}
 }

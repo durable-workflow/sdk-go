@@ -20,7 +20,7 @@ import (
 
 // ActivityProgress is optional progress to record for the current activity
 // attempt. Current and Total can point to zero. Details accepts a JSON object
-// or array. A zero ActivityProgress records a heartbeat with no progress fields.
+// or array with at most 16 levels. A zero ActivityProgress records a heartbeat with no progress fields.
 // With a payload Protector, Details stays in the worker, because it would be
 // readable on the Server; a later attempt then finds none.
 type ActivityProgress struct {
@@ -39,6 +39,10 @@ var ErrActivityHeartbeatUnavailable = errors.New("activity heartbeat unavailable
 // exceed the Server's request limit, including the attempt fence. An activity
 // that returns it fails without another attempt, which would send the same.
 var ErrActivityHeartbeatTooLarge = errors.New("activity heartbeat exceeds the payload limit")
+
+// maxHeartbeatLevels is how deep Details nest, the outermost object or array
+// included. The Server refuses requests with much deeper JSON.
+const maxHeartbeatLevels = 16
 
 func heartbeatTooLarge(maxBytes int) error {
 	return &durableworkflow.ApplicationError{
@@ -121,7 +125,7 @@ func RecordActivityHeartbeat(ctx context.Context, progress ActivityProgress) err
 }
 
 // check refuses progress that the next attempt couldn't read as it is: Details
-// have the limits of a payload. Another attempt would only fail in the same way.
+// have the size of a payload at most, and fewer levels. Another attempt would only fail in the same way.
 func (progress ActivityProgress) check() error {
 	refuse := func(problem string) error {
 		return &durableworkflow.ApplicationError{
@@ -156,8 +160,8 @@ func (progress ActivityProgress) check() error {
 			depth++
 		}
 		values++ // map keys count too
-		if depth > avro.MaxDepth {
-			return refuse(fmt.Sprintf("Details are nested more than %d levels deep", avro.MaxDepth))
+		if depth > maxHeartbeatLevels {
+			return refuse(fmt.Sprintf("Details are nested more than %d levels deep", maxHeartbeatLevels))
 		}
 		if values > avro.DefaultMaxValues {
 			return refuse(fmt.Sprintf("Details hold more than %d values", avro.DefaultMaxValues))
