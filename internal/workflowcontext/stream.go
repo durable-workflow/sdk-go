@@ -5,7 +5,6 @@ import "errors"
 // StreamItem is one encoded item of a workflow stream append.
 type StreamItem struct {
 	Blob        string
-	Reference   string
 	ItemType    string
 	ContentType string
 }

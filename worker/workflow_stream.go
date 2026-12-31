@@ -27,12 +27,11 @@ type workflowStreamDirective struct {
 }
 
 type workflowStreamItem struct {
-	Payload          *avroEnvelope `json:"payload,omitempty"`
-	PayloadCodec     string        `json:"payload_codec,omitempty"`
-	PayloadReference string        `json:"payload_reference,omitempty"`
-	ItemType         string        `json:"item_type,omitempty"`
-	ContentType      string        `json:"content_type,omitempty"`
-	IdempotencyKey   string        `json:"idempotency_key"`
+	Payload        *avroEnvelope `json:"payload,omitempty"`
+	PayloadCodec   string        `json:"payload_codec,omitempty"`
+	ItemType       string        `json:"item_type,omitempty"`
+	ContentType    string        `json:"content_type,omitempty"`
+	IdempotencyKey string        `json:"idempotency_key"`
 }
 
 // emitStream records a workflow stream directive at the replay frontier,
@@ -77,17 +76,15 @@ func (r *workflowReplay) emitStream(directive workflowcontext.StreamDirective, s
 	size := 0
 	for index, item := range directive.Items {
 		encoded := workflowStreamItem{
-			PayloadReference: item.Reference, ItemType: item.ItemType, ContentType: item.ContentType,
+			ItemType: item.ItemType, ContentType: item.ContentType,
 			IdempotencyKey: "dw-stream:" + r.streamIdentity + ":" + strconv.Itoa(ordinal) + ":" + strconv.Itoa(index),
 		}
-		if item.Blob != "" {
-			if limit := r.payloadLimits.payload(); len(item.Blob) > limit {
-				r.fault = &workflowPayloadTooLarge{part: "workflow stream item", bytes: len(item.Blob), limit: limit}
-				return r.fault
-			}
-			encoded.Payload, encoded.PayloadCodec = &avroEnvelope{Codec: "avro", Blob: item.Blob}, "avro"
-			size += len(item.Blob)
+		if limit := r.payloadLimits.payload(); len(item.Blob) > limit {
+			r.fault = &workflowPayloadTooLarge{part: "workflow stream item", bytes: len(item.Blob), limit: limit}
+			return r.fault
 		}
+		encoded.Payload, encoded.PayloadCodec = &avroEnvelope{Codec: "avro", Blob: item.Blob}, "avro"
+		size += len(item.Blob)
 		wire.Items = append(wire.Items, encoded)
 	}
 	if limit := r.payloadLimits.completion(); size > limit-r.sideEffectBytes {

@@ -25,7 +25,7 @@ func TestWorkflowStreamClientUsesTheContractRoutes(t *testing.T) {
 		"GET " + base + "/tokens/items": `{"stream":` + streamJSON + `,"items":[` +
 			`{"offset":0,"payload":{"codec":"avro","blob":"` + blob + `"},"payload_codec":"avro","idempotency_key":"k-0",` +
 			`"item_type":"token","content_type":"text/plain","origin":"external","origin_reference":null,"emitted_at":"2026-12-17T12:00:00.000000Z"},` +
-			`{"offset":1,"payload":null,"payload_reference":"s3://bucket/1","payload_codec":null,"idempotency_key":null,` +
+			`{"offset":1,"payload":null,"payload_codec":null,"idempotency_key":null,` +
 			`"item_type":null,"content_type":null,"origin":"external","origin_reference":null,"emitted_at":"2026-12-17T12:00:01.000000Z"}],` +
 			`"next_offset":2,"terminal":false}`,
 		"POST " + base + "/tokens/items": `{"stream":` + streamJSON + `,"accepted_offsets":[0,1],"accepted":1,"deduped":1}`,
@@ -56,12 +56,12 @@ func TestWorkflowStreamClientUsesTheContractRoutes(t *testing.T) {
 		first.ItemType != "token" || first.ContentType != "text/plain" || first.Origin != "external" || first.EmittedAt.IsZero() {
 		t.Errorf("first item = %+v", first)
 	}
-	if second.HasPayload() || second.Payload() != nil || second.Decode(&text) == nil || second.PayloadReference != "s3://bucket/1" {
+	if second.HasPayload() || second.Payload() != nil || second.Decode(&text) == nil {
 		t.Errorf("second item = %+v", second)
 	}
 	appended, err := tokens.Append(ctx, client.WorkflowStreamAppendOptions{MaxPendingItems: 20},
 		client.WorkflowStreamAppendItem{Payload: "hello", ItemType: "token", IdempotencyKey: "k-0"},
-		client.WorkflowStreamAppendItem{PayloadReference: "s3://bucket/1"},
+		client.WorkflowStreamAppendItem{Payload: "hello"},
 	)
 	if err != nil || appended.Accepted != 1 || appended.Deduped != 1 || len(appended.AcceptedOffsets) != 2 {
 		t.Fatalf("append = %+v, %v", appended, err)
@@ -78,7 +78,7 @@ func TestWorkflowStreamClientUsesTheContractRoutes(t *testing.T) {
 		t.Errorf("read query = %q", seen[2].query)
 	}
 	if got := mustJSON(t, seen[3].body); got != `{"items":[{"idempotency_key":"k-0","item_type":"token","payload":{"blob":"`+blob+
-		`","codec":"avro"},"payload_codec":"avro"},{"payload_reference":"s3://bucket/1"}],"max_pending_items":20}` {
+		`","codec":"avro"},"payload_codec":"avro"},{"payload":{"blob":"`+blob+`","codec":"avro"},"payload_codec":"avro"}],"max_pending_items":20}` {
 		t.Errorf("append body = %s", got)
 	}
 	if got := mustJSON(t, seen[4].body); got != `{"error_reason":"stopped","retention_seconds":7200}` {
@@ -114,10 +114,6 @@ func TestWorkflowStreamClientRefusesInputTheServerWould(t *testing.T) {
 		},
 		"pending limit": func() error {
 			_, err := tokens.Append(ctx, client.WorkflowStreamAppendOptions{MaxPendingItems: 10001}, client.WorkflowStreamAppendItem{Payload: 1})
-			return err
-		},
-		"payload and reference": func() error {
-			_, err := tokens.Append(ctx, client.WorkflowStreamAppendOptions{}, client.WorkflowStreamAppendItem{Payload: 1, PayloadReference: "r"})
 			return err
 		},
 		"short retention": func() error { _, err := tokens.Close(ctx, 500*time.Millisecond); return err },

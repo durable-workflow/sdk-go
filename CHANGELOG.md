@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     with the new version it waits without a message.
   - **If it's off,** which is the default, no run has turns, and you can update at any time.
 
+- **`PayloadReference` of a workflow stream's item**, in `workflow.StreamItem`, `client.WorkflowStreamAppendItem` and
+  `client.WorkflowStreamItem`. Put a reference of your own into the item's `Payload`. The Server always refused the field
+  from a client, and from version 3.84.0 on it also refuses a workflow task with it.
+
 ### Changed
 
 - **A worker reads each answer of the Server only once** ([#649](https://github.com/durable-workflow/sdk-go/issues/649)).
