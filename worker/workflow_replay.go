@@ -278,6 +278,7 @@ type workflowReplay struct {
 	sideEffectBytes     int
 	measured            int // how many commands of prefix are in unrecorded
 	unrecorded          int // their bytes
+	unrecordedEvents    int
 	patchDecisions      map[string]bool
 	versionDecisions    map[string]int
 	computingSideEffect bool

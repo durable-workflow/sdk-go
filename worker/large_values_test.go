@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -181,6 +182,56 @@ func TestLocalActivitiesAreRecordedInBetween(t *testing.T) {
 				t.Fatalf("error = %v, runs = %d, checkpoints = %d", err, runs, len(server.checkpoints))
 			}
 		})
+	}
+}
+
+// The Server writes at most 5,000 events at once, and a local activity makes three.
+func TestManyStepsAreRecordedInBetween(t *testing.T) {
+	runs := 0
+	server, _ := runLocalWorkflow(t, &localServer{}, func(ctx workflow.Context) (string, error) {
+		for range 1000 {
+			if _, err := workflow.CallLocalActivity(ctx, localRef, localInput{}); err != nil {
+				return "", err
+			}
+		}
+		return "", nil
+	}, func(context.Context, localInput) (string, error) { runs++; return "", nil })
+	if runs != 334 || len(server.checkpoints) != 1 || len(server.checkpoints[0]) != 334 {
+		t.Fatalf("runs = %d, checkpoints = %d", runs, len(server.checkpoints))
+	}
+}
+
+// The Server takes 1,000 heartbeats for all attempts together.
+func TestTheNewestOfTooManyHeartbeatsIsKept(t *testing.T) {
+	runs := 0
+	server, err := runLocalWorkflow(t, &localServer{}, func(ctx workflow.Context) (string, error) {
+		return workflow.CallLocalActivityWithOptions(ctx, localRef, localInput{}, workflow.LocalActivityOptions{
+			RetryPolicy: &workflow.ActivityRetryPolicy{MaxAttempts: 3},
+		})
+	}, func(ctx context.Context, _ localInput) (string, error) {
+		runs++
+		for at := range []int{0, 400, 1200, 1200}[runs] {
+			if err := RecordActivityHeartbeat(ctx, ActivityProgress{Message: fmt.Sprint(at)}); err != nil {
+				t.Error(err)
+			}
+		}
+		if runs < 3 {
+			return "", errors.New("again")
+		}
+		return "done", nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempts := server.completion["commands"].([]any)[0].(map[string]any)["attempts"].([]any)
+	for index, want := range []int{400, 600, 0} {
+		beats := attempts[index].(map[string]any)["heartbeats"].([]any)
+		if len(beats) != want {
+			t.Fatalf("attempt %d has %d heartbeats", index+1, len(beats))
+		}
+		if index == 1 && beats[599].(map[string]any)["details"].(map[string]any)["message"] != "1199" {
+			t.Fatalf("the last heartbeat = %v", beats[599])
+		}
 	}
 }
 

@@ -36,8 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     couldn't report the result, so the activity ran again when its lease ended.
   - The heartbeats of a local activity may have 16 MB together. The one that exceeds this returns
     `ErrActivityHeartbeatTooLarge`.
-  - When a workflow task has done more than 2 MB that isn't recorded yet, the worker records it before the next local
-    activity runs, and goes on in the same task. Before, the Server refused it all, and the local activities ran again.
+  - A local activity can send any number of heartbeats. The Server takes 1,000 for all its attempts, and the 1,001st made
+    it fail for good. Now the newest one then takes the place of the attempt's last one.
+  - When a workflow task has done more than 2 MB that isn't recorded yet, or its steps make more than 1,000 events, the
+    worker records it before the next local activity runs, and goes on in the same task. Before, the Server refused it
+    all, and the local activities ran again. The Server writes at most 5,000 events at once by default.
   - A failure whose details are too large is reported without them, and the log says so.
   - An update whose encoded answer has more than 262,144 bytes fails with the type `UpdateResultTooLarge`, which was
     `GoUpdateResultTooLarge`. Before, the worker allowed 2 MB, which the Server doesn't take, and the run stood still.

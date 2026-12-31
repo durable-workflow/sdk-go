@@ -237,10 +237,14 @@ func (r *workflowReplay) settleConditions() (settling bool) {
 	return true
 }
 
+// maxUnrecordedEvents is far below the 5,000 events that the Server writes for
+// one completion or checkpoint by default.
+const maxUnrecordedEvents = 1000
+
 // unrecordedIsLarge says that what this task did so far is larger than one
-// payload may be. It is recorded before the next local activity runs, so no
-// completion outgrows the Server's limit, and no local activity runs behind a
-// value that can't be recorded yet.
+// payload may be, or makes many events. It is recorded before the next local
+// activity runs, so no completion outgrows the Server's limits, and no local
+// activity runs behind a value that can't be recorded yet.
 func (r *workflowReplay) unrecordedIsLarge() (large bool, err error) {
 	for ; r.measured < len(r.prefix); r.measured++ {
 		frame, err := json.Marshal(r.prefix[r.measured])
@@ -248,8 +252,19 @@ func (r *workflowReplay) unrecordedIsLarge() (large bool, err error) {
 			return false, err
 		}
 		r.unrecorded += len(frame)
+		r.unrecordedEvents += r.prefix[r.measured].events()
 	}
-	return r.unrecorded > r.payloadLimits.payload(), nil
+	return r.unrecorded > r.payloadLimits.payload() || r.unrecordedEvents > maxUnrecordedEvents, nil
+}
+
+// events is about how many events the command writes: a local activity its
+// schedule, and for each attempt the start, the heartbeats and the end.
+func (command *workflowCommand) events() int {
+	events := 1
+	for _, attempt := range command.Attempts {
+		events += 2 + len(attempt.Heartbeats)
+	}
+	return events
 }
 
 // recordPrefix has the Server record what this task did so far. The workflow
