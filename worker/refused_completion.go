@@ -23,10 +23,12 @@ func (r *Registration) failRefusedCompletion(ctx context.Context, path string, c
 	if refusal == nil {
 		return nil
 	}
+	message := fmt.Sprintf("The Server refused the workflow task's completion: %s (HTTP %d)", refusal.Code, refusal.StatusCode)
+	if refusal.Detail != "" {
+		message += ": " + refusal.Detail // with the size and the limit, if there is one
+	}
 	return r.reportWorkflowTaskFailure(ctx, path, claim, workflowTaskFailure{
-		Type:    "WorkflowTaskCompletionRefused",
-		Message: fmt.Sprintf("The Server refused the workflow task's completion: %s (HTTP %d)", refusal.Code, refusal.StatusCode),
-		Reason:  workflowTaskCompletionRefused,
+		Type: "WorkflowTaskCompletionRefused", Message: message, Reason: workflowTaskCompletionRefused,
 	})
 }
 

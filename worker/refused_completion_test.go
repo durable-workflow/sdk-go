@@ -36,7 +36,7 @@ func TestARefusedCompletionIsReportedOnlyWhileTheTaskIsOurs(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if strings.HasSuffix(r.URL.Path, "/complete") {
 					w.WriteHeader(tc.status)
-					_, _ = fmt.Fprintf(w, `{"reason":%q}`, tc.reason)
+					_, _ = fmt.Fprintf(w, `{"reason":%q,"message":"what the Server says"}`, tc.reason)
 					return
 				}
 				var request struct {
@@ -66,7 +66,7 @@ func TestARefusedCompletionIsReportedOnlyWhileTheTaskIsOurs(t *testing.T) {
 				}
 				return
 			}
-			want := fmt.Sprintf(`{"type":"WorkflowTaskCompletionRefused","message":"The Server refused the workflow task's completion: %s (HTTP %d)","reason":"workflow_task_completion_refused"}`, tc.reason, tc.status)
+			want := fmt.Sprintf(`{"type":"WorkflowTaskCompletionRefused","message":"The Server refused the workflow task's completion: %s (HTTP %d): what the Server says","reason":"workflow_task_completion_refused"}`, tc.reason, tc.status)
 			if len(failures) != 1 || string(failures[0]) != want {
 				t.Fatalf("reports %s, want one %s", failures, want)
 			}

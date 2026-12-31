@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **A workflow task that writes too much history fails with the size and the limit.** Before, the failure had only the
+  Server's reason. It now also has the Server's message, as for every completion that the Server refuses.
+
 ## [1.33.0] - 2026-12-31
 
 ### Fixed
