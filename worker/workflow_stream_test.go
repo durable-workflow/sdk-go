@@ -19,7 +19,7 @@ func TestWorkflowStreamEmitsRecordSideEffectDirectives(t *testing.T) {
 	server, err := runLocalWorkflow(t, &localServer{}, func(ctx workflow.Context) (string, error) {
 		if err := workflow.AppendStreamWithOptions(ctx, "tokens", workflow.StreamAppendOptions{MaxPendingItems: 50},
 			workflow.StreamItem{Payload: token{Text: "hi"}, ItemType: "token", ContentType: "application/json"},
-			workflow.StreamItem{PayloadReference: "s3://bucket/item"},
+			workflow.StreamItem{},
 		); err != nil {
 			return "", err
 		}
@@ -66,7 +66,7 @@ func TestWorkflowStreamEmitsRecordSideEffectDirectives(t *testing.T) {
 	if err := value.Decode(&decoded); err != nil || decoded.Text != "hi" {
 		t.Errorf("first payload = %v, %v", decoded, err)
 	}
-	if second["payload_reference"] != "s3://bucket/item" || second["payload"] != nil || second["idempotency_key"] != "dw-stream:task-1:0:1" {
+	if second["payload"].(map[string]any)["blob"] != encodeHistoryValue(t, nil) || second["idempotency_key"] != "dw-stream:task-1:0:1" {
 		t.Errorf("second item = %v", second)
 	}
 	if closeDirective := directive(1); closeDirective["operation"] != "close" || closeDirective["command_ordinal"] != 1.0 ||
@@ -123,10 +123,7 @@ func TestWorkflowStreamNeedsADurableIdentityAndRefusesBadInput(t *testing.T) {
 		"bad name": func(ctx workflow.Context) error {
 			return workflow.AppendStream(ctx, "-tokens", workflow.StreamItem{Payload: 1})
 		},
-		"no items": func(ctx workflow.Context) error { return workflow.AppendStream(ctx, "tokens") },
-		"both": func(ctx workflow.Context) error {
-			return workflow.AppendStream(ctx, "t", workflow.StreamItem{Payload: 1, PayloadReference: "r"})
-		},
+		"no items":     func(ctx workflow.Context) error { return workflow.AppendStream(ctx, "tokens") },
 		"retention":    func(ctx workflow.Context) error { return workflow.CloseStream(ctx, "t", 1500*time.Millisecond) },
 		"empty reason": func(ctx workflow.Context) error { return workflow.FailStream(ctx, "t", "", 0) },
 		"long reason":  func(ctx workflow.Context) error { return workflow.FailStream(ctx, "t", strings.Repeat("x", 192), 0) },

@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.34.0] - 2026-12-31
+
 ### Removed
 
 - **`worker.Config.SupportedPatchIDs` and staged patches.** `workflow.Patched` and `workflow.GetVersion` need no option:
@@ -18,8 +20,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     with the new version it waits without a message.
   - **If it's off,** which is the default, no run has turns, and you can update at any time.
 
+- **`PayloadReference` of a workflow stream's item**, in `workflow.StreamItem`, `client.WorkflowStreamAppendItem` and
+  `client.WorkflowStreamItem`. Put a reference of your own into the item's `Payload`. The Server always refused the field
+  from a client, and from version 3.84.0 on it also refuses a workflow task with it.
+
 ### Changed
 
+- **A worker reads each answer of the Server only once** ([#649](https://github.com/durable-workflow/sdk-go/issues/649)).
+  It used to parse the answer an additional time to put the Server's capabilities back, which nothing reads there.
 - **`worker.ReplayContinuation` replays the exports that the Server writes by default.** Before, it took only exports
   with logical turns.
 - **A workflow task that writes too much history fails with the size and the limit.** Before, the failure had only the
@@ -4191,7 +4199,9 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.32.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.34.0...HEAD
+[1.34.0]: https://github.com/durable-workflow/sdk-go/compare/v1.33.0...v1.34.0
+[1.33.0]: https://github.com/durable-workflow/sdk-go/compare/v1.32.0...v1.33.0
 [1.32.0]: https://github.com/durable-workflow/sdk-go/compare/v1.31.0...v1.32.0
 [1.31.0]: https://github.com/durable-workflow/sdk-go/compare/v1.30.0...v1.31.0
 [1.30.0]: https://github.com/durable-workflow/sdk-go/compare/v1.29.0...v1.30.0

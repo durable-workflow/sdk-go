@@ -53,8 +53,8 @@ type HTTP struct {
 	// avroJSON is nil unless the transport was opted in to Avro JSON. Copies
 	// of the transport share it.
 	avroJSON *avroJSONState
-	// capabilities holds the server capabilities digest that worker-plane
-	// requests send (server#1262). Copies of the transport share it.
+	// capabilities is the digest that worker requests send. Copies of the
+	// transport share it.
 	capabilities *capabilitiesDigest
 	// observeWorkerAnswer sees the status of every answered worker request.
 	observeWorkerAnswer func(ctx context.Context, path string, status int)
@@ -373,8 +373,6 @@ func (c *HTTP) Request(ctx context.Context, operation, method, path, header, ver
 	if err != nil {
 		return err
 	}
-	c.discoverCapabilities(method, path, status, reply)
-	c.restoreAnswerCapabilities(ctx, operation, status, &reply)
 	if member != "" && reply.err == nil && unsupportedPayloadCodec(status, reply.body) {
 		// The answering instance has this switch off: a rolling deploy or a
 		// rollback after discovery. The refusal wrote nothing, so send the
@@ -388,7 +386,6 @@ func (c *HTTP) Request(ctx context.Context, operation, method, path, header, ver
 		if status, reply, err = c.send(ctx, operation, method, path, header, version, data, body != nil, extras); err != nil {
 			return err
 		}
-		c.restoreAnswerCapabilities(ctx, operation, status, &reply)
 	}
 	return c.decodeResponse(operation, method, path, status, reply, output)
 }
@@ -398,12 +395,6 @@ type answer struct {
 	body     []byte
 	tooLarge bool
 	err      error
-	// sent is the capabilities pair the request was sent with, or nil when
-	// it did not send the digest header.
-	sent *capabilitiesPair
-	// current is the Server's current digest from the answer's digest
-	// header, when the request sent one.
-	current string
 }
 
 // send sends one request and reads its bounded body.
@@ -416,7 +407,9 @@ func (c *HTTP) send(ctx context.Context, operation, method, path, header, versio
 	if header != "" {
 		request.Header.Set(header, version)
 	}
-	sent := c.captureCapabilities(request, header)
+	if header == workerProtocolHeader {
+		c.capabilities.ask(request, path)
+	}
 	for _, extra := range extras {
 		request.Header.Set(extra.Name, extra.Value)
 	}
@@ -432,12 +425,8 @@ func (c *HTTP) send(ctx context.Context, operation, method, path, header, versio
 	if c.observeWorkerAnswer != nil && strings.HasPrefix(path, "/api/worker/") {
 		c.observeWorkerAnswer(ctx, path, response.StatusCode)
 	}
-	reply := readAnswer(response)
-	reply.sent = sent
-	if sent != nil {
-		reply.current = response.Header.Get(CapabilitiesDigestHeader)
-	}
-	return response.StatusCode, reply, nil
+	c.capabilities.learn(response)
+	return response.StatusCode, readAnswer(response), nil
 }
 
 // readAnswer reads a response body up to the limit for its status.

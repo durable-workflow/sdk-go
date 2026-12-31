@@ -97,14 +97,11 @@ func (d *WorkflowStreamDescription) UnmarshalJSON(data []byte) error {
 
 // WorkflowStreamItem is one durable item at its zero-based offset.
 type WorkflowStreamItem struct {
-	Offset int64
-	// PayloadReference is an external payload reference the SDK does not
-	// open. An item has a payload or a reference.
-	PayloadReference string
-	PayloadCodec     string
-	IdempotencyKey   string
-	ItemType         string
-	ContentType      string
+	Offset         int64
+	PayloadCodec   string
+	IdempotencyKey string
+	ItemType       string
+	ContentType    string
 	// Origin is "workflow" for an item the run emitted and "external" for
 	// one a client appended.
 	Origin          string
@@ -115,18 +112,18 @@ type WorkflowStreamItem struct {
 	hasPayload bool
 }
 
-// HasPayload reports whether the item carries an inline payload.
+// HasPayload reports whether the item has a payload.
 func (item WorkflowStreamItem) HasPayload() bool { return item.hasPayload }
 
-// Decode decodes the item's inline payload into out.
+// Decode decodes the item's payload into out.
 func (item WorkflowStreamItem) Decode(out any) error {
 	if !item.hasPayload {
-		return errors.New("workflow stream item has no inline payload")
+		return errors.New("workflow stream item has no payload")
 	}
 	return item.payload.Decode(out)
 }
 
-// Payload returns the item's inline payload as plain Go values: nil, bool,
+// Payload returns the item's payload as plain Go values: nil, bool,
 // int64, float64, string, []byte, []any or map[string]any.
 func (item WorkflowStreamItem) Payload() any {
 	if !item.hasPayload {
@@ -153,15 +150,13 @@ type WorkflowStreamReadOptions struct {
 	Wait     time.Duration
 }
 
-// WorkflowStreamAppendItem is one item for a client append. Set Payload, or
-// PayloadReference for a payload already in external storage. An item
-// whose IdempotencyKey the stream already holds keeps its first offset.
+// WorkflowStreamAppendItem is one item for a client append. An item whose
+// IdempotencyKey the stream already holds keeps its first offset.
 type WorkflowStreamAppendItem struct {
-	Payload          any
-	PayloadReference string
-	ItemType         string
-	ContentType      string
-	IdempotencyKey   string
+	Payload        any
+	ItemType       string
+	ContentType    string
+	IdempotencyKey string
 }
 
 // WorkflowStreamAppendOptions bound an append. MaxPendingItems, when
@@ -290,16 +285,15 @@ func (h *WorkflowStreamHandle) Read(ctx context.Context, from int64, options Wor
 }
 
 type workflowStreamWireItem struct {
-	Offset           int64           `json:"offset"`
-	Payload          json.RawMessage `json:"payload"`
-	PayloadReference *string         `json:"payload_reference"`
-	PayloadCodec     *string         `json:"payload_codec"`
-	IdempotencyKey   *string         `json:"idempotency_key"`
-	ItemType         *string         `json:"item_type"`
-	ContentType      *string         `json:"content_type"`
-	Origin           *string         `json:"origin"`
-	OriginReference  *string         `json:"origin_reference"`
-	EmittedAt        *time.Time      `json:"emitted_at"`
+	Offset          int64           `json:"offset"`
+	Payload         json.RawMessage `json:"payload"`
+	PayloadCodec    *string         `json:"payload_codec"`
+	IdempotencyKey  *string         `json:"idempotency_key"`
+	ItemType        *string         `json:"item_type"`
+	ContentType     *string         `json:"content_type"`
+	Origin          *string         `json:"origin"`
+	OriginReference *string         `json:"origin_reference"`
+	EmittedAt       *time.Time      `json:"emitted_at"`
 }
 
 func (wire workflowStreamWireItem) item(decode avro.DecodeOptions) (WorkflowStreamItem, error) {
@@ -310,7 +304,7 @@ func (wire workflowStreamWireItem) item(decode avro.DecodeOptions) (WorkflowStre
 		return *value
 	}
 	item := WorkflowStreamItem{
-		Offset: wire.Offset, PayloadReference: text(wire.PayloadReference), PayloadCodec: text(wire.PayloadCodec),
+		Offset: wire.Offset, PayloadCodec: text(wire.PayloadCodec),
 		IdempotencyKey: text(wire.IdempotencyKey), ItemType: text(wire.ItemType), ContentType: text(wire.ContentType),
 		Origin: text(wire.Origin), OriginReference: text(wire.OriginReference),
 	}
@@ -376,24 +370,15 @@ func (h *WorkflowStreamHandle) Append(ctx context.Context, options WorkflowStrea
 }
 
 func encodeWorkflowStreamItem(item WorkflowStreamAppendItem) (map[string]any, error) {
-	wire := map[string]any{}
-	switch {
-	case item.PayloadReference != "" && item.Payload != nil:
-		return nil, errors.New("set a payload or a payload reference, not both")
-	case item.PayloadReference != "":
-		wire["payload_reference"] = item.PayloadReference
-	default:
-		value, err := avro.ValueOf(item.Payload)
-		if err != nil {
-			return nil, err
-		}
-		blob, err := avro.EncodeBlob(value)
-		if err != nil {
-			return nil, err
-		}
-		wire["payload"] = map[string]string{"codec": "avro", "blob": blob}
-		wire["payload_codec"] = "avro"
+	value, err := avro.ValueOf(item.Payload)
+	if err != nil {
+		return nil, err
 	}
+	blob, err := avro.EncodeBlob(value)
+	if err != nil {
+		return nil, err
+	}
+	wire := map[string]any{"payload": map[string]string{"codec": "avro", "blob": blob}, "payload_codec": "avro"}
 	for key, value := range map[string]string{
 		"item_type": item.ItemType, "content_type": item.ContentType, "idempotency_key": item.IdempotencyKey,
 	} {

@@ -12,12 +12,9 @@ import (
 // MaxStreamAppendItems is the most items one workflow stream append takes.
 const MaxStreamAppendItems = 100
 
-// StreamItem is one item a workflow emits to a run-scoped stream. Set
-// Payload, which is Avro-encoded, or PayloadReference for a payload already
-// in external storage.
+// StreamItem is one item a workflow emits to a run-scoped stream.
 type StreamItem struct {
-	Payload          any
-	PayloadReference string
+	Payload any
 	// ItemType tags the item for readers, up to 64 bytes.
 	ItemType string
 	// ContentType describes the payload, up to 191 bytes.
@@ -59,21 +56,16 @@ func appendStream(ctx Context, source workflowcontext.Source, name string, optio
 	}
 	directive := workflowcontext.StreamDirective{Operation: "append", Name: name, MaxPendingItems: options.MaxPendingItems}
 	for index, item := range items {
-		encoded := workflowcontext.StreamItem{Reference: item.PayloadReference, ItemType: item.ItemType, ContentType: item.ContentType}
-		if len(item.ItemType) > 64 || len(item.ContentType) > 191 || len(item.PayloadReference) > 191 {
-			return fmt.Errorf("workflow stream item %d: item type is at most 64 bytes, content type and reference at most 191", index)
+		encoded := workflowcontext.StreamItem{ItemType: item.ItemType, ContentType: item.ContentType}
+		if len(item.ItemType) > 64 || len(item.ContentType) > 191 {
+			return fmt.Errorf("workflow stream item %d: item type is at most 64 bytes, content type at most 191", index)
 		}
-		switch {
-		case item.PayloadReference != "" && item.Payload != nil:
-			return fmt.Errorf("workflow stream item %d: set a payload or a payload reference, not both", index)
-		case item.PayloadReference == "":
-			value, err := avro.ValueOf(item.Payload)
-			if err == nil {
-				encoded.Blob, err = avro.EncodeBlob(value)
-			}
-			if err != nil {
-				return workflowcontext.Refuse(ctx.state(), &workflowcontext.UnencodableValue{Use: fmt.Sprintf("workflow stream item %d", index), Cause: err})
-			}
+		value, err := avro.ValueOf(item.Payload)
+		if err == nil {
+			encoded.Blob, err = avro.EncodeBlob(value)
+		}
+		if err != nil {
+			return workflowcontext.Refuse(ctx.state(), &workflowcontext.UnencodableValue{Use: fmt.Sprintf("workflow stream item %d", index), Cause: err})
 		}
 		directive.Items = append(directive.Items, encoded)
 	}
