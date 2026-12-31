@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **A workflow task goes on if its run gets a new event while the worker reads the history's pages.** Before, the task
-  failed and the Server sent it again.
+  failed and the Server sent it again. If events kept arriving, the run stood still until a pause came.
 - **A worker that can't replay a run for an update's validator reports it at once.** Before, it only wrote a log line,
   and the caller waited until the time was over.
 
