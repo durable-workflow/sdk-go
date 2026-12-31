@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"reflect"
 	"testing"
@@ -110,12 +111,6 @@ func TestReportApplicationRefusesInvalidFailureMetadata(t *testing.T) {
 	}{
 		{name: "missing type", app: &durableworkflow.ApplicationError{Message: "failed"}},
 		{name: "blank type", app: &durableworkflow.ApplicationError{Type: " \u200b", Message: "failed"}},
-		{
-			name: "unsupported details",
-			app: &durableworkflow.ApplicationError{
-				Type: "ledger.failed", Message: "failed", Details: make(chan int),
-			},
-		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -124,6 +119,16 @@ func TestReportApplicationRefusesInvalidFailureMetadata(t *testing.T) {
 				t.Fatalf("invalid application failure yielded report=%#v classified=%v err=%v", report, classified, err)
 			}
 		})
+	}
+}
+
+func TestReportApplicationKeepsAFailureWithoutUnsupportedDetails(t *testing.T) {
+	for name, details := range map[string]any{"channel": make(chan int), "NaN": math.NaN()} {
+		report, classified, err := ReportApplication(&durableworkflow.ApplicationError{Type: "ledger.failed", Message: "failed", NonRetryable: true, Details: details})
+		var refused *DetailsError
+		if want := (Application{Type: "ledger.failed", Message: "failed", NonRetryable: true}); !classified || !errors.As(err, &refused) || !reflect.DeepEqual(report, want) {
+			t.Errorf("%s: report=%#v classified=%v err=%v", name, report, classified, err)
+		}
 	}
 }
 

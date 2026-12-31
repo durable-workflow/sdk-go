@@ -1,12 +1,12 @@
 package worker
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -401,13 +401,7 @@ type preparedHeartbeats struct {
 
 func (beats *preparedHeartbeats) record(ctx context.Context, progress ActivityProgress) error {
 	if len(progress.Details) > beats.maxBytes || len(progress.Message) > beats.maxBytes || len(progress.Unit) > beats.maxBytes {
-		return fmt.Errorf("%w of %d bytes", ErrActivityHeartbeatTooLarge, beats.maxBytes)
-	}
-	if len(progress.Details) > 0 {
-		details := bytes.TrimSpace(progress.Details)
-		if !json.Valid(details) || (details[0] != '{' && details[0] != '[') {
-			return errors.New("activity heartbeat details must be a JSON object or array")
-		}
+		return heartbeatTooLarge(beats.maxBytes)
 	}
 	body := struct {
 		workflowFence
@@ -545,7 +539,7 @@ func (s *preparedSupervisor) returned(returned preparedReturn) {
 	attempt := returned.attempt
 	switch attempt.state {
 	case attemptRunning:
-		attempt.state, attempt.report = attemptReturned, localReport(returned.result, returned.err, s.r.payloadCodec.DecodeOptions)
+		attempt.state, attempt.report = attemptReturned, localReport(s.r.logger, returned.result, returned.err, s.r.payloadCodec.DecodeOptions)
 	case attemptStopping:
 		s.acknowledge(attempt)
 	}
@@ -648,7 +642,7 @@ func (s *preparedSupervisor) recordOutcome(attempt *preparedAttempt) {
 }
 
 // localReport is the outcome report of a callback's return.
-func localReport(result []byte, failed error, decode avro.DecodeOptions) map[string]any {
+func localReport(logger *slog.Logger, result []byte, failed error, decode avro.DecodeOptions) map[string]any {
 	if failed == nil {
 		if _, err := decode.DecodeValue(result); err != nil {
 			failed = &dw.ApplicationError{Type: "ActivityCodecError", Message: err.Error(), NonRetryable: true}
@@ -659,7 +653,7 @@ func localReport(result []byte, failed error, decode avro.DecodeOptions) map[str
 			}
 		}
 	}
-	app, _, _ := classifyActivityFailure(failed)
+	app, _, _ := classifyActivityFailure(logger, decode, failed)
 	message := boundedHandlerText(app.Message, localMessageBytes)
 	if strings.TrimSpace(message) == "" {
 		message = "Go local activity failed"

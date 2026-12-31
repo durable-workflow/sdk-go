@@ -26,9 +26,19 @@ type Application struct {
 	Causes []Cause `json:"causes,omitempty"`
 }
 
+// DetailsError says why no payload can hold the details of a failure.
+type DetailsError struct{ Err error }
+
+func (err *DetailsError) Error() string {
+	return fmt.Sprintf("the details of the failure can't be encoded: %v", err.Err)
+}
+
+func (err *DetailsError) Unwrap() error { return err.Err }
+
 // ReportApplication uses the innermost classification and preserves every
 // classified non-retryable decision. It returns false for unclassified errors.
 // When metadata is invalid, only the retry decision is retained in the report.
+// With a DetailsError, only the details are missing.
 func ReportApplication(err error) (Application, bool, error) {
 	classified, nonRetryable := ClassifyApplication(err)
 	if classified == nil {
@@ -45,11 +55,11 @@ func ReportApplication(err error) (Application, bool, error) {
 	if classified.Details != nil {
 		value, err := avro.ValueOf(classified.Details)
 		if err != nil {
-			return Application{NonRetryable: nonRetryable}, true, fmt.Errorf("map application failure details: %w", err)
+			return report, true, &DetailsError{err}
 		}
 		blob, err := avro.EncodeBlob(value)
 		if err != nil {
-			return Application{NonRetryable: nonRetryable}, true, fmt.Errorf("encode application failure details: %w", err)
+			return report, true, &DetailsError{err}
 		}
 		report.Details = &Details{Codec: "avro", Blob: blob}
 	}

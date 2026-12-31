@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -631,7 +632,7 @@ func TestActivityFailuresKeepTheirSourceAndFence(t *testing.T) {
 			handler: func(context.Context, context.CancelFunc) (any, error) {
 				return nil, &durableworkflow.ApplicationError{Type: "example.temporary", Message: "try again", Details: time.Second}
 			},
-			calls: 1, wantType: "GoActivityFailure", wantMessage: "try again",
+			calls: 1, wantType: "example.temporary", wantMessage: "try again",
 		},
 		{
 			name: "callback error retains application semantics",
@@ -741,7 +742,7 @@ func activityTestRegistration(t *testing.T, server *httptest.Server, handler reg
 		t.Fatal(err)
 	}
 	return &Registration{
-		http: client, workerID: "owner", taskQueue: "queue",
+		http: client, workerID: "owner", taskQueue: "queue", logger: slog.Default(),
 		activitySlot: make(chan struct{}, 1), workflowSlot: make(chan struct{}, 1), activityPoll: make(chan struct{}, 1), workflowPoll: make(chan struct{}, 1), querySlot: make(chan struct{}, 1),
 		activities: map[string]registeredHandler[context.Context]{"example.echo": handler},
 	}
