@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -42,7 +43,7 @@ func TestPublishedServerCancelsDuringALocalActivity(t *testing.T) {
 	// Inside a scope or a group, the Server records each attempt as it starts
 	// and stops it with the cancellation.
 	wants := map[string]string{
-		"alone": "ended", "failing": "failed", "before another": "cancelled", "long": "cancelled", "stubborn": "ended",
+		"alone": "ended", "failing": "failed", "before another": "cancelled", "just before another": "either", "before many": "cancelled", "long": "cancelled", "stubborn": "ended",
 		"between attempts": "cancelled", "twice": "cancelled",
 		"in a scope": "cancelled", "in a group": "cancelled", "in a failed group": "failed",
 	}
@@ -59,7 +60,7 @@ func TestPublishedServerCancelsDuringALocalActivity(t *testing.T) {
 			flow := dw.Workflow[input, string](queue)
 			var run *client.Handle[string]
 			var lock sync.Mutex
-			var attempts int
+			var attempts, others int
 			var asked, cleaned time.Time
 			var seen []string
 			started := make(chan struct{})
@@ -85,7 +86,8 @@ func TestPublishedServerCancelsDuringALocalActivity(t *testing.T) {
 						}
 					default:
 						_, err = call(local, in)(ctx)
-						if err == nil && in.Case == "before another" {
+						after := map[string]int{"before another": 1, "just before another": 1, "before many": 100}[in.Case]
+						for ; err == nil && after > 0; after-- {
 							_, err = call(other, in)(ctx)
 						}
 					}
@@ -141,10 +143,21 @@ func TestPublishedServerCancelsDuringALocalActivity(t *testing.T) {
 						return "", context.Cause(activity)
 					case "stubborn":
 						<-activity.Done()
+					case "before another":
+						// The worker asks again only after a second. What starts sooner still runs, as in the next two cases.
+						time.Sleep(1100 * time.Millisecond)
 					}
 					return "done", nil
 				}),
-				worker.RegisterActivity(&registry, other, func(context.Context, input) (string, error) { return "done", nil }),
+				worker.RegisterActivity(&registry, other, func(_ context.Context, in input) (string, error) {
+					lock.Lock()
+					others++
+					lock.Unlock()
+					if in.Case == "before many" {
+						time.Sleep(100 * time.Millisecond)
+					}
+					return "done", nil
+				}),
 				worker.RegisterActivity(&registry, broken, func(context.Context, input) (string, error) { return "", errors.New("no") }),
 				worker.RegisterActivity(&registry, cleanup, func(context.Context, input) (string, error) {
 					lock.Lock()
@@ -167,11 +180,15 @@ func TestPublishedServerCancelsDuringALocalActivity(t *testing.T) {
 			defer func() { stop(); <-stopped }()
 			_, err := run.Result(ctx)
 			var kinds []string
+			completed := 0
 			for event, failed := range run.HistoryEvents(t.Context(), client.HistoryOptions{}) {
 				if failed != nil {
 					t.Fatal(failed)
 				}
 				kinds = append(kinds, event.EventType)
+				if event.EventType == "ActivityCompleted" {
+					completed++
+				}
 			}
 			var closed *client.Error
 			if !errors.As(err, &closed) || closed.Code != "cancelled" {
@@ -185,10 +202,19 @@ func TestPublishedServerCancelsDuringALocalActivity(t *testing.T) {
 			if scheduled := slices.Contains(kinds, "ActivityScheduled") && slices.Index(kinds, "ActivityScheduled") < slices.Index(kinds, "CooperativeCancellationDelivered"); scheduled == (name == "long" || name == "between attempts") {
 				t.Errorf("the local activity's outcome is recorded: %t", scheduled)
 			}
-			if attempts != 1 || slices.ContainsFunc(seen, func(outcome string) bool { return outcome != want }) {
+			if attempts != 1 || slices.ContainsFunc(seen, func(outcome string) bool { return outcome != want && want != "either" }) {
 				t.Errorf("the local activity ran %d times and the workflow saw %v, want %q: %v", attempts, seen, want, kinds)
 			}
-			t.Log(attempts, seen, kinds)
+			if strings.HasSuffix(name, "before another") || name == "before many" {
+				// The first activity and the cleanup ran as well.
+				if completed != others+2 {
+					t.Errorf("%d local activities ran after the first, and history has %d results: %v", others, completed-2, kinds)
+				}
+				if waited := cleaned.Sub(asked); waited > 3*time.Second {
+					t.Errorf("the workflow saw the cancellation after %s", waited)
+				}
+			}
+			t.Log(attempts, others, seen, kinds)
 		})
 	}
 }

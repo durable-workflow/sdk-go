@@ -12,7 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([server#2345](https://github.com/durable-workflow/server/issues/2345)): page by page, however large the history is.
   With `StickyExecution`, a worker that still has the run reads only the events after the ones that it has.
 - **Many short local activities run faster.** The worker renews the workflow task's lease at most once a second between
-  them. Before, it did so twice for each.
+  them. Before, it did so twice for each. A cancellation that arrives between two of them reaches the workflow within
+  about a second.
 
 ### Fixed
 
