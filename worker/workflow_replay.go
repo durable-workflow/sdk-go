@@ -160,9 +160,6 @@ type workflowCommand struct {
 	TargetBuild string `json:"target_build,omitempty"`
 	scopeCommand
 	source workflowcontext.Source
-	// read is how far the workflow had read its message streams when this
-	// local activity ran.
-	read messageStreamCompletion
 }
 
 // interruptedBy says that a failure is only the cancellation of the run.
@@ -237,6 +234,7 @@ type activityStep struct {
 type replayResult struct {
 	command               *workflowCommand
 	prefix                []workflowCommand
+	start                 int // the sequence of prefix's first step
 	err                   error
 	workflowReturnedError bool
 	// interrupted says that the workflow ended with the run's cancellation or
@@ -278,7 +276,8 @@ type workflowReplay struct {
 	stores              func(ctx context.Context, part string, size int) (bool, error)
 	reader              replayPayloadReader
 	sideEffectBytes     int
-	unrecorded          int // bytes of the local activities that ran in this turn
+	measured            int // how many commands of prefix are in unrecorded
+	unrecorded          int // their bytes
 	patchDecisions      map[string]bool
 	versionDecisions    map[string]int
 	computingSideEffect bool
@@ -447,7 +446,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 	select {
 	case result := <-done:
 		close(r.unwind)
-		result.prefix = r.prefix
+		result.prefix, result.start = r.prefix, len(r.steps)+1
 		result.observation = r.observationView()
 		result.messages = r.inbox.completion()
 		return result, false
@@ -456,11 +455,11 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		select {
 		case result := <-done:
 			if result.err != nil {
-				result.prefix, result.messages = r.prefix, r.inbox.completion()
+				result.prefix, result.start, result.messages = r.prefix, len(r.steps)+1, r.inbox.completion()
 				return result, false
 			}
 			return replayResult{
-				command: command, prefix: r.prefix, cancellationIntent: r.cancellationIntent, scopeIntent: r.scopeIntent,
+				command: command, prefix: r.prefix, start: len(r.steps) + 1, cancellationIntent: r.cancellationIntent, scopeIntent: r.scopeIntent,
 				preparedIntent: r.preparedIntent,
 				observation:    r.observationView(),
 				messages:       r.inbox.completion(),
@@ -869,11 +868,6 @@ func (r *workflowReplay) advanceBy(count int, resolved time.Time) error {
 // yield ends the workflow's part of the task at an operation that waits. By
 // then the workflow has seen everything applied so far.
 func (r *workflowReplay) yield(command *workflowCommand) error {
-	if r.unrecorded > r.payloadLimits.payload() {
-		// The task's completion records the local activities. The next task
-		// asks for the checkpoint again, and then it's small.
-		r.scopeIntent, r.preparedIntent = nil, nil
-	}
 	if err := r.runMessages(len(r.steps)-r.cursor, 0); err != nil {
 		return err
 	}

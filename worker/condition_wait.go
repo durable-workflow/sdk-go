@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -234,6 +235,28 @@ func (r *workflowReplay) settleConditions() (settling bool) {
 	}
 	r.scopeIntent = &scopeIntent{route: settleRoute, checkpoint: slices.Clone(commands), start: len(r.steps) + 1}
 	return true
+}
+
+// unrecordedIsLarge says that what this task did so far is larger than one
+// payload may be. It is recorded before the next local activity runs, so no
+// completion outgrows the Server's limit, and no local activity runs behind a
+// value that can't be recorded yet.
+func (r *workflowReplay) unrecordedIsLarge() (large bool, err error) {
+	for ; r.measured < len(r.prefix); r.measured++ {
+		frame, err := json.Marshal(r.prefix[r.measured])
+		if err != nil {
+			return false, err
+		}
+		r.unrecorded += len(frame)
+	}
+	return r.unrecorded > r.payloadLimits.payload(), nil
+}
+
+// recordPrefix has the Server record what this task did so far. The workflow
+// goes on in the same task, from the history with it.
+func (r *workflowReplay) recordPrefix() error {
+	r.scopeIntent = &scopeIntent{route: settleRoute, checkpoint: slices.Clone(r.prefix), start: len(r.steps) + 1}
+	return r.yield(nil)
 }
 
 func (r *workflowReplay) evaluateCondition(predicate func() bool) bool {

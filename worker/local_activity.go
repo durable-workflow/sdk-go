@@ -263,6 +263,17 @@ func (local *localActivities) run(name, arguments string, options workflowcontex
 	if err != nil {
 		return localOutcome{}, err
 	}
+	if len(arguments) > r.payloadLimits.payload() {
+		// Stored before the code runs, or the activity couldn't be recorded
+		// while the storage is away.
+		store := r.workflowPayloadStore(local.claim)
+		store.once = index > 0 // what the task did before is recorded first
+		placed, err := store.place(local.ctx, "the input of local activity "+strconv.Quote(name), *command.Arguments)
+		if err != nil {
+			return localOutcome{}, err
+		}
+		command.Arguments = &placed
+	}
 	policy := options.RetryPolicy
 	maxAttempts := 1
 	if policy != nil {
@@ -534,10 +545,11 @@ func (r *workflowReplay) callLocalActivity(name, arguments string, options workf
 		if r.settleConditions() {
 			return r.yield(nil)
 		}
-		if r.unrecorded > r.payloadLimits.payload() {
-			// Record what has run. The next task goes on from here, and no
-			// completion outgrows the Server's limit.
-			return r.yield(nil)
+		if large, err := r.unrecordedIsLarge(); err != nil {
+			r.fault = err
+			return r.fault
+		} else if large {
+			return r.recordPrefix()
 		}
 		defer r.watch.pause()()
 		if err := framelimit.CheckBlob(r.reader.codec.DecodeOptions, arguments); err != nil {
@@ -552,20 +564,14 @@ func (r *workflowReplay) callLocalActivity(name, arguments string, options workf
 		if errors.Is(err, errLocalCancelled) && len(r.prefix) != 0 {
 			// What the workflow did before is recorded first, so that the
 			// outcomes of earlier local activities aren't lost.
-			return r.yield(nil)
+			return r.recordPrefix()
 		}
 		if err != nil {
 			r.fault = err
 			return r.fault
 		}
-		outcome.command.source, outcome.command.read = source, r.inbox.completion()
+		outcome.command.source = source
 		r.prefix = append(r.prefix, outcome.command)
-		frame, err := json.Marshal(outcome.command)
-		if err != nil {
-			r.fault = err
-			return r.fault
-		}
-		r.unrecorded += len(frame)
 		if outcome.failure != nil {
 			return outcome.failure
 		}

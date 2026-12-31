@@ -176,11 +176,9 @@ func TestLocalActivitiesAreRecordedInBetween(t *testing.T) {
 				runs++
 				return tc.result, nil
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if commands := server.completion["commands"].([]any); runs != 2 || len(commands) != 2 {
-				t.Fatalf("runs = %d, commands = %d", runs, len(commands))
+			// The task goes on from the history with the checkpoint, which this Server doesn't have.
+			if err == nil || runs != 2 || len(server.checkpoints) != 1 || len(server.checkpoints[0]) != 2 || server.completion != nil {
+				t.Fatalf("error = %v, runs = %d, checkpoints = %d", err, runs, len(server.checkpoints))
 			}
 		})
 	}
@@ -197,7 +195,7 @@ func TestATooLargeCheckpointIsAValueThatIsTooLarge(t *testing.T) {
 	registration.payloadLimits = workerPayloadLimits{PayloadBytes: 10, CompletionBytes: 1000}
 	err := registration.checkpoint(t.Context(), &workflowClaim{}, "admit local activity group", "/group", map[string]string{"a": "0123456789"}, nil)
 	var fault *workflowPayloadTooLarge
-	if !errors.As(err, &fault) || err.Error() != "the request to admit local activity group is 18 bytes and exceeds the Server's limit of 10 bytes" {
+	if !errors.As(err, &fault) || err.Error() != "the request to admit local activity group is 18 bytes and exceeds the Server's limit of 1000 bytes" {
 		t.Fatalf("error = %v", err)
 	}
 }
@@ -214,21 +212,77 @@ func TestAPreparedLocalActivityWithTooLargeAResultFailsOnce(t *testing.T) {
 	}
 }
 
-// The value waits for the storage, and the activity that ran is recorded first.
-func TestALocalActivityIsRecordedBeforeALargeValueWaitsForTheStorage(t *testing.T) {
-	storage := &storageServer{status: "available", away: true, threshold: 1000, holds: 64 << 20}
-	server, err := runLocalWorkflow(t, &localServer{storage: storage}, func(ctx workflow.Context) (string, error) {
-		if _, err := workflow.CallLocalActivity(ctx, localRef, localInput{}); err != nil {
-			return "", err
-		}
-		return workflow.SideEffect(ctx, func() (string, error) { return large, nil })
-	}, func(context.Context, localInput) (string, error) { return large[:100_000], nil })
-	if err != nil {
-		t.Fatal(err)
+// What ran is recorded without the large value, and no local activity starts behind it.
+func TestALocalActivityIsRecordedWhileALargeValueCantBe(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		next func(workflow.Context) error
+	}{
+		{"at the end of the task", func(workflow.Context) error { return nil }},
+		{"before a local activity", func(ctx workflow.Context) error {
+			_, err := workflow.CallLocalActivity(ctx, localRef, localInput{})
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			storage := &storageServer{status: "available", away: true, threshold: 1000, holds: 64 << 20}
+			ran := 0
+			server, err := runLocalWorkflow(t, &localServer{storage: storage}, func(ctx workflow.Context) (string, error) {
+				if _, err := workflow.CallLocalActivity(ctx, localRef, localInput{}); err != nil {
+					return "", err
+				}
+				if _, err := workflow.SideEffect(ctx, func() (string, error) { return large, nil }); err != nil {
+					return "", err
+				}
+				return "", tc.next(ctx)
+			}, func(context.Context, localInput) (string, error) { ran++; return large[:100_000], nil })
+			if err == nil || ran != 1 || len(server.checkpoints) != 1 || len(server.checkpoints[0]) != 1 || server.failure == nil || server.completion != nil {
+				t.Fatalf("error = %v, ran = %d, checkpoints = %d, failure = %v", err, ran, len(server.checkpoints), server.failure)
+			}
+		})
 	}
-	commands := server.completion["commands"].([]any)
-	if record := commands[0].(map[string]any); len(commands) != 1 || record["type"] != localActivityCommand || server.failure != nil {
-		t.Fatalf("commands = %d, first = %v, failure = %v", len(commands), record["type"], server.failure)
+}
+
+// Its arguments have to be in the storage before the code runs.
+func TestALocalActivityWaitsForItsLargeArguments(t *testing.T) {
+	for _, away := range []bool{false, true} {
+		storage := &storageServer{status: "available", away: away, threshold: 1000, holds: 64 << 20}
+		ran := 0
+		server, err := runLocalWorkflow(t, &localServer{storage: storage}, func(ctx workflow.Context) (string, error) {
+			if _, err := workflow.CallLocalActivity(ctx, localRef, localInput{}); err != nil {
+				return "", err
+			}
+			return workflow.CallLocalActivity(ctx, localRef, localInput{Order: large})
+		}, func(context.Context, localInput) (string, error) { ran++; return "done", nil })
+		if away {
+			if err == nil || ran != 1 || len(server.checkpoints) != 1 || server.failure == nil {
+				t.Fatalf("away: error = %v, ran = %d, checkpoints = %d", err, ran, len(server.checkpoints))
+			}
+			continue
+		}
+		if err != nil || ran != 2 {
+			t.Fatalf("error = %v, ran = %d", err, ran)
+		}
+		sent := server.completion["commands"].([]any)[1].(map[string]any)["arguments"].(map[string]any)
+		if sent["external_payload"] == nil {
+			t.Fatalf("arguments = %.200v", sent)
+		}
+	}
+}
+
+// The first fault is the one to correct, also if the checkpoint is refused.
+func TestAFailedTaskRecordsWhatRanAndNamesItsFault(t *testing.T) {
+	for _, refused := range []bool{false, true} {
+		server, _ := runLocalWorkflow(t, &localServer{refuseCheckpoints: refused}, func(ctx workflow.Context) (string, error) {
+			if _, err := workflow.CallLocalActivity(ctx, localRef, localInput{}); err != nil {
+				return "", err
+			}
+			return workflow.SideEffect(ctx, func() (string, error) { return large, nil })
+		}, func(context.Context, localInput) (string, error) { return "done", nil })
+		if len(server.checkpoints) != 1 || len(server.checkpoints[0]) != 1 || server.completion != nil ||
+			server.failure["failure"].(map[string]any)["reason"] != "payload_encode_failed" {
+			t.Fatalf("refused = %v, checkpoints = %d, failure = %v", refused, len(server.checkpoints), server.failure)
+		}
 	}
 }
 

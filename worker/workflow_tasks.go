@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -256,8 +257,8 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 		return true, replay.err // The Server would refuse a report too.
 	}
 	if replay.err != nil {
-		if ran := replay.ranLocally(); len(ran.prefix) != 0 && !replay.workflowReturnedError {
-			return true, r.completeWorkflowTask(report, path, claim, ran)
+		if !replay.workflowReturnedError {
+			r.recordRan(report, path, claim, replay)
 		}
 		var unsupported *unsupportedStagedPatch
 		if errors.As(replay.err, &unsupported) {
@@ -547,12 +548,8 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 	if replay.command != nil {
 		request.Commands = append(request.Commands, *replay.command)
 	}
-	ran := replay.ranLocally()
-	unrecorded := len(ran.prefix) != 0 && len(ran.prefix) < len(request.Commands)
 	fail := func(fault error) error {
-		if unrecorded {
-			return r.completeWorkflowTask(ctx, path, claim, ran)
-		}
+		r.recordRan(ctx, path, claim, replay)
 		return errors.Join(fault, r.failWorkflowTask(ctx, path, claim, fault))
 	}
 	if err := r.prepareWorkflowCommands(request.Commands); err != nil {
@@ -561,7 +558,7 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 	request.StickyCache = r.stickyCompletionClaim(claim, request.Commands)
 	if err := r.storeWorkflowPayloads(ctx, claim, request.Commands, false); err != nil {
 		var fault *workflowPayloadTooLarge
-		if unrecorded || errors.As(err, &fault) {
+		if replay.ranLocally() || errors.As(err, &fault) {
 			return fail(err)
 		}
 		return err
@@ -631,17 +628,30 @@ func refuseLargestUpdate(commands []workflowCommand, size, limit int) bool {
 	return true
 }
 
-// ranLocally is the turn up to the last local activity that ran in it. If the
-// task fails, that is recorded first, or each new try would run the activity
-// again (durable-workflow/.github#1052). The next try comes to the same fault.
-// A message that the workflow read after that doesn't count as read.
-func (replay replayResult) ranLocally() replayResult {
-	for index := len(replay.prefix); index > 0; index-- {
-		if replay.prefix[index-1].Type == localActivityCommand {
-			return replayResult{prefix: replay.prefix[:index], messages: replay.prefix[index-1].read}
+// recordRan checkpoints what a task did up to its last local activity, before
+// the task's failure is reported. Otherwise each new try would run the activity
+// again (durable-workflow/.github#1052). If a value can't be sent, that is what
+// comes before it.
+func (r *Registration) recordRan(ctx context.Context, path string, claim *workflowClaim, replay replayResult) {
+	for end := len(replay.prefix); end > 0; end-- {
+		if replay.prefix[end-1].Type != localActivityCommand {
+			continue
+		}
+		_, err := r.checkpointCommands(ctx, path, claim, &scopeIntent{start: replay.start, checkpoint: replay.prefix[:end]})
+		if err == nil {
+			return
+		}
+		r.logger.WarnContext(ctx, "Go worker couldn't record a local activity of a failed workflow task",
+			append(append([]any{"worker_id", r.workerID}, (&claimedTask{workflow: claim}).attrs()...), failureAttrs(err)...)...)
+		var unsent *unsentCheckpoint
+		if !errors.As(err, &unsent) {
+			return
 		}
 	}
-	return replayResult{}
+}
+
+func (replay replayResult) ranLocally() bool {
+	return slices.ContainsFunc(replay.prefix, func(command workflowCommand) bool { return command.Type == localActivityCommand })
 }
 
 type workflowCompletionReceipt struct {
