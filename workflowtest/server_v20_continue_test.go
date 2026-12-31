@@ -55,7 +55,9 @@ func TestPublishedDevServerContinuesWithOptions(t *testing.T) {
 	next := exportRun(ctx, t, server, successor.WorkflowID, successor.RunID)
 	keepExport(t, "continue-options", original)
 	keepExport(t, "continue-options-successor", next)
-	replayContinuation(ctx, t, &firsts, original, next)
+	if err := worker.ReplayContinuation(ctx, &firsts, original, next); err != nil {
+		t.Fatalf("replay the continuation: %v", err)
+	}
 
 	// A promoted target waits for the queue's promoted build.
 	const promotedQueue = queue + ".promoted"
@@ -114,5 +116,7 @@ func TestPublishedDevServerContinuesWithOptions(t *testing.T) {
 	next = exportRun(ctx, t, server, successor.WorkflowID, successor.RunID)
 	keepExport(t, "continue-promoted", original)
 	keepExport(t, "continue-promoted-successor", next)
-	replayContinuation(ctx, t, &loops, original, next)
+	if err := worker.ReplayContinuation(ctx, &loops, original, next); err != nil {
+		t.Fatalf("replay the continuation: %v", err)
+	}
 }

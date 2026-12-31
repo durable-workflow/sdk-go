@@ -379,9 +379,7 @@ func (r *workflowReplay) cancelSelectionLoser(group *selectionHistory, loser rep
 		return nil
 	}
 	cut := r.historySize
-	if len(r.turns) != 0 {
-		cut = r.currentTurn().HistoryStart
-	} else if r.cursor < len(r.steps) {
+	if r.cursor < len(r.steps) {
 		cut = r.steps[r.cursor].openedAt - 1
 	}
 	if loser.resolvedAt != 0 && loser.resolvedAt <= cut {

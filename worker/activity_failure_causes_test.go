@@ -318,7 +318,7 @@ func TestReaderRequiredHistoryPageFailsTheWorkflowTask(t *testing.T) {
 }
 
 func TestLiveClaimPresentsRetainedCauses(t *testing.T) {
-	body := portableCauseReplayBody(t, false)
+	body := portableCauseReplayBody(t)
 	events := body["history_events"].([]map[string]any)[:7]
 	claim := newWorkflowClaimFixture(t)
 	claim.Events = nil

@@ -29,6 +29,10 @@ type exportedPayload struct {
 	Data      json.RawMessage `json:"data"`
 }
 
+// The commands of such a run can depend on where its workflow tasks began and
+// ended, or on a behavior that it switched on, and this SDK reads neither.
+var errWorkflowTurns = errors.New("the run has workflow task turns or SDK behavior flags, which this SDK can't replay")
+
 type exportedHistoryBundle struct {
 	Schema     string          `json:"schema"`
 	Version    int             `json:"schema_version"`
@@ -55,9 +59,7 @@ type exportedHistoryBundle struct {
 		Output    exportedPayload `json:"output"`
 	} `json:"payloads"`
 	Events []exportedHistoryEvent `json:"history_events"`
-	Turns  json.RawMessage        `json:"workflow_task_turns"`
-	Inputs json.RawMessage        `json:"workflow_task_turn_inputs"`
-	Tasks  json.RawMessage        `json:"tasks"`
+	Turns  []json.RawMessage      `json:"workflow_task_turns"`
 }
 
 const defaultReplayBundleLimit = 64 << 20
@@ -208,10 +210,6 @@ func replayBundleLimit(options []ReplayOptions) (int64, error) {
 // runtime supports ordinary runs with remote activities and timers, including
 // workflow failures and completed cooperative cancellation cleanup
 // at a recorded timer, signal, or remote activity wait.
-// Tracked exports require closed turns and durable evidence for each resumed
-// wait the workflow replays, including recorded cancellation deliveries.
-// A legacy Native export can prove an unrecorded plain child application with
-// its integrity-verified completed resume task and the next turn's command.
 // The default input limit is 64 MiB, configurable with ReplayExportWithOptions. Replay
 // uses a 30-second execution deadline when ctx has none. Portable revision 1
 // exports are verified before replay. SigningKey requires a valid signature. For
@@ -254,15 +252,11 @@ func replayExport(ctx context.Context, registry *Registry, export []byte, option
 
 func replayDecodedExport(ctx context.Context, registry *Registry, options []ReplayOptions, bundle *exportedHistoryBundle, portable bool, reader replayPayloadReader, continuation *recordedContinuation) error {
 	var err error
-	tracked := bundle.Version == 3 || (portable && (bundle.Turns != nil || bundle.Inputs != nil))
-	var turns workflowTurnProjection
-	if tracked {
-		if err := json.Unmarshal(bundle.Turns, &turns.Turns); err != nil || len(turns.Turns) == 0 {
-			return errors.New("tracked workflow export requires recorded turns")
-		}
-	}
 	if !portable && (!bundle.Complete || bundle.Redaction == nil || bundle.Redaction.Applied) {
 		return errors.New("workflow replay requires a complete, unredacted history export")
+	}
+	if len(bundle.Turns) != 0 {
+		return errWorkflowTurns
 	}
 	if len(bundle.Events) < 2 || bundle.Workflow.Last != len(bundle.Events) {
 		return errors.New("workflow history export is incomplete")
@@ -357,10 +351,6 @@ func replayDecodedExport(ctx context.Context, registry *Registry, options []Repl
 	if err != nil {
 		return err
 	}
-	flags, err := turns.snapshotBehaviorFlags(history, false)
-	if err != nil {
-		return err
-	}
 	start, err := workflowStartLength(history)
 	if err != nil {
 		return err
@@ -381,11 +371,11 @@ func replayDecodedExport(ctx context.Context, registry *Registry, options []Repl
 		runID = bundle.Workflow.RunID
 	}
 	replayed, _ := runWorkflowReplay(execution, history, startedAt, input, handler, replayOptions{
-		offline: true, behaviorFlags: flags,
+		offline:        true,
 		updateHandlers: declaration.UpdateHandlers[bundle.Workflow.Type],
 		signalHandlers: declaration.SignalHandlers[bundle.Workflow.Type],
-		reader:         reader, turns: turns.Turns,
-		runID: runID, cancellation: recordedCancellation, continuation: continuation,
+		reader:         reader,
+		runID:          runID, cancellation: recordedCancellation, continuation: continuation,
 		identity:    workflowcontext.Identity{WorkflowID: bundle.Workflow.InstanceID, RunID: bundle.Workflow.RunID},
 		closingTask: workflowClosingTask(terminal.Type, terminal.WorkflowTaskID),
 	})

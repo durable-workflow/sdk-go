@@ -24,15 +24,14 @@ var portableReplayCauses = []dw.ActivityFailureCause{
 
 func TestPortableReplayActivityCauses(t *testing.T) {
 	for _, test := range []struct {
-		name             string
-		tracked, omitted bool
+		name    string
+		omitted bool
 	}{
-		{name: "untracked"},
-		{name: "tracked", tracked: true},
+		{name: "recorded causes"},
 		{name: "legacy failure fields", omitted: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			body := portableCauseReplayBody(t, test.tracked)
+			body := portableCauseReplayBody(t)
 			want := portableReplayCauses
 			if test.omitted {
 				for _, event := range []int{5, 7} {
@@ -57,13 +56,13 @@ func TestPortableReplayRejectsInvalidHistoryBeforeWorkflow(t *testing.T) {
 		want string
 	}{
 		{"unframed legacy stream", func(body map[string]any) { body["schema"] = "durable-workflow.v2.history-export" }, "unframed body"},
-		{"open turn", func(body map[string]any) { body["workflow_task_open_turn"] = nil }, "closed turns"},
+		{"turns", func(body map[string]any) { body["workflow_task_turns"] = []any{map[string]any{"turn_sequence": 1}} }, "workflow task turns"},
 		{"missing identity", func(body map[string]any) { delete(body["workflow"].(map[string]any), "run_id") }, "missing its workflow identity"},
 		{"malformed retry causes", func(body map[string]any) { portableCauseException(body, 5)["causes"] = []any{} }, "decode ActivityRetryScheduled payload at history sequence 5"},
 		{"malformed terminal causes", func(body map[string]any) { portableCauseException(body, 7)["causes"] = nil }, "decode ActivityFailed payload at history sequence 7"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			body := portableCauseReplayBody(t, false)
+			body := portableCauseReplayBody(t)
 			test.edit(body)
 			runs := 0
 			err := ReplayExport(t.Context(), portableCauseRegistry(t, nil, &runs), signedPortableReplayFixture(t, body, ""))
@@ -76,7 +75,7 @@ func TestPortableReplayRejectsInvalidHistoryBeforeWorkflow(t *testing.T) {
 
 func TestPortableReplayBindsIntegrityBeforeWorkflow(t *testing.T) {
 	const key = "test-signing-key"
-	export := signedPortableReplayFixture(t, portableCauseReplayBody(t, true), key)
+	export := signedPortableReplayFixture(t, portableCauseReplayBody(t), key)
 	for _, test := range []struct {
 		name, key, want string
 		edit            func([]byte) []byte
@@ -116,7 +115,7 @@ func TestPortableReplayBindsIntegrityBeforeWorkflow(t *testing.T) {
 }
 
 func TestPortableReplayWithSigningKeyRequiresSignature(t *testing.T) {
-	export := signedPortableReplayFixture(t, portableCauseReplayBody(t, false), "")
+	export := signedPortableReplayFixture(t, portableCauseReplayBody(t), "")
 	runs := 0
 	registry := portableCauseRegistry(t, portableReplayCauses, &runs)
 	err := ReplayExportWithOptions(t.Context(), registry, export, ReplayOptions{SigningKey: "test-signing-key"})
@@ -173,7 +172,7 @@ func portableCauseRegistry(t *testing.T, want []dw.ActivityFailureCause, runs *i
 	return registry
 }
 
-func portableCauseReplayBody(t *testing.T, tracked bool) map[string]any {
+func portableCauseReplayBody(t *testing.T) map[string]any {
 	t.Helper()
 	start := time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC)
 	arguments := encodeHistoryValue(t, []any{dw.Unit{}})
@@ -217,13 +216,6 @@ func portableCauseReplayBody(t *testing.T, tracked bool) map[string]any {
 			}),
 			portableTestEvent(8, "WorkflowCompleted", start.Add(8*time.Second), map[string]any{"output": avroEnvelope{Codec: "avro", Blob: result}}),
 		},
-	}
-	if tracked {
-		first, last := 3, 8
-		body["workflow_task_turns"] = []workflowTaskTurn{
-			{Sequence: 1, HistoryStart: 2, HistoryEnd: &first}, {Sequence: 2, HistoryStart: 7, HistoryEnd: &last},
-		}
-		body["workflow_task_turn_inputs"] = []workflowTaskTurnInput{{HistorySequence: 7, TurnSequence: 2}}
 	}
 	return body
 }

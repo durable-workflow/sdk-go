@@ -103,7 +103,7 @@ func TestRunOneUpdateValidationUsesFrozenStateAndFencesVerdict(t *testing.T) {
 				}
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != http.MethodPost || r.Header.Get(protocolHeader) != workflowTurnsProtocol {
+				if r.Method != http.MethodPost || r.Header.Get(protocolHeader) != protocolVersion {
 					t.Error("validation request used the wrong worker protocol")
 				}
 				if r.URL.Path == updateValidationPath+"/poll" {
@@ -168,10 +168,7 @@ func TestRunOneUpdateValidationUsesFrozenStateAndFencesVerdict(t *testing.T) {
 	}
 }
 
-// #334: Native projects turns onto validation tasks for any flag reader once
-// the run has a turn row. A history that needs no turn plan must replay plain,
-// as its workflow tasks do, so the validator still runs.
-func TestUpdateValidationReplaysPlainHistoryUnderAnUnneededTurnProjection(t *testing.T) {
+func TestUpdateValidationReplaysTheHistoryAndRefusesTurns(t *testing.T) {
 	type stateKey struct{}
 	type input struct{ Value int64 }
 	base := newWorkflowClaimFixture(t)
@@ -204,24 +201,19 @@ func TestUpdateValidationReplaysPlainHistoryUnderAnUnneededTurnProjection(t *tes
 	registration := Registration{
 		updates: declaration.UpdateHandlers, workflows: declaration.WorkflowHandlers, validators: declaration.UpdateValidators,
 	}
-	end := base.LastSequence
 	for _, test := range []struct {
 		value int64
 		want  string
 	}{{value: 20, want: "approved"}, {value: 7, want: "value must exceed 10"}} {
 		claim := updateValidationClaim{
 			workflowObservation: workflowObservation{Run: base.RunID, Workflow: base.Type, Codec: base.PayloadCodec,
-				WorkflowArguments: base.Arguments, History: base.Events, LastSequence: base.LastSequence, Clock: base.Clock,
-				workflowTurnProjection: workflowTurnProjection{
-					Turns:  []workflowTaskTurn{{Sequence: 1, HistoryStart: 2, HistoryEnd: &end}},
-					Inputs: []workflowTaskTurnInput{},
-				}},
+				WorkflowArguments: base.Arguments, History: base.Events, LastSequence: base.LastSequence, Clock: base.Clock},
 			ID: "validation-1", UpdateID: "validation-1", Kind: "update_validation", Name: update.Name(),
 			Arguments: json.RawMessage(`"` + encodeHistoryValue(t, []any{input{Value: test.value}}) + `"`),
 		}
 		failure, fault, abandoned := registration.executeUpdateValidation(t.Context(), &claim)
 		if fault != nil || abandoned {
-			t.Fatalf("validation refused a turn projection it does not need: %v, abandoned=%t", fault, abandoned)
+			t.Fatalf("validation failed: %v, abandoned=%t", fault, abandoned)
 		}
 		got := "approved"
 		if failure != nil {
@@ -230,6 +222,16 @@ func TestUpdateValidationReplaysPlainHistoryUnderAnUnneededTurnProjection(t *tes
 		if got != test.want {
 			t.Fatalf("value %d: validation verdict = %q, want %q", test.value, got, test.want)
 		}
+	}
+	turns := updateValidationClaim{
+		workflowObservation: workflowObservation{Run: base.RunID, Workflow: base.Type, Codec: base.PayloadCodec,
+			WorkflowArguments: base.Arguments, History: base.Events, LastSequence: base.LastSequence, Clock: base.Clock,
+			Turns: []json.RawMessage{json.RawMessage(`{"turn_sequence":1}`)}},
+		ID: "validation-1", UpdateID: "validation-1", Kind: "update_validation", Name: update.Name(),
+		Arguments: json.RawMessage(`"` + encodeHistoryValue(t, []any{input{Value: 20}}) + `"`),
+	}
+	if _, fault, _ := registration.executeUpdateValidation(t.Context(), &turns); !errors.Is(fault, errWorkflowTurns) {
+		t.Fatalf("a run with turns: %v, want %v", fault, errWorkflowTurns)
 	}
 	if callbacks.Load() != 2 {
 		t.Fatalf("validator ran %d times, want 2", callbacks.Load())

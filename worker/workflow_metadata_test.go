@@ -99,11 +99,11 @@ func metadataRegistry(t *testing.T, variant metadataVariant) *Registry {
 }
 
 // The unmodified Native 3.71.0 exports of a run that upserts its memo and
-// search attributes twice replay, without and with workflow turns, and a
+// search attributes twice replay, and a
 // workflow that changes an upsert fails replay with the Server's reason
 // (sdk-go#450).
 func TestReplayPublishedNativeMetadataUpserts(t *testing.T) {
-	for _, file := range []string{"native-3.71.0-metadata-upserts-export.json", "native-3.71.0-metadata-upserts-turns-export.json"} {
+	for _, file := range []string{"native-3.71.0-metadata-upserts-export.json"} {
 		t.Run(file, func(t *testing.T) {
 			export, err := os.ReadFile("testdata/" + file)
 			if err != nil {

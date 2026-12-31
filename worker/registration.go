@@ -27,12 +27,6 @@ import (
 const (
 	protocolVersion          = "1.20"
 	protocolHeader           = "X-Durable-Workflow-Protocol-Version"
-	workflowTurnsProtocol    = "1.24"
-	workflowTurnsCapability  = "workflow_task_turns"
-	flagReaderCapability     = "sdk_behavior_flags_reader"
-	childTurnInputCapability = "plain_child_turn_inputs"
-	outcomeInputCapability   = "command_outcome_turn_inputs"
-	stagedPatchesCapability  = "staged_workflow_patches"
 	workerPollResponseBudget = 5 * time.Second
 	// silentPollBudget is how much longer than the Server's wait a poll may
 	// take when the HTTP client has no timeout. It leaves time for a large
@@ -94,11 +88,6 @@ type Config struct {
 	WorkflowWarningAfter time.Duration
 	// WorkflowDebugger suppresses slow-code warnings. Lease deadlines still apply.
 	WorkflowDebugger bool
-	// SupportedPatchIDs declares the staged changes this worker can replay.
-	// For these IDs, workflow.Patched returns false until the Server activates
-	// the change. An ordinary change needs no entry here: new runs then take
-	// the patched branch at once. A nil slice turns staged patches off.
-	SupportedPatchIDs []string
 	// ShutdownTimeout is the managed worker's grace period for in-flight
 	// callbacks before cancellation, and for reports the Server hasn't
 	// answered. Zero defaults to 20 seconds.
@@ -232,8 +221,6 @@ type Registration struct {
 	signals         map[string]map[string]registeredHandler[workflow.Context]
 	updates         map[string]map[string]registeredHandler[workflow.Context]
 	validators      map[string]map[string]registeredHandler[workflow.ReadOnlyContext]
-	stagedPatches   bool
-	patchIDs        map[string]struct{}
 	metrics         metrics.Recorder
 	payloadLimits   workerPayloadLimits
 	payloadCodec    payload.Codec
@@ -328,14 +315,6 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		if !names.Valid(config.BuildID) {
 			return nil, errors.New("worker build ID must be a UTF-8 name of 1 to 255 bytes")
 		}
-	}
-	patchIDs := make(map[string]struct{}, len(config.SupportedPatchIDs))
-	for _, id := range config.SupportedPatchIDs {
-		_, duplicate := patchIDs[id]
-		if !validStagedPatchID(id) || duplicate {
-			return nil, errors.New("supported patch IDs must be unique nonempty IDs without surrounding whitespace or NUL characters")
-		}
-		patchIDs[id] = struct{}{}
 	}
 	if !config.ChangedArguments.valid() {
 		return nil, errors.New(`worker ChangedArguments must be "block", "warn" or "off"`)
@@ -457,7 +436,6 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		QuerySlots             int                              `json:"max_concurrent_query_tasks,omitempty"`
 		WorkflowCommands       map[string]commandContract       `json:"workflow_command_contracts,omitempty"`
 		CapabilityManifest     map[string]capabilityDeclaration `json:"capability_manifest"`
-		SupportedPatchIDs      *[]string                        `json:"supported_patch_ids,omitempty"`
 		WorkerSessions         int                              `json:"max_concurrent_worker_sessions,omitempty"`
 	}{
 		WorkerID:               config.WorkerID,
@@ -582,18 +560,10 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		request.CapabilityManifest[groupPoliciesCapability] = capabilityDeclaration{
 			Supported: true, Version: groupPoliciesVersion, Policies: &groupPolicies,
 		}
-		for _, capability := range []string{workflowTurnsCapability, flagReaderCapability, childTurnInputCapability, outcomeInputCapability} {
-			request.CapabilityManifest[capability] = capabilityDeclaration{Supported: true, MinimumProtocolVersion: workflowTurnsProtocol}
-		}
 		// The payloads of message streams are unprotected.
 		if !protected {
 			request.Capabilities = append(request.Capabilities, messageStreamsCapability)
 		}
-	}
-	stagedPatches := workflowSlots > 0 && config.SupportedPatchIDs != nil
-	if stagedPatches {
-		request.CapabilityManifest[stagedPatchesCapability] = capabilityDeclaration{Supported: true, MinimumProtocolVersion: workflowTurnsProtocol}
-		request.SupportedPatchIDs = &config.SupportedPatchIDs
 	}
 	var response struct {
 		Registered         bool     `json:"registered"`
@@ -639,8 +609,6 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		signals:              declaration.SignalHandlers,
 		updates:              declaration.UpdateHandlers,
 		validators:           declaration.UpdateValidators,
-		stagedPatches:        stagedPatches,
-		patchIDs:             patchIDs,
 		metrics:              config.Metrics,
 		payloadLimits:        discovery.Limits,
 		payloadCodec:         config.PayloadCodec,

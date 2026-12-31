@@ -53,10 +53,7 @@ var (
 	svcCases = []string{"start", "signal-update", "activity", "failure", "accepted", "cancellation", "restart"}
 )
 
-func svcExport(name string, turns bool) string {
-	if turns {
-		return "testdata/native-3.64.0-service-operation-" + name + "-turns-export.json"
-	}
+func svcExport(name string) string {
 	return "testdata/native-3.64.0-service-operation-" + name + "-export.json"
 }
 
@@ -167,9 +164,9 @@ func svcRegistry(t *testing.T, change func(*svcChange)) *Registry {
 	return &registry
 }
 
-func readSvcExport(t *testing.T, name string, turns bool) []byte {
+func readSvcExport(t *testing.T, name string) []byte {
 	t.Helper()
-	export, err := os.ReadFile(svcExport(name, turns))
+	export, err := os.ReadFile(svcExport(name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,13 +176,11 @@ func readSvcExport(t *testing.T, name string, turns bool) []byte {
 func TestNativeServiceOperationExportsReplay(t *testing.T) {
 	registry := svcRegistry(t, nil)
 	for _, name := range svcCases {
-		for _, turns := range []bool{false, true} {
-			t.Run(svcExport(name, turns), func(t *testing.T) {
-				if err := ReplayExport(t.Context(), registry, readSvcExport(t, name, turns)); err != nil {
-					t.Fatal(err)
-				}
-			})
-		}
+		t.Run(name, func(t *testing.T) {
+			if err := ReplayExport(t.Context(), registry, readSvcExport(t, name)); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 
@@ -196,7 +191,7 @@ func TestNativeServiceOperationExportsReplay(t *testing.T) {
 func TestNativeServiceOperationClaimsReplayTheirRecordedCommands(t *testing.T) {
 	for _, name := range svcCases {
 		t.Run(name, func(t *testing.T) {
-			fixture := loadRecordedRun(t, svcExport(name, false), svcRegistry(t, nil))
+			fixture := loadRecordedRun(t, svcExport(name), svcRegistry(t, nil))
 			history := fixture.history
 			for end := 2; end < len(history); end++ {
 				next := history[end]
@@ -272,7 +267,7 @@ func TestServiceOperationReplayRefusesAChangedCall(t *testing.T) {
 		"wait":          func(call *svcChange) { call.options.WaitFor = workflow.ServiceOperationWaitAccepted },
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := ReplayExport(t.Context(), svcRegistry(t, change), readSvcExport(t, "start", false))
+			err := ReplayExport(t.Context(), svcRegistry(t, change), readSvcExport(t, "start"))
 			var mismatch *ShapeMismatch
 			if !errors.As(err, &mismatch) || mismatch.Reason != "recorded_command_detail_mismatch" {
 				t.Fatalf("changed service operation replayed with %v", err)
@@ -285,7 +280,7 @@ func TestServiceOperationReplayRefusesAChangedCall(t *testing.T) {
 				call.options.WaitFor = workflow.ServiceOperationWaitCompleted
 			}
 		}
-		err := ReplayExport(t.Context(), svcRegistry(t, change), readSvcExport(t, "accepted", false))
+		err := ReplayExport(t.Context(), svcRegistry(t, change), readSvcExport(t, "accepted"))
 		var mismatch *ShapeMismatch
 		if !errors.As(err, &mismatch) || mismatch.Reason != "recorded_command_detail_mismatch" {
 			t.Fatalf("changed wait replayed with %v", err)
@@ -339,7 +334,7 @@ func TestServiceOperationReplayRefusesChangedHistory(t *testing.T) {
 		}, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			changed := editPortableEvents(t, readSvcExport(t, test.file, false), func(events []map[string]any) {
+			changed := editPortableEvents(t, readSvcExport(t, test.file), func(events []map[string]any) {
 				for _, event := range events {
 					if event["type"] == test.event {
 						test.edit(event)

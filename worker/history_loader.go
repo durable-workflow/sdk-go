@@ -6,10 +6,8 @@ import (
 	"net/http"
 )
 
-// workflowHistoryPage is a part of a run's history. Only a workflow task's
-// pages have turns.
+// workflowHistoryPage is a part of a run's history.
 type workflowHistoryPage struct {
-	workflowTurnProjection
 	Events []historyEvent `json:"history_events"`
 	Next   string         `json:"next_history_page_token"`
 }
@@ -23,7 +21,6 @@ type historyClaim struct {
 	request func(token *string) any
 	// fits, if set, reports whether a page still belongs to the task.
 	fits func(workflowHistoryResponse) bool
-	turn *workflowTaskTurn
 
 	// first is the page that came with the task. It starts after the event
 	// after, which the worker may still have (sticky_cache.go).
@@ -43,7 +40,7 @@ type workflowHistoryResponse struct {
 
 func (claim *workflowClaim) history(path string, key stickyKey) *historyClaim {
 	task := &historyClaim{
-		path: path, turn: claim.Turn, first: claim.workflowHistoryPage,
+		path: path, first: claim.workflowHistoryPage,
 		last: claim.LastSequence, through: claim.HistoryLast, mode: claim.StickyMode, key: key,
 		request: func(token *string) any {
 			return struct {
@@ -52,8 +49,7 @@ func (claim *workflowClaim) history(path string, key stickyKey) *historyClaim {
 			}{claim.workflowFence, token}
 		},
 		fits: func(page workflowHistoryResponse) bool {
-			return page.TaskID == claim.TaskID && page.Attempt == claim.Attempt &&
-				(claim.Turn == nil || page.LastSequence != nil && *page.LastSequence == claim.LastSequence)
+			return page.TaskID == claim.TaskID && page.Attempt == claim.Attempt
 		},
 	}
 	if claim.HistoryAfter != nil {
@@ -108,7 +104,7 @@ func (r *Registration) readHistory(ctx context.Context, task *historyClaim, hist
 	}
 	for {
 		next := page.Next
-		if remaining := task.last - len(history.Events); task.turn == nil && len(page.Events) >= remaining {
+		if remaining := task.last - len(history.Events); len(page.Events) >= remaining {
 			// The run may have gone on since the claim.
 			page.Events, next = page.Events[:max(remaining, 0)], ""
 		}
@@ -135,13 +131,13 @@ func (r *Registration) readHistoryPage(ctx context.Context, task *historyClaim, 
 	}
 	var page workflowHistoryResponse
 	if err := r.http.Request(ctx, "get workflow history page", http.MethodPost, task.path+"/history",
-		protocolHeader, workflowTurnsProtocol, task.request(at), &page); err != nil {
+		protocolHeader, protocolVersion, task.request(at), &page); err != nil {
 		return nil, err
 	}
 	if task.fits != nil && !task.fits(page) {
 		return nil, errors.New("workflow history page changed the claim snapshot")
 	}
-	if len(page.Events)+len(page.Turns)+len(page.Inputs) == 0 || page.Next != "" && page.Next == token {
+	if len(page.Events) == 0 || page.Next != "" && page.Next == token {
 		return nil, errHistoryStalled
 	}
 	return &page.workflowHistoryPage, nil
@@ -151,21 +147,7 @@ func (history *workflowHistoryPage) appendPage(page workflowHistoryPage, task *h
 	if len(page.Events) > task.last-len(history.Events) {
 		return errHistoryStalled
 	}
-	if task.turn == nil {
-		if page.Turns != nil || page.Inputs != nil {
-			return errors.New("workflow history projection requires a live turn")
-		}
-	} else {
-		if page.Turns == nil || page.Inputs == nil {
-			return errors.New("workflow history page is missing logical turn records")
-		}
-		if len(page.Turns) > task.turn.Sequence-len(history.Turns) || len(page.Inputs) > task.last-len(history.Inputs) {
-			return errors.New("workflow history page crossed a logical claim boundary")
-		}
-	}
 	history.Events = append(history.Events, page.Events...)
-	history.Turns = append(history.Turns, page.Turns...)
-	history.Inputs = append(history.Inputs, page.Inputs...)
 	return nil
 }
 

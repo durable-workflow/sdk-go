@@ -107,24 +107,20 @@ func readStreamFixture(t *testing.T, name string) []byte {
 func TestReplayPublishedNativeMessageStreams(t *testing.T) {
 	const queue = "fixture.dev-server-message-stream"
 	for _, name := range []string{"ordered", "batch", "duplicate", "continue-successor", "restart"} {
-		for _, suffix := range []string{"", "-turns"} {
-			t.Run(name+suffix, func(t *testing.T) {
-				if err := ReplayExport(t.Context(), messageStreamRegistry(t, queue, 10), readStreamFixture(t, name+suffix)); err != nil {
-					t.Fatalf("replay: %v", err)
-				}
-			})
-		}
-	}
-	for _, suffix := range []string{"", "-turns"} {
-		t.Run("replaced"+suffix, func(t *testing.T) {
-			if err := ReplayExport(t.Context(), messageStreamRegistry(t, queue+".replaced", 10), readStreamFixture(t, "replaced"+suffix)); err != nil {
+		t.Run(name, func(t *testing.T) {
+			if err := ReplayExport(t.Context(), messageStreamRegistry(t, queue, 10), readStreamFixture(t, name)); err != nil {
 				t.Fatalf("replay: %v", err)
 			}
 		})
 	}
+	t.Run("replaced", func(t *testing.T) {
+		if err := ReplayExport(t.Context(), messageStreamRegistry(t, queue+".replaced", 10), readStreamFixture(t, "replaced")); err != nil {
+			t.Fatalf("replay: %v", err)
+		}
+	})
 	t.Run("continuation", func(t *testing.T) {
 		if err := ReplayContinuation(t.Context(), messageStreamRegistry(t, queue, 10),
-			readStreamFixture(t, "continue-turns"), readStreamFixture(t, "continue-successor-turns")); err != nil {
+			readStreamFixture(t, "continue"), readStreamFixture(t, "continue-successor")); err != nil {
 			t.Fatalf("replay: %v", err)
 		}
 	})

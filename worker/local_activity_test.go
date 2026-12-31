@@ -27,8 +27,6 @@ type localInput struct {
 type localServer struct {
 	t     *testing.T
 	claim workflowClaim
-	// turns negotiates worker protocol 1.24, as the published image does.
-	turns bool
 	// storage is the namespace's external payload storage, if it has one.
 	storage      *storageServer
 	refuseRenew  atomic.Bool
@@ -43,12 +41,8 @@ type localServer struct {
 	checkpoints [][]any
 	// refuseCheckpoints answers them with 409.
 	refuseCheckpoints bool
-	// completeProtocol is the protocol version of the completion.
-	completeProtocol string
-	failure          map[string]any
+	failure           map[string]any
 }
-
-const localTurnsCapability = `"workflow_task_turns":{"supported":true,"minimum_protocol_version":"1.24"}`
 
 func (server *localServer) namespace() string {
 	if server.storage == nil {
@@ -77,11 +71,7 @@ func (server *localServer) ServeHTTP(w http.ResponseWriter, request *http.Reques
 		server.mu.Lock()
 		server.registration = decode()
 		server.mu.Unlock()
-		negotiated := ""
-		if server.turns {
-			negotiated = `,"protocol_version":"` + workflowTurnsProtocol + `","server_capabilities":{` + localTurnsCapability + `}`
-		}
-		_, _ = io.WriteString(w, `{"registered":true,"worker_id":"owner","task_queue":"queue","namespace":"default","runtime":"go","registration_token":"`+fixtureFence+`"`+negotiated+`}`)
+		_, _ = io.WriteString(w, `{"registered":true,"worker_id":"owner","task_queue":"queue","namespace":"default","runtime":"go","registration_token":"`+fixtureFence+`"}`)
 	case workflowTaskPath + "/poll":
 		writeWorkflowClaimFixture(w, server.claim)
 	case workflowFixturePath + "/cancellation-scopes/checkpoint":
@@ -126,7 +116,6 @@ func (server *localServer) ServeHTTP(w http.ResponseWriter, request *http.Reques
 	case workflowFixturePath + "/complete":
 		server.mu.Lock()
 		server.completion = decode()
-		server.completeProtocol = request.Header.Get(protocolHeader)
 		server.mu.Unlock()
 		_, _ = io.WriteString(w, `{"task_id":"task-1","run_id":"run-1","workflow_task_attempt":2,"recorded":true,"outcome":"completed"}`)
 	case workflowFixturePath + "/fail":
@@ -170,20 +159,6 @@ func runLocalWorkflow(t *testing.T, server *localServer,
 	}
 	_, err = worker.RunOneWorkflow(t.Context())
 	return server, err
-}
-
-// A worker that negotiated turn history renews its task's lease with the base
-// protocol, the only one Native takes there.
-func TestLocalActivityRenewsWithBaseProtocol(t *testing.T) {
-	server, err := runLocalWorkflow(t, &localServer{turns: true}, func(ctx workflow.Context) (string, error) {
-		return workflow.CallLocalActivity(ctx, localRef, localInput{})
-	}, func(context.Context, localInput) (string, error) { return "done", nil })
-	if err != nil {
-		t.Fatal(err)
-	}
-	if server.renewals.Load() == 0 || server.completion == nil || server.completeProtocol != workflowTurnsProtocol {
-		t.Errorf("renewals = %d, completion = %v with protocol %q", server.renewals.Load(), server.completion, server.completeProtocol)
-	}
 }
 
 var localRef = durableworkflow.Activity[localInput, string]("fixture.local")

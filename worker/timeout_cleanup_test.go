@@ -55,27 +55,25 @@ func timeoutCleanupRegistry(t *testing.T, cleanupFails *bool) *Registry {
 func TestReplayPublishedNativeTimeoutCleanup(t *testing.T) {
 	completes, fails := false, true
 	for _, name := range []string{"timeout-cleanup-complete", "timeout-cleanup-fail", "timeout-expire", "timeout-hard"} {
-		for _, suffix := range []string{"", "-turns"} {
-			t.Run(name+suffix, func(t *testing.T) {
-				export, err := os.ReadFile("testdata/native-3.71.0-" + name + suffix + "-export.json")
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := ReplayExport(t.Context(), timeoutCleanupRegistry(t, nil), export); err != nil {
-					t.Fatalf("replay: %v", err)
-				}
-				// A changed cleanup outcome fails replay of a worker's outcome.
-				changed := map[string]*bool{"timeout-cleanup-complete": &fails, "timeout-cleanup-fail": &completes}[name]
-				if changed == nil {
-					return
-				}
-				var mismatch *ShapeMismatch
-				err = ReplayExport(t.Context(), timeoutCleanupRegistry(t, changed), export)
-				if !errors.As(err, &mismatch) || mismatch.Reason != "recorded_command_mismatch" {
-					t.Fatalf("replay with a changed cleanup outcome = %v, want recorded_command_mismatch", err)
-				}
-			})
-		}
+		t.Run(name, func(t *testing.T) {
+			export, err := os.ReadFile("testdata/native-3.71.0-" + name + "-export.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := ReplayExport(t.Context(), timeoutCleanupRegistry(t, nil), export); err != nil {
+				t.Fatalf("replay: %v", err)
+			}
+			// A changed cleanup outcome fails replay of a worker's outcome.
+			changed := map[string]*bool{"timeout-cleanup-complete": &fails, "timeout-cleanup-fail": &completes}[name]
+			if changed == nil {
+				return
+			}
+			var mismatch *ShapeMismatch
+			err = ReplayExport(t.Context(), timeoutCleanupRegistry(t, changed), export)
+			if !errors.As(err, &mismatch) || mismatch.Reason != "recorded_command_mismatch" {
+				t.Fatalf("replay with a changed cleanup outcome = %v, want recorded_command_mismatch", err)
+			}
+		})
 	}
 }
 

@@ -170,7 +170,7 @@ func obtain[T any](ctx context.Context, name string, operation func() (T, error)
 }
 
 func checkHistory(ctx context.Context, s serverAPI, id, runID string, expected ...string) ([]byte, error) {
-	path := "/api/workflows/" + id + "/runs/" + runID + "/history/export?schema_version=3"
+	path := "/api/workflows/" + id + "/runs/" + runID + "/history/export"
 	wire, err := s.request(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return nil, err
@@ -202,11 +202,9 @@ func checkHistory(ctx context.Context, s serverAPI, id, runID string, expected .
 func run(ctx context.Context) (resultErr error) {
 	endpoint := cmp.Or(os.Getenv("DURABLE_WORKFLOW_SERVER_URL"), os.Getenv("DW_ENDPOINT"), "http://localhost:8080")
 	token := cmp.Or(os.Getenv("DURABLE_WORKFLOW_AUTH_TOKEN"), os.Getenv("DW_AUTH_TOKEN"), "dev-token")
-	// A Server can have separate tokens for workers and operators.
+	// A Server can have a separate token for workers.
 	workerToken := cmp.Or(os.Getenv("DURABLE_WORKFLOW_WORKER_TOKEN"), os.Getenv("DW_WORKER_TOKEN"), token)
-	operatorToken := cmp.Or(os.Getenv("DW_OPERATOR_TOKEN"), token)
 	api := serverAPI{endpoint: endpoint, token: token}
-	operator := serverAPI{endpoint: endpoint, token: operatorToken}
 	sdk, err := client.New(client.Config{Endpoint: endpoint, Token: token})
 	if err != nil {
 		return err
@@ -219,7 +217,7 @@ func run(ctx context.Context) (resultErr error) {
 	id := "full-workflow-" + rand.Text()
 	runner, err := worker.Register(ctx, &registry, worker.Config{
 		Endpoint: endpoint, Token: workerToken, TaskQueue: id, WorkerID: id,
-		PollTimeout: 4 * time.Second, SupportedPatchIDs: []string{patchID},
+		PollTimeout: 4 * time.Second,
 	})
 	if err != nil {
 		return err
@@ -229,12 +227,6 @@ func run(ctx context.Context) (resultErr error) {
 		defer cancel()
 		resultErr = errors.Join(resultErr, runner.Deregister(cleanup))
 	}()
-	patch := "/api/task-queues/" + id + "/staged-workflow-patches"
-	for _, path := range []string{patch, patch + "/activate"} {
-		if _, err := operator.request(ctx, http.MethodPost, path, map[string]string{"change_id": patchID}); err != nil {
-			return fmt.Errorf("stage the pricing patch (the Server needs DW_WORKFLOW_TURN_ENROLLMENT=true): %w", err)
-		}
-	}
 	startedAfter := time.Now().Unix()
 	first, err := client.Start(ctx, sdk, fullWorkflow, client.StartOptions{WorkflowID: id, TaskQueue: id}, workflowInput{})
 	if err != nil {

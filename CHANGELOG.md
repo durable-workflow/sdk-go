@@ -6,8 +6,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- **`worker.Config.SupportedPatchIDs` and staged patches.** `workflow.Patched` and `workflow.GetVersion` need no option:
+  a run that reaches a change for the first time takes the new code and records a marker, and a run that passed the place
+  before keeps the old code.
+- **Logical turns and SDK behavior flags.** The worker doesn't offer them to the Server any more. An export, a history or
+  a task that has them is refused with an error that says so.
+  - **If the Server has `DW_WORKFLOW_TURN_ENROLLMENT` on,** let the open runs of your Go workers finish before you update,
+    also if you never used `SupportedPatchIDs`. The Server gives a run with turns only to workers that offer them, so
+    with the new version it waits without a message.
+  - **If it's off,** which is the default, no run has turns, and you can update at any time.
+
 ### Changed
 
+- **`worker.ReplayContinuation` replays the exports that the Server writes by default.** Before, it took only exports
+  with logical turns.
 - **A workflow task that writes too much history fails with the size and the limit.** Before, the failure had only the
   Server's reason. It now also has the Server's message, as for every completion that the Server refuses.
 

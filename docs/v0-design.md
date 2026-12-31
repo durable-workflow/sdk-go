@@ -154,13 +154,9 @@ registration](https://github.com/durable-workflow/sdk-go/issues/3)
 Expose `Patched` and `DeprecatePatch` as the versioning API. Reuse `record_version_marker` with the
 existing frozen shape. Decide once per change ID and keep that decision on later calls. Use the
 legacy branch when replay reaches a pre-marker history. Replay-aware logging covers the common
-reason to inspect replay status. Stage activation so that compatible workers can understand the new
-path before any worker authors it. The shared contract must preserve a legacy decision made while
-activation was off, including when a later task revisits the patch after activation. An unknown
-marker should produce a recoverable task failure so a compatible worker can resume it. These cases
-need shared rolling-deploy fixtures before a preview ships. [Marker
+reason to inspect replay status. An unknown marker should produce a recoverable task failure so a
+compatible worker can resume it. [Marker
 contract](https://github.com/durable-workflow/workflow/blob/29a4ff543c695fa1881ed68fefbd44034598e78a/docs/api-stability.md#versionmarkerrecorded)
-· [Staged activation](https://github.com/durable-workflow/workflow/issues/1379)
 
 ## 7. Payload mapping
 
@@ -241,26 +237,7 @@ values for that occurrence. The server's physical wait ID identifies an individu
 See the [compiled SDK identity contract](https://github.com/durable-workflow/workflow/blob/04f330a1d9b6967c42fed884f5963f91ee8c7905/docs/architecture/compiled-workflow-identity.md)
 for the wire fields, Native import and export behavior, and conformance cases.
 
-## 10. SDK behavior flags
-
-Record SDK runtime changes that affect replay using the shared history mechanism from the first
-preview. A namespaced flag takes effect at its documented task boundary and remains active for later
-tasks in that run. Replay selects the behavior recorded for each task. A worker that sees an unknown
-flag leaves the run recoverable. Roll out readers before authoring a flag. Each preview release
-qualifies rollback to the immediately preceding published core SDK release. While rollback depends
-on that predecessor, author histories using behavior and payload formats that both releases can
-read. This makes a replay-affecting SDK fix an explicit history decision. [Shared behavior
-flags](https://github.com/durable-workflow/workflow/issues/1378) · [Upgrade
-fixtures](https://github.com/durable-workflow/.github/issues/533)
-
-The `go.timer-ceil-v1` reader is the timer fixture for this contract. On a turn
-that inherits the flag, `Sleep` rounds a positive fractional duration up to a
-whole-second delay. The emitting turn and earlier turns use the original timer
-validation. Both live execution and offline replay read the recorded logical
-turn boundary. Native authoring remains gated on the installed compatibility
-check.
-
-## 11. Testing
+## 10. Testing
 
 Use the worker's own replay engine for in-process tests, with isolated registrations and activity
 fakes that can run in parallel. Keep time skipping in-process for v0. Dev-server tests use real time
@@ -272,7 +249,7 @@ released client and worker reach the server, obey its leases, and exchange porta
 test harness](https://github.com/durable-workflow/sdk-go/issues/8) · [Development
 server](https://github.com/durable-workflow/cli/issues/160)
 
-## 12. Packaging and publishing
+## 11. Packaging and publishing
 
 Keep the root module at `go.durable-workflow.com/sdk` with a standard-library and in-module
 dependency budget. Support the two active Go major releases with a `go` directive for the older one.
@@ -330,9 +307,8 @@ caller. The worker should be able to register, poll, renew a lease, replay task 
 fail the attempt, and deregister using the public worker contract. The worker's commands cover an
 activity, timer, workflow result, continue-as-new, side effect, and version marker. The public
 history and export schemas should be sufficient for the same matcher to replay an exported run
-offline. Go reference types and coroutine scheduling stay local to the SDK. The payload mappings,
-staged activation, compiled identity, and behavior flags are the contract checks tracked above. This
-is the audit scope. Qualification needs a reproducible run against the published tuple. [Workflow
+offline. Go reference types and coroutine scheduling stay local to the SDK. The payload mappings and
+compiled identity are the contract checks tracked above. This is the audit scope. Qualification needs a reproducible run against the published tuple. [Workflow
 version
 declaration](https://github.com/durable-workflow/workflow/blob/29a4ff543c695fa1881ed68fefbd44034598e78a/src/V2/Support/WorkerProtocolVersion.php#L33)
 · [Public protocol catalog](https://durable-workflow.github.io/platform-protocol-specs.json)

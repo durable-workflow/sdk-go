@@ -12,13 +12,13 @@ import (
 
 // workflowObservation is the frozen history and clock carried by a read-only task.
 type workflowObservation struct {
-	workflowTurnProjection
-	WorkflowID        string          `json:"workflow_id"`
-	Run               string          `json:"run_id"`
-	Workflow          string          `json:"workflow_type"`
-	Codec             string          `json:"payload_codec"`
-	WorkflowArguments json.RawMessage `json:"workflow_arguments"`
-	Clock             replayClock     `json:"replay_clock"`
+	WorkflowID        string            `json:"workflow_id"`
+	Run               string            `json:"run_id"`
+	Workflow          string            `json:"workflow_type"`
+	Codec             string            `json:"payload_codec"`
+	WorkflowArguments json.RawMessage   `json:"workflow_arguments"`
+	Clock             replayClock       `json:"replay_clock"`
+	Turns             []json.RawMessage `json:"workflow_task_turns"`
 
 	// History is the first page, and after observedWorkflow every event.
 	History      []historyEvent `json:"history_events"`
@@ -42,6 +42,9 @@ func (r *Registration) observedWorkflow(ctx context.Context, observed observedTa
 	handler, registered := r.workflows[task.Workflow]
 	if !registered {
 		return handler, errors.New("workflow type is not registered")
+	}
+	if len(task.Turns) != 0 {
+		return handler, errWorkflowTurns
 	}
 	if !task.Clock.validFor(task.Run) {
 		return handler, errors.New("observation requires a replay clock")
@@ -73,10 +76,6 @@ func (r *Registration) replayObservation(ctx context.Context, task *workflowObse
 	prefix = withoutParentCloseRecords(prefix, func(event historyEvent) string { return event.Kind })
 	prefix = withoutServerClose(prefix)
 	tail := prefix[len(prefix)-1]
-	turns, flags, err := r.observedTurns(task, prefix)
-	if err != nil {
-		return workflow.ReadOnlyContext{}, err, false
-	}
 	// The workflow's next step in an open run is one that its own task still
 	// has to take. In a closed run there is none.
 	runOpen := true
@@ -106,7 +105,7 @@ func (r *Registration) replayObservation(ctx context.Context, task *workflowObse
 		offline: true, updateHandlers: r.updates[task.Workflow], runID: task.Run,
 		identity:       workflowcontext.Identity{WorkflowID: task.WorkflowID, RunID: task.Run},
 		signalHandlers: r.signals[task.Workflow],
-		reader:         reader, turns: turns, behaviorFlags: flags,
+		reader:         reader,
 		observeContext: true, cancellation: cancellation,
 		runOpen:     runOpen,
 		closingTask: workflowClosingTask(tail.Kind, tail.TaskID),
@@ -117,16 +116,6 @@ func (r *Registration) replayObservation(ctx context.Context, task *workflowObse
 		return replay.observation, nil, abandoned
 	}
 	return replay.observation, replay.err, abandoned
-}
-
-// observedTurns returns the turns that an observation carries, and the behavior
-// flags recorded in them.
-func (r *Registration) observedTurns(task *workflowObservation, prefix []historyEvent) ([]workflowTaskTurn, *replayBehaviorFlags, error) {
-	if err := r.checkRecordedStagedPatches(prefix); err != nil {
-		return nil, nil, err
-	}
-	flags, err := task.workflowTurnProjection.snapshotBehaviorFlags(prefix, true)
-	return task.Turns, flags, err
 }
 
 // withoutServerClose drops a terminate or an immediate cancel from the end of

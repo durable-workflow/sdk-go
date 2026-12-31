@@ -47,8 +47,7 @@ func serverCloseRegistry(t *testing.T, changed bool) *Registry {
 // delivery, and a terminated one as an unsupported outcome (sdk-go#449).
 func TestReplayPublishedNativeServerCloses(t *testing.T) {
 	for _, file := range []string{
-		"native-3.71.0-cancel-export.json", "native-3.71.0-cancel-turns-export.json",
-		"native-3.71.0-terminate-export.json", "native-3.71.0-terminate-turns-export.json",
+		"native-3.71.0-cancel-export.json", "native-3.71.0-terminate-export.json",
 	} {
 		t.Run(file, func(t *testing.T) {
 			export, err := os.ReadFile("testdata/" + file)

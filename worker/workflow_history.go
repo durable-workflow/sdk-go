@@ -132,12 +132,6 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 	var timerCancelled bool
 	groupTimers := make(map[int]bool)
 	closeCleanup := runCloseCleanupStart(history, options.closingTask)
-	flagPositions := make(map[int]struct{})
-	if flags := options.behaviorFlags; flags != nil {
-		for _, activation := range flags.activations {
-			flagPositions[activation.effectiveHistoryFrom] = struct{}{}
-		}
-	}
 	// Scope cancellation requests that an update handler recorded while an
 	// operation was open. They join the steps after that operation's events.
 	var heldRequests []replayStep
@@ -224,11 +218,8 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			continue
 		}
 		switch event.Kind {
-		case sdkBehaviorFlagActivation:
-			if _, bound := flagPositions[event.Sequence]; !bound {
-				return nil, nil, errors.New("SDK behavior flag activation has no validated workflow turn")
-			}
-			continue
+		case "SdkBehaviorFlagsActivated":
+			return nil, nil, errWorkflowTurns
 		case "StartAccepted":
 			// Signal-with-start, or a start with the use-existing duplicate
 			// policy, records the returned start on the open run. It authors

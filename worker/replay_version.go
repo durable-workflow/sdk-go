@@ -13,9 +13,8 @@ func hasNumericVersionFields(payload json.RawMessage) bool {
 		Version *int `json:"version"`
 		Minimum *int `json:"min_supported"`
 		Maximum *int `json:"max_supported"`
-		Staged  bool `json:"staged_workflow_patch"`
 	}
-	return json.Unmarshal(payload, &fields) == nil && !fields.Staged &&
+	return json.Unmarshal(payload, &fields) == nil &&
 		fields.Version != nil && fields.Minimum != nil && fields.Maximum != nil
 }
 
@@ -75,15 +74,15 @@ func (command workflowCommand) MarshalJSON() ([]byte, error) {
 
 // getVersion selects the version of a ranged change point. A marker recorded
 // at the replay position decides it. Without one, a recorded command at that
-// position, a committed turn, or an offline replay at the end of its history
-// selects workflow.DefaultVersion, as Patched takes its legacy branch there. A new
+// position, or an offline replay at the end of its history, selects
+// workflow.DefaultVersion, as Patched takes its legacy branch there. A new
 // decision records maxSupported. Every decision must lie in the call's range.
 func (r *workflowReplay) getVersion(changeID string, minSupported, maxSupported int, source workflowcontext.Source) (int, error) {
 	if err := r.canRun(); err != nil {
 		return 0, err
 	}
 	expected := "version marker " + changeID
-	if !validStagedPatchID(changeID) {
+	if !validChangeID(changeID) {
 		r.fault = shapeMismatch(r.cursor+1, "version marker", "version marker", "version_change_id_invalid",
 			"a version marker requires a nonempty change ID without surrounding whitespace or NUL characters", source)
 		return 0, r.fault
@@ -93,9 +92,8 @@ func (r *workflowReplay) getVersion(changeID string, minSupported, maxSupported 
 			fmt.Sprintf("supported range %d..%d is empty or outside 32-bit integers", minSupported, maxSupported), source)
 		return 0, r.fault
 	}
-	_, patched := r.patchDecisions[changeID]
-	if _, staged := r.patchStates[changeID]; patched || staged {
-		r.fault = fmt.Errorf("change ID %q is a staged patch, so GetVersion can't select it", changeID)
+	if _, patched := r.patchDecisions[changeID]; patched {
+		r.fault = fmt.Errorf("change ID %q belongs to Patched, so GetVersion can't select it", changeID)
 		return 0, r.fault
 	}
 	supported := func(version, sequence int) (int, error) {
@@ -112,13 +110,9 @@ func (r *workflowReplay) getVersion(changeID string, minSupported, maxSupported 
 		r.versionDecisions[changeID] = version
 		return version, nil
 	}
-	turn := r.currentTurn()
 	var marker *replayStep
-	if r.cursor < len(r.steps) {
-		step := &r.steps[r.cursor]
-		if step.patch != nil && (turn.HistoryEnd == nil || step.historySeq <= *turn.HistoryEnd) {
-			marker = step
-		}
+	if r.cursor < len(r.steps) && r.steps[r.cursor].patch != nil {
+		marker = &r.steps[r.cursor]
 	}
 	if decided, known := r.versionDecisions[changeID]; known {
 		if marker != nil && marker.patch.ChangeID == changeID {
@@ -145,7 +139,7 @@ func (r *workflowReplay) getVersion(changeID string, minSupported, maxSupported 
 		}
 		if !marker.numericVersion || recorded.Version < recorded.MinSupported || recorded.Version > recorded.MaxSupported {
 			fault := shapeMismatch(r.cursor+1, expected, "recorded version marker", "version_marker_incompatible_range",
-				"the recorded marker is a staged patch or has an invalid range", source)
+				"the recorded marker has an invalid range", source)
 			fault.HistorySequence = marker.openedAt
 			r.fault = fault
 			return 0, r.fault
@@ -154,7 +148,7 @@ func (r *workflowReplay) getVersion(changeID string, minSupported, maxSupported 
 		r.advanceReplayCursor()
 		return supported(recorded.Version, sequence)
 	}
-	if r.cursor < len(r.steps) || turn.HistoryEnd != nil || r.offline {
+	if r.cursor < len(r.steps) || r.offline {
 		// The run reached this point before the marker existed.
 		return supported(legacyPatchVersion, 0)
 	}

@@ -45,8 +45,7 @@ start() {
   running+=($!)
 }
 
-server="$(docker run --detach --publish 127.0.0.1:8080:8080 --env DW_AUTH_TOKEN=dev-token \
-  --env DW_WORKFLOW_TURN_ENROLLMENT=true "$image")"
+server="$(docker run --detach --publish 127.0.0.1:8080:8080 --env DW_AUTH_TOKEN=dev-token "$image")"
 curl --fail --silent --retry 60 --retry-delay 1 --retry-all-errors http://localhost:8080/api/ready > /dev/null
 
 echo "== examples/fullworkflow"

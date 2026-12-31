@@ -39,8 +39,6 @@ type stickyWireEntry struct {
 	bytes  int
 	// history is the size of the history_events member alone.
 	history int
-	// turn records a claim of a live workflow turn (protocol 1.24).
-	turn bool
 }
 
 type stickyTransport struct {
@@ -74,7 +72,6 @@ func (transport *stickyTransport) RoundTrip(request *http.Request) (*http.Respon
 	type raw struct {
 		Task *struct {
 			Events json.RawMessage `json:"history_events"`
-			Turn   json.RawMessage `json:"workflow_task_turn"`
 		} `json:"task"`
 		Events json.RawMessage `json:"history_events"`
 	}
@@ -99,7 +96,6 @@ func (transport *stickyTransport) RoundTrip(request *http.Request) (*http.Respon
 	entry.history = len(sizes.Events)
 	if poll {
 		entry.history = len(sizes.Task.Events)
-		entry.turn = len(sizes.Task.Turn) != 0 && string(sizes.Task.Turn) != "null"
 	}
 	if len(current.Events) != 0 {
 		entry.first = current.Events[0].Sequence
@@ -290,8 +286,8 @@ func TestPublishedDevServerStickyExecution(t *testing.T) {
 		claims, pages, events, size, history := wire.totals(worker, handle.RunID)
 		var shape []string
 		for _, claim := range claims {
-			shape = append(shape, fmt.Sprintf("%s after=%d events=%d first=%d history_events=%dB response=%dB turn=%t",
-				claim.mode, claim.after, claim.events, claim.first, claim.history, claim.bytes, claim.turn))
+			shape = append(shape, fmt.Sprintf("%s after=%d events=%d first=%d history_events=%dB response=%dB",
+				claim.mode, claim.after, claim.events, claim.first, claim.history, claim.bytes))
 		}
 		t.Logf("%s: %d claims, %d history pages, %d events delivered, history_events %d bytes, responses %d bytes\n  %s",
 			label, len(claims), pages, events, history, size, strings.Join(shape, "\n  "))

@@ -10,7 +10,7 @@ import (
 
 const (
 	targetBuildCapability    = "continue_as_new_target_build"
-	targetBuildProtocol      = "1.21"
+	targetBuildProtocol      = "1.21" // only for what names a target build
 	promotedBuildUnavailable = "promoted_build_unavailable"
 )
 
@@ -49,5 +49,5 @@ func (r *Registration) releasePromotedContinuation(ctx context.Context, path str
 		"worker_id", r.workerID, "workflow_task_id", claim.TaskID, "workflow_run_id", claim.RunID)
 	var receipt struct{}
 	return true, r.http.Request(ctx, "fail workflow task", http.MethodPost, path+"/fail", protocolHeader,
-		workflowTurnsProtocol, request, &receipt)
+		targetBuildProtocol, request, &receipt)
 }

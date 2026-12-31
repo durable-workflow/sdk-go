@@ -117,33 +117,31 @@ func parallelPolicyRegistry(t *testing.T, change workflow.ParallelFailurePolicy)
 // the other members. A group that waits for all its members is another call.
 func TestReplayPublishedNativeParallelPolicies(t *testing.T) {
 	for _, name := range []string{"propagate", "cancel", "settle", "settle-futures"} {
-		for _, suffix := range []string{"", "-turns"} {
-			t.Run(name+suffix, func(t *testing.T) {
-				export, err := os.ReadFile("testdata/native-3.71.0-parallel-policy-" + name + suffix + "-export.json")
+		t.Run(name, func(t *testing.T) {
+			export, err := os.ReadFile("testdata/native-3.71.0-parallel-policy-" + name + "-export.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := ReplayExport(t.Context(), parallelPolicyRegistry(t, ""), export); err != nil {
+				t.Fatalf("replay: %v", err)
+			}
+			changed := map[string]workflow.ParallelFailurePolicy{
+				"propagate": workflow.ParallelCancelRemaining, "cancel": workflow.ParallelPropagate,
+				"settle": workflow.ParallelPropagate, "settle-futures": workflow.ParallelCancelRemaining,
+			}[name]
+			err = ReplayExport(t.Context(), parallelPolicyRegistry(t, changed), export)
+			if !strings.HasPrefix(name, "settle") {
 				if err != nil {
-					t.Fatal(err)
+					t.Fatalf("replay with policy %s: %v", changed, err)
 				}
-				if err := ReplayExport(t.Context(), parallelPolicyRegistry(t, ""), export); err != nil {
-					t.Fatalf("replay: %v", err)
-				}
-				changed := map[string]workflow.ParallelFailurePolicy{
-					"propagate": workflow.ParallelCancelRemaining, "cancel": workflow.ParallelPropagate,
-					"settle": workflow.ParallelPropagate, "settle-futures": workflow.ParallelCancelRemaining,
-				}[name]
-				err = ReplayExport(t.Context(), parallelPolicyRegistry(t, changed), export)
-				if !strings.HasPrefix(name, "settle") {
-					if err != nil {
-						t.Fatalf("replay with policy %s: %v", changed, err)
-					}
-					return
-				}
-				var mismatch *ShapeMismatch
-				if !errors.As(err, &mismatch) ||
-					!strings.HasPrefix(mismatch.Reason, "parallel_") {
-					t.Fatalf("replay with policy %s = %v", changed, err)
-				}
-			})
-		}
+				return
+			}
+			var mismatch *ShapeMismatch
+			if !errors.As(err, &mismatch) ||
+				!strings.HasPrefix(mismatch.Reason, "parallel_") {
+				t.Fatalf("replay with policy %s = %v", changed, err)
+			}
+		})
 	}
 }
 
@@ -175,19 +173,15 @@ func TestReplayChecksParallelGroupCancellations(t *testing.T) {
 	}
 }
 
-// A mixed group that returns its first failure resumes at the next history
-// cut with workflow task turns, and the timer the Server cancels when the
-// run closes replays. v1.19.0 waited forever with turns and refused the
-// export's TimerCancelled.
+// A mixed group returns its first failure, and the timer that the Server
+// cancels when the run closes replays.
 func TestReplayPublishedNativeMixedGroupFailure(t *testing.T) {
-	for _, suffix := range []string{"", "-turns"} {
-		export, err := os.ReadFile("testdata/native-3.71.0-parallel-mixed-failure" + suffix + "-export.json")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := ReplayExport(t.Context(), parallelPolicyRegistry(t, ""), export); err != nil {
-			t.Fatalf("replay%s: %v", suffix, err)
-		}
+	export, err := os.ReadFile("testdata/native-3.71.0-parallel-mixed-failure-export.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ReplayExport(t.Context(), parallelPolicyRegistry(t, ""), export); err != nil {
+		t.Fatalf("replay: %v", err)
 	}
 }
 

@@ -130,17 +130,6 @@ func TestNativeGroupCancellationExportsReplay(t *testing.T) {
 			}
 		})
 	}
-	for _, name := range []string{"par-activities", "select"} {
-		t.Run(name+" with turns", func(t *testing.T) {
-			export, err := os.ReadFile("testdata/native-3.57.0-group-cancellation-" + name + "-turns-export.json")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := ReplayExport(t.Context(), registry, export); err != nil {
-				t.Fatal(err)
-			}
-		})
-	}
 }
 
 func TestGroupCancellationRefusesAChangedGroup(t *testing.T) {

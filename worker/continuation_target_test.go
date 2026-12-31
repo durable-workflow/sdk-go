@@ -78,11 +78,11 @@ func TestReplayPublishedNativeContinuationOptions(t *testing.T) {
 		},
 	} {
 		t.Run(test.original, func(t *testing.T) {
-			original, err := os.ReadFile("testdata/native-3.71.0-" + test.original + "-turns-export.json")
+			original, err := os.ReadFile("testdata/native-3.83.0-" + test.original + "-export.json")
 			if err != nil {
 				t.Fatal(err)
 			}
-			successor, err := os.ReadFile("testdata/native-3.71.0-" + test.successor + "-turns-export.json")
+			successor, err := os.ReadFile("testdata/native-3.83.0-" + test.successor + "-export.json")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -167,7 +167,7 @@ func TestContinueAsNewSendsTheTargetBuild(t *testing.T) {
 		commands[0]["queue"] != "next" || commands[0]["target_build"] != "inherited" {
 		t.Fatalf("commands = %v", commands)
 	}
-	if fmt.Sprint(protocols) != "["+workflowTaskPath+"/poll 1.24 "+workflowFixturePath+"/complete 1.24]" {
+	if fmt.Sprint(protocols) != "["+workflowTaskPath+"/poll "+protocolVersion+" "+workflowFixturePath+"/complete "+targetBuildProtocol+"]" {
 		t.Fatalf("protocols = %v", protocols)
 	}
 
@@ -192,7 +192,7 @@ func TestContinueAsNewSendsTheTargetBuild(t *testing.T) {
 		t.Fatalf("worked=%t err=%v", worked, err)
 	}
 	if failure.Failure.Reason != "promoted_build_unavailable" || failure.Failure.Type != "PromotedBuildUnavailable" ||
-		fmt.Sprint(protocols) != "["+workflowTaskPath+"/poll 1.24 "+workflowFixturePath+"/complete 1.24 "+workflowFixturePath+"/fail 1.24]" {
+		fmt.Sprint(protocols) != "["+workflowTaskPath+"/poll "+protocolVersion+" "+workflowFixturePath+"/complete "+targetBuildProtocol+" "+workflowFixturePath+"/fail "+targetBuildProtocol+"]" {
 		t.Fatalf("failure = %+v over %v", failure, protocols)
 	}
 }

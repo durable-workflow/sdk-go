@@ -247,91 +247,6 @@ func TestQueryReadsWorkflowContextAtItsHistoryCut(t *testing.T) {
 			t.Fatalf("unset build ID entered a versioned worker's protected query: %v", fault)
 		}
 	})
-	t.Run("turn projection without turn features replays plain history", func(t *testing.T) {
-		// #334: Native projects turns onto queries for any flag reader once
-		// the run has a turn row. Workflow tasks replay this history without
-		// a turn plan, so the query must too, and not refuse it.
-		reader := Registration{queries: decl.QueryHandlers, workflows: decl.WorkflowHandlers}
-		end := 3
-		for _, terminal := range []string{"", "WorkflowCompleted"} {
-			claim := *task
-			claim.Turns = []workflowTaskTurn{{Sequence: 1, HistoryStart: 2, HistoryEnd: &end}, {Sequence: 2, HistoryStart: 4}}
-			claim.Inputs = []workflowTaskTurnInput{}
-			if terminal != "" {
-				claim.LastSequence++
-				claim.History = append(slices.Clone(claim.History), historyEvent{Sequence: claim.LastSequence, Kind: terminal, Recorded: wake.Add(time.Second)})
-			}
-			frame, fault, abandoned := reader.executeQuery(ctx, &claim)
-			if fault != nil || abandoned {
-				t.Fatalf("query refused a turn projection it does not need (%q): %v, abandoned=%t", terminal, fault, abandoned)
-			}
-			checkObservation(t, frame, wake, "resumed")
-		}
-	})
-}
-
-func TestQueryUsesTheBehaviorFlagsOfItsSnapshotTurn(t *testing.T) {
-	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
-	query := durableworkflow.Query[durableworkflow.Unit, string]("state")
-	ref := durableworkflow.Workflow[durableworkflow.Unit, durableworkflow.Unit]("fixture.query")
-	var registry Registry
-	var workflowCalls, queryCalls atomic.Int32
-	if err := RegisterWorkflow(&registry, ref, func(ctx workflow.Context, _ durableworkflow.Unit) (durableworkflow.Unit, error) {
-		workflowCalls.Add(1)
-		return durableworkflow.Unit{}, workflow.Sleep(ctx, time.Second)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := RegisterQuery(&registry, ref, query, func(workflow.ReadOnlyContext, durableworkflow.Unit) (string, error) {
-		queryCalls.Add(1)
-		return "waiting", nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	decl, err := registry.declaration()
-	if err != nil {
-		t.Fatal(err)
-	}
-	worker := Registration{queries: decl.QueryHandlers, workflows: decl.WorkflowHandlers}
-	arguments, err := json.Marshal(avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, []any{durableworkflow.Unit{}})})
-	if err != nil {
-		t.Fatal(err)
-	}
-	end := 4
-	task := &queryClaim{
-		Name: query.Name(), QueryArguments: arguments,
-		workflowObservation: workflowObservation{
-			Run: "run-1", Workflow: ref.Name(), Codec: "avro",
-			Clock: replayClock{
-				Schema: "durable-workflow.worker-replay-clock/v1", Source: "run_started_at", RunID: "run-1", Start: start,
-			},
-			WorkflowArguments: arguments, LastSequence: end,
-			History: []historyEvent{
-				{Sequence: 1, Kind: "StartAccepted"}, {Sequence: 2, Kind: "WorkflowStarted"},
-				timerEvent(3, "TimerScheduled", 1, "timer-1", 1, start),
-				{Sequence: 4, Kind: sdkBehaviorFlagActivation, Recorded: start, Payload: json.RawMessage(`{
-				"schema_version":1,"turn_sequence":1,"effective_history_sequence":4,"added_sdk_behavior_flags":["go.fixture.future"]
-			}`)},
-			},
-			workflowTurnProjection: workflowTurnProjection{
-				Turns:  []workflowTaskTurn{{Sequence: 1, HistoryStart: 2, HistoryEnd: &end}},
-				Inputs: []workflowTaskTurnInput{},
-			},
-		},
-	}
-	frame, fault, abandoned := worker.executeQuery(t.Context(), task)
-	if fault != nil || abandoned || base64.StdEncoding.EncodeToString(frame) != encodeHistoryValue(t, "waiting") {
-		t.Fatalf("the emitter snapshot should use its inherited behavior: %v, abandoned=%t", fault, abandoned)
-	}
-	task.Turns = append(task.Turns, workflowTaskTurn{Sequence: 2, HistoryStart: end})
-	_, fault, abandoned = worker.executeQuery(t.Context(), task)
-	var unsupported *unsupportedBehaviorFlag
-	if fault == nil || abandoned || !errors.As(fault, &unsupported) || unsupported.id != "go.fixture.future" || unsupported.turn != 2 {
-		t.Fatalf("the successor snapshot should refuse its unknown flag: %v, abandoned=%t", fault, abandoned)
-	}
-	if workflowCalls.Load() != 1 || queryCalls.Load() != 1 {
-		t.Fatalf("the successor snapshot invoked callbacks: workflow=%d query=%d", workflowCalls.Load(), queryCalls.Load())
-	}
 }
 
 func TestQueryReportRetryRequiresMatchingTerminalReceipt(t *testing.T) {
@@ -431,13 +346,14 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 		{name: "protected handler error", protected: true,
 			reason: "query_rejected", message: "Go query handler failed"},
 		{name: "empty workflow arguments"},
-		{name: "negotiated flag reader"},
 		{name: "wrong receipt", transportCode: "invalid_query_receipt"},
 		{name: "wrong owner", transportCode: "invalid_query_claim"},
 		{name: "unknown query", reason: "rejected_unknown_query", message: "Go query is not registered"},
 		{name: "invalid envelope", reason: "query_payload_decode_failed", message: "Go query arguments could not be decoded"},
 		{name: "wrong input type", reason: "query_payload_decode_failed", message: "Go query arguments could not be decoded"},
 		{name: "invalid clock", reason: "query_rejected", message: "Go query could not replay workflow history"},
+		{name: "turns", reason: "query_rejected",
+			message: "Go query could not replay workflow history: " + errWorkflowTurns.Error()},
 		{name: "invalid workflow input", reason: "query_rejected", message: "Go query could not replay workflow history"},
 		{name: "invalid history", reason: "query_rejected", message: "Go query could not replay workflow history"},
 		{name: "panic", reason: "query_rejected", message: "Go query handler panicked"},
@@ -470,6 +386,8 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 				claim.QueryArguments = json.RawMessage(`"` + encodeHistoryValue(t, []any{map[string]int64{"N": 300}}) + `"`)
 			case "invalid clock":
 				claim.Clock.RunID = "other"
+			case "turns":
+				claim.Turns = []json.RawMessage{json.RawMessage(`{"turn_sequence":1}`)}
 			case "invalid workflow input":
 				claim.WorkflowArguments = json.RawMessage(`"invalid"`)
 			case "invalid history":
@@ -481,7 +399,7 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 			wantFail := tc.reason != ""
 			var complete, failed atomic.Bool
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-				if request.Method != http.MethodPost || request.Header.Get(protocolHeader) != workflowTurnsProtocol {
+				if request.Method != http.MethodPost || request.Header.Get(protocolHeader) != protocolVersion {
 					t.Error("query request did not use the worker protocol")
 				}
 				switch request.URL.Path {

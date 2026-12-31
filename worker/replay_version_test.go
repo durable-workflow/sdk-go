@@ -48,7 +48,6 @@ func TestRecordedNumericVersionRequiresAnExplicitCompatibleMarker(t *testing.T) 
 		{"missing version", `"min_supported":0,"max_supported":0`, 0, true},
 		{"missing minimum", `"version":0,"max_supported":0`, 0, true},
 		{"outside bounds", `"version":4,"min_supported":0,"max_supported":3`, 0, true},
-		{"staged marker", `"version":1,"min_supported":-1,"max_supported":1,"staged_workflow_patch":true`, 0, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			history := []historyEvent{

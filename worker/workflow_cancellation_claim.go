@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"reflect"
-	"slices"
 	"time"
 
 	"go.durable-workflow.com/sdk/avro"
@@ -152,8 +150,6 @@ func (r *Registration) deliverWorkflowCancellation(ctx context.Context, path str
 		cancellationBoundary
 	}{workflowFence: claim.workflowFence, RequestID: observation.ID, cancellationBoundary: intent}
 	var receipt cancellationDeliveryReceipt
-	// Native negotiates 1.24 separately for turn pagination and reports.
-	// Cancellation delivery itself is a protocol 1.20 operation.
 	deliveryErr := r.http.Request(ctx, "deliver workflow cancellation", http.MethodPost,
 		path+"/deliver-cancellation", protocolHeader, protocolVersion, input, &receipt)
 	if deliveryErr == nil {
@@ -193,7 +189,7 @@ func (r *Registration) refreshCancellationHistory(ctx context.Context, path stri
 		return workflowHistoryPage{}, errors.New("workflow cancellation history has no refresh cursor")
 	}
 	// The delivery added events, so the first page says where the history ends
-	// now. Without logical turns, a later page may name a later end, because
+	// now. A later page may name a later end, because
 	// the run goes on meanwhile. The read stops at the first one.
 	refreshed := claim.history(path, stickyKey{})
 	refreshed.last = 0
@@ -204,7 +200,7 @@ func (r *Registration) refreshCancellationHistory(ctx context.Context, path stri
 		if refreshed.last == 0 {
 			refreshed.last = *page.LastSequence
 		}
-		return *page.LastSequence == refreshed.last || claim.Turn == nil && *page.LastSequence > refreshed.last
+		return *page.LastSequence >= refreshed.last
 	}
 	first, err := r.readHistoryPage(ctx, refreshed, cursor)
 	if err != nil {
@@ -221,11 +217,6 @@ func (r *Registration) refreshCancellationHistory(ctx context.Context, path stri
 		if !sameCancellationHistoryEvent(event, history.Events[i], r.payloadCodec.DecodeOptions) {
 			return workflowHistoryPage{}, errors.New("workflow cancellation history replaced an earlier event")
 		}
-	}
-	// This refresh is still on the same open turn. Only the history cut may
-	// advance before this worker completes the task.
-	if !reflect.DeepEqual(history.Turns, prefix.Turns) || !slices.Equal(history.Inputs, prefix.Inputs) {
-		return workflowHistoryPage{}, errors.New("workflow cancellation refresh changed the claimed turns or input applications")
 	}
 	return history, nil
 }
