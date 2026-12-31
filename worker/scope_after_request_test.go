@@ -115,10 +115,10 @@ func TestAScopeCheckpointThatCannotBeSentKeepsWhatRan(t *testing.T) {
 	r := Registration{http: client, payloadLimits: workerPayloadLimits{PayloadBytes: 10}}
 	result, _ := r.replayScopes(t.Context(), "/task", &workflowClaim{}, workflowHistoryPage{}, nil, nil,
 		func(workflowHistoryPage, *cancellationReplay) (replayResult, bool) {
-			return replayResult{scopeIntent: &scopeIntent{route: "open", checkpoint: checkpoint}}, false
+			return replayResult{scopeIntent: &scopeIntent{route: "open", start: 3, checkpoint: checkpoint}}, false
 		})
-	if ran := result.ranLocally(); result.err == nil || len(ran.prefix) != 1 || ran.prefix[0].Type != localActivityCommand {
-		t.Fatalf("ran = %+v, error = %v", ran, result.err)
+	if result.err == nil || len(result.prefix) != 2 || result.start != 3 || !result.ranLocally() {
+		t.Fatalf("result = %+v", result)
 	}
 }
 
