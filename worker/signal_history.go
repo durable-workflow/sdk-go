@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"time"
 
@@ -125,20 +124,23 @@ func (r *workflowReplay) awaitSignalReceipt(name string, destination any, source
 	return step.signal.receipt.sequence, r.advance(step.resolved)
 }
 
+// signalArguments returns a signal's arguments, and whether they are protected.
 func (reader replayPayloadReader) signalArguments(ctx context.Context, arguments json.RawMessage) ([]avro.Value, bool, error) {
+	recorded, protected, err := reader.recordSignal(ctx, arguments)
+	if err != nil {
+		return nil, false, err
+	}
+	items, err := recorded.items()
+	return items, protected, err
+}
+
+func (reader replayPayloadReader) recordSignal(ctx context.Context, arguments json.RawMessage) (recordedValue, bool, error) {
 	envelope, err := parseReplayEnvelope(arguments)
 	if err != nil {
-		return nil, false, err
+		return recordedValue{}, false, err
 	}
-	value, blob, err := reader.openEnvelope(ctx, payloadcodec.SignalInput, envelope)
-	if err != nil {
-		return nil, false, err
-	}
-	items, ok := value.Items()
-	if !ok {
-		return nil, false, errors.New("signal arguments must be an Avro array")
-	}
-	return items, reader.codec.Protector != nil && avro.IsProtectedValue(frameHeader(blob)), nil
+	recorded, blob, err := reader.recordPayload(ctx, payloadcodec.SignalInput, envelope)
+	return recorded, err == nil && reader.codec.Protector != nil && avro.IsProtectedValue(frameHeader(blob)), err
 }
 
 // frameHeader is the complete header of an Avro frame: the first four base64 groups.

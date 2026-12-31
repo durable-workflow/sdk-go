@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"go.durable-workflow.com/sdk"
-	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	"go.durable-workflow.com/sdk/worker/internal/failure"
 	"go.durable-workflow.com/sdk/workflow"
@@ -209,12 +208,12 @@ type replayStep struct {
 type activityStep struct {
 	name              string
 	inlineArguments   string
-	recordedArguments *avro.Value
+	recordedArguments *recordedValue
 	argumentsUnread   bool
 	schedule          activitySchedule
 	attempt           string
 	previousAttempt   string
-	result            avro.Value
+	result            recordedValue
 	resultSequence    int
 	failure           *durableworkflow.ActivityError
 	stop              *activityStopHistory

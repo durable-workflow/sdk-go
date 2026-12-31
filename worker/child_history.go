@@ -6,7 +6,6 @@ import (
 	"slices"
 
 	dw "go.durable-workflow.com/sdk"
-	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	payloadcodec "go.durable-workflow.com/sdk/payload"
 )
@@ -29,7 +28,7 @@ type childHistory struct {
 
 type childStep struct {
 	identity       childHistory
-	result         avro.Value
+	result         recordedValue
 	resultSequence int
 	failure        *dw.ChildWorkflowError
 	terminalKind   string
@@ -88,7 +87,7 @@ func (step *replayStep) recordChild(ctx context.Context, event historyEvent, pay
 		return errors.New("child outcome disagrees with its terminal status")
 	}
 	if status == "completed" {
-		result, err := reader.readEnvelope(ctx, payloadcodec.WorkflowResult, payload.Result)
+		result, err := reader.recordEnvelope(ctx, payloadcodec.WorkflowResult, payload.Result)
 		if err != nil {
 			return &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence, reason: "payload_type_mismatch", cause: err}
 		}

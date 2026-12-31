@@ -13,10 +13,14 @@ import (
 // selection.
 const raceSignalKey = "durable_workflow.signal_taken"
 
+// maxRaceSignalRecord is more than such a record takes. Every side effect is
+// asked for one, and a large one isn't decoded for that.
+const maxRaceSignalRecord = 4096
+
 // raceSignal returns the ID of the signal that a side effect records as the
 // winner of a selection, or "".
 func (step replayStep) raceSignal() string {
-	if step.sideEffect == nil {
+	if step.sideEffect == nil || len(step.sideEffect.result.frame) > maxRaceSignalRecord {
 		return ""
 	}
 	var record map[string]string

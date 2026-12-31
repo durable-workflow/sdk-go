@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"math"
 	"runtime"
+	"slices"
 	"testing"
 )
 
@@ -294,5 +295,48 @@ func BenchmarkDecodeValue(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+// CheckValue answers like DecodeValue for damaged frames, and builds nothing.
+func TestCheckValueAnswersLikeDecodeValue(t *testing.T) {
+	value, err := ValueOf(map[string]any{
+		"items": []any{nil, true, int64(-3), 0.5, "é", []byte{1, 2}, map[string]any{"a": "b"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	whole, err := EncodeValue(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits := DecodeOptions{MaxValues: 12}
+	for _, options := range []DecodeOptions{{}, limits} {
+		for at := range whole {
+			for _, changed := range []byte{0x00, 0x01, 0x02, 0x0c, 0x0e, 0x7f, 0x80, 0xff} {
+				frame := slices.Clone(whole)
+				frame[at] = changed
+				for _, candidate := range [][]byte{frame, frame[:at], append(slices.Clone(whole), changed)} {
+					_, decoded := options.DecodeValue(candidate)
+					checked := options.CheckValue(candidate)
+					if (decoded == nil) != (checked == nil) || decoded != nil && decoded.Error() != checked.Error() {
+						t.Fatalf("%x: DecodeValue says %v, and CheckValue %v", candidate, decoded, checked)
+					}
+				}
+			}
+		}
+	}
+	large := make([]any, 10_000)
+	for index := range large {
+		large[index] = map[string]any{"name": "customer"}
+	}
+	if value, err = ValueOf(large); err != nil {
+		t.Fatal(err)
+	}
+	if whole, err = EncodeValue(value); err != nil {
+		t.Fatal(err)
+	}
+	if count := testing.AllocsPerRun(5, func() { err = (DecodeOptions{}).CheckValue(whole) }); err != nil || count > 10 {
+		t.Fatalf("CheckValue allocated %v times: %v", count, err)
 	}
 }

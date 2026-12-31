@@ -197,3 +197,61 @@ func TestCodecAppliesDecodeOptions(t *testing.T) {
 		t.Fatalf("committed a blob with a line break: %v", err)
 	}
 }
+
+// Open answers like Decode, and its frame stays when the Protector uses its
+// buffer again.
+func TestOpenAnswersLikeDecode(t *testing.T) {
+	ctx := Context{Namespace: "default", Boundary: ActivityResult}
+	plain, err := avro.Marshal("result")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed := avro.ProtectedValue{KeyID: "key", Nonce: make([]byte, 24), Ciphertext: make([]byte, 32)}
+	outer, err := avro.EncodeProtectedValue(sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := base64.StdEncoding.EncodeToString
+	protector := &vectorProtector{t: t, context: ctx, plaintext: bytes.Clone(plain), value: sealed}
+	damaged := &vectorProtector{t: t, context: ctx, plaintext: plain[:len(plain)-1], value: sealed}
+	locked := &vectorProtector{t: t, context: ctx, value: sealed, openError: ErrKeyUnavailable}
+	for name, test := range map[string]struct {
+		codec Codec
+		blob  string
+		want  error
+	}{
+		"plain":                    {Codec{}, text(plain), nil},
+		"plain and damaged":        {Codec{}, text(plain[:len(plain)-1]), nil},
+		"plain with line break":    {Codec{}, text(plain) + "\n", nil},
+		"empty":                    {Codec{}, "", nil},
+		"protected":                {Codec{Protector: protector}, text(outer), nil},
+		"protected and damaged":    {Codec{Protector: damaged}, text(outer), ErrPlaintextInvalid},
+		"key unavailable":          {Codec{Protector: locked}, text(outer), ErrKeyUnavailable},
+		"plain where refused":      {Codec{Protector: protector}, text(plain), ErrProtectionRequired},
+		"plain where still wanted": {Codec{Protector: protector, AllowPlainRead: true}, text(plain), nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			value, decoded := test.codec.Decode(ctx, test.blob)
+			frame, opened := test.codec.Open(ctx, test.blob)
+			if (decoded == nil) != (opened == nil) || decoded != nil && decoded.Error() != opened.Error() {
+				t.Fatalf("Decode says %v, and Open %v", decoded, opened)
+			}
+			if test.want != nil && !errors.Is(opened, test.want) {
+				t.Fatalf("got %v, want %v", opened, test.want)
+			}
+			if opened == nil {
+				if text, _ := value.AsString(); text != "result" || !bytes.Equal(frame, plain) {
+					t.Fatalf("got %q and frame %x", text, frame)
+				}
+			}
+		})
+	}
+	frame, err := Codec{Protector: protector}.Open(ctx, text(outer))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear(protector.plaintext)
+	if !bytes.Equal(frame, plain) {
+		t.Fatal("the frame changed with the Protector's buffer")
+	}
+}

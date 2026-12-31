@@ -18,7 +18,7 @@ type signalReceipt struct {
 	signalPayload
 	at        time.Time
 	sequence  int
-	arguments *[]avro.Value
+	arguments *recordedValue
 }
 
 type workflowUpdate struct {
@@ -310,13 +310,13 @@ func (r *workflowReplay) peekSignal(name string) *signalReceipt {
 
 func (receipt *signalReceipt) read(ctx context.Context, reader replayPayloadReader) ([]avro.Value, error) {
 	if receipt.arguments == nil {
-		arguments, _, err := reader.signalArguments(ctx, receipt.Arguments)
+		arguments, _, err := reader.recordSignal(ctx, receipt.Arguments)
 		if err != nil {
 			return nil, err
 		}
 		receipt.arguments = &arguments
 	}
-	return *receipt.arguments, nil
+	return receipt.arguments.items()
 }
 
 // decodeSignal decodes a signal's input into the destination of the wait

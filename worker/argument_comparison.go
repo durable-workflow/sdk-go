@@ -240,24 +240,29 @@ func (r *workflowReplay) checkArguments(activity *activityStep, kind string, seq
 		return nil
 	}
 	step := argumentStepName(kind, activity.name, sequence)
-	recorded := activity.recordedArguments
-	if recorded == nil {
+	var recorded avro.Value
+	var err error
+	if activity.recordedArguments != nil {
+		if recorded, err = activity.recordedArguments.value(); err != nil {
+			r.fault = fmt.Errorf("read the recorded arguments of %s: %w", step, err)
+			return r.fault
+		}
+	} else {
 		if !activity.argumentsUnread && activity.inlineArguments == arguments {
 			return nil
 		}
-		value, err := r.reader.codec.DecodeOptions.DecodeBlob(activity.inlineArguments)
+		recorded, err = r.reader.codec.DecodeOptions.DecodeBlob(activity.inlineArguments)
 		if activity.argumentsUnread || err != nil {
 			check.skip(step)
 			return nil
 		}
-		recorded = &value
 	}
 	current, err := r.reader.codec.DecodeOptions.DecodeBlob(arguments)
 	if err != nil {
 		r.fault = fmt.Errorf("read the arguments of %s: %w", step, err)
 		return r.fault
 	}
-	found := argumentDifferences(*recorded, current, "")
+	found := argumentDifferences(recorded, current, "")
 	if len(found) == 0 {
 		return nil
 	}

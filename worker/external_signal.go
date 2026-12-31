@@ -3,6 +3,7 @@ package worker
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 
 	"go.durable-workflow.com/sdk/avro"
@@ -21,7 +22,7 @@ type externalSignalStep struct {
 	workflowID string
 	runID      string
 	name       string
-	arguments  avro.Value
+	arguments  recordedValue
 	outcome    workflowcontext.ExternalSignalOutcome
 }
 
@@ -47,7 +48,7 @@ func recordedExternalSignal(event historyEvent, decode avro.DecodeOptions) (repl
 	if err != nil || envelope.blob == "" {
 		return replayStep{}, &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence, cause: errors.New("external signal arguments must be an inline Avro envelope")}
 	}
-	arguments, err := decode.DecodeBlob(envelope.blob)
+	arguments, err := recordedPlainValue(decode, envelope.blob)
 	if err != nil {
 		return replayStep{}, &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence, cause: err}
 	}
@@ -114,8 +115,13 @@ func (r *workflowReplay) signalExternal(signal workflowcontext.ExternalSignal, s
 			"workflow changed the external signal target or name", source)
 		return workflowcontext.ExternalSignalOutcome{}, r.fault
 	}
+	before, err := recorded.arguments.value()
+	if err != nil {
+		r.fault = fmt.Errorf("read the recorded arguments of external signal %q: %w", signal.SignalName, err)
+		return workflowcontext.ExternalSignalOutcome{}, r.fault
+	}
 	check := r.reader.arguments
-	if found := argumentDifferences(recorded.arguments, arguments, ""); len(found) != 0 &&
+	if found := argumentDifferences(before, arguments, ""); len(found) != 0 &&
 		(check == nil || !slices.Contains(check.accepted, signal.SignalName)) {
 		r.fault = shapeMismatch(r.cursor+1, "external signal", "external signal", "recorded_command_detail_mismatch",
 			check.changed(argumentStepName("signal", signal.SignalName, r.cursor+1), signal.SignalName, found), source)
