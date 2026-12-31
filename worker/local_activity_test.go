@@ -27,7 +27,9 @@ type localServer struct {
 	t     *testing.T
 	claim workflowClaim
 	// turns negotiates worker protocol 1.24, as the published image does.
-	turns        bool
+	turns bool
+	// storage is the namespace's external payload storage, if it has one.
+	storage      *storageServer
 	refuseRenew  atomic.Bool
 	busy         atomic.Bool // answers renewals with 503
 	overdue      atomic.Bool // answers renewals with a lease that is over
@@ -42,6 +44,13 @@ type localServer struct {
 
 const localTurnsCapability = `"workflow_task_turns":{"supported":true,"minimum_protocol_version":"1.24"}`
 
+func (server *localServer) namespace() string {
+	if server.storage == nil {
+		return ""
+	}
+	return `,"namespace":` + strings.Replace(server.storage.discovery(), "fixture", "default", 1)
+}
+
 func (server *localServer) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 	body, _ := io.ReadAll(request.Body)
 	decode := func() map[string]any {
@@ -54,7 +63,9 @@ func (server *localServer) ServeHTTP(w http.ResponseWriter, request *http.Reques
 	switch request.URL.Path {
 	case "/api/cluster/info":
 		_, _ = io.WriteString(w, strings.TrimSuffix(clusterInfo, "}")+
-			`,"limits":{"max_payload_bytes":2097152,"max_workflow_task_completion_bytes":33554432}}`)
+			`,"limits":{"max_payload_bytes":2097152,"max_workflow_task_completion_bytes":33554432}`+server.namespace()+`}`)
+	case "/api/external-payloads/v1":
+		server.storage.ServeHTTP(w, request)
 	case "/api/worker/register":
 		server.mu.Lock()
 		server.registration = decode()

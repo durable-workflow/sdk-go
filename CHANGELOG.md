@@ -53,8 +53,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A query whose answer is larger than that still fails, and its message now has the size and the limit.
   - Any other value of the workflow fails the task with the reason `payload_encode_failed`, which was
     `payload_too_large`, and the run goes on with corrected code.
-  - With external payload storage, the result of a local activity goes there too. In a scope or in `Parallel`, it still
-    has to fit inline.
+  - With external payload storage, the arguments of activities and the arguments and result of local activities go there
+    too. In a scope or in `Parallel`, those of a local activity still have to fit inline. A side effect may have more than
+    2 MB with storage.
+  - A local activity doesn't run if its arguments are too large.
+- **If a payload can't be stored, everything that fits inline goes inline.** Before, a payload over the namespace's
+  threshold waited for the storage, and a local activity in the same workflow task ran again and again meanwhile. If all
+  payloads of a request fit inline, storing them may take 5 seconds.
+- **Storage that is set up or comes back while a worker runs is used at once.** The worker read the namespace's policy only
+  when it started. Now it reads it again before it refuses a value.
 - **A worker reads history pages of up to 128 MB.** With 16 MB, it couldn't go on with a run whose history had several
   large values.
 - **An activity's failure keeps its type if its details can't be encoded.** It's reported without the details, and the log

@@ -243,6 +243,7 @@ type Registration struct {
 	namespace       string
 	externalPayload transport.ExternalPayloadTransport
 	payloadStorage  transport.ExternalPayloadNamespace
+	latestStorage   atomic.Pointer[transport.ExternalPayloadNamespace]
 	// localActivities runs workflow.CallLocalActivity inline.
 	localActivities bool
 	// sessions are the worker sessions this registration holds.

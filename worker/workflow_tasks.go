@@ -394,7 +394,7 @@ func (r *Registration) claimReplayOptions(claim *workflowClaim, history workflow
 	}
 	budget := claim.historyBudgetClaim.record(claim.LastSequence)
 	options := replayOptions{
-		payloadLimits: r.payloadLimits, behaviorFlags: flags,
+		payloadLimits: r.payloadLimits, stores: r.storesPayload, behaviorFlags: flags,
 		updateHandlers: r.updates[claim.Type], runID: claim.RunID, taskID: claim.TaskID, taskStarted: claim.Started,
 		identity:       workflowcontext.Identity{WorkflowID: claim.WorkflowID, RunID: claim.RunID},
 		signalHandlers: r.signals[claim.Type],
@@ -553,8 +553,10 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 	if replay.command != nil {
 		request.Commands = append(request.Commands, *replay.command)
 	}
+	ran := replay.ranLocally()
+	unrecorded := len(ran.prefix) != 0 && len(ran.prefix) < len(request.Commands)
 	fail := func(fault error) error {
-		if ran := replay.ranLocally(); len(ran.prefix) != 0 && len(ran.prefix) < len(request.Commands) {
+		if unrecorded {
 			return r.completeWorkflowTask(ctx, path, claim, ran)
 		}
 		return errors.Join(fault, r.failWorkflowTask(ctx, path, claim, fault))
@@ -563,7 +565,11 @@ func (r *Registration) completeWorkflowTask(ctx context.Context, path string, cl
 		return fail(err)
 	}
 	request.StickyCache = r.stickyCompletionClaim(claim, request.Commands)
-	if err := r.uploadWorkflowResults(ctx, claim, request.Commands); err != nil {
+	if err := r.storeWorkflowPayloads(ctx, claim, request.Commands, false); err != nil {
+		var fault *workflowPayloadTooLarge
+		if unrecorded || errors.As(err, &fault) {
+			return fail(err)
+		}
 		return err
 	}
 	var body any = request

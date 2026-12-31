@@ -320,6 +320,7 @@ func TestProtectedActivityOffloadKeepsTheClaimAndSealedBytes(t *testing.T) {
 			if err := json.Unmarshal([]byte(discovery), &r.payloadStorage); err != nil {
 				t.Fatal(err)
 			}
+			r.payloadLimits.PayloadBytes = 1 // what fits could go inline
 			if tc.limited {
 				r.payloadStorage.Storage.Transport.Upload.Completion.MaxBytesPerLease = 1
 			}

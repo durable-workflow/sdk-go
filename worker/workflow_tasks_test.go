@@ -686,6 +686,10 @@ func writeWorkflowClaimFixture(w http.ResponseWriter, claim workflowClaim) {
 func newWorkflowTaskHTTPWorker[Out any](t *testing.T, callback func(workflow.Context, durableworkflow.Unit) (Out, error), serve http.HandlerFunc) *Registration {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/cluster/info" { // read again before a value is refused
+			_, _ = io.WriteString(w, `{}`)
+			return
+		}
 		expected := workflowTurnsProtocol
 		if r.URL.Path == workflowFixturePath+"/deliver-cancellation" || !strings.HasPrefix(r.URL.Path, workflowTaskPath) {
 			expected = protocolVersion

@@ -285,9 +285,9 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 	}
 	err = r.completeActivity(report, claim, result)
 	var oversized *workflowPayloadTooLarge
-	if storage := r.payloadStorage.Storage; errors.As(err, &oversized) && (!storage.Configured || !storage.Enabled) {
+	if errors.As(err, &oversized) {
 		outcome = "failed"
-		return true, r.failActivity(report, claim, activityResultTooLarge(oversized, storageLifts), false)
+		return true, r.failActivity(report, claim, activityResultTooLarge(oversized), false)
 	}
 	return true, err
 }
@@ -310,37 +310,21 @@ func (r *Registration) completeActivity(ctx context.Context, claim *activityClai
 			return err
 		}
 	}
-	request.Result = avroEnvelope{Codec: envelope.Codec, Blob: sealed}
-	body, err := json.Marshal(request)
+	store := payloadStore{r: r, optional: len(sealed) <= r.payloadLimits.payload(), attrs: (&claimedTask{activity: claim}).attrs(), upload: func(ctx context.Context, capability transport.ExternalPayloadTransport, blob string) (json.RawMessage, error) {
+		if claim.Namespace == "" || !strings.EqualFold(claim.Namespace, r.namespace) {
+			return nil, r.http.WrapError("upload activity result", "invalid_activity_claim", nil)
+		}
+		return r.http.UploadExternalActivityResult(ctx, capability, blob,
+			transport.ActivityUploadFence{TaskID: claim.TaskID, AttemptID: claim.AttemptID, Owner: claim.LeaseOwner})
+	}}
+	var err error
+	request.Result, err = store.place(ctx, "the activity's result", avroEnvelope{Codec: envelope.Codec, Blob: sealed})
 	if err != nil {
 		return err
 	}
-	limit := r.payloadLimits.payload()
-	storage := r.payloadStorage.Storage
-	if r.payloadStorage.AvailableFor(r.namespace) && storage.ThresholdBytes != nil && *storage.ThresholdBytes >= 0 &&
-		(int64(len(sealed)) > *storage.ThresholdBytes || len(body) > limit) {
-		if claim.Namespace == "" || !strings.EqualFold(claim.Namespace, r.namespace) {
-			return r.http.WrapError("upload activity result", "invalid_activity_claim", nil)
-		}
-		var reference json.RawMessage
-		err := r.deliverReport(ctx, "upload activity result", (&claimedTask{activity: claim}).attrs(), func(ctx context.Context, _ bool) (err error) {
-			reference, err = r.http.UploadExternalActivityResult(ctx, storage.Transport, sealed,
-				transport.ActivityUploadFence{TaskID: claim.TaskID, AttemptID: claim.AttemptID, Owner: claim.LeaseOwner})
-			return err
-		})
-		if err != nil {
-			return err
-		}
-		request.Result = avroEnvelope{Codec: envelope.Codec, External: reference}
-		body, err = json.Marshal(request)
-		if err != nil {
-			return err
-		}
-	} else if len(sealed) > limit {
-		return &workflowPayloadTooLarge{part: "the activity's result", bytes: len(sealed), limit: limit}
-	}
-	if len(body) > limit {
-		return &workflowPayloadTooLarge{part: "the activity's result", bytes: len(body), limit: limit}
+	body, err := json.Marshal(request)
+	if err != nil {
+		return err
 	}
 	// The report may be sent again. Reuse the sealed frame and exact body.
 	return r.recordActivity(ctx, claim, "complete", "completed", json.RawMessage(body))

@@ -136,6 +136,9 @@ func TestWorkflowResultUploadKeepsTheCompletionFence(t *testing.T) {
 				t.Fatal(err)
 			}
 			r := Registration{http: httpClient, namespace: "fixture"}
+			if tc.draining {
+				r.payloadLimits.PayloadBytes = 1 // what fits goes inline
+			}
 			threshold := 1024
 			if tc.protected {
 				threshold = 0
@@ -252,7 +255,11 @@ func TestPrepareWorkflowCommandsRefusesUnmappedAndOversizedFrames(t *testing.T) 
 		t.Fatal("unmapped payload reached the protector")
 	}
 	var oversized *workflowPayloadTooLarge
-	if err := r.prepareWorkflowCommands([]workflowCommand{{Type: "complete_workflow", Result: plain}}); !errors.As(err, &oversized) || oversized.limit != len(blob) || oversized.bytes <= oversized.limit {
+	commands = []workflowCommand{{Type: "start_child_workflow", Arguments: plain}}
+	if err := r.prepareWorkflowCommands(commands); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.storeWorkflowPayloads(t.Context(), &workflowClaim{}, commands, true); !errors.As(err, &oversized) || oversized.limit != len(blob) || oversized.bytes <= oversized.limit {
 		t.Fatalf("protected output did not account for frame growth: %v", err)
 	}
 }
