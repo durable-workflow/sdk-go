@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **A worker reads each answer of the Server only once** ([#649](https://github.com/durable-workflow/sdk-go/issues/649)).
+  It used to parse the answer an additional time to put the Server's capabilities back, which nothing reads there.
 - **`worker.ReplayContinuation` replays the exports that the Server writes by default.** Before, it took only exports
   with logical turns.
 - **A workflow task that writes too much history fails with the size and the limit.** Before, the failure had only the
