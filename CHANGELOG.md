@@ -27,7 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A heartbeat that can't be encoded returns an `ActivityCodecError`**
   ([.github#1058](https://github.com/durable-workflow/.github/issues/1058)), before anything is sent: `Details` that are
   no JSON object or array, or that have more levels or values than a payload may have, and a `Current` or `Total` that
-  isn't finite. An activity that returned such an error ran again without end before. Now it fails for good.
+  isn't finite. An activity that returned such an error ran again without end before. Now it fails for good, and so does
+  one that returns `ErrActivityHeartbeatTooLarge`, with the type `ActivityHeartbeatTooLarge`.
 - **A payload with too many values no longer stops a run for good**
   ([.github#1058](https://github.com/durable-workflow/.github/issues/1058)). A worker reads at most 1,048,576 values and
   map keys from one payload, but it wrote more, and then no worker could read the history. Now the encoder keeps the

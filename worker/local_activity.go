@@ -102,7 +102,7 @@ func (beats *localHeartbeats) record(progress ActivityProgress) error {
 		return err
 	}
 	if len(details) > beats.maxBytes {
-		return fmt.Errorf("%w of %d bytes", ErrActivityHeartbeatTooLarge, beats.maxBytes)
+		return heartbeatTooLarge(beats.maxBytes)
 	}
 	beats.mu.Lock()
 	defer beats.mu.Unlock()

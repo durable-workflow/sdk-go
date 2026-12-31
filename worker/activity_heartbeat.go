@@ -36,8 +36,16 @@ type ActivityProgress struct {
 var ErrActivityHeartbeatUnavailable = errors.New("activity heartbeat unavailable")
 
 // ErrActivityHeartbeatTooLarge indicates that an encoded heartbeat would
-// exceed the Server's request limit, including the attempt fence.
+// exceed the Server's request limit, including the attempt fence. An activity
+// that returns it fails without another attempt, which would send the same.
 var ErrActivityHeartbeatTooLarge = errors.New("activity heartbeat exceeds the payload limit")
+
+func heartbeatTooLarge(maxBytes int) error {
+	return &durableworkflow.ApplicationError{
+		Type: "ActivityHeartbeatTooLarge", Message: fmt.Sprintf("%v of %d bytes", ErrActivityHeartbeatTooLarge, maxBytes),
+		NonRetryable: true, Cause: ErrActivityHeartbeatTooLarge,
+	}
+}
 
 type activityHeartbeatKey struct{}
 
@@ -159,14 +167,14 @@ func (progress ActivityProgress) check() error {
 
 func encodeActivityHeartbeat(fence activityFence, progress ActivityProgress, maxBytes int) ([]byte, error) {
 	if len(progress.Details) > maxBytes || len(progress.Message) > maxBytes || len(progress.Unit) > maxBytes {
-		return nil, fmt.Errorf("%w of %d bytes", ErrActivityHeartbeatTooLarge, maxBytes)
+		return nil, heartbeatTooLarge(maxBytes)
 	}
 	body, err := json.Marshal(struct {
 		activityFence
 		ActivityProgress
 	}{activityFence: fence, ActivityProgress: progress})
 	if len(body) > maxBytes {
-		return nil, fmt.Errorf("%w of %d bytes", ErrActivityHeartbeatTooLarge, maxBytes)
+		return nil, heartbeatTooLarge(maxBytes)
 	}
 	return body, err
 }
