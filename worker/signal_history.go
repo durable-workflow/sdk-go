@@ -138,11 +138,14 @@ func (reader replayPayloadReader) signalArguments(ctx context.Context, arguments
 	if !ok {
 		return nil, false, errors.New("signal arguments must be an Avro array")
 	}
-	if reader.codec.Protector == nil || len(blob) < 16 {
-		return items, false, nil
+	return items, reader.codec.Protector != nil && avro.IsProtectedValue(frameHeader(blob)), nil
+}
+
+// frameHeader is the complete header of an Avro frame: the first four base64 groups.
+func frameHeader(blob string) []byte {
+	if len(blob) < 16 {
+		return nil
 	}
-	// The first four base64 groups contain the complete Avro frame header.
-	var header [12]byte
-	n, err := base64.StdEncoding.Decode(header[:], []byte(blob[:16]))
-	return items, err == nil && avro.IsProtectedValue(header[:n]), nil
+	header, _ := base64.StdEncoding.DecodeString(blob[:16])
+	return header
 }
