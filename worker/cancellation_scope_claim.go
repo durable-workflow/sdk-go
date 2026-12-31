@@ -97,7 +97,9 @@ func (r *Registration) replayScopes(ctx context.Context, path string, claim *wor
 			if scopeCalls == scopeClaimLimit {
 				return replayResult{err: errors.New("workflow task exceeded its cancellation scope calls")}, false
 			}
-			scopeCalls++
+			if result.scopeIntent.route != settleRoute {
+				scopeCalls++ // Settling always records something, so it ends by itself.
+			}
 			refreshed, err = r.callScopeRoute(ctx, path, claim, history, result.scopeIntent)
 			if cancel != nil && cancel.delivery == 0 && result.scopeIntent.route == "open" && scopeRunNotActive(err) {
 				// The workflow gets the refusal at this scope and goes on.
@@ -123,7 +125,7 @@ func (r *Registration) replayScopes(ctx context.Context, path string, claim *wor
 		}
 		var unsent *unsentCheckpoint
 		if errors.As(err, &unsent) {
-			return replayResult{err: err, prefix: unsent.commands}, false
+			return replayResult{err: err, prefix: unsent.commands, start: unsent.start}, false
 		}
 		if err != nil {
 			return replayResult{err: err}, false
@@ -341,11 +343,7 @@ func (r *Registration) checkpoint(ctx context.Context, claim *workflowClaim, ope
 	if invalid != nil {
 		return err
 	}
-	fault := &workflowPayloadTooLarge{part: "the request to " + operation, bytes: len(frame), limit: r.payloadLimits.payload()}
-	if fault.bytes > r.payloadLimits.completion() {
-		fault.limit = r.payloadLimits.completion()
-	}
-	return fault
+	return &workflowPayloadTooLarge{part: "the request to " + operation, bytes: len(frame), limit: r.payloadLimits.completion()}
 }
 
 // unsentCheckpoint is a checkpoint that failed before it was sent. Its local
@@ -353,6 +351,7 @@ func (r *Registration) checkpoint(ctx context.Context, claim *workflowClaim, ope
 type unsentCheckpoint struct {
 	error
 	commands []workflowCommand
+	start    int
 }
 
 func (fault *unsentCheckpoint) Unwrap() error { return fault.error }
@@ -360,17 +359,27 @@ func (fault *unsentCheckpoint) Unwrap() error { return fault.error }
 func (r *Registration) checkpointScopePrefix(ctx context.Context, path string, claim *workflowClaim, history workflowHistoryPage,
 	intent *scopeIntent,
 ) (workflowHistoryPage, error) {
+	token, err := r.checkpointCommands(ctx, path, claim, intent)
+	if err != nil {
+		return workflowHistoryPage{}, err
+	}
+	return r.refreshCancellationHistory(ctx, path, claim, history, token)
+}
+
+// checkpointCommands commits the intent's commands and returns the token for
+// the history with them.
+func (r *Registration) checkpointCommands(ctx context.Context, path string, claim *workflowClaim, intent *scopeIntent) (string, error) {
 	commands := append([]workflowCommand{}, intent.checkpoint...)
 	err := r.prepareWorkflowCommands(commands)
 	if err == nil {
 		err = r.storeWorkflowPayloads(ctx, claim, commands, false)
 	}
 	if err != nil {
-		return workflowHistoryPage{}, &unsentCheckpoint{err, intent.checkpoint}
+		return "", &unsentCheckpoint{err, intent.checkpoint, intent.start}
 	}
 	id, err := checkpointID(claim, intent.start, commands)
 	if err != nil {
-		return workflowHistoryPage{}, err
+		return "", err
 	}
 	body := struct {
 		workflowFence
@@ -381,14 +390,14 @@ func (r *Registration) checkpointScopePrefix(ctx context.Context, path string, c
 	}{claim.workflowFence, id, intent.start, true, commands}
 	var receipt scopeCheckpointReceipt
 	if err := r.checkpoint(ctx, claim, "checkpoint cancellation scope prefix", path+"/cancellation-scopes/checkpoint", body, &receipt); err != nil {
-		return workflowHistoryPage{}, err
+		return "", err
 	}
 	if !receipt.Checkpointed || receipt.TaskID != claim.TaskID || receipt.Start != intent.start {
-		return workflowHistoryPage{}, errors.New("cancellation scope checkpoint receipt does not match the request")
+		return "", errors.New("cancellation scope checkpoint receipt does not match the request")
 	}
 	token := receipt.Refresh
 	if token == "" {
 		token = "MA=="
 	}
-	return r.refreshCancellationHistory(ctx, path, claim, history, token)
+	return token, nil
 }

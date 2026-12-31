@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -37,6 +38,11 @@ type localServer struct {
 	mu           sync.Mutex
 	registration map[string]any
 	completion   map[string]any
+	// checkpoints are the commands of each checkpoint. The history with them
+	// can't be read, so the task then fails.
+	checkpoints [][]any
+	// refuseCheckpoints answers them with 409.
+	refuseCheckpoints bool
 	// completeProtocol is the protocol version of the completion.
 	completeProtocol string
 	failure          map[string]any
@@ -65,6 +71,7 @@ func (server *localServer) ServeHTTP(w http.ResponseWriter, request *http.Reques
 		_, _ = io.WriteString(w, strings.TrimSuffix(clusterInfo, "}")+
 			`,"limits":{"max_payload_bytes":2097152,"max_workflow_task_completion_bytes":33554432}`+server.namespace()+`}`)
 	case "/api/external-payloads/v1":
+		request.Body = io.NopCloser(bytes.NewReader(body))
 		server.storage.ServeHTTP(w, request)
 	case "/api/worker/register":
 		server.mu.Lock()
@@ -77,6 +84,19 @@ func (server *localServer) ServeHTTP(w http.ResponseWriter, request *http.Reques
 		_, _ = io.WriteString(w, `{"registered":true,"worker_id":"owner","task_queue":"queue","namespace":"default","runtime":"go","registration_token":"`+fixtureFence+`"`+negotiated+`}`)
 	case workflowTaskPath + "/poll":
 		writeWorkflowClaimFixture(w, server.claim)
+	case workflowFixturePath + "/cancellation-scopes/checkpoint":
+		checkpoint := decode()
+		server.mu.Lock()
+		server.checkpoints = append(server.checkpoints, checkpoint["commands"].([]any))
+		server.mu.Unlock()
+		if server.refuseCheckpoints {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"reason":"refused"}`)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"checkpointed": true, "task_id": server.claim.TaskID, "start_sequence": checkpoint["start_sequence"]})
+	case workflowFixturePath + "/history":
+		w.WriteHeader(http.StatusNotFound)
 	case workflowFixturePath + "/heartbeat":
 		server.renewals.Add(1)
 		if got := request.Header.Get(protocolHeader); got != protocolVersion {
