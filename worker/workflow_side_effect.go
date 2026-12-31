@@ -90,9 +90,13 @@ func (r *workflowReplay) recordSideEffect(callback func() (avro.Value, error), d
 		return r.fault
 	}
 	size := base64.StdEncoding.EncodedLen(len(frame))
-	if limit := r.payloadLimits.payload(); size > limit {
-		r.fault = &workflowPayloadTooLarge{part: "side-effect value", bytes: size, limit: limit}
+	stored, err := r.stores(r.taskContext, "side-effect value", size)
+	if err != nil {
+		r.fault = err
 		return r.fault
+	}
+	if stored {
+		size = 0
 	}
 	if limit := r.payloadLimits.completion(); size > limit-r.sideEffectBytes {
 		r.fault = &workflowPayloadTooLarge{part: "side-effect values", bytes: r.sideEffectBytes + size, limit: limit}

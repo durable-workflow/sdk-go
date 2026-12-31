@@ -35,6 +35,8 @@ func TestAnActivityWithTooLargeAResultFailsOnce(t *testing.T) {
 				"lease_expires_at": time.Now().Add(time.Minute), "activity_type": "example.echo", "payload_codec": "avro",
 				"arguments": avroEnvelope{Codec: "avro", Blob: argument},
 			}})
+		case "/api/cluster/info": // the storage could have been set up meanwhile
+			_, _ = io.WriteString(w, `{}`)
 		case "/api/worker/activity-tasks/task-1/fail":
 			failures.Add(1)
 			var body struct {
@@ -209,5 +211,36 @@ func TestAPreparedLocalActivityWithTooLargeAResultFailsOnce(t *testing.T) {
 	report := server.reports["attempt-3"]
 	if err != nil || runs != 1 || report["exception_type"] != "ActivityResultTooLarge" || report["non_retryable"] != true {
 		t.Fatalf("error = %v, runs = %d, report = %v", err, runs, report)
+	}
+}
+
+// The value waits for the storage, and the activity that ran is recorded first.
+func TestALocalActivityIsRecordedBeforeALargeValueWaitsForTheStorage(t *testing.T) {
+	storage := &storageServer{status: "available", away: true, threshold: 1000, holds: 64 << 20}
+	server, err := runLocalWorkflow(t, &localServer{storage: storage}, func(ctx workflow.Context) (string, error) {
+		if _, err := workflow.CallLocalActivity(ctx, localRef, localInput{}); err != nil {
+			return "", err
+		}
+		return workflow.SideEffect(ctx, func() (string, error) { return large, nil })
+	}, func(context.Context, localInput) (string, error) { return large[:100_000], nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	commands := server.completion["commands"].([]any)
+	if record := commands[0].(map[string]any); len(commands) != 1 || record["type"] != localActivityCommand || server.failure != nil {
+		t.Fatalf("commands = %d, first = %v, failure = %v", len(commands), record["type"], server.failure)
+	}
+}
+
+func TestALocalActivityWithATooLargeInputNeverRuns(t *testing.T) {
+	server, err := runLocalWorkflow(t, &localServer{}, func(ctx workflow.Context) (string, error) {
+		return workflow.CallLocalActivity(ctx, localRef, localInput{Order: large})
+	}, func(context.Context, localInput) (string, error) {
+		t.Error("the activity ran")
+		return "", nil
+	})
+	var fault *workflowPayloadTooLarge
+	if !errors.As(err, &fault) || server.failure["failure"].(map[string]any)["reason"] != "payload_encode_failed" {
+		t.Fatalf("error = %v, failure = %v", err, server.failure)
 	}
 }

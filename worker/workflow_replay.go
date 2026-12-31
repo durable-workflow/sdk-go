@@ -257,23 +257,25 @@ type replayResult struct {
 }
 
 type workflowReplay struct {
-	taskContext         context.Context
-	steps               []replayStep
-	historySize         int
-	cursor              int
-	now                 time.Time
-	fault               error
-	suspended           bool
-	yielded             chan *workflowCommand
-	unwind              chan struct{}
-	watch               *workflowWatch
-	offline             bool
-	observing           bool
-	undelivered         map[string]bool // signals received and not yet applied
-	observedRequest     int             // the pending request for the run's cancellation
-	cancelledSteps      int             // steps ended by stepAfterDelivery at cancelledStepsAt
-	cancelledStepsAt    int
-	payloadLimits       workerPayloadLimits
+	taskContext      context.Context
+	steps            []replayStep
+	historySize      int
+	cursor           int
+	now              time.Time
+	fault            error
+	suspended        bool
+	yielded          chan *workflowCommand
+	unwind           chan struct{}
+	watch            *workflowWatch
+	offline          bool
+	observing        bool
+	undelivered      map[string]bool // signals received and not yet applied
+	observedRequest  int             // the pending request for the run's cancellation
+	cancelledSteps   int             // steps ended by stepAfterDelivery at cancelledStepsAt
+	cancelledStepsAt int
+	payloadLimits    workerPayloadLimits
+	// stores decides whether an encoded value goes to the external payload storage.
+	stores              func(ctx context.Context, part string, size int) (bool, error)
 	reader              replayPayloadReader
 	sideEffectBytes     int
 	unrecorded          int // bytes of the local activities that ran in this turn
@@ -340,6 +342,7 @@ type replayOptions struct {
 	watch          *workflowWatch
 	offline        bool
 	payloadLimits  workerPayloadLimits
+	stores         func(ctx context.Context, part string, size int) (bool, error)
 	behaviorFlags  *replayBehaviorFlags
 	updateHandlers map[string]registeredHandler[workflow.Context]
 	signalHandlers map[string]registeredHandler[workflow.Context]
@@ -380,6 +383,9 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		return replayResult{err: err}, false
 	}
 	steps := recorded.steps
+	if options.stores == nil {
+		options.stores = options.payloadLimits.inline
+	}
 	if err := options.behaviorFlags.validate(); err != nil {
 		return replayResult{err: err}, false
 	}
@@ -387,7 +393,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 		taskContext: ctx, steps: steps, now: start, historySize: len(history),
 		yielded: make(chan *workflowCommand), unwind: make(chan struct{}),
 		watch: options.watch, offline: options.offline, observing: options.observeContext,
-		payloadLimits: options.payloadLimits, reader: options.reader,
+		payloadLimits: options.payloadLimits, stores: options.stores, reader: options.reader,
 		behaviorFlags:  options.behaviorFlags,
 		updateHandlers: options.updateHandlers, signalHandlers: options.signalHandlers,
 		messages: recorded.log.messages, undelivered: recorded.log.undelivered(),

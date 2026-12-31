@@ -6,6 +6,7 @@ import (
 
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/framelimit"
+	"go.durable-workflow.com/sdk/internal/transport"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	"go.durable-workflow.com/sdk/payload"
 )
@@ -51,18 +52,13 @@ func (r *Registration) prepareWorkflowCommands(commands []workflowCommand) error
 			return &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported, Message: "workflow command has an unsupported payload boundary"}
 		}
 		var err error
-		command.Arguments, err = r.commitPayload(arguments, command.Arguments)
+		command.Arguments, err = r.sealPayload(arguments, command.Arguments)
 		if err != nil {
 			return err
 		}
 		command.Result, err = r.sealPayload(result, command.Result)
 		if err != nil {
 			return err
-		}
-		if !r.offloadsWorkflowResult(command.Type, command.Result) {
-			if err := r.checkInlinePayload(result, command.Result); err != nil {
-				return err
-			}
 		}
 	}
 	return nil
@@ -107,39 +103,58 @@ func (r *Registration) leaveOutHeartbeatDetails() {
 	})
 }
 
-func (r *Registration) offloadsWorkflowResult(kind string, result *avroEnvelope) bool {
-	storage := r.payloadStorage.Storage
-	if r.payloadCodec.Protector == nil && !r.storesUnprotectedResult(kind) {
-		return false
+// storeWorkflowPayloads replaces the values that go to the namespace's
+// storage with references, and refuses those that are too large. Some
+// requests take every value inline.
+func (r *Registration) storeWorkflowPayloads(ctx context.Context, claim *workflowClaim, commands []workflowCommand, inline bool) error {
+	store := payloadStore{r: r, attrs: (&claimedTask{workflow: claim}).attrs(), upload: func(ctx context.Context, capability transport.ExternalPayloadTransport, blob string) (json.RawMessage, error) {
+		_, reference, err := r.http.UploadExternalPayload(ctx, capability, blob)
+		return reference, err
+	}}
+	type value struct {
+		part     string
+		envelope **avroEnvelope
 	}
-	return result != nil && r.payloadStorage.AvailableFor(r.namespace) &&
-		storage.ThresholdBytes != nil && *storage.ThresholdBytes >= 0 &&
-		(int64(len(result.Blob)) > *storage.ThresholdBytes || len(result.Blob) > r.payloadLimits.payload())
-}
-
-// storesUnprotectedResult reports whether the Server stores an unprotected
-// result of this command kind by reference.
-func (r *Registration) storesUnprotectedResult(kind string) bool {
-	return kind == "complete_workflow" || kind == "complete_update" || kind == "record_side_effect" || kind == localActivityCommand
-}
-
-func (r *Registration) uploadWorkflowResults(ctx context.Context, claim *workflowClaim, commands []workflowCommand) error {
+	var values []value
+	store.optional = true
 	for i := range commands {
-		result := commands[i].Result
-		if !r.offloadsWorkflowResult(commands[i].Type, result) {
-			continue
+		command := &commands[i]
+		store.once = store.once || command.Type == localActivityCommand && i < len(commands)-1
+		for _, value := range []value{{"the input", &command.Arguments}, {"the result", &command.Result}} {
+			if *value.envelope == nil {
+				continue
+			}
+			value.part += " of the command " + command.Type
+			size := len((*value.envelope).Blob)
+			_, err := r.payloadLimits.inline(ctx, value.part, size)
+			if inline || !r.storesValuesOf(command.Type) {
+				if err != nil {
+					return err
+				}
+				continue
+			}
+			store.optional = store.optional && err == nil
+			values = append(values, value)
 		}
-		var reference json.RawMessage
-		err := r.deliverReport(ctx, "upload workflow result", (&claimedTask{workflow: claim}).attrs(), func(ctx context.Context, _ bool) (err error) {
-			_, reference, err = r.http.UploadExternalPayload(ctx, r.payloadStorage.Storage.Transport, result.Blob)
-			return err
-		})
+	}
+	for _, value := range values {
+		placed, err := store.place(ctx, value.part, **value.envelope)
 		if err != nil {
 			return err
 		}
-		commands[i].Result = &avroEnvelope{Codec: result.Codec, External: reference}
+		*value.envelope = &placed
 	}
 	return nil
+}
+
+// storesValuesOf reports whether the Server takes the arguments and the
+// result of this command by reference.
+func (r *Registration) storesValuesOf(command string) bool {
+	switch command {
+	case "complete_workflow", "complete_update", "record_side_effect", localActivityCommand, "schedule_activity":
+		return true
+	}
+	return r.payloadCodec.Protector != nil
 }
 
 func workflowCommandBoundaries(kind string) (arguments, result payload.Boundary) {
@@ -159,17 +174,6 @@ func workflowCommandBoundaries(kind string) (arguments, result payload.Boundary)
 	}
 }
 
-func (r *Registration) commitPayload(boundary payload.Boundary, envelope *avroEnvelope) (*avroEnvelope, error) {
-	sealed, err := r.sealPayload(boundary, envelope)
-	if err != nil {
-		return nil, err
-	}
-	if err := r.checkInlinePayload(boundary, sealed); err != nil {
-		return nil, err
-	}
-	return sealed, nil
-}
-
 func (r *Registration) sealPayload(boundary payload.Boundary, envelope *avroEnvelope) (*avroEnvelope, error) {
 	if envelope == nil {
 		return nil, nil
@@ -182,11 +186,4 @@ func (r *Registration) sealPayload(boundary payload.Boundary, envelope *avroEnve
 		return nil, err
 	}
 	return &avroEnvelope{Codec: envelope.Codec, Blob: blob}, nil
-}
-
-func (r *Registration) checkInlinePayload(boundary payload.Boundary, envelope *avroEnvelope) error {
-	if limit := r.payloadLimits.payload(); envelope != nil && len(envelope.Blob) > limit {
-		return &workflowPayloadTooLarge{part: string(boundary), bytes: len(envelope.Blob), limit: limit}
-	}
-	return nil
 }

@@ -162,7 +162,7 @@ func waitForReportRetry(ctx context.Context, delay time.Duration, failed error) 
 func transientReportFailure(err error) bool {
 	var failed *transport.Error
 	if !errors.As(err, &failed) {
-		return false
+		return errors.Is(err, errStorageAway)
 	}
 	switch failed.Code {
 	case "request_failed":

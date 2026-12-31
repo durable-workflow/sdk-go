@@ -120,6 +120,10 @@ func (r *Registration) replayScopes(ctx context.Context, path string, claim *wor
 			// The Server's repair reclaims the task; report nothing.
 			return replayResult{err: err, skipReport: true}, false
 		}
+		var unsent *unsentCheckpoint
+		if errors.As(err, &unsent) {
+			return replayResult{err: err, prefix: unsent.commands}, false
+		}
 		if err != nil {
 			return replayResult{err: err}, false
 		}
@@ -356,15 +360,25 @@ func (r *Registration) checkpoint(ctx context.Context, claim *workflowClaim, ope
 	return fault
 }
 
+// unsentCheckpoint is a checkpoint that failed before it was sent. Its local
+// activities ran, so the failed task still records them.
+type unsentCheckpoint struct {
+	error
+	commands []workflowCommand
+}
+
+func (fault *unsentCheckpoint) Unwrap() error { return fault.error }
+
 func (r *Registration) checkpointScopePrefix(ctx context.Context, path string, claim *workflowClaim, history workflowHistoryPage,
 	intent *scopeIntent,
 ) (workflowHistoryPage, error) {
 	commands := append([]workflowCommand{}, intent.checkpoint...)
-	if err := r.prepareWorkflowCommands(commands); err != nil {
-		return workflowHistoryPage{}, err
+	err := r.prepareWorkflowCommands(commands)
+	if err == nil {
+		err = r.storeWorkflowPayloads(ctx, claim, commands, false)
 	}
-	if err := r.uploadWorkflowResults(ctx, claim, commands); err != nil {
-		return workflowHistoryPage{}, err
+	if err != nil {
+		return workflowHistoryPage{}, &unsentCheckpoint{err, intent.checkpoint}
 	}
 	id, err := checkpointID(claim, intent.start, commands)
 	if err != nil {
