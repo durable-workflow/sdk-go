@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -97,6 +98,27 @@ func TestARefusedScopeIsAskedForOnce(t *testing.T) {
 				t.Fatalf("requests=%d replays=%d result=%+v", requests, replays, result)
 			}
 		})
+	}
+}
+
+// What ran before the scope is recorded, or each new try would run it again.
+func TestAScopeCheckpointThatCannotBeSentKeepsWhatRan(t *testing.T) {
+	t.Parallel()
+	large := &avroEnvelope{Codec: "avro", Blob: strings.Repeat("x", 100)}
+	checkpoint := []workflowCommand{{Type: localActivityCommand}, {Type: "record_side_effect", Result: large}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{}`)) }))
+	defer server.Close()
+	client, err := transport.New(transport.Config{Endpoint: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := Registration{http: client, payloadLimits: workerPayloadLimits{PayloadBytes: 10}}
+	result, _ := r.replayScopes(t.Context(), "/task", &workflowClaim{}, workflowHistoryPage{}, nil, nil,
+		func(workflowHistoryPage, *cancellationReplay) (replayResult, bool) {
+			return replayResult{scopeIntent: &scopeIntent{route: "open", checkpoint: checkpoint}}, false
+		})
+	if ran := result.ranLocally(); result.err == nil || len(ran.prefix) != 1 || ran.prefix[0].Type != localActivityCommand {
+		t.Fatalf("ran = %+v, error = %v", ran, result.err)
 	}
 }
 
