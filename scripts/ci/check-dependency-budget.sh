@@ -12,10 +12,12 @@ cd "${1:-.}"
 module="$(go list -m)"
 status=0
 
-# Core packages: the root package and both layers of the payload codec.
+# Core packages: the root package, both layers of the payload codec, and the
+# check of its limits.
 core_dirs=(.)
 [[ -d avro ]] && core_dirs+=(./avro)
 [[ -d payload ]] && core_dirs+=(./payload)
+[[ -d internal/framelimit ]] && core_dirs+=(./internal/framelimit)
 
 core_paths=()
 for dir in "${core_dirs[@]}"; do
