@@ -4,6 +4,21 @@ All notable changes to the Durable Workflow Go SDK are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **A query and an update validation read the run's history like a workflow task**
+  ([server#2345](https://github.com/durable-workflow/server/issues/2345)): page by page, however large the history is.
+  With `StickyExecution`, a worker that still has the run reads only the events after the ones that it has.
+
+### Fixed
+
+- **A workflow task goes on if its run gets a new event while the worker reads the history's pages.** Before, the task
+  failed and the Server sent it again. If events kept arriving, the run stood still until a pause came.
+- **A worker that can't replay a run for an update's validator reports it at once.** Before, it only wrote a log line,
+  and the caller waited until the time was over.
+
 ## [workflowtest 1.19.26] - 2026-12-31
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.26,

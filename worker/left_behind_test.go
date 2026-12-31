@@ -172,16 +172,16 @@ func observeLeftBehind(t *testing.T, registry *Registry, bundle exportedHistoryB
 		t.Fatal(err)
 	}
 	r := Registration{workflows: declared.WorkflowHandlers, updates: declared.UpdateHandlers}
-	task := workflowObservation{
+	task := queryClaim{workflowObservation: workflowObservation{
 		WorkflowID: bundle.Workflow.InstanceID, Run: bundle.Workflow.RunID, Workflow: bundle.Workflow.Type,
 		Codec: bundle.Payloads.Codec, WorkflowArguments: arguments, History: history, LastSequence: events,
 		Clock: replayClock{Schema: "durable-workflow.worker-replay-clock/v1", Source: "run_started_at", RunID: bundle.Workflow.RunID, Start: bundle.Workflow.StartedAt},
-	}
-	handler, err := r.observedWorkflow(&task)
+	}}
+	handler, err := r.observedWorkflow(t.Context(), &task)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err, _ = r.replayObservation(t.Context(), &task, handler)
+	_, err, _ = r.replayObservation(t.Context(), &task.workflowObservation, handler)
 	return err
 }
 

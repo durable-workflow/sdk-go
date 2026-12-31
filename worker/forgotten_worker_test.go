@@ -111,15 +111,15 @@ func (runtime *forgetfulRuntime) ServeHTTP(w http.ResponseWriter, request *http.
 		answer(200, string(claim))
 	case path == "/worker/workflow-tasks/poll" && runtime.forgetAt != "" && !runtime.offered:
 		runtime.offered = true
-		token := ""
+		token, last := "", 2
 		if runtime.forgetAt == "history" {
-			token = "more"
+			token, last = "more", 3
 		}
 		claim, _ := json.Marshal(map[string]any{"task": map[string]any{
 			"task_id": "task-1", "task_kind": "workflow", "workflow_task_attempt": 1, "workflow_type": "order",
 			"workflow_id": "order-1", "run_id": "run-1", "lease_owner": "owner", "lease_expires_at": time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano),
 			"payload_codec": "avro", "arguments": runtime.arguments, "next_history_page_token": token,
-			"last_history_sequence": 2, "replay_clock": map[string]any{"schema": "durable-workflow.worker-replay-clock/v1", "source": "run_started_at", "workflow_run_id": "run-1", "started_at": "2026-12-02T12:00:00Z"},
+			"last_history_sequence": last, "replay_clock": map[string]any{"schema": "durable-workflow.worker-replay-clock/v1", "source": "run_started_at", "workflow_run_id": "run-1", "started_at": "2026-12-02T12:00:00Z"},
 			"history_events": []any{map[string]any{"sequence": 1, "event_type": "StartAccepted"}, map[string]any{"sequence": 2, "event_type": "WorkflowStarted"}},
 		}})
 		answer(200, string(claim))

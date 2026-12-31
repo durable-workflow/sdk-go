@@ -36,6 +36,21 @@ type updateValidationClaim struct {
 	Namespace string                     `json:"namespace"`
 }
 
+func (task *updateValidationClaim) observation() *workflowObservation {
+	return &task.workflowObservation
+}
+
+func (task *updateValidationClaim) path() string {
+	return updateValidationPath + "/" + url.PathEscape(task.ID)
+}
+
+func (task *updateValidationClaim) historyRequest(token *string) any {
+	return struct {
+		updateValidationFence
+		Token *string `json:"next_history_page_token"`
+	}{task.updateValidationFence, token}
+}
+
 type updateValidationFailure struct {
 	Message         string `json:"message"`
 	Reason          string `json:"reason,omitempty"`
@@ -120,8 +135,17 @@ func (r *Registration) runOneUpdateValidation(pollContext, taskParent context.Co
 			ChangeID: patch.changeID, RecordedVersion: &patch.version}
 		return true, r.reportUpdateValidation(ctx, task, failure, "released")
 	}
-	if fault != nil {
+	var unread *payloadReferenceReadError
+	if errors.As(fault, &unread) {
+		// Another attempt may read it.
 		return true, fault
+	}
+	if fault != nil {
+		failure := failedProtectedUpdate()
+		if task.Protected == nil {
+			failure.Message = boundedHandlerText("Go could not validate the update: "+validationFaultText(fault), 4096)
+		}
+		return true, errors.Join(fault, r.reportUpdateValidation(ctx, task, failure, "failed"))
 	}
 	return true, r.reportUpdateValidation(ctx, task, verdict, validationOutcome(verdict))
 }
@@ -133,7 +157,7 @@ func (r *Registration) executeUpdateValidation(ctx context.Context, task *update
 		if err != nil || failure != nil || !ok {
 			return failure, err, false
 		}
-		workflowHandler, err := r.observedWorkflow(&task.workflowObservation)
+		workflowHandler, err := r.observedWorkflow(ctx, task)
 		if err != nil {
 			return nil, err, false
 		}
@@ -142,7 +166,7 @@ func (r *Registration) executeUpdateValidation(ctx context.Context, task *update
 	if !ok {
 		return nil, errors.New("Go update validator is not registered"), false
 	}
-	workflowHandler, err := r.observedWorkflow(&task.workflowObservation)
+	workflowHandler, err := r.observedWorkflow(ctx, task)
 	if err != nil {
 		return nil, err, false
 	}
@@ -213,6 +237,16 @@ func (r *Registration) executeUpdateValidator(ctx context.Context, task *updateV
 	}
 }
 
+// validationFaultText tells the caller what the worker's log says when the
+// workflow's code no longer fits the history, as for a query.
+func validationFaultText(fault error) string {
+	var shape *ShapeMismatch
+	if errors.As(fault, &shape) {
+		return failureText(fault)
+	}
+	return "the worker could not replay the workflow's history or run the validator"
+}
+
 func validationOutcome(failure *updateValidationFailure) string {
 	if failure == nil {
 		return "approved"
@@ -242,7 +276,7 @@ func (r *Registration) reportUpdateValidation(ctx context.Context, task *updateV
 	if failure != nil {
 		action = "reject"
 	}
-	path := updateValidationPath + "/" + url.PathEscape(task.ID) + "/" + action
+	path := task.path() + "/" + action
 	if err := r.http.Request(ctx, operation, http.MethodPost, path, protocolHeader, workflowTurnsProtocol, request, &receipt); err != nil {
 		return err
 	}

@@ -41,6 +41,7 @@ func TestMetricRouteTemplatesContainNoRequestValues(t *testing.T) {
 		{"/api/worker/query-tasks/poll", "/worker/query-tasks/poll"},
 		{"/api/worker/query-tasks/task-alpha/complete", "/worker/query-tasks/{task_id}/complete"},
 		{"/api/worker/query-tasks/task-alpha/fail", "/worker/query-tasks/{task_id}/fail"},
+		{"/api/worker/query-tasks/task-alpha/history", "/worker/query-tasks/{task_id}/history"},
 		{"/api/worker/activity-tasks/poll", "/worker/activity-tasks/poll"},
 		{"/api/worker/activity-tasks/task-alpha/complete", "/worker/activity-tasks/{task_id}/complete"},
 		{"/api/worker/activity-tasks/task-alpha/fail", "/worker/activity-tasks/{task_id}/fail"},
