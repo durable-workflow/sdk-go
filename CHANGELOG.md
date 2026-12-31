@@ -4,6 +4,16 @@ All notable changes to the Durable Workflow Go SDK are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [workflowtest 1.19.26] - 2026-12-31
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.19.26,
+tagged `workflowtest/v1.19.26`.
+
+### Changed
+
+- `StartDevServer` runs CLI 2.49.0 with Server 3.83.0 (was CLI 2.48.0 with Server 3.82.0).
+- It requires Go SDK v1.31.0.
+
 ## [1.31.0] - 2026-12-31
 
 **This release needs Durable Workflow Server 3.83.0 or later.** Stop the workers, update the Server, then start the
