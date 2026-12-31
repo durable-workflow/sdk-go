@@ -191,6 +191,8 @@ type localActivities struct {
 	path         string
 	// request is the run's cancellation that arrived during this claim.
 	request json.RawMessage
+	// asked is when renewIfDue last renewed the lease.
+	asked time.Time
 }
 
 type localOutcome struct {
@@ -234,6 +236,22 @@ func (local *localActivities) renew() error {
 		return errors.Join(errLocalClaimLost, errWorkflowLeaseExpired)
 	}
 	return nil
+}
+
+// renewIfDue renews the lease before and after a local activity, but at most
+// once a second: many short activities don't cost two requests each. After a
+// long one it always asks, so that no other starts on a lost claim or in a
+// cancelled run.
+func (local *localActivities) renewIfDue() error {
+	if local.ctx.Err() != nil {
+		return errLocalClaimLost
+	}
+	now := time.Now()
+	if !local.asked.IsZero() && now.Sub(local.asked) < localLeaseRenewal {
+		return nil
+	}
+	local.asked = now
+	return local.renew()
 }
 
 // localAttemptID identifies an attempt the same way across a worker's
@@ -292,7 +310,7 @@ func (local *localActivities) run(name, arguments string, options workflowcontex
 	budget := r.payloadLimits.completion() / 2
 	used, room := 0, budget
 	for number := 1; ; number++ {
-		if err := local.renew(); err != nil {
+		if err := local.renewIfDue(); err != nil {
 			return localOutcome{}, err
 		}
 		if local.request != nil {
@@ -340,7 +358,7 @@ func (local *localActivities) run(name, arguments string, options workflowcontex
 				command.Attempts = append(command.Attempts, report)
 				command.Outcome = "completed"
 				command.Result = &avroEnvelope{Codec: "avro", Blob: base64.StdEncoding.EncodeToString(result)}
-				return localOutcome{command: command, result: value}, local.renew()
+				return localOutcome{command: command, result: value}, local.renewIfDue()
 			}
 			failed = &dw.ApplicationError{Type: "ActivityCodecError", Message: err.Error(), NonRetryable: true}
 		}
@@ -386,7 +404,7 @@ func (local *localActivities) run(name, arguments string, options workflowcontex
 			}
 			activityErr.Cause = cause
 		}
-		return localOutcome{command: command, failure: activityErr}, local.renew()
+		return localOutcome{command: command, failure: activityErr}, local.renewIfDue()
 	}
 }
 
