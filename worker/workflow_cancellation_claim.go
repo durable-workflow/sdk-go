@@ -192,15 +192,19 @@ func (r *Registration) refreshCancellationHistory(ctx context.Context, path stri
 	if cursor == "" {
 		return workflowHistoryPage{}, errors.New("workflow cancellation history has no refresh cursor")
 	}
-	// The delivery added events, so the first page says where the history ends now.
+	// The delivery added events, so the first page says where the history ends
+	// now. Without logical turns, a later page may name a later end, because
+	// the run goes on meanwhile. The read stops at the first one.
 	refreshed := claim.history(path, stickyKey{})
 	refreshed.last = 0
 	refreshed.fits = func(page workflowHistoryResponse) bool {
-		if page.LastSequence != nil && refreshed.last == 0 {
+		if page.TaskID != claim.TaskID || page.Attempt != claim.Attempt || page.LastSequence == nil {
+			return false
+		}
+		if refreshed.last == 0 {
 			refreshed.last = *page.LastSequence
 		}
-		return page.TaskID == claim.TaskID && page.Attempt == claim.Attempt &&
-			page.LastSequence != nil && *page.LastSequence == refreshed.last
+		return *page.LastSequence == refreshed.last || claim.Turn == nil && *page.LastSequence > refreshed.last
 	}
 	first, err := r.readHistoryPage(ctx, refreshed, cursor)
 	if err != nil {

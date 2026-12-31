@@ -175,3 +175,48 @@ func TestQueriesAndValidationsReadTheirHistoryByPages(t *testing.T) {
 		}
 	}
 }
+
+func TestARefreshKeepsTheEndOfItsFirstPageInABusyRun(t *testing.T) {
+	// Every page names the run's current end, and events arrive between two pages.
+	claim := newWorkflowClaimFixture(t)
+	start := claim.Clock.Start
+	events := []historyEvent{claim.Events[0], claim.Events[1],
+		timerEvent(3, "TimerScheduled", 1, "timer-1", 1, start), timerEvent(4, "TimerFired", 1, "timer-1", 1, start.Add(time.Second)),
+		timerEvent(5, "TimerScheduled", 2, "timer-2", 1, start.Add(time.Second))}
+	for _, test := range []struct {
+		name string
+		ends [2]int
+		want int
+		bad  string
+	}{
+		{"nothing arrives", [2]int{4, 4}, 4, ""},
+		{"an event arrives", [2]int{4, 5}, 4, ""},
+		{"an earlier end", [2]int{5, 4}, 0, "changed the claim snapshot"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			worker := newWorkflowTaskHTTPWorker(t, func(workflow.Context, durableworkflow.Unit) (string, error) { return "", nil },
+				func(w http.ResponseWriter, r *http.Request) {
+					var request struct {
+						Token string `json:"next_history_page_token"`
+					}
+					_ = json.NewDecoder(r.Body).Decode(&request)
+					page := map[string]any{"task_id": claim.TaskID, "workflow_task_attempt": claim.Attempt,
+						"last_history_sequence": test.ends[0], "history_events": events[:2], "next_history_page_token": "p2"}
+					if request.Token == "p2" {
+						page["last_history_sequence"], page["history_events"], page["next_history_page_token"] = test.ends[1], events[2:test.ends[1]], nil
+					}
+					_ = json.NewEncoder(w).Encode(page)
+				})
+			history, err := worker.refreshCancellationHistory(t.Context(), workflowFixturePath, &claim, workflowHistoryPage{}, "MA==")
+			if test.bad != "" {
+				if err == nil || !strings.Contains(err.Error(), test.bad) {
+					t.Fatalf("error = %v", err)
+				}
+				return
+			}
+			if err != nil || len(history.Events) != test.want {
+				t.Fatalf("%d events, %v", len(history.Events), err)
+			}
+		})
+	}
+}
