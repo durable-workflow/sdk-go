@@ -68,6 +68,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   same limits, `payload.Codec.DecodeOptions` included. An activity with such a result fails with `ActivityCodecError`. A
   value of the workflow's code fails the workflow task with `payload_encode_failed`, and the run goes on with corrected
   code. A client's call returns the error.
+- **A run that waits for an activity to stop doesn't hold up other runs**
+  ([.github#1056](https://github.com/durable-workflow/.github/issues/1056)). After a scope with a waiting activity was
+  cancelled, the workflow task went on asking until the activity had stopped, and kept one of the worker's slots. Now it
+  ends at once, and the Server wakes the run.
 - **A local activity doesn't run again when its workflow task fails**
   ([.github#1052](https://github.com/durable-workflow/.github/issues/1052)). After a panic, an argument that can't be
   encoded or any other mistake in the workflow, each new try ran the local activities of that task again. Now the worker
