@@ -24,16 +24,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and whether it can be retried may differ.
 - **`worker.ReplayExport` replays a run that continued as new.** It checks that the workflow still does. To compare what the
   next run got, use `worker.ReplayContinuation`.
-- **A search attribute's text is sent as it is, and never without the spaces around it to make it fit.**
+- **The Server alone checks search attributes.** The SDK sends keys and values as they are, also with the spaces around a
+  text. If the Server refuses one, the run waits, names the attribute and the reason under `task_attention`, and goes on
+  with corrected code. Some mistakes used to end the run with an error of the SDK, and others didn't.
 
 ### Fixed
 
 - **A new `AwaitCondition` in an old run is a mismatch, also if the condition already holds.** Replay skipped such a wait
   if history didn't have it, so the changed workflow went on without a word. Put a new wait behind `workflow.Patched`.
-- **A search attribute that the Server can't take gives an error in the workflow.** Before, the Server refused the
-  workflow task on every try. A string has at most 2,048 bytes and a keyword 255; the SDK counted characters, and let a
-  keyword have 2,048 of them. A key begins with a letter and has only letters, digits and `_`; the SDK also let `.`, `:`,
-  `-` and a digit at the beginning through.
 
 ## [1.34.0] - 2026-12-31
 

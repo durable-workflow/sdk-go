@@ -81,19 +81,14 @@ func TestUpsertSearchAttributesSendsTypedValues(t *testing.T) {
 	}
 }
 
-func TestUpsertSearchAttributesRefusesWhatTheServerRefuses(t *testing.T) {
+func TestUpsertSearchAttributesRefusesWhatItCannotSend(t *testing.T) {
 	for name, updates := range map[string][]SearchAttributeUpdate{
-		"none":           nil,
-		"untyped":        {{key: "Stage"}},
-		"integer key":    {SearchAttributeInt("7", 1)},
-		"key with a dot": {SearchAttributeInt("a.b", 1)},
-		"repeated key":   {SearchAttributeInt("A", 1), RemoveSearchAttribute("A")},
-		"infinite":       {SearchAttributeFloat("A", math.Inf(1))},
-		"not a number":   {SearchAttributeFloat("A", math.NaN())},
-		"zero time":      {SearchAttributeDatetime("A", time.Time{})},
-		"invalid UTF-8":  {SearchAttributeKeyword("A", "\xff")},
-		"long string":    {SearchAttributeString("A", strings.Repeat("é", maxAttributeString/2+1))},
-		"long list item": {SearchAttributeKeywordList("A", "ok", strings.Repeat("x", maxAttributeWord+1))},
+		"untyped":       {{key: "Stage"}},
+		"repeated key":  {SearchAttributeInt("A", 1), RemoveSearchAttribute("A")},
+		"infinite":      {SearchAttributeFloat("A", math.Inf(1))},
+		"not a number":  {SearchAttributeFloat("A", math.NaN())},
+		"zero time":     {SearchAttributeDatetime("A", time.Time{})},
+		"invalid UTF-8": {SearchAttributeKeyword("A", "\xff")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var upserts []workflowcontext.MetadataUpsert
@@ -104,26 +99,20 @@ func TestUpsertSearchAttributesRefusesWhatTheServerRefuses(t *testing.T) {
 	}
 }
 
-// The Server counts the bytes of a text, and spaces too.
-func TestSearchAttributeTextsAreSentAsTheyAre(t *testing.T) {
-	text, word := strings.Repeat("é", maxAttributeString/2), " "+strings.Repeat("é", maxAttributeWord/2)
+// The Server says which attributes it takes. The SDK sends all of them as they
+// are, so that a refusal always ends in the same way.
+func TestSearchAttributesAreSentAsTheyAre(t *testing.T) {
+	long := " " + strings.Repeat("é", 2048) + " "
 	var upserts []workflowcontext.MetadataUpsert
 	if err := UpsertSearchAttributes(metadataContext(&upserts),
-		SearchAttributeString("Text", text), SearchAttributeString("Empty", ""),
-		SearchAttributeKeyword("Keyword", word), SearchAttributeKeywordList("List", word, "", " x "),
+		SearchAttributeString("Text", long), SearchAttributeString("Empty", ""),
+		SearchAttributeKeyword("a.b", long), SearchAttributeKeywordList("7", long, "", " x "),
 	); err != nil {
 		t.Fatal(err)
 	}
 	if want := (map[string]any{
-		"Text": text, "Empty": "", "Keyword": word, "List": []any{word, "", " x "},
+		"Text": long, "Empty": "", "a.b": long, "7": []any{long, "", " x "},
 	}); len(upserts) != 1 || !reflect.DeepEqual(upserts[0].Attributes, want) {
 		t.Fatalf("upserts = %v", upserts)
-	}
-	for name, update := range map[string]SearchAttributeUpdate{
-		"text": SearchAttributeString("A", text+" "), "keyword": SearchAttributeKeyword("A", word+" "), "list": SearchAttributeKeywordList("A", "", word+" "),
-	} {
-		if err := UpsertSearchAttributes(metadataContext(&upserts), update); err == nil || len(upserts) != 1 {
-			t.Errorf("%s: one byte too much gives %v", name, err)
-		}
 	}
 }
