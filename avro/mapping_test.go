@@ -572,3 +572,30 @@ func TestUnmarshalReportsFramingErrors(t *testing.T) {
 		t.Fatalf("unmarshal: %#v %v", out, err)
 	}
 }
+
+// An application's nested any values reach the same depth as the codec.
+func TestValueOfCountsOnlyArraysAndMapsAsLevels(t *testing.T) {
+	nested := func(levels int, around func(any) any) any {
+		var value any
+		for range levels {
+			value = around(value)
+		}
+		return value
+	}
+	for name, around := range map[string]func(any) any{
+		"maps":     func(value any) any { return map[string]any{"k": value} },
+		"lists":    func(value any) any { return []any{value} },
+		"pointers": func(value any) any { return &[]any{&value} },
+	} {
+		if _, err := Marshal(nested(MaxDepth, around)); err != nil {
+			t.Errorf("%s: %d levels are refused: %.200v", name, MaxDepth, err)
+		}
+		_, err := Marshal(nested(MaxDepth+1, around))
+		requireCode(t, err, CodeUnsupportedValueType)
+	}
+
+	var itself any
+	itself = &itself
+	_, err := Marshal(itself)
+	requireCode(t, err, CodeUnsupportedValueType)
+}
