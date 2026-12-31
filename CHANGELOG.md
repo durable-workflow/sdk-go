@@ -4,7 +4,7 @@ All notable changes to the Durable Workflow Go SDK are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.31.0] - 2026-12-31
 
 **This release needs Durable Workflow Server 3.83.0 or later.** Stop the workers, update the Server, then start the
 workers with this release. A worker doesn't start with an older Server and says which version it found:
@@ -48,8 +48,11 @@ this SDK needs Durable Workflow Server 3.83.0 or later, and the Server at http:/
     couldn't report the result, so the activity ran again when its lease ended.
   - The heartbeats of a local activity may have 16 MB together. The one that exceeds this returns
     `ErrActivityHeartbeatTooLarge`.
-  - When the finished local activities of a workflow task have more than 2 MB together, the worker records them before
-    the workflow goes on. Before, the Server refused them all, and they ran again.
+  - A local activity can send any number of heartbeats. The Server takes 1,000 for all its attempts, and the 1,001st made
+    it fail for good. Now the newest one then takes the place of the attempt's last one.
+  - When a workflow task has done more than 2 MB that isn't recorded yet, or its steps make more than 1,000 events, the
+    worker records it before the next local activity runs, and goes on in the same task. Before, the Server refused it
+    all, and the local activities ran again. The Server writes at most 5,000 events at once by default.
   - A failure whose details are too large is reported without them, and the log says so.
   - An update whose encoded answer has more than 262,144 bytes fails with the type `UpdateResultTooLarge`, which was
     `GoUpdateResultTooLarge`. Before, the worker allowed 2 MB, which the Server doesn't take, and the run stood still.
@@ -59,10 +62,12 @@ this SDK needs Durable Workflow Server 3.83.0 or later, and the Server at http:/
   - With external payload storage, the arguments of activities and the arguments and result of local activities go there
     too. In a scope or in `Parallel`, those of a local activity still have to fit inline. A side effect may have more than
     2 MB with storage.
-  - A local activity doesn't run if its arguments are too large.
+  - A local activity doesn't run if its arguments are too large. If they have to go to the storage, they are stored
+    before its code runs.
 - **If a payload can't be stored, everything that fits inline goes inline.** Before, a payload over the namespace's
   threshold waited for the storage, and a local activity in the same workflow task ran again and again meanwhile. If all
-  payloads of a request fit inline, storing them may take 5 seconds.
+  payloads of a request fit inline, storing them may take 5 seconds. What ran before a larger payload is recorded without
+  it, and no local activity starts until it is stored.
 - **Storage that is set up or comes back while a worker runs is used at once.** The worker read the namespace's policy only
   when it started. Now it reads it again before it refuses a value.
 - **A worker reads history pages of up to 128 MB.** With 16 MB, it couldn't go on with a run whose history had several
@@ -4115,7 +4120,8 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.30.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.31.0...HEAD
+[1.31.0]: https://github.com/durable-workflow/sdk-go/compare/v1.30.0...v1.31.0
 [1.30.0]: https://github.com/durable-workflow/sdk-go/compare/v1.29.0...v1.30.0
 [1.29.0]: https://github.com/durable-workflow/sdk-go/compare/v1.28.1...v1.29.0
 [1.28.1]: https://github.com/durable-workflow/sdk-go/compare/v1.28.0...v1.28.1

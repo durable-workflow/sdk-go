@@ -77,7 +77,7 @@ func (r *Registration) checkCommandValues(command *workflowCommand) error {
 		}
 	}
 	for _, value := range values {
-		if value == nil {
+		if value == nil || len(value.External) != 0 {
 			continue
 		}
 		if err := framelimit.CheckBlob(r.payloadCodec.DecodeOptions, value.Blob); err != nil {
@@ -107,10 +107,7 @@ func (r *Registration) leaveOutHeartbeatDetails() {
 // storage with references, and refuses those that are too large. Some
 // requests take every value inline.
 func (r *Registration) storeWorkflowPayloads(ctx context.Context, claim *workflowClaim, commands []workflowCommand, inline bool) error {
-	store := payloadStore{r: r, attrs: (&claimedTask{workflow: claim}).attrs(), upload: func(ctx context.Context, capability transport.ExternalPayloadTransport, blob string) (json.RawMessage, error) {
-		_, reference, err := r.http.UploadExternalPayload(ctx, capability, blob)
-		return reference, err
-	}}
+	store := r.workflowPayloadStore(claim)
 	type value struct {
 		part     string
 		envelope **avroEnvelope
@@ -145,6 +142,13 @@ func (r *Registration) storeWorkflowPayloads(ctx context.Context, claim *workflo
 		*value.envelope = &placed
 	}
 	return nil
+}
+
+func (r *Registration) workflowPayloadStore(claim *workflowClaim) payloadStore {
+	return payloadStore{r: r, attrs: (&claimedTask{workflow: claim}).attrs(), upload: func(ctx context.Context, capability transport.ExternalPayloadTransport, blob string) (json.RawMessage, error) {
+		_, reference, err := r.http.UploadExternalPayload(ctx, capability, blob)
+		return reference, err
+	}}
 }
 
 // storesValuesOf reports whether the Server takes the arguments and the
