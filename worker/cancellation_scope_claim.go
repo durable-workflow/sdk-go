@@ -338,9 +338,22 @@ func checkpointID(claim *workflowClaim, start int, commands []workflowCommand) (
 // local activity, which a new claim would run again, so it is repeated like a
 // report. Native knows a repeated checkpoint by its ID.
 func (r *Registration) checkpoint(ctx context.Context, claim *workflowClaim, operation, route string, body, receipt any) error {
-	return r.deliverReport(ctx, operation, (&claimedTask{workflow: claim}).attrs(), func(ctx context.Context, _ bool) error {
+	err := r.deliverReport(ctx, operation, (&claimedTask{workflow: claim}).attrs(), func(ctx context.Context, _ bool) error {
 		return r.http.Request(ctx, operation, http.MethodPost, route, protocolHeader, protocolVersion, body, receipt)
 	})
+	var refusal *transport.Error
+	if !errors.As(err, &refusal) || refusal.StatusCode != http.StatusRequestEntityTooLarge {
+		return err
+	}
+	frame, invalid := json.Marshal(body)
+	if invalid != nil {
+		return err
+	}
+	fault := &workflowPayloadTooLarge{part: "the request to " + operation, bytes: len(frame), limit: r.payloadLimits.payload()}
+	if fault.bytes > r.payloadLimits.completion() {
+		fault.limit = r.payloadLimits.completion()
+	}
+	return fault
 }
 
 func (r *Registration) checkpointScopePrefix(ctx context.Context, path string, claim *workflowClaim, history workflowHistoryPage,

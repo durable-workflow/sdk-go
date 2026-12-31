@@ -16,7 +16,6 @@ import (
 const queryTaskPath = "/api/worker/query-tasks"
 
 var errQuerySlotRetired = errors.New("query execution slot is retired")
-var errQueryResultTooLarge = errors.New("query result exceeds payload limit")
 
 type queryFailure struct {
 	Type    string `json:"type"`
@@ -257,40 +256,41 @@ func (r *Registration) reportQuery(ctx context.Context, task *queryClaim, result
 	if fault == nil {
 		err := r.completeQuery(ctx, task, request, result)
 		var refusal *transport.Error
-		if !errors.Is(err, errQueryResultTooLarge) &&
-			(!errors.As(err, &refusal) || refusal.StatusCode != http.StatusRequestEntityTooLarge) {
+		var oversized *workflowPayloadTooLarge
+		message := "Go query result exceeds the Server limit"
+		if errors.As(err, &oversized) {
+			message = oversized.Error()
+		} else if !errors.As(err, &refusal) || refusal.StatusCode != http.StatusRequestEntityTooLarge {
 			return err
 		}
-		fault = newQueryFailure("query_result_exceeds_budget", "Go query result exceeds the Server limit", err)
+		fault = newQueryFailure("query_result_exceeds_budget", message, err)
 	}
 	request.Failure = fault
 	return errors.Join(fault, r.sendQueryReport(ctx, task, "fail", "failed", request))
 }
 
 func (r *Registration) completeQuery(ctx context.Context, task *queryClaim, request queryReport, result []byte) error {
-	limit := r.payloadLimits.payload()
-	protected := r.payloadCodec.Protector != nil
-	if !protected && base64.StdEncoding.EncodedLen(len(result)) > limit {
-		return errQueryResultTooLarge
+	limit := min(r.payloadLimits.payload(), maxAnswerBytes)
+	tooLarge := func(bytes int) error {
+		return &workflowPayloadTooLarge{part: "the query's result", bytes: bytes, limit: limit}
 	}
 	request.Result = &avroEnvelope{Codec: "avro", Blob: base64.StdEncoding.EncodeToString(result)}
-	if protected {
-		envelope, err := r.commitPayload(payload.QueryResult, request.Result)
-		var oversized *workflowPayloadTooLarge
-		if errors.As(err, &oversized) {
-			return errQueryResultTooLarge
-		}
+	if r.payloadCodec.Protector != nil {
+		envelope, err := r.sealPayload(payload.QueryResult, request.Result)
 		if err != nil {
 			return err
 		}
 		request.Result = envelope
 	}
+	if size := len(request.Result.Blob); size > limit {
+		return tooLarge(size)
+	}
 	body, err := json.Marshal(request)
 	if err != nil {
 		return err
 	}
-	if len(body) > limit {
-		return errQueryResultTooLarge
+	if limit = r.payloadLimits.payload(); len(body) > limit {
+		return tooLarge(len(body))
 	}
 	return r.sendQueryReport(ctx, task, "complete", "completed", json.RawMessage(body))
 }

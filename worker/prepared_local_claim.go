@@ -626,6 +626,15 @@ func (s *preparedSupervisor) recordOutcome(attempt *preparedAttempt) {
 		}
 		return
 	}
+	if errors.As(err, &refusal) && refusal.StatusCode == http.StatusRequestEntityTooLarge && attempt.report["outcome"] == "completed" {
+		// flush records the failure in its turn. The Server takes no
+		// reference here, so storage wouldn't help.
+		size := len(attempt.report["result"].(avroEnvelope).Blob)
+		attempt.report = localReport(s.r.logger, nil, activityResultTooLarge(&workflowPayloadTooLarge{
+			part: "the activity's result", bytes: size, limit: s.r.payloadLimits.payload(),
+		}, ""), s.r.payloadCodec.DecodeOptions)
+		return
+	}
 	if err != nil {
 		// The outcome may be recorded. The next claim recovers the attempt.
 		s.err = errors.Join(errLocalClaimLost, err)

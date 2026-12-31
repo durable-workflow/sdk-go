@@ -46,7 +46,7 @@ const maxHeartbeatLevels = 16
 
 func heartbeatTooLarge(maxBytes int) error {
 	return &durableworkflow.ApplicationError{
-		Type: "ActivityHeartbeatTooLarge", Message: fmt.Sprintf("%v of %d bytes", ErrActivityHeartbeatTooLarge, maxBytes),
+		Type: "ActivityCodecError", Message: fmt.Sprintf("%v of %d bytes", ErrActivityHeartbeatTooLarge, maxBytes),
 		NonRetryable: true, Cause: ErrActivityHeartbeatTooLarge,
 	}
 }

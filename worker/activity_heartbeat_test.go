@@ -33,7 +33,7 @@ func TestActivityHeartbeatRecordsProgressAndRefreshesTheLease(t *testing.T) {
 		if err := RecordActivityHeartbeat(ctx, ActivityProgress{Message: escaped}); !errors.Is(err, ErrActivityHeartbeatTooLarge) ||
 			!strings.Contains(err.Error(), "256 bytes") {
 			t.Errorf("oversized encoded heartbeat = %v", err)
-		} else if report, _, _ := classifyActivityFailure(slog.Default(), avro.DecodeOptions{}, err); report.Type != "ActivityHeartbeatTooLarge" || !report.NonRetryable {
+		} else if report, _, _ := classifyActivityFailure(slog.Default(), avro.DecodeOptions{}, err); report.Type != "ActivityCodecError" || !report.NonRetryable {
 			t.Errorf("an activity that returns it reports %+v", report)
 		}
 		current, total := 0.0, 8.0
