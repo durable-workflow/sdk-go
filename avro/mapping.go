@@ -105,10 +105,17 @@ func valueOf(rv reflect.Value, path string, depth int) (Value, error) {
 	case reflect.Struct:
 		return structOf(rv, path, depth)
 	case reflect.Pointer, reflect.Interface:
-		if rv.IsNil() {
-			return Null(), nil
+		// These add no level to the Value. Only a pointer to itself has this many in a row.
+		for range MaxDepth {
+			if rv.IsNil() {
+				return Null(), nil
+			}
+			rv = rv.Elem()
+			if kind := rv.Kind(); kind != reflect.Pointer && kind != reflect.Interface {
+				return valueOf(rv, path, depth)
+			}
 		}
-		return valueOf(rv.Elem(), path, depth+1)
+		return Value{}, newError(CodeUnsupportedValueType, path, "more than %d pointers in a row", MaxDepth)
 	default:
 		return Value{}, newError(CodeUnsupportedValueType, path, "%s has no Avro Value mapping", t)
 	}

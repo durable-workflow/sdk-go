@@ -4,6 +4,14 @@ All notable changes to the Durable Workflow Go SDK are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Values with 1,024 nested arrays and maps can be encoded, also as `map[string]any` and `[]any`.** Before, each `any`
+  and each pointer around a value counted as a level too, so such values ended at 512, and a workflow task with a deeper
+  one failed.
+
 ## [1.32.0] - 2026-12-31
 
 ### Changed
