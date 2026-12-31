@@ -1,7 +1,6 @@
 package worker
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -402,12 +401,6 @@ type preparedHeartbeats struct {
 func (beats *preparedHeartbeats) record(ctx context.Context, progress ActivityProgress) error {
 	if len(progress.Details) > beats.maxBytes || len(progress.Message) > beats.maxBytes || len(progress.Unit) > beats.maxBytes {
 		return fmt.Errorf("%w of %d bytes", ErrActivityHeartbeatTooLarge, beats.maxBytes)
-	}
-	if len(progress.Details) > 0 {
-		details := bytes.TrimSpace(progress.Details)
-		if !json.Valid(details) || (details[0] != '{' && details[0] != '[') {
-			return errors.New("activity heartbeat details must be a JSON object or array")
-		}
 	}
 	body := struct {
 		workflowFence

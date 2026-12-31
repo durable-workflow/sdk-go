@@ -6,10 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"time"
+	"unicode/utf8"
 
+	durableworkflow "go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/transport"
 )
 
@@ -60,6 +65,9 @@ type activityHeartbeatRequest struct {
 
 // RecordActivityHeartbeat sends progress using the current attempt's fence.
 // Pass the context from an activity callback or a context derived from it.
+// Progress that can't be encoded, such as invalid JSON or a Current of NaN, is
+// returned as an ActivityCodecError before anything is sent. An activity that
+// returns that error fails without another attempt.
 // It waits for the Server's response. A heartbeat can refresh the task lease
 // and heartbeat timeout while the attempt's execution deadline stays fixed.
 // The encoded request is limited to the Server's payload size, or 2 MiB
@@ -68,6 +76,9 @@ func RecordActivityHeartbeat(ctx context.Context, progress ActivityProgress) err
 	heartbeats, ok := ctx.Value(activityHeartbeatKey{}).(activityHeartbeats)
 	if !ok {
 		return ErrActivityHeartbeatUnavailable
+	}
+	if err := progress.check(); err != nil {
+		return err
 	}
 	if heartbeats.local != nil {
 		return heartbeats.local.record(progress)
@@ -101,15 +112,54 @@ func RecordActivityHeartbeat(ctx context.Context, progress ActivityProgress) err
 	}
 }
 
+// check refuses progress that the next attempt couldn't read as it is: Details
+// have the limits of a payload. Another attempt would only fail in the same way.
+func (progress ActivityProgress) check() error {
+	refuse := func(problem string) error {
+		return &durableworkflow.ApplicationError{
+			Type: "ActivityCodecError", Message: "the activity's heartbeat can't be encoded: " + problem, NonRetryable: true,
+		}
+	}
+	for name, number := range map[string]*float64{"Current": progress.Current, "Total": progress.Total} {
+		if number != nil && (math.IsNaN(*number) || math.IsInf(*number, 0)) {
+			return refuse(name + " must be finite")
+		}
+	}
+	if len(progress.Details) == 0 {
+		return nil
+	}
+	details := bytes.TrimSpace(progress.Details)
+	if !json.Valid(details) || !utf8.Valid(details) || (details[0] != '{' && details[0] != '[') {
+		return refuse("Details must be a JSON object or array")
+	}
+	tokens := json.NewDecoder(bytes.NewReader(details))
+	tokens.UseNumber()
+	for values, depth := 0, 0; ; {
+		token, err := tokens.Token()
+		switch {
+		case errors.Is(err, io.EOF):
+			return nil
+		case err != nil:
+			return refuse(err.Error())
+		case token == json.Delim(']') || token == json.Delim('}'):
+			depth--
+			continue
+		case token == json.Delim('[') || token == json.Delim('{'):
+			depth++
+		}
+		values++ // map keys count too
+		if depth > avro.MaxDepth {
+			return refuse(fmt.Sprintf("Details are nested more than %d levels deep", avro.MaxDepth))
+		}
+		if values > avro.DefaultMaxValues {
+			return refuse(fmt.Sprintf("Details hold more than %d values", avro.DefaultMaxValues))
+		}
+	}
+}
+
 func encodeActivityHeartbeat(fence activityFence, progress ActivityProgress, maxBytes int) ([]byte, error) {
 	if len(progress.Details) > maxBytes || len(progress.Message) > maxBytes || len(progress.Unit) > maxBytes {
 		return nil, fmt.Errorf("%w of %d bytes", ErrActivityHeartbeatTooLarge, maxBytes)
-	}
-	if len(progress.Details) > 0 {
-		details := bytes.TrimSpace(progress.Details)
-		if !json.Valid(details) || (details[0] != '{' && details[0] != '[') {
-			return nil, errors.New("activity heartbeat details must be a JSON object or array")
-		}
 	}
 	body, err := json.Marshal(struct {
 		activityFence

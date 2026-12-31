@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -159,5 +160,31 @@ func TestActivityHeartbeatStopCompletesTheCanonicalAcknowledgement(t *testing.T)
 	defer cancel()
 	if worked, err := registration.RunOneActivity(ctx); !worked || err != nil || !acknowledged.Load() {
 		t.Fatalf("worked=%t, err=%v, acknowledged=%t", worked, err, acknowledged.Load())
+	}
+}
+
+func TestActivityHeartbeatRefusesWhatTheNextAttemptCouldNotRead(t *testing.T) {
+	nested := func(levels int) json.RawMessage {
+		return json.RawMessage(strings.Repeat(`{"in":[`, levels/2) + strings.Repeat("]}", levels/2))
+	}
+	number, notANumber, infinite := 1.5, math.NaN(), math.Inf(1)
+	nulls := func(count int) json.RawMessage { return json.RawMessage("[" + strings.Repeat("0,", count-1) + "0]") }
+	for name, progress := range map[string]ActivityProgress{
+		"nothing": {}, "progress": {Current: &number, Details: json.RawMessage(` {"cursor":[1,null,"a"]} `)},
+		"1,024 levels": {Details: nested(1024)}, "1,048,576 values": {Details: nulls(1<<20 - 1)},
+	} {
+		if err := progress.check(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, progress := range map[string]ActivityProgress{
+		"NaN": {Current: &notANumber}, "infinite": {Total: &infinite},
+		"a scalar": {Details: json.RawMessage(`1`)}, "no JSON": {Details: json.RawMessage(`{"cursor":NaN}`)}, "no UTF-8": {Details: json.RawMessage("[\"\xff\"]")}, "only spaces": {Details: json.RawMessage(" ")},
+		"1,026 levels": {Details: nested(1026)}, "1,048,577 values": {Details: nulls(1 << 20)},
+	} {
+		var refused *durableworkflow.ApplicationError
+		if err := progress.check(); !errors.As(err, &refused) || refused.Type != "ActivityCodecError" || !refused.NonRetryable {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }

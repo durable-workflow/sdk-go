@@ -1,7 +1,6 @@
 package worker
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -98,12 +97,6 @@ type localHeartbeats struct {
 }
 
 func (beats *localHeartbeats) record(progress ActivityProgress) error {
-	if len(progress.Details) > 0 {
-		details := bytes.TrimSpace(progress.Details)
-		if !json.Valid(details) || (details[0] != '{' && details[0] != '[') {
-			return errors.New("activity heartbeat details must be a JSON object or array")
-		}
-	}
 	details, err := json.Marshal(progress)
 	if err != nil {
 		return err
