@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A workflow task goes on if its run gets a new event while the worker reads the history's pages.** Before, the task
   failed and the Server sent it again. If events kept arriving, the run stood still until a pause came.
+  The same goes for the history that the worker reads again after a checkpoint or a cancellation in the middle of a
+  task.
 - **A worker that can't replay a run for an update's validator reports it at once.** Before, it only wrote a log line,
   and the caller waited until the time was over.
 - The request metrics name the routes of update validations. Before, they counted as `unknown`.
