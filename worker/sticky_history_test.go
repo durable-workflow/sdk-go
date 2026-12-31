@@ -676,7 +676,7 @@ func TestStickyFallbackReadsFromTheFirstEventUnderTheClaim(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(page)
 		})
 	claim.LastSequence = 4
-	history, err := worker.loadFullWorkflowHistory(t.Context(), workflowFixturePath, &claim)
+	history, err := worker.readHistory(t.Context(), claim.history(workflowFixturePath, stickyKey{}), workflowHistoryPage{}, nil)
 	if err != nil || len(history.Events) != 4 || history.Events[3].Sequence != 4 {
 		t.Fatalf("history = %+v, %v", history.Events, err)
 	}
@@ -684,7 +684,7 @@ func TestStickyFallbackReadsFromTheFirstEventUnderTheClaim(t *testing.T) {
 		t.Fatalf("history reads = %v", reads)
 	}
 	claim.Attempt++
-	if _, err := worker.loadFullWorkflowHistory(t.Context(), workflowFixturePath, &claim); err == nil ||
+	if _, err := worker.readHistory(t.Context(), claim.history(workflowFixturePath, stickyKey{}), workflowHistoryPage{}, nil); err == nil ||
 		!strings.Contains(err.Error(), "changed the claim snapshot") {
 		t.Fatalf("a page of another attempt: %v", err)
 	}

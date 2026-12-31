@@ -29,12 +29,6 @@ type workflowFence struct {
 	Attempt    int    `json:"workflow_task_attempt"`
 }
 
-type workflowHistoryPage struct {
-	workflowTurnProjection
-	Events []historyEvent `json:"history_events"`
-	Next   string         `json:"next_history_page_token"`
-}
-
 type replayClock struct {
 	Schema string    `json:"schema"`
 	Source string    `json:"source"`
@@ -413,84 +407,6 @@ func (r *Registration) claimReplayOptions(claim *workflowClaim, history workflow
 
 func (r *Registration) fetchExternalPayload(ctx context.Context, ref transport.ExternalPayloadReference) ([]byte, error) {
 	return r.http.FetchExternalPayload(ctx, r.externalPayload, ref)
-}
-
-type workflowHistoryResponse struct {
-	workflowHistoryPage
-	TaskID       string `json:"task_id"`
-	Attempt      int    `json:"workflow_task_attempt"`
-	LastSequence *int   `json:"last_history_sequence"`
-}
-
-// fetchWorkflowHistoryPage reads one page of the claim's history. An empty
-// cursor is sent as null, which Native reads from the first event under the
-// claim's own snapshot.
-func (r *Registration) fetchWorkflowHistoryPage(ctx context.Context, path string, fence workflowFence, cursor string) (workflowHistoryResponse, error) {
-	request := struct {
-		workflowFence
-		Token *string `json:"next_history_page_token"`
-	}{workflowFence: fence}
-	if cursor != "" {
-		request.Token = &cursor
-	}
-	var page workflowHistoryResponse
-	err := r.http.Request(ctx, "get workflow history page", http.MethodPost, path+"/history", protocolHeader, workflowTurnsProtocol, request, &page)
-	return page, err
-}
-
-func (r *Registration) loadWorkflowHistory(ctx context.Context, path string, claim *workflowClaim) (workflowHistoryPage, error) {
-	return r.continueWorkflowHistory(ctx, path, claim, workflowHistoryPage{})
-}
-
-// continueWorkflowHistory appends the claim's history pages to history: none
-// for a full claim, or the cached prefix for a sticky suffix.
-func (r *Registration) continueWorkflowHistory(ctx context.Context, path string, claim *workflowClaim, history workflowHistoryPage) (workflowHistoryPage, error) {
-	if err := history.appendPage(claim.workflowHistoryPage, claim); err != nil {
-		return workflowHistoryPage{}, err
-	}
-	for next := claim.Next; next != ""; {
-		page, err := r.fetchWorkflowHistoryPage(ctx, path, claim.workflowFence, next)
-		if err != nil {
-			return workflowHistoryPage{}, err
-		}
-		if claim.Turn != nil && (page.TaskID != claim.TaskID || page.Attempt != claim.Attempt ||
-			page.LastSequence == nil || *page.LastSequence != claim.LastSequence) {
-			return workflowHistoryPage{}, errors.New("workflow history page changed the claim snapshot")
-		}
-		if len(page.Events)+len(page.Turns)+len(page.Inputs) == 0 || page.Next == next {
-			return workflowHistoryPage{}, errors.New("workflow history pagination did not advance within the claim")
-		}
-		if err := history.appendPage(page.workflowHistoryPage, claim); err != nil {
-			return workflowHistoryPage{}, err
-		}
-		next = page.Next
-	}
-	if len(history.Events) != claim.LastSequence {
-		return workflowHistoryPage{}, errors.New("workflow history does not reach the end of the claim")
-	}
-	return history, nil
-}
-
-func (history *workflowHistoryPage) appendPage(page workflowHistoryPage, claim *workflowClaim) error {
-	if len(page.Events) > claim.LastSequence-len(history.Events) {
-		return errors.New("workflow history pagination did not advance within the claim")
-	}
-	if claim.Turn == nil {
-		if page.Turns != nil || page.Inputs != nil {
-			return errors.New("workflow history projection requires a live turn")
-		}
-	} else {
-		if page.Turns == nil || page.Inputs == nil {
-			return errors.New("workflow history page is missing logical turn records")
-		}
-		if len(page.Turns) > claim.Turn.Sequence-len(history.Turns) || len(page.Inputs) > claim.LastSequence-len(history.Inputs) {
-			return errors.New("workflow history page crossed a logical claim boundary")
-		}
-	}
-	history.Events = append(history.Events, page.Events...)
-	history.Turns = append(history.Turns, page.Turns...)
-	history.Inputs = append(history.Inputs, page.Inputs...)
-	return nil
 }
 
 // Failure types for a run whose workflow returned an error without a

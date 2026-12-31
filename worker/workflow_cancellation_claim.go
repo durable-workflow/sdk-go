@@ -189,40 +189,34 @@ func (r *Registration) deliverWorkflowCancellation(ctx context.Context, path str
 func (r *Registration) refreshCancellationHistory(ctx context.Context, path string, claim *workflowClaim,
 	prefix workflowHistoryPage, cursor string,
 ) (workflowHistoryPage, error) {
-	var history workflowHistoryPage
-	snapshot := *claim
-	snapshot.LastSequence = 0
-	for token := cursor; token != ""; {
-		page, err := r.fetchWorkflowHistoryPage(ctx, path, claim.workflowFence, token)
-		if err != nil {
-			return workflowHistoryPage{}, err
-		}
-		if page.TaskID != claim.TaskID || page.Attempt != claim.Attempt || page.LastSequence == nil {
-			return workflowHistoryPage{}, errors.New("workflow cancellation history crossed the active claim")
-		}
-		if snapshot.LastSequence == 0 {
-			snapshot.LastSequence = *page.LastSequence
-		}
-		if *page.LastSequence != snapshot.LastSequence || snapshot.LastSequence < len(prefix.Events) ||
-			len(page.Events)+len(page.Turns)+len(page.Inputs) == 0 || page.Next == token {
-			return workflowHistoryPage{}, errors.New("workflow cancellation history changed its refresh boundary")
-		}
-		for i, event := range page.Events {
-			index := len(history.Events) + i
-			if event.Sequence != index+1 {
-				return workflowHistoryPage{}, errors.New("workflow cancellation history is incomplete or reordered")
-			}
-			if index < len(prefix.Events) && !sameCancellationHistoryEvent(prefix.Events[index], event, r.payloadCodec.DecodeOptions) {
-				return workflowHistoryPage{}, errors.New("workflow cancellation history replaced an earlier event")
-			}
-		}
-		if err := history.appendPage(page.workflowHistoryPage, &snapshot); err != nil {
-			return workflowHistoryPage{}, err
-		}
-		token = page.Next
+	if cursor == "" {
+		return workflowHistoryPage{}, errors.New("workflow cancellation history has no refresh cursor")
 	}
-	if snapshot.LastSequence == 0 || len(history.Events) != snapshot.LastSequence {
-		return workflowHistoryPage{}, errors.New("workflow cancellation history did not reach the recorded cutoff")
+	// The delivery added events, so the first page says where the history ends now.
+	refreshed := claim.history(path, stickyKey{})
+	refreshed.last = 0
+	refreshed.fits = func(page workflowHistoryResponse) bool {
+		if page.LastSequence != nil && refreshed.last == 0 {
+			refreshed.last = *page.LastSequence
+		}
+		return page.TaskID == claim.TaskID && page.Attempt == claim.Attempt &&
+			page.LastSequence != nil && *page.LastSequence == refreshed.last
+	}
+	first, err := r.readHistoryPage(ctx, refreshed, cursor)
+	if err != nil {
+		return workflowHistoryPage{}, err
+	}
+	history, err := r.readHistory(ctx, refreshed, workflowHistoryPage{}, first)
+	if err != nil {
+		return workflowHistoryPage{}, err
+	}
+	if len(history.Events) < len(prefix.Events) {
+		return workflowHistoryPage{}, errors.New("workflow cancellation history is shorter than the claim's")
+	}
+	for i, event := range prefix.Events {
+		if !sameCancellationHistoryEvent(event, history.Events[i], r.payloadCodec.DecodeOptions) {
+			return workflowHistoryPage{}, errors.New("workflow cancellation history replaced an earlier event")
+		}
 	}
 	// This refresh is still on the same open turn. Only the history cut may
 	// advance before this worker completes the task.

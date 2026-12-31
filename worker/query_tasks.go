@@ -49,6 +49,15 @@ type queryClaim struct {
 	Protected      *protectedQuery `json:"protected_query"`
 }
 
+func (task *queryClaim) observation() *workflowObservation { return &task.workflowObservation }
+func (task *queryClaim) path() string                      { return queryTaskPath + "/" + url.PathEscape(task.ID) }
+func (task *queryClaim) historyRequest(token *string) any {
+	return struct {
+		queryFence
+		Token *string `json:"next_history_page_token"`
+	}{task.queryFence, token}
+}
+
 // RunOneQuery polls one query, observes its frozen history, and reports its result.
 func (r *Registration) RunOneQuery(ctx context.Context) (bool, error) {
 	return r.runOneQuery(ctx, ctx, nil)
@@ -142,7 +151,7 @@ func (r *Registration) executeQuery(ctx context.Context, task *queryClaim) ([]by
 	if !found {
 		return nil, newQueryFailure("rejected_unknown_query", "Go query is not registered", nil), false
 	}
-	workflowHandler, err := r.observedWorkflow(&task.workflowObservation)
+	workflowHandler, err := r.observedWorkflow(ctx, task)
 	if err != nil {
 		return nil, queryReplayFailure(err, r.payloadCodec.Protector != nil), false
 	}
@@ -297,7 +306,7 @@ func (r *Registration) completeQuery(ctx context.Context, task *queryClaim, requ
 
 func (r *Registration) sendQueryReport(ctx context.Context, task *queryClaim, action, outcome string, request any) error {
 	const operation = "report query"
-	path := queryTaskPath + "/" + url.PathEscape(task.ID) + "/" + action
+	path := task.path() + "/" + action
 	var receipt queryReportReceipt
 	send := func() error {
 		receipt = queryReportReceipt{}

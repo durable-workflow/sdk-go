@@ -35,6 +35,7 @@ var metricRoutes = []string{
 	"/worker/workflow-tasks/{task_id}/fail",
 	"/worker/query-tasks/poll",
 	"/worker/query-tasks/{task_id}/complete",
+	"/worker/query-tasks/{task_id}/history",
 	"/worker/query-tasks/{task_id}/fail",
 	"/worker/activity-tasks/poll",
 	"/worker/activity-tasks/{task_id}/complete",

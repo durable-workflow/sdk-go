@@ -102,11 +102,12 @@ func TestRunOneWorkflowPagesHistoryAndChecksCompletion(t *testing.T) {
 					count := pages.Add(1)
 					switch {
 					case count == 1 && body.Token == "page-2":
-						_ = json.NewEncoder(w).Encode(workflowHistoryPage{
+						_ = json.NewEncoder(w).Encode(workflowHistoryResponse{TaskID: claim.TaskID, Attempt: claim.Attempt, workflowHistoryPage: workflowHistoryPage{
 							Events: []historyEvent{{Sequence: 2, Kind: "WorkflowStarted"}, scheduled}, Next: "page-3",
-						})
+						}})
 					case count == 2 && body.Token == "page-3":
-						_ = json.NewEncoder(w).Encode(workflowHistoryPage{Events: []historyEvent{resolved}})
+						_ = json.NewEncoder(w).Encode(workflowHistoryResponse{TaskID: claim.TaskID, Attempt: claim.Attempt,
+							workflowHistoryPage: workflowHistoryPage{Events: []historyEvent{resolved}}})
 					default:
 						t.Errorf("unexpected history token %q on request %d", body.Token, count)
 						w.WriteHeader(http.StatusBadRequest)

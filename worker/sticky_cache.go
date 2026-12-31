@@ -157,6 +157,18 @@ func (c *stickyHistoryCache) take(key stickyKey, after int) ([]historyEvent, str
 	return events, reason
 }
 
+// peek returns a private copy of the run's history when it ends at exactly
+// after, and leaves the entry for the run's next workflow task.
+func (c *stickyHistoryCache) peek(key stickyKey, after int) ([]historyEvent, string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	element, found := c.entries[key]
+	if !found || !c.now().Before(element.Value.(*stickyEntry).expires) || len(element.Value.(*stickyEntry).events) != after {
+		return nil, "not_cached"
+	}
+	return cloneHistoryEvents(element.Value.(*stickyEntry).events), ""
+}
+
 // remember keeps a complete history for the run, replacing any earlier
 // entry, and evicts the least recently used entries past the bounds. It
 // reports false, keeping nothing for the run, when the history is not

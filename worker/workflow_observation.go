@@ -18,20 +18,46 @@ type workflowObservation struct {
 	Workflow          string          `json:"workflow_type"`
 	Codec             string          `json:"payload_codec"`
 	WorkflowArguments json.RawMessage `json:"workflow_arguments"`
-	History           []historyEvent  `json:"history_events"`
-	LastSequence      int             `json:"last_history_sequence"`
 	Clock             replayClock     `json:"replay_clock"`
+
+	// History is the first page, and after observedWorkflow every event.
+	History      []historyEvent `json:"history_events"`
+	Next         string         `json:"next_history_page_token"`
+	LastSequence int            `json:"last_history_sequence"`
+	StickyMode   string         `json:"sticky_replay_mode"`
+	HistoryAfter int            `json:"history_after_sequence"`
+	HistoryLast  *int           `json:"history_last_sequence"`
 }
 
-func (r *Registration) observedWorkflow(task *workflowObservation) (registeredHandler[workflow.Context], error) {
+// observedTask is a query or an update validation.
+type observedTask interface {
+	observation() *workflowObservation
+	path() string
+	historyRequest(token *string) any
+}
+
+// observedWorkflow returns the task's workflow and reads the rest of its history.
+func (r *Registration) observedWorkflow(ctx context.Context, observed observedTask) (registeredHandler[workflow.Context], error) {
+	task := observed.observation()
 	handler, registered := r.workflows[task.Workflow]
 	if !registered {
 		return handler, errors.New("workflow type is not registered")
 	}
-	if len(task.History) == 0 || task.History[len(task.History)-1].Sequence != task.LastSequence || !task.Clock.validFor(task.Run) {
-		return handler, errors.New("observation requires a complete history snapshot and its replay clock")
+	if !task.Clock.validFor(task.Run) {
+		return handler, errors.New("observation requires a replay clock")
 	}
-	return handler, nil
+	kept := noKeptEvents
+	if r.sticky != nil {
+		kept = r.sticky.peek
+	}
+	history, _, err := r.loadHistory(ctx, &historyClaim{
+		path: observed.path(), request: observed.historyRequest,
+		first: workflowHistoryPage{Events: task.History, Next: task.Next},
+		last:  task.LastSequence, after: task.HistoryAfter, through: task.HistoryLast, mode: task.StickyMode,
+		key: stickyKey{workflowID: task.WorkflowID, runID: task.Run, buildID: r.stickyBuild},
+	}, kept)
+	task.History = history.Events
+	return handler, err
 }
 
 func (r *Registration) replayObservation(ctx context.Context, task *workflowObservation, workflowHandler registeredHandler[workflow.Context]) (workflow.ReadOnlyContext, error, bool) {
