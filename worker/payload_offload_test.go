@@ -5,12 +5,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"go.durable-workflow.com/sdk/internal/transport"
 )
 
 // An unprotected activity result above the namespace threshold is uploaded as
@@ -105,36 +109,134 @@ func TestUnprotectedActivityResultIsOffloadedAboveTheThreshold(t *testing.T) {
 	}
 }
 
-// The Server also stores an unprotected update or side-effect result by
-// reference (#343).
-func TestUnprotectedWorkflowResultsAreOffloadedAboveTheThreshold(t *testing.T) {
-	t.Parallel()
-	large := &avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, strings.Repeat("large result ", 8))}
-	small := &avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, "s")}
-	// The small result is exactly at the threshold.
-	storage := fmt.Sprintf(`{"name":"fixture","exists":true,"external_payload_storage":{
-		"schema":"durable-workflow.v2.runtime-external-payload-reference.v1","version":1,"configured":true,"enabled":true,
-		"threshold_bytes":%d,"status":"available","transport":{
+// storageServer answers for a namespace with external payload storage.
+type storageServer struct {
+	status           string
+	away             bool
+	uploads, asked   int
+	threshold, holds int
+}
+
+func (s *storageServer) discovery() string {
+	set := s.status != "unconfigured"
+	return fmt.Sprintf(`{"name":"fixture","exists":true,"external_payload_storage":{
+		"schema":"durable-workflow.v2.runtime-external-payload-reference.v1","version":1,"configured":%t,"enabled":%t,
+		"threshold_bytes":%d,"status":%q,"transport":{
 			"schema":"durable-workflow.v2.runtime-external-payload-transport.v1","version":1,
 			"reference_schema":"durable-workflow.v2.runtime-external-payload-reference.v1",
 			"upload":{"method":"POST","path":"/api/external-payloads/v1","content_type":"application/octet-stream"},
-			"limits":{"max_payload_bytes":4096,"request_timeout_seconds":2}}}}`, len(small.Blob))
-	r := Registration{namespace: "fixture"}
-	if err := json.Unmarshal([]byte(storage), &r.payloadStorage); err != nil {
-		t.Fatal(err)
+			"limits":{"max_payload_bytes":%d,"request_timeout_seconds":2}}}}`, set, set, s.threshold, s.status, s.holds)
+}
+
+func (s *storageServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	if req.URL.Path == "/api/cluster/info" {
+		s.asked++
+		_, _ = fmt.Fprintf(w, `{"namespace":%s}`, s.discovery())
+		return
 	}
-	for kind, want := range map[string]bool{
-		"complete_workflow":  true,
-		"complete_update":    true,
-		"record_side_effect": true,
-		"schedule_activity":  false,
-		localActivityCommand: true,
+	s.uploads++
+	if s.away {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(w, `{"reason":"external_payload_unavailable","retryable":true}`)
+		return
+	}
+	body, _ := io.ReadAll(req.Body)
+	var envelope struct {
+		Reference json.RawMessage `json:"external_payload"`
+	}
+	_ = json.Unmarshal(externalPayloadTestEnvelope("ep_01M6AMBC6WGHS4SECC1QCWFC39", string(body)), &envelope)
+	w.WriteHeader(http.StatusCreated)
+	_, _ = fmt.Fprintf(w, `{"schema":"durable-workflow.v2.runtime-external-payload-upload.v1","transport_version":1,"reference":%s}`, envelope.Reference)
+}
+
+// A value goes to the storage from the threshold on, if the Server takes a
+// reference there. While the storage is away, everything that fits goes inline.
+func TestWhereAValueOfTheWorkflowGoes(t *testing.T) {
+	const inline, holds = 200, 1000
+	for _, tc := range []struct {
+		name, command  string
+		size           int
+		before, now    string // the storage's status when the worker started, and now
+		away           bool
+		stored         int
+		uploads, asked int
+		fault          string
+	}{
+		{name: "above the threshold", command: "record_side_effect", size: 100, now: "available", stored: 2, uploads: 2},
+		{name: "a local activity", command: localActivityCommand, size: 100, now: "available", stored: 2, uploads: 2},
+		{name: "an activity", command: "schedule_activity", size: 300, now: "available", stored: 2, uploads: 2},
+		{name: "at the threshold", command: "complete_workflow", size: 50, now: "available"},
+		{name: "a child", command: "start_child_workflow", size: 100, now: "available"},
+		{name: "a large value for a child", command: "start_child_workflow", size: 300, now: "available",
+			fault: "the input of the command start_child_workflow is 300 bytes and exceeds the Server's limit of 200 bytes"},
+		{name: "the storage is away", command: "record_side_effect", size: 100, now: "available", away: true, uploads: 1},
+		{name: "a large value while the storage is away", command: "record_side_effect", size: 300, now: "available", away: true, uploads: 1,
+			fault: "external_payload_unavailable"},
+		{name: "the namespace says that the storage is away", command: "record_side_effect", size: 100, now: "driver_unavailable"},
+		{name: "a large value then", command: "record_side_effect", size: 300, now: "driver_unavailable", asked: 1, fault: errStorageAway.Error()},
+		{name: "the storage is back", command: "record_side_effect", size: 300, before: "driver_unavailable", now: "available", stored: 2, uploads: 2, asked: 1},
+		{name: "the storage has been set up", command: "record_side_effect", size: 300, before: "unconfigured", now: "available", stored: 2, uploads: 2, asked: 1},
+		{name: "no storage", command: "record_side_effect", size: 300, now: "unconfigured", asked: 1,
+			fault: "exceeds the Server's limit of 200 bytes; external payload storage for the namespace takes larger ones"},
+		{name: "too large for the storage", command: "record_side_effect", size: 1100, now: "available", asked: 1,
+			fault: "exceeds the external payload storage's limit of 1000 bytes"},
 	} {
-		if got := r.offloadsWorkflowResult(kind, large); got != want {
-			t.Errorf("offloads %s = %t, want %t", kind, got, want)
-		}
-		if r.offloadsWorkflowResult(kind, small) {
-			t.Errorf("%s at or below the threshold is offloaded", kind)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			state := &storageServer{status: tc.before, threshold: 50, holds: holds}
+			if tc.before == "" {
+				state.status = tc.now
+			}
+			server := httptest.NewServer(state)
+			defer server.Close()
+			r := activityTestRegistration(t, server, registeredHandler[context.Context]{})
+			r.namespace, r.payloadLimits.PayloadBytes = "fixture", inline
+			if err := json.Unmarshal([]byte(state.discovery()), &r.payloadStorage); err != nil {
+				t.Fatal(err)
+			}
+			state.status, state.away = tc.now, tc.away
+			value := func(letter string) *avroEnvelope {
+				return &avroEnvelope{Codec: "avro", Blob: strings.Repeat(letter, tc.size)}
+			}
+			commands := []workflowCommand{{Type: localActivityCommand}, {Type: tc.command, Arguments: value("a"), Result: value("b")}}
+			err := r.storeWorkflowPayloads(t.Context(), &workflowClaim{}, commands, false)
+			if (err == nil) != (tc.fault == "") || err != nil && !strings.Contains(err.Error(), tc.fault) {
+				t.Fatalf("error = %v", err)
+			}
+			stored := 0
+			for _, envelope := range []*avroEnvelope{commands[1].Arguments, commands[1].Result} {
+				if len(envelope.External) != 0 {
+					stored++
+				}
+			}
+			if stored != tc.stored || state.uploads != tc.uploads || state.asked != tc.asked {
+				t.Fatalf("stored = %d, uploads = %d, asked = %d", stored, state.uploads, state.asked)
+			}
+		})
 	}
+}
+
+// A storage that hangs costs one short try, whatever the number of values.
+func TestAStorageThatHangsLeavesTimeForTheReport(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tries := 0
+		store := payloadStore{optional: true, r: &Registration{namespace: "fixture", logger: slog.New(slog.DiscardHandler)}, upload: func(ctx context.Context, _ transport.ExternalPayloadTransport, _ string) (json.RawMessage, error) {
+			tries++
+			<-ctx.Done()
+			return nil, &transport.Error{Code: "request_failed"}
+		}}
+		state := storageServer{status: "available", threshold: 50, holds: 1000}
+		if err := json.Unmarshal([]byte(state.discovery()), &store.r.payloadStorage); err != nil {
+			t.Fatal(err)
+		}
+		start, value := time.Now(), avroEnvelope{Codec: "avro", Blob: strings.Repeat("x", 100)}
+		for range 20 {
+			if placed, err := store.place(t.Context(), "a value", value); err != nil || placed.Blob != value.Blob {
+				t.Fatalf("placed = %+v, error = %v", placed, err)
+			}
+		}
+		if took := time.Since(start); tries != 1 || took != optionalUploadBudget {
+			t.Fatalf("tries = %d, took %v", tries, took)
+		}
+	})
 }

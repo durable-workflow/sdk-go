@@ -321,7 +321,7 @@ func (local *localActivities) run(name, arguments string, options workflowcontex
 			DurationMS: time.Since(attemptStart).Milliseconds(), Heartbeats: heartbeats,
 		}
 		if failed == nil && timeoutKind == "" {
-			failed = r.checkLocalResult(result)
+			failed = r.checkLocalResult(local.ctx, result)
 		}
 		if failed == nil && timeoutKind == "" {
 			value, err := r.payloadCodec.DecodeOptions.DecodeValue(result)
@@ -542,6 +542,10 @@ func (r *workflowReplay) callLocalActivity(name, arguments string, options workf
 		defer r.watch.pause()()
 		if err := framelimit.CheckBlob(r.reader.codec.DecodeOptions, arguments); err != nil {
 			r.fault = &workflowcontext.UnencodableValue{Use: "the input of local activity " + strconv.Quote(name), Cause: err}
+			return r.fault
+		}
+		if _, err := r.stores(r.taskContext, "the input of local activity "+strconv.Quote(name), len(arguments)); err != nil {
+			r.fault = err
 			return r.fault
 		}
 		outcome, err := r.local.run(name, arguments, options, len(r.prefix))

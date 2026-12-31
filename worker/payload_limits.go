@@ -1,7 +1,9 @@
 package worker
 
 import (
+	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 
 	durableworkflow "go.durable-workflow.com/sdk"
@@ -26,33 +28,50 @@ func (limits workerPayloadLimits) completion() int {
 	return limits.payload()
 }
 
+// inline refuses a value that needs external payload storage.
+func (limits workerPayloadLimits) inline(_ context.Context, part string, size int) (stored bool, err error) {
+	if limit := limits.payload(); size > limit {
+		return false, &workflowPayloadTooLarge{part: part, bytes: size, limit: limit}
+	}
+	return false, nil
+}
+
 type workflowPayloadTooLarge struct {
 	part  string
 	bytes int
 	limit int
+	// storable is set where external payload storage would take the value,
+	// and stored where the limit is the storage's own.
+	storable, stored bool
 }
 
 func (err *workflowPayloadTooLarge) Error() string {
-	return fmt.Sprintf("%s is %d bytes and exceeds the Server's limit of %d bytes", err.part, err.bytes, err.limit)
+	owner, advice := "Server", ""
+	if err.stored {
+		owner = "external payload storage"
+	}
+	if err.storable {
+		advice = "; external payload storage for the namespace takes larger ones"
+	}
+	return fmt.Sprintf("%s is %d bytes and exceeds the %s's limit of %d bytes%s", err.part, err.bytes, owner, err.limit, advice)
 }
-
-const storageLifts = "; external payload storage for the namespace takes larger ones"
 
 // activityResultTooLarge fails an activity whose result no request can hold.
 // Another attempt would return the same.
-func activityResultTooLarge(fault *workflowPayloadTooLarge, advice string) error {
+func activityResultTooLarge(fault *workflowPayloadTooLarge) error {
 	return &durableworkflow.ApplicationError{
-		Type: "ActivityResultTooLarge", Message: fault.Error() + advice,
-		NonRetryable: true, Cause: fault,
+		Type: "ActivityResultTooLarge", Message: fault.Error(), NonRetryable: true, Cause: fault,
 	}
 }
 
 // checkLocalResult refuses an encoded result that the Server neither takes
-// inline nor stores by reference.
-func (r *Registration) checkLocalResult(result []byte) error {
-	limit, size := r.payloadLimits.payload(), base64.StdEncoding.EncodedLen(len(result))
-	if storage := r.payloadStorage.Storage; size <= limit || (storage.Configured && storage.Enabled) {
-		return nil
+// inline nor stores by reference. While the storage is away, a result that
+// needs it waits in the report.
+func (r *Registration) checkLocalResult(ctx context.Context, result []byte) error {
+	_, err := r.storesPayload(ctx, "the activity's result", base64.StdEncoding.EncodedLen(len(result)))
+	var fault *workflowPayloadTooLarge
+	if errors.As(err, &fault) {
+		return activityResultTooLarge(fault)
 	}
-	return activityResultTooLarge(&workflowPayloadTooLarge{part: "the activity's result", bytes: size, limit: limit}, storageLifts)
+	return nil
 }

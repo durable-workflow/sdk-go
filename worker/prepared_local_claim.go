@@ -161,7 +161,7 @@ func (r *Registration) checkpointLocal(ctx context.Context, path string, claim *
 	if err := r.prepareWorkflowCommands(commands); err != nil {
 		return workflowHistoryPage{}, err
 	}
-	if err := r.uploadWorkflowResults(ctx, claim, commands); err != nil {
+	if err := r.storeWorkflowPayloads(ctx, claim, commands, true); err != nil {
 		return workflowHistoryPage{}, err
 	}
 	id, err := checkpointID(claim, start, commands)
@@ -632,7 +632,7 @@ func (s *preparedSupervisor) recordOutcome(attempt *preparedAttempt) {
 		size := len(attempt.report["result"].(avroEnvelope).Blob)
 		attempt.report = localReport(s.r.logger, nil, activityResultTooLarge(&workflowPayloadTooLarge{
 			part: "the activity's result", bytes: size, limit: s.r.payloadLimits.payload(),
-		}, ""), s.r.payloadCodec.DecodeOptions)
+		}), s.r.payloadCodec.DecodeOptions)
 		return
 	}
 	if err != nil {
