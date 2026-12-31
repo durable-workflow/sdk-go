@@ -29,6 +29,18 @@ func TestReplayExportComparesHowARunEnded(t *testing.T) {
 		_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "true", Revision: "v1"}, func() bool { return true })
 		return "done", err
 	}
+	records := func(ctx workflow.Context) (string, error) {
+		return workflow.SideEffect(ctx, func() (string, error) { return "done", nil })
+	}
+	indexes := func(ctx workflow.Context) (string, error) {
+		return "done", workflow.UpsertSearchAttributes(ctx, workflow.SearchAttributeInt("Stage", 1))
+	}
+	patched := func(ctx workflow.Context) (string, error) {
+		if workflow.Patched(ctx, "later") {
+			return "the new code", nil
+		}
+		return "done", nil
+	}
 	for name, test := range map[string]struct {
 		file    string
 		now     func(workflow.Context) (string, error)
@@ -40,6 +52,9 @@ func TestReplayExportComparesHowARunEnded(t *testing.T) {
 		"continue":                    {"continue", continues, false},
 		"another result":              {"complete", returns("changed"), true},
 		"a timer before the end":      {"complete", waits, true},
+		"a patch takes the old code":  {"complete", patched, false},
+		"a side effect":               {"complete", records, true},
+		"a search attribute":          {"complete", indexes, true},
 		"a condition that holds":      {"complete", holds, true},
 		"a failure, not a result":     {"complete", fails("Refused", "not today"), true},
 		"another failure":             {"fail", fails("Declined", "not today"), true},
