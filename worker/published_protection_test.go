@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"io"
 	"log"
@@ -13,6 +14,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -573,8 +575,16 @@ func TestPublishedServerLeavesOutProtectedDetails(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if bytes.Contains(history, []byte("4111")) || bytes.Contains(history, []byte("goroutine")) {
-				t.Fatalf("the history has the details: %s", history)
+			readable := history
+			for _, blob := range regexp.MustCompile(`"wwH[A-Za-z0-9+/]+=*"`).FindAll(history, -1) {
+				frame, err := base64.StdEncoding.DecodeString(string(bytes.Trim(blob, `"`)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				readable = append(readable, frame...)
+			}
+			if bytes.Contains(readable, []byte(secret)) || bytes.Contains(readable, []byte("goroutine")) {
+				t.Fatalf("the history has the details: %q", readable)
 			}
 		})
 	}
