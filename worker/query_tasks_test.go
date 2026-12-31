@@ -346,13 +346,14 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 		{name: "protected handler error", protected: true,
 			reason: "query_rejected", message: "Go query handler failed"},
 		{name: "empty workflow arguments"},
-		{name: "negotiated flag reader"},
 		{name: "wrong receipt", transportCode: "invalid_query_receipt"},
 		{name: "wrong owner", transportCode: "invalid_query_claim"},
 		{name: "unknown query", reason: "rejected_unknown_query", message: "Go query is not registered"},
 		{name: "invalid envelope", reason: "query_payload_decode_failed", message: "Go query arguments could not be decoded"},
 		{name: "wrong input type", reason: "query_payload_decode_failed", message: "Go query arguments could not be decoded"},
 		{name: "invalid clock", reason: "query_rejected", message: "Go query could not replay workflow history"},
+		{name: "turns", reason: "query_rejected",
+			message: "Go query could not replay workflow history: " + errWorkflowTurns.Error()},
 		{name: "invalid workflow input", reason: "query_rejected", message: "Go query could not replay workflow history"},
 		{name: "invalid history", reason: "query_rejected", message: "Go query could not replay workflow history"},
 		{name: "panic", reason: "query_rejected", message: "Go query handler panicked"},
@@ -385,6 +386,8 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 				claim.QueryArguments = json.RawMessage(`"` + encodeHistoryValue(t, []any{map[string]int64{"N": 300}}) + `"`)
 			case "invalid clock":
 				claim.Clock.RunID = "other"
+			case "turns":
+				claim.Turns = []json.RawMessage{json.RawMessage(`{"turn_sequence":1}`)}
 			case "invalid workflow input":
 				claim.WorkflowArguments = json.RawMessage(`"invalid"`)
 			case "invalid history":

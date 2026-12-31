@@ -168,7 +168,7 @@ func TestRunOneUpdateValidationUsesFrozenStateAndFencesVerdict(t *testing.T) {
 	}
 }
 
-func TestUpdateValidationReplaysPlainHistoryUnderAnUnneededTurnProjection(t *testing.T) {
+func TestUpdateValidationReplaysTheHistoryAndRefusesTurns(t *testing.T) {
 	type stateKey struct{}
 	type input struct{ Value int64 }
 	base := newWorkflowClaimFixture(t)
@@ -222,6 +222,16 @@ func TestUpdateValidationReplaysPlainHistoryUnderAnUnneededTurnProjection(t *tes
 		if got != test.want {
 			t.Fatalf("value %d: validation verdict = %q, want %q", test.value, got, test.want)
 		}
+	}
+	turns := updateValidationClaim{
+		workflowObservation: workflowObservation{Run: base.RunID, Workflow: base.Type, Codec: base.PayloadCodec,
+			WorkflowArguments: base.Arguments, History: base.Events, LastSequence: base.LastSequence, Clock: base.Clock,
+			Turns: []json.RawMessage{json.RawMessage(`{"turn_sequence":1}`)}},
+		ID: "validation-1", UpdateID: "validation-1", Kind: "update_validation", Name: update.Name(),
+		Arguments: json.RawMessage(`"` + encodeHistoryValue(t, []any{input{Value: 20}}) + `"`),
+	}
+	if _, fault, _ := registration.executeUpdateValidation(t.Context(), &turns); !errors.Is(fault, errWorkflowTurns) {
+		t.Fatalf("a run with turns: %v, want %v", fault, errWorkflowTurns)
 	}
 	if callbacks.Load() != 2 {
 		t.Fatalf("validator ran %d times, want 2", callbacks.Load())

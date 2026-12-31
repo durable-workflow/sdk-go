@@ -201,11 +201,11 @@ func (r *Registration) executeQuery(ctx context.Context, task *queryClaim) ([]by
 }
 
 // queryReplayFailure tells the caller what the worker's log says when the
-// workflow's code no longer fits the history.
+// workflow's code no longer fits the history, or the run has turns.
 func queryReplayFailure(err error, protected bool) *queryFailure {
 	message := "Go query could not replay workflow history"
 	var shape *ShapeMismatch
-	if errors.As(err, &shape) && !protected {
+	if errors.As(err, &shape) && !protected || errors.Is(err, errWorkflowTurns) {
 		message += ": " + failureText(err)
 	}
 	return newQueryFailure("query_rejected", message, err)

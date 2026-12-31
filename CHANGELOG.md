@@ -12,7 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a run that reaches a change for the first time takes the new code and records a marker, and a run that passed the place
   before keeps the old code.
 - **Logical turns and SDK behavior flags.** The worker doesn't offer them to the Server any more. An export, a history or
-  a workflow task that has them is refused with an error that says so.
+  a task that has them is refused with an error that says so.
+  - **If the Server has `DW_WORKFLOW_TURN_ENROLLMENT` on,** let the open runs of your Go workers finish before you update,
+    also if you never used `SupportedPatchIDs`. The Server gives a run with turns only to workers that offer them, so
+    with the new version it waits without a message.
+  - **If it's off,** which is the default, no run has turns, and you can update at any time.
 
 ### Changed
 

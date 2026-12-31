@@ -12,12 +12,13 @@ import (
 
 // workflowObservation is the frozen history and clock carried by a read-only task.
 type workflowObservation struct {
-	WorkflowID        string          `json:"workflow_id"`
-	Run               string          `json:"run_id"`
-	Workflow          string          `json:"workflow_type"`
-	Codec             string          `json:"payload_codec"`
-	WorkflowArguments json.RawMessage `json:"workflow_arguments"`
-	Clock             replayClock     `json:"replay_clock"`
+	WorkflowID        string            `json:"workflow_id"`
+	Run               string            `json:"run_id"`
+	Workflow          string            `json:"workflow_type"`
+	Codec             string            `json:"payload_codec"`
+	WorkflowArguments json.RawMessage   `json:"workflow_arguments"`
+	Clock             replayClock       `json:"replay_clock"`
+	Turns             []json.RawMessage `json:"workflow_task_turns"`
 
 	// History is the first page, and after observedWorkflow every event.
 	History      []historyEvent `json:"history_events"`
@@ -41,6 +42,9 @@ func (r *Registration) observedWorkflow(ctx context.Context, observed observedTa
 	handler, registered := r.workflows[task.Workflow]
 	if !registered {
 		return handler, errors.New("workflow type is not registered")
+	}
+	if len(task.Turns) != 0 {
+		return handler, errWorkflowTurns
 	}
 	if !task.Clock.validFor(task.Run) {
 		return handler, errors.New("observation requires a replay clock")
