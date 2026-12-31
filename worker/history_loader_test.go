@@ -79,6 +79,8 @@ func TestQueriesAndValidationsReadTheirHistoryByPages(t *testing.T) {
 		{name: "no token", first: page("", events...)},
 		{name: "three pages", first: page("p2", events[:3]...), reads: []string{"p2", "p3"},
 			pages: map[string]workflowHistoryPage{"p2": page("p3", events[3:6]...), "p3": page("", events[6:]...)}},
+		{name: "the run goes on meanwhile", first: page("p2", events[:3]...), reads: []string{"p2"},
+			pages: map[string]workflowHistoryPage{"p2": page("p3", append(slices.Clone(events[3:]), historyEvent{Sequence: 9, Kind: "SignalReceived"})...)}},
 		{name: "the last page is missing", first: page("p2", events[:3]...), reads: []string{"p2"}, fails: true,
 			pages: map[string]workflowHistoryPage{"p2": page("", events[3:6]...)}},
 		{name: "a page in between is missing", first: page("p3", events[:3]...), reads: []string{"p3"}, fails: true,

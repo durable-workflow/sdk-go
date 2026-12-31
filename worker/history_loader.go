@@ -108,7 +108,7 @@ func (r *Registration) readHistory(ctx context.Context, task *historyClaim, hist
 	}
 	for {
 		next := page.Next
-		if remaining := task.last - len(history.Events); whole && task.turn == nil && len(page.Events) >= remaining {
+		if remaining := task.last - len(history.Events); task.turn == nil && len(page.Events) >= remaining {
 			// The run may have gone on since the claim.
 			page.Events, next = page.Events[:max(remaining, 0)], ""
 		}
