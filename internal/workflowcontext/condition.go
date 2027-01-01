@@ -9,7 +9,8 @@ import (
 type Condition struct {
 	Key      string
 	Revision string
-	Timeout  time.Duration
+	// Limit is nil for a wait without one.
+	Limit *time.Duration
 }
 
 // WithConditionRuntime supplies the replay-owned condition operation.
@@ -21,7 +22,7 @@ func WithConditionRuntime(ctx Context, run func(Condition, func() bool, ReadOnly
 // AwaitCondition asks the workflow engine to wait for the predicate.
 func AwaitCondition(ctx Context, condition Condition, predicate func() bool, source Source) (bool, error) {
 	if ctx.condition == nil {
-		return false, errors.New("condition waits require an executing workflow")
+		return false, Refuse(ctx, errors.New("condition waits require an executing workflow"))
 	}
 	defer ctx.operation()()
 	return ctx.condition(condition, predicate, ctx.view, source)

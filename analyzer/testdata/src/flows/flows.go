@@ -63,7 +63,10 @@ func workflow(ctx Context, input map[string]string, mailbox chan int) error {
 	})
 	_, _ = durable.SideEffect(effectArguments(ctx))
 
-	_, _ = durable.AwaitCondition(ctx, durable.ConditionOptions{}, func() bool {
+	_, _ = durable.AwaitConditionFor(ctx, time.Second, durable.ConditionOptions{}, func() bool {
+		return time.Now().IsZero() // want "time.Now reads the wall clock"
+	})
+	_ = durable.AwaitCondition(ctx, durable.ConditionOptions{}, func() bool {
 		_ = durable.Sleep(ctx, time.Second)                                                       // want "durable workflow operations are unavailable in read-only handlers"
 		_, _ = durable.RandomUUID(ctx)                                                            // want "durable workflow operations are unavailable in read-only handlers"
 		_, _ = durable.All(ctx, future)                                                           // want "durable workflow operations are unavailable in read-only handlers"

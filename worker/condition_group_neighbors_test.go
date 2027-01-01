@@ -21,7 +21,7 @@ func awaitBesideGroup(ctx workflow.Context, input besideGroupInput) ([]bool, err
 	ctx = workflow.WithValue(ctx, besideGroupKey{}, &count)
 	atLeast := func(want int) func(workflow.Context) (bool, error) {
 		return func(ctx workflow.Context) (bool, error) {
-			return workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "same", Revision: "r", Timeout: 3 * time.Second},
+			return workflow.AwaitConditionFor(ctx, 3*time.Second, workflow.ConditionOptions{Key: "same", Revision: "r"},
 				func() bool { return count >= want })
 		}
 	}
@@ -108,8 +108,8 @@ func TestConditionBeforeRecordedConditionGroupIsRefused(t *testing.T) {
 		fixture := loadRecordedRun(t, besideGroupExport("after-held-wait"), besideGroupRegistry(t))
 		fixture.options.offline = true
 		fixture.handler = bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ besideGroupInput) ([]bool, error) {
-			ready, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "same", Revision: "r"}, func() bool { return holds })
-			return []bool{ready}, err
+			err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "same", Revision: "r"}, func() bool { return holds })
+			return []bool{true}, err
 		})
 		result := fixture.replay(t, len(fixture.history)-1)
 		if result.err == nil || !strings.Contains(result.err.Error(), "workflow authored condition wait but history has parallel condition") {

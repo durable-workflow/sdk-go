@@ -1,7 +1,6 @@
 package workflow
 
 import (
-	"errors"
 	"reflect"
 	"strconv"
 
@@ -31,7 +30,7 @@ func CallActivityWithOptions[In, Out any](ctx Context, ref durableworkflow.Activ
 	prepared, err := options.prepare()
 	if err != nil {
 		var zero Out
-		return zero, err
+		return zero, workflowcontext.Refuse(ctx.state(), err)
 	}
 	return callActivity(ctx, ref, input, prepared, workflowcontext.Caller())
 }
@@ -49,7 +48,7 @@ func callActivity[In, Out any](ctx Context, ref durableworkflow.ActivityRef[In, 
 func activityArguments[In, Out any](ref durableworkflow.ActivityRef[In, Out], input In) (string, string, error) {
 	name := names.TrimWire(ref.Name())
 	if !names.Valid(name) || reflect.TypeFor[In]().Kind() != reflect.Struct {
-		return "", "", errors.New("workflow activity requires a name and one input struct")
+		return "", "", workflowcontext.Wrong("workflow activity requires one input struct, and a name of 1–255 bytes of UTF-8 without NUL", ref.Name())
 	}
 	blob, err := encodeInput("the input of activity "+strconv.Quote(name), input)
 	return name, blob, err

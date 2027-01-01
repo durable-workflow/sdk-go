@@ -22,8 +22,8 @@ func TestReplayConditionCancellationUsesItsRecordedTimeout(t *testing.T) {
 	callbacks := 0
 	if err := RegisterWorkflow(&registry, ref, func(ctx workflow.Context, _ dw.Unit) (dw.Unit, error) {
 		callbacks++
-		ready, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{
-			Key: "fixture.ready", Revision: "v1", Timeout: 10 * time.Minute,
+		ready, err := workflow.AwaitConditionFor(ctx, 10*time.Minute, workflow.ConditionOptions{
+			Key: "fixture.ready", Revision: "v1",
 		}, func() bool { return false })
 		var cancelled *workflow.CancellationError
 		if ready || !errors.As(err, &cancelled) || cancelled.Reason != "fixture cleanup" {

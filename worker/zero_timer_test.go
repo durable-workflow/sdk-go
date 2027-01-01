@@ -26,10 +26,7 @@ func zeroTimersWorkflow(ctx workflow.Context, in aroundStep) (string, error) {
 		return "", err
 	}
 	if in.What == "race" {
-		never, err := workflow.PrepareCondition(workflow.ConditionOptions{Key: "never", Revision: "v1"}, func() bool { return false })
-		if err != nil {
-			return "", err
-		}
+		never := workflow.PrepareCondition(workflow.ConditionOptions{Key: "never", Revision: "v1"}, func() bool { return false })
 		race, err := workflow.Select(ctx, workflow.PrepareTimer(0), never)
 		if err != nil {
 			return "", err
@@ -44,29 +41,23 @@ func zeroTimersWorkflow(ctx workflow.Context, in aroundStep) (string, error) {
 
 func oddDurationsWorkflow(ctx workflow.Context) (string, error) {
 	var took []time.Duration
-	for _, odd := range []time.Duration{1500 * time.Millisecond, -300 * time.Millisecond, -2500 * time.Millisecond} {
+	for _, odd := range []time.Duration{1500 * time.Millisecond, 0, -2500 * time.Millisecond} {
 		start := ctx.Now()
 		if err := workflow.Sleep(ctx, odd); err != nil {
 			return "", err
 		}
 		slept := ctx.Now()
-		never := workflow.ConditionOptions{Key: "never", Revision: "v1", Timeout: odd}
-		if met, err := workflow.AwaitCondition(ctx, never, func() bool { return false }); err != nil || met {
+		never := workflow.ConditionOptions{Key: "never", Revision: "v1"}
+		if met, err := workflow.AwaitConditionFor(ctx, odd, never, func() bool { return false }); err != nil || met {
 			return "met", err
 		}
 		took = append(took, slept.Sub(start).Truncate(time.Second), ctx.Now().Sub(slept).Truncate(time.Second))
 	}
 	// A condition without time decides its race, and the other member never starts.
-	child, err := workflow.PrepareChildWorkflow(zeroTimersFlow, aroundStep{"race"})
-	if err != nil {
-		return "", err
-	}
+	child := workflow.PrepareChildWorkflow(zeroTimersFlow, aroundStep{"race"})
 	for _, member := range []workflow.Awaitable{workflow.PrepareTimer(time.Hour), child} {
 		start := ctx.Now()
-		never, err := workflow.PrepareCondition(workflow.ConditionOptions{Key: "never", Revision: "v1", Timeout: -time.Second}, func() bool { return false })
-		if err != nil {
-			return "", err
-		}
+		never := workflow.PrepareConditionFor(0, workflow.ConditionOptions{Key: "never", Revision: "v1"}, func() bool { return false })
 		race, err := workflow.Select(ctx, member, never)
 		if err != nil || race.Index() != 1 {
 			return "the wrong winner", err

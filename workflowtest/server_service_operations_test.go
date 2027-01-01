@@ -206,10 +206,7 @@ func TestPublishedDevServerCallsServiceOperations(t *testing.T) {
 			result, err := workflow.CallServiceOperation(ctx, invoice, svcOrder{OrderID: "o-5"}, options)
 			return fmt.Sprintf("completed=%t status=%s id=%t", result.Completed, result.Status, result.ServiceCallID != ""), err
 		case "cancel", "restart":
-			future, err := workflow.PrepareServiceOperation(dw.ServiceOperation[svcOrder, svcReceipt]("pay", "invoices", "hold"), svcOrder{OrderID: in.Case}, inTarget)
-			if err != nil {
-				return "", err
-			}
+			future := workflow.PrepareServiceOperation(dw.ServiceOperation[svcOrder, svcReceipt]("pay", "invoices", "hold"), svcOrder{OrderID: in.Case}, inTarget)
 			result, err := future.Get(ctx)
 			return result.Value.Number, err
 		}

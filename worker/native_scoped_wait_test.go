@@ -31,7 +31,7 @@ var (
 	scopeWaitReady    = durableworkflow.Signal[scopeWaitInput]("ready")
 	scopeWaitGo       = durableworkflow.Signal[scopeWaitInput]("go")
 	scopeWaitCancel   = durableworkflow.Update[scopeWaitInput, string]("cancel-scope")
-	scopeWaitOptions  = workflow.ConditionOptions{Key: "ready", Revision: "v1", Timeout: time.Hour}
+	scopeWaitOptions  = workflow.ConditionOptions{Key: "ready", Revision: "v1"}
 )
 
 // scopeWaitScoped runs one case of the scoped wait exports.
@@ -53,18 +53,15 @@ func scopeWaitScoped(ctx workflow.Context, in scopeWaitInput) (string, error) {
 	case "condition":
 		// The same with a condition wait that has a one-hour timeout.
 		err := scoped(func(ctx workflow.Context, _ *workflow.CancellationScope) error {
-			_, err := workflow.AwaitCondition(ctx, scopeWaitOptions, func() bool { return state.ready })
+			_, err := workflow.AwaitConditionFor(ctx, time.Hour, scopeWaitOptions, func() bool { return state.ready })
 			return err
 		})
 		return scopeWaitAfter(ctx, "condition", err)
 	case "future":
 		// A prepared condition future, awaited with Get in the scope.
 		err := scoped(func(ctx workflow.Context, _ *workflow.CancellationScope) error {
-			future, err := workflow.PrepareCondition(workflow.ConditionOptions{Key: "ready", Revision: "v1"}, func() bool { return state.ready })
-			if err != nil {
-				return err
-			}
-			_, err = future.Get(ctx)
+			future := workflow.PrepareCondition(workflow.ConditionOptions{Key: "ready", Revision: "v1"}, func() bool { return state.ready })
+			_, err := future.Get(ctx)
 			return err
 		})
 		return scopeWaitAfter(ctx, "future", err)
@@ -141,7 +138,7 @@ func scopeWaitScoped(ctx workflow.Context, in scopeWaitInput) (string, error) {
 		err := scoped(func(ctx workflow.Context, outer *workflow.CancellationScope) error {
 			state.outer = outer
 			return workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
-				_, err := workflow.AwaitCondition(ctx, scopeWaitOptions, func() bool { return state.ready })
+				_, err := workflow.AwaitConditionFor(ctx, time.Hour, scopeWaitOptions, func() bool { return state.ready })
 				return err
 			})
 		})
@@ -150,7 +147,7 @@ func scopeWaitScoped(ctx workflow.Context, in scopeWaitInput) (string, error) {
 		// The condition's timeout fires first and the wait keeps it. The
 		// body then cancels its scope at the timer that follows.
 		err := scoped(func(ctx workflow.Context, scope *workflow.CancellationScope) error {
-			ready, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "ready", Revision: "v1", Timeout: time.Second},
+			ready, err := workflow.AwaitConditionFor(ctx, time.Second, workflow.ConditionOptions{Key: "ready", Revision: "v1"},
 				func() bool { return state.ready })
 			if err != nil || ready {
 				return fmt.Errorf("timed-out: condition returned %t, %v", ready, err)
@@ -166,7 +163,7 @@ func scopeWaitScoped(ctx workflow.Context, in scopeWaitInput) (string, error) {
 		// own cancellation then reaches the activity outside the scope.
 		var inside error
 		err := scoped(func(ctx workflow.Context, _ *workflow.CancellationScope) error {
-			_, inside = workflow.AwaitCondition(ctx, scopeWaitOptions, func() bool { return state.ready })
+			_, inside = workflow.AwaitConditionFor(ctx, time.Hour, scopeWaitOptions, func() bool { return state.ready })
 			return nil
 		})
 		var scopedCancel *workflow.CancellationError

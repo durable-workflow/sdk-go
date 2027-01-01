@@ -53,7 +53,7 @@ func WithServiceOperationRuntime(ctx Context, call func(ServiceOperation, any, S
 // call decodes its response into destination.
 func CallServiceOperation(ctx Context, operation ServiceOperation, destination any, source Source) (ServiceOperationOutcome, error) {
 	if ctx.serviceOperation == nil {
-		return ServiceOperationOutcome{}, errors.New("service operations require an executing workflow")
+		return ServiceOperationOutcome{}, Refuse(ctx, errors.New("service operations require an executing workflow"))
 	}
 	defer ctx.operation()()
 	return ctx.serviceOperation(operation, destination, source)

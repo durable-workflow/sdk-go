@@ -109,18 +109,12 @@ func TestPublishedServerWithdrawsASignalThatDoesNotFit(t *testing.T) {
 					ctx = workflow.WithValue(ctx, stateKey{}, held)
 					switch form.body {
 					case "race", "slow race":
-						signal, err := workflow.PrepareSignal(proceed)
-						if err != nil {
-							return 0, err
-						}
+						signal := workflow.PrepareSignal(proceed)
 						tenths := 40
 						if form.body == "race" {
 							tenths = 1000
 						}
-						child, err := workflow.PrepareChildWorkflow(slow, amount{tenths})
-						if err != nil {
-							return 0, err
-						}
+						child := workflow.PrepareChildWorkflow(slow, amount{tenths})
 						won, err := workflow.Select(ctx, signal, child)
 						if err != nil {
 							return 0, err
@@ -131,7 +125,7 @@ func TestPublishedServerWithdrawsASignalThatDoesNotFit(t *testing.T) {
 						got, err := signal.Get(ctx)
 						return got.N, err
 					case "condition":
-						_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "got", Revision: "1"}, func() bool { return len(held.got) != 0 })
+						err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "got", Revision: "1"}, func() bool { return len(held.got) != 0 })
 						return held.got[0], err
 					}
 					if form.body != "wait" {

@@ -73,21 +73,21 @@ const maxChildTimeoutCleanup = 86_400
 func (options ChildWorkflowOptions) prepare(prepared *workflowcontext.ChildWorkflowOptions) error {
 	if id := options.WorkflowID; id != "" {
 		if !childWorkflowIDPattern.MatchString(id) || id == "." || id == ".." {
-			return errors.New("child workflow ID must use 1 to 128 ASCII letters, digits, or ._:-")
+			return workflowcontext.Wrong("child workflow ID must use 1 to 128 ASCII letters, digits, or ._:-", id)
 		}
 		prepared.WorkflowID = id
 	}
 	if queue := options.TaskQueue; queue != "" {
 		trimmed := names.TrimWire(queue)
 		if trimmed != queue || !names.Valid(queue) || len(queue) > 191 {
-			return errors.New("child workflow task queue must be 1 to 191 bytes without surrounding spaces")
+			return workflowcontext.Wrong("child workflow task queue must be 1 to 191 bytes of UTF-8 without surrounding spaces and without NUL", queue)
 		}
 		prepared.TaskQueue = queue
 	}
 	if options.RetryPolicy != nil {
 		policy, err := ActivityRetryPolicy(*options.RetryPolicy).prepare()
 		if err != nil {
-			return errors.New("child workflow retry policy: " + err.Error())
+			return err
 		}
 		policy.MaxAttempts = max(1, policy.MaxAttempts)
 		prepared.RetryPolicy = &policy
@@ -100,7 +100,7 @@ func (options ChildWorkflowOptions) prepare(prepared *workflowcontext.ChildWorkf
 			continue
 		}
 		if timeout.duration < time.Second || timeout.duration%time.Second != 0 {
-			return errors.New("child workflow timeouts must be whole seconds from one second")
+			return workflowcontext.Wrong("child workflow timeouts must be whole seconds from one second", timeout.duration)
 		}
 		*timeout.seconds = int64(timeout.duration / time.Second)
 	}
@@ -109,7 +109,7 @@ func (options ChildWorkflowOptions) prepare(prepared *workflowcontext.ChildWorkf
 	}
 	if cleanup := options.TimeoutCleanup; cleanup != 0 {
 		if cleanup < time.Second || cleanup%time.Second != 0 || cleanup/time.Second > maxChildTimeoutCleanup {
-			return errors.New("child workflow timeout cleanup must be whole seconds from 1 to 86400")
+			return workflowcontext.Wrong("child workflow timeout cleanup must be whole seconds from 1 to 86400", cleanup)
 		}
 		prepared.TimeoutCleanupSeconds = int64(cleanup / time.Second)
 		if prepared.ExecutionTimeoutSeconds == 0 && prepared.RunTimeoutSeconds == 0 {
@@ -187,16 +187,16 @@ func childCall[In, Out any](ref durableworkflow.WorkflowRef[In, Out], input In, 
 	switch options.CancellationPolicy {
 	case "", ChildCancellationAbandon, ChildCancellationTryCancel, ChildCancellationWaitForCompletion:
 	default:
-		return "", "", prepared, errors.New("invalid child workflow cancellation policy")
+		return "", "", prepared, workflowcontext.Wrong("child workflow cancellation policy must be one of the ChildCancellation constants", options.CancellationPolicy)
 	}
 	switch options.ParentClosePolicy {
 	case "", ParentCloseAbandon, ParentCloseRequestCancellation, ParentCloseTerminate:
 	default:
-		return "", "", prepared, errors.New("invalid child workflow parent-close policy")
+		return "", "", prepared, workflowcontext.Wrong("child workflow parent-close policy must be one of the ParentClose constants", options.ParentClosePolicy)
 	}
 	name := names.TrimWire(ref.Name())
 	if !names.Valid(name) || len(name) > 191 || reflect.TypeFor[In]().Kind() != reflect.Struct {
-		return "", "", prepared, errors.New("child workflow requires a name of at most 191 bytes and one input struct")
+		return "", "", prepared, workflowcontext.Wrong("child workflow requires one input struct, and a name of 1–191 bytes of UTF-8 without NUL", ref.Name())
 	}
 	blob, err := encodeInput("the input of child workflow "+strconv.Quote(name), input)
 	if err != nil {

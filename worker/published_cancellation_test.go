@@ -40,20 +40,16 @@ func TestPublishedServerCancelsAroundRaces(t *testing.T) {
 	}
 	cases := map[string]func(workflow.Context, input) error{
 		"condition": func(ctx workflow.Context, _ input) error {
-			_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "one", Revision: "v1"}, told(ctx))
-			return err
+			return workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "one", Revision: "v1"}, told(ctx))
 		},
 		"condition in a scope": func(ctx workflow.Context, _ input) error {
 			return workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
-				_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "one", Revision: "v1"}, told(ctx))
-				return err
+				return workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "one", Revision: "v1"}, told(ctx))
 			})
 		},
 		"race with a condition, then a scope": func(ctx workflow.Context, _ input) error {
-			condition, err := workflow.PrepareCondition(workflow.ConditionOptions{Key: "one", Revision: "v1"}, told(ctx))
-			if err == nil {
-				_, err = workflow.Select(ctx, workflow.PrepareTimer(time.Hour), condition)
-			}
+			condition := workflow.PrepareCondition(workflow.ConditionOptions{Key: "one", Revision: "v1"}, told(ctx))
+			_, err := workflow.Select(ctx, workflow.PrepareTimer(time.Hour), condition)
 			if err == nil {
 				err = workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
 					return workflow.Sleep(ctx, time.Hour)
@@ -62,28 +58,19 @@ func TestPublishedServerCancelsAroundRaces(t *testing.T) {
 			return err
 		},
 		"race with a condition": func(ctx workflow.Context, _ input) error {
-			condition, err := workflow.PrepareCondition(workflow.ConditionOptions{Key: "one", Revision: "v1"}, told(ctx))
-			if err == nil {
-				_, err = workflow.Select(ctx, workflow.PrepareTimer(time.Hour), condition)
-			}
+			condition := workflow.PrepareCondition(workflow.ConditionOptions{Key: "one", Revision: "v1"}, told(ctx))
+			_, err := workflow.Select(ctx, workflow.PrepareTimer(time.Hour), condition)
 			return err
 		},
 		"race with a signal": func(ctx workflow.Context, _ input) error {
-			first, err := workflow.PrepareSignal(noted)
-			if err != nil {
-				return err
-			}
-			second, err := workflow.PrepareSignal(tell)
-			if err == nil {
-				_, err = workflow.Select(ctx, first, second)
-			}
+			first := workflow.PrepareSignal(noted)
+			second := workflow.PrepareSignal(tell)
+			_, err := workflow.Select(ctx, first, second)
 			return err
 		},
 		"race with a child": func(ctx workflow.Context, in input) error {
-			other, err := workflow.PrepareChildWorkflowWithOptions(child, input{}, workflow.ChildWorkflowOptions{TaskQueue: in.Children})
-			if err == nil {
-				_, err = workflow.Select(ctx, workflow.PrepareTimer(time.Hour), other)
-			}
+			other := workflow.PrepareChildWorkflowWithOptions(child, input{}, workflow.ChildWorkflowOptions{TaskQueue: in.Children})
+			_, err := workflow.Select(ctx, workflow.PrepareTimer(time.Hour), other)
 			return err
 		},
 		"group of children": func(ctx workflow.Context, in input) error {
@@ -96,7 +83,7 @@ func TestPublishedServerCancelsAroundRaces(t *testing.T) {
 		"group of conditions": func(ctx workflow.Context, _ input) error {
 			wait := func(key string) func(workflow.Context) (bool, error) {
 				return func(ctx workflow.Context) (bool, error) {
-					return workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: key, Revision: "v1"}, told(ctx))
+					return true, workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: key, Revision: "v1"}, told(ctx))
 				}
 			}
 			_, err := workflow.Parallel(ctx, wait("left"), wait("right"))

@@ -149,7 +149,7 @@ func TestWorkflowYieldPreservesItsCommandDuringUnwinding(t *testing.T) {
 	}
 
 	handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (string, error) {
-		_, _ = workflow.AwaitCondition(ctx, workflow.ConditionOptions{Revision: "v1"}, func() bool { return true })
+		_ = workflow.AwaitCondition(ctx, workflow.ConditionOptions{Revision: "v1"}, func() bool { return true })
 		panic("after a replay fault")
 	})
 	result, abandoned := replayWorkflow(t.Context(), history, time.Now(), input, handler, nil)

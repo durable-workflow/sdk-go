@@ -13,9 +13,10 @@ import (
 
 // Future is a durable operation prepared in the current workflow execution.
 // PrepareActivity, PrepareChildWorkflow, PrepareTimer, PrepareSignal,
-// PrepareCondition, PrepareChildGroup and PrepareServiceOperation create
-// futures. Get, All and Select start the operation at that point in workflow
-// history. Keep a future within the workflow execution that prepared it.
+// PrepareCondition, PrepareConditionFor, PrepareChildGroup and
+// PrepareServiceOperation create futures. Get, All and Select start the operation at that point in workflow
+// history. Keep a future within the workflow execution that prepared it. A
+// mistake in the call that prepared it fails the workflow task at that point.
 //
 // More operation kinds may return a *Future in later releases. Their Get,
 // All and Select behavior follows the rules documented here.
@@ -74,15 +75,14 @@ type preparedOperation struct {
 	condition workflowcontext.Condition
 	predicate func() bool
 	children  []Awaitable
-	// unencodable is the error of an input that no payload can hold. The
-	// future has no context to fail the task with, so its first use does.
-	unencodable error
+	// refused is the mistake in the call that prepared the future.
+	refused error
 }
 
-// refusal returns the error of the first member whose input can't be encoded.
+// refusal returns the error of the first member that was prepared with a mistake.
 func (operation preparedOperation) refusal() error {
-	if operation.unencodable != nil {
-		return operation.unencodable
+	if operation.refused != nil {
+		return operation.refused
 	}
 	for _, child := range operation.children {
 		if err := child.prepared().refusal(); err != nil {
@@ -92,12 +92,10 @@ func (operation preparedOperation) refusal() error {
 	return nil
 }
 
-func unencodableFuture[T any](kind operationKind, err error) (*Future[T], error) {
-	var unencodable *workflowcontext.UnencodableValue
-	if !errors.As(err, &unencodable) {
-		return nil, err
-	}
-	return &Future[T]{operation: preparedOperation{kind: kind, unencodable: err}}, nil
+// refusedFuture is the future of a call that the workflow got wrong. It has no
+// context to fail the task with, so its first use does.
+func refusedFuture[T any](kind operationKind, err error) *Future[T] {
+	return &Future[T]{operation: preparedOperation{kind: kind, refused: workflowcontext.Refusal(err)}}
 }
 
 // Awaitable is a future of any result type. Select takes Awaitable values so
@@ -113,71 +111,85 @@ type Awaitable interface {
 
 // PrepareActivity snapshots the activity arguments with default options.
 // The first Get, All or Select call schedules the activity.
-func PrepareActivity[In, Out any](ref durableworkflow.ActivityRef[In, Out], input In) (*Future[Out], error) {
+func PrepareActivity[In, Out any](ref durableworkflow.ActivityRef[In, Out], input In) *Future[Out] {
 	return PrepareActivityWithOptions(ref, input, ActivityOptions{})
 }
 
 // PrepareActivityWithOptions snapshots the activity arguments and options.
 // The first Get, All or Select call schedules the activity.
-func PrepareActivityWithOptions[In, Out any](ref durableworkflow.ActivityRef[In, Out], input In, options ActivityOptions) (*Future[Out], error) {
+func PrepareActivityWithOptions[In, Out any](ref durableworkflow.ActivityRef[In, Out], input In, options ActivityOptions) *Future[Out] {
 	prepared, err := options.prepare()
 	if err != nil {
-		return nil, err
+		return refusedFuture[Out](activityOperation, err)
 	}
 	name, arguments, err := activityArguments(ref, input)
 	if err != nil {
-		return unencodableFuture[Out](activityOperation, err)
+		return refusedFuture[Out](activityOperation, err)
 	}
 	return &Future[Out]{operation: preparedOperation{
 		kind: activityOperation, name: name, arguments: arguments, options: prepared,
-	}}, nil
+	}}
 }
 
 // PrepareChildWorkflow snapshots a child workflow's input with default
 // policies. The first Get or All call starts the child.
-func PrepareChildWorkflow[In, Out any](ref durableworkflow.WorkflowRef[In, Out], input In) (*Future[Out], error) {
+func PrepareChildWorkflow[In, Out any](ref durableworkflow.WorkflowRef[In, Out], input In) *Future[Out] {
 	return PrepareChildWorkflowWithOptions(ref, input, ChildWorkflowOptions{})
 }
 
 // PrepareChildWorkflowWithOptions snapshots a child workflow's input and
 // policies. The first Get, All or Select call starts the child. In a group or
 // a race, a child can't have ChildCancellationWaitForCompletion.
-func PrepareChildWorkflowWithOptions[In, Out any](ref durableworkflow.WorkflowRef[In, Out], input In, options ChildWorkflowOptions) (*Future[Out], error) {
+func PrepareChildWorkflowWithOptions[In, Out any](ref durableworkflow.WorkflowRef[In, Out], input In, options ChildWorkflowOptions) *Future[Out] {
 	name, arguments, prepared, err := childCall(ref, input, options)
 	if err != nil {
-		return unencodableFuture[Out](childOperation, err)
+		return refusedFuture[Out](childOperation, err)
 	}
 	return &Future[Out]{operation: preparedOperation{
 		kind: childOperation, name: name, arguments: arguments, child: prepared,
-	}}, nil
+	}}
 }
 
 // PrepareSignal prepares a wait for the next input of a signal, for Select.
 // Get waits for the signal as AwaitSignal does, including in a cancellation
 // scope. All does not take signal futures.
-func PrepareSignal[In any](ref durableworkflow.SignalRef[In]) (*Future[In], error) {
+func PrepareSignal[In any](ref durableworkflow.SignalRef[In]) *Future[In] {
 	name := names.TrimWire(ref.Name())
 	if !names.Valid(name) || reflect.TypeFor[In]().Kind() != reflect.Struct {
-		return nil, errors.New("signal future requires a valid wire name and an input struct")
+		return refusedFuture[In](signalOperation, workflowcontext.Wrong("signal future requires an input struct, and a name of 1–255 bytes of UTF-8 without NUL", ref.Name()))
 	}
 	if names.Reserved(name) {
-		return nil, errors.New("signal name " + name + " is reserved by the workflow runtime")
+		return refusedFuture[In](signalOperation, workflowcontext.Wrong("signal future requires a name that the workflow runtime doesn't reserve", name))
 	}
-	return &Future[In]{operation: preparedOperation{kind: signalOperation, name: name}}, nil
+	return &Future[In]{operation: preparedOperation{kind: signalOperation, name: name}}
 }
 
 // PrepareCondition prepares a durable condition wait, for Select. Get waits
-// for the predicate as AwaitCondition does: it returns true when the
-// predicate holds and false when the timeout expires first. Like
-// AwaitCondition, Get in a cancellation scope joins the scope. All does not
-// take condition futures.
-func PrepareCondition(options ConditionOptions, predicate func() bool) (*Future[bool], error) {
+// for the predicate as AwaitCondition does, and in a cancellation scope it
+// joins the scope, too. All does not take condition futures.
+func PrepareCondition(options ConditionOptions, predicate func() bool) *Future[durableworkflow.Unit] {
+	return prepareCondition[durableworkflow.Unit](options.condition(nil), predicate)
+}
+
+// PrepareConditionFor is PrepareCondition with the limit of AwaitConditionFor.
+// Get returns false if the predicate isn't true by then.
+func PrepareConditionFor(limit time.Duration, options ConditionOptions, predicate func() bool) *Future[bool] {
+	return prepareCondition[bool](options.condition(&limit), predicate)
+}
+
+func prepareCondition[T any](condition workflowcontext.Condition, predicate func() bool) *Future[T] {
 	if predicate == nil {
-		return nil, errors.New("condition future requires a predicate")
+		return refusedFuture[T](conditionOperation, errors.New("condition future requires a predicate"))
 	}
-	return &Future[bool]{operation: preparedOperation{
-		kind: conditionOperation, condition: workflowcontext.Condition(options), predicate: predicate,
-	}}, nil
+	return &Future[T]{operation: preparedOperation{kind: conditionOperation, condition: condition, predicate: predicate}}
+}
+
+// tellCondition says whether the predicate was true in time. Without a limit
+// the wait has no other end, and the result no value.
+func tellCondition(result any, satisfied bool) {
+	if met, limited := result.(*bool); limited {
+		*met = satisfied
+	}
 }
 
 // PrepareChildGroup prepares child workflow futures as one durable group,
@@ -189,17 +201,17 @@ func PrepareCondition(options ConditionOptions, predicate func() bool) (*Future[
 //
 // The futures must be distinct child workflow futures that have not
 // started. All does not take child group futures.
-func PrepareChildGroup[T any](futures ...*Future[T]) (*Future[[]T], error) {
+func PrepareChildGroup[T any](futures ...*Future[T]) *Future[[]T] {
 	if len(futures) == 0 {
-		return nil, errors.New("child group requires at least one child workflow future")
+		return refusedFuture[[]T](groupOperation, errors.New("child group requires at least one child workflow future"))
 	}
 	seen := make(map[*Future[T]]struct{}, len(futures))
 	for _, future := range futures {
 		if future == nil || future.operation.kind != childOperation {
-			return nil, errors.New("child group takes child workflow futures only")
+			return refusedFuture[[]T](groupOperation, errors.New("child group takes child workflow futures only"))
 		}
 		if _, repeated := seen[future]; repeated {
-			return nil, errors.New("child group takes each child workflow future once")
+			return refusedFuture[[]T](groupOperation, errors.New("child group takes each child workflow future once"))
 		}
 		seen[future] = struct{}{}
 	}
@@ -209,7 +221,7 @@ func PrepareChildGroup[T any](futures ...*Future[T]) (*Future[[]T], error) {
 			for _, claimed := range futures[:len(children)] {
 				claimed.release()
 			}
-			return nil, err
+			return refusedFuture[[]T](groupOperation, err)
 		}
 		children = append(children, future)
 	}
@@ -236,7 +248,7 @@ func PrepareChildGroup[T any](futures ...*Future[T]) (*Future[[]T], error) {
 		}
 		return values
 	}
-	return group, nil
+	return group
 }
 
 // PrepareTimer prepares a durable timer with the same duration rules as
@@ -248,7 +260,7 @@ func PrepareTimer(duration time.Duration) *Future[durableworkflow.Unit] {
 // Get waits for the operation and reuses the result of any earlier successful
 // or failed resolution of this future.
 func (future *Future[T]) Get(ctx Context) (T, error) {
-	value, claimed, err := future.claim()
+	value, claimed, err := future.claim(ctx)
 	if !claimed {
 		return value, err
 	}
@@ -278,9 +290,9 @@ func AllWithOptions[T any](ctx Context, options ParallelOptions, futures ...*Fut
 	switch options.FailurePolicy {
 	case "", ParallelPropagate, ParallelCancelRemaining:
 	case ParallelSettle:
-		return nil, errors.New("a settled group returns outcomes: use workflow.AllSettled")
+		return nil, workflowcontext.Refuse(ctx.state(), errors.New("a settled group returns outcomes: use workflow.AllSettled"))
 	default:
-		return nil, errors.New("invalid parallel failure policy")
+		return nil, workflowcontext.Refuse(ctx.state(), errors.New("invalid parallel failure policy"))
 	}
 	outcomes, err := allFutures(ctx, workflowcontext.Caller(), string(options.FailurePolicy), futures)
 	if err != nil {
@@ -324,15 +336,15 @@ func allFutures[T any](ctx Context, source workflowcontext.Source, policy string
 		}
 		positions[future] = i
 		if future != nil && future.operation.kind == signalOperation {
-			return nil, errors.New("workflow.All does not take signal futures")
+			return nil, workflowcontext.Refuse(ctx.state(), errors.New("workflow.All does not take signal futures"))
 		}
 		if future != nil && (future.operation.kind == conditionOperation || future.operation.kind == groupOperation) {
-			return nil, errors.New("workflow.All does not take condition or child group futures")
+			return nil, workflowcontext.Refuse(ctx.state(), errors.New("workflow.All does not take condition or child group futures"))
 		}
 		if future != nil && future.operation.kind == serviceOperationKind {
-			return nil, errors.New("workflow.All does not take service operation futures")
+			return nil, workflowcontext.Refuse(ctx.state(), errors.New("workflow.All does not take service operation futures"))
 		}
-		value, claimed, err := future.claim()
+		value, claimed, err := future.claim(ctx)
 		if err != nil && !(settled && future != nil && future.isResolved()) {
 			return nil, err
 		}
@@ -391,7 +403,7 @@ func (future *Future[T]) call(ctx Context, source workflowcontext.Source) (T, er
 	case conditionOperation:
 		var satisfied bool
 		satisfied, err = workflowcontext.AwaitCondition(ctx.state(), operation.condition, operation.predicate, source)
-		*any(&out).(*bool) = satisfied
+		tellCondition(&out, satisfied)
 	case groupOperation, serviceOperationKind:
 		return future.run(ctx, source)
 	default:
@@ -400,10 +412,10 @@ func (future *Future[T]) call(ctx Context, source workflowcontext.Source) (T, er
 	return out, err
 }
 
-func (future *Future[T]) claim() (T, bool, error) {
+func (future *Future[T]) claim(ctx Context) (T, bool, error) {
 	var zero T
 	if future == nil || future.operation.kind == 0 {
-		return zero, false, errors.New("workflow future is uninitialized")
+		return zero, false, workflowcontext.Refuse(ctx.state(), errors.New("workflow future is uninitialized"))
 	}
 	future.mu.Lock()
 	defer future.mu.Unlock()
@@ -411,7 +423,7 @@ func (future *Future[T]) claim() (T, bool, error) {
 		return future.result, false, future.err
 	}
 	if future.resolving {
-		return zero, false, errors.New("workflow future already has a waiter")
+		return zero, false, workflowcontext.Refuse(ctx.state(), errors.New("workflow future already has a waiter"))
 	}
 	future.resolving = true
 	return zero, true, nil

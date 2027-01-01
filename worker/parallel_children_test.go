@@ -106,14 +106,8 @@ func TestParallelChildrenReplayAsOneBarrier(t *testing.T) {
 	}
 	// All over prepared child futures records the same group.
 	all := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ dw.Unit) ([]string, error) {
-		left, err := workflow.PrepareChildWorkflow(child, item292{Name: "left"})
-		if err != nil {
-			return nil, err
-		}
-		right, err := workflow.PrepareChildWorkflow(child, item292{Name: "right"})
-		if err != nil {
-			return nil, err
-		}
+		left := workflow.PrepareChildWorkflow(child, item292{Name: "left"})
+		right := workflow.PrepareChildWorkflow(child, item292{Name: "right"})
 		return workflow.All(ctx, left, right)
 	})
 	allDone, _ := runWorkflowReplay(t.Context(), closed, start, input, all, replayOptions{})

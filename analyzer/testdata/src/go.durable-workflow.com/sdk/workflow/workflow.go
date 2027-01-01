@@ -30,7 +30,7 @@ type Selection struct{}
 func All[T any](Context, ...*Future[T]) ([]T, error)  { return nil, nil }
 func Select(Context, ...Awaitable) (Selection, error) { return Selection{}, nil }
 func PrepareTimer(time.Duration) *Future[struct{}]    { return nil }
-func PrepareSignal[T any](string) (*Future[T], error) { return nil, nil }
+func PrepareSignal[T any](string) *Future[T]          { return nil }
 func Parallel[T any](Context, ...func(Context) (T, error)) ([]T, error) {
 	return nil, nil
 }
@@ -44,6 +44,10 @@ func RandomUUID(Context) (string, error) { return "", nil }
 func SideEffect[T any](_ Context, callback func() (T, error)) (T, error) {
 	return callback()
 }
-func AwaitCondition(_ Context, _ ConditionOptions, predicate func() bool) (bool, error) {
+func AwaitCondition(_ Context, _ ConditionOptions, predicate func() bool) error {
+	predicate()
+	return nil
+}
+func AwaitConditionFor(_ Context, _ time.Duration, _ ConditionOptions, predicate func() bool) (bool, error) {
 	return predicate(), nil
 }

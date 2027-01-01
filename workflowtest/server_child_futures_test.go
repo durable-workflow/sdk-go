@@ -24,22 +24,13 @@ func TestPublishedDevServerRunsChildFutures(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := worker.RegisterWorkflow(&registry, parent, func(ctx workflow.Context, _ dw.Unit) (string, error) {
-		first, err := workflow.PrepareChildWorkflow(childFlow, item{Name: "a"})
-		if err != nil {
-			return "", err
-		}
+		first := workflow.PrepareChildWorkflow(childFlow, item{Name: "a"})
 		alone, err := first.Get(ctx)
 		if err != nil {
 			return "", err
 		}
-		second, err := workflow.PrepareChildWorkflow(childFlow, item{Name: "b"})
-		if err != nil {
-			return "", err
-		}
-		third, err := workflow.PrepareChildWorkflow(childFlow, item{Name: "c"})
-		if err != nil {
-			return "", err
-		}
+		second := workflow.PrepareChildWorkflow(childFlow, item{Name: "b"})
+		third := workflow.PrepareChildWorkflow(childFlow, item{Name: "c"})
 		values, err := workflow.All(ctx, second, third, first)
 		return alone + "; " + strings.Join(values, ", "), err
 	}); err != nil {

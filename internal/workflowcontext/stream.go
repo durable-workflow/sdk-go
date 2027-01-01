@@ -29,7 +29,7 @@ func WithStreamRuntime(ctx Context, emit func(StreamDirective, Source) error) Co
 // EmitStream records or replays a workflow stream directive.
 func EmitStream(ctx Context, directive StreamDirective, source Source) error {
 	if ctx.stream == nil {
-		return errors.New("workflow streams require an executing workflow outside parallel branches")
+		return Refuse(ctx, errors.New("workflow streams require an executing workflow outside parallel branches"))
 	}
 	defer ctx.operation()()
 	return ctx.stream(directive, source)

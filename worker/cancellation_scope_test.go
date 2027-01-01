@@ -131,6 +131,7 @@ func TestCancellationScopeCancelValidatesItsOptions(t *testing.T) {
 		"fractional timeout": {CleanupTimeout: 1500 * time.Millisecond},
 		"long timeout":       {CleanupTimeout: 2 * time.Hour},
 		"long reason":        {Reason: strings.Repeat("x", 1001)},
+		"NUL in the reason":  {Reason: "a\x00b"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			result := runScopeWorkflow(t, history, replayOptions{},

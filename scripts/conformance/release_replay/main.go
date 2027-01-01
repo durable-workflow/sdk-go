@@ -81,8 +81,7 @@ var fixtures = []fixture{
 		}},
 	{name: "condition-timeout", tasks: "w", checkpoint: "ConditionWaitOpened", result: "timed out",
 		handler: func(ctx workflow.Context, _ input) (string, error) {
-			ready, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "fixture.ready", Revision: "v1", Timeout: time.Second},
-				func() bool { return false })
+			ready, err := awaitWithin(ctx, time.Second, "fixture.ready", func() bool { return false })
 			if ready {
 				return "", errors.New("the condition became true")
 			}
@@ -150,7 +149,7 @@ var fixtures = []fixture{
 		handler: func(ctx workflow.Context, _ input) (string, error) {
 			wait := func(key string) func(workflow.Context) (bool, error) {
 				return func(ctx workflow.Context) (bool, error) {
-					return workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: key, Revision: "v1", Timeout: time.Minute}, answered(ctx))
+					return awaitWithin(ctx, time.Minute, key, answered(ctx))
 				}
 			}
 			values, err := workflow.Parallel(ctx, wait("left"), wait("right"))
@@ -172,10 +171,7 @@ var fixtures = []fixture{
 		}},
 	{name: "race-activity", tasks: "wa", checkpoint: "SelectionResolved", result: "Hello, replay!",
 		handler: func(ctx workflow.Context, arg input) (string, error) {
-			call, err := workflow.PrepareActivity(greeting, arg)
-			if err != nil {
-				return "", err
-			}
+			call := prepared(workflow.PrepareActivity(greeting, arg))
 			race, err := workflow.Select(ctx, call, workflow.PrepareTimer(time.Hour))
 			if err != nil {
 				return "", err
@@ -187,23 +183,14 @@ var fixtures = []fixture{
 		}},
 	{name: "race-signal", tasks: "w", checkpoint: "SignalWaitOpened", message: "signal", early: true, result: "0",
 		handler: func(ctx workflow.Context, _ input) (string, error) {
-			one, err := workflow.PrepareSignal(answer)
-			if err != nil {
-				return "", err
-			}
-			two, err := workflow.PrepareSignal(other)
-			if err != nil {
-				return "", err
-			}
+			one := prepared(workflow.PrepareSignal(answer))
+			two := prepared(workflow.PrepareSignal(other))
 			race, err := workflow.Select(ctx, one, two)
 			return fmt.Sprint(race.Index()), err
 		}},
 	{name: "race-condition", tasks: "w", checkpoint: "ConditionWaitOpened", message: "signal", result: "1",
 		handler: func(ctx workflow.Context, _ input) (string, error) {
-			condition, err := workflow.PrepareCondition(workflow.ConditionOptions{Key: "answered", Revision: "v1"}, answered(ctx))
-			if err != nil {
-				return "", err
-			}
+			condition := prepared(workflow.PrepareCondition(workflow.ConditionOptions{Key: "answered", Revision: "v1"}, answered(ctx)))
 			race, err := workflow.Select(ctx, workflow.PrepareTimer(time.Hour), condition)
 			return fmt.Sprint(race.Index()), err
 		}},

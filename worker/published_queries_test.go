@@ -44,12 +44,9 @@ func TestPublishedServerAnswersQueriesOfClosedRuns(t *testing.T) {
 		return "child", workflow.Sleep(ctx, time.Minute)
 	}))
 	must(worker.RegisterWorkflow(&registry, flow, func(ctx workflow.Context, in call) (string, error) {
-		open, err := workflow.PrepareChildWorkflowWithOptions(child, in,
+		open := workflow.PrepareChildWorkflowWithOptions(child, in,
 			workflow.ChildWorkflowOptions{ParentClosePolicy: workflow.ParentClosePolicy(in.Policy)})
-		if err != nil {
-			return "", err
-		}
-		_, err = workflow.Select(ctx, open, workflow.PrepareTimer(time.Second))
+		_, err := workflow.Select(ctx, open, workflow.PrepareTimer(time.Second))
 		return "closed", err
 	}))
 	must(worker.RegisterQuery(&registry, flow, state, func(workflow.ReadOnlyContext, durableworkflow.Unit) (string, error) {

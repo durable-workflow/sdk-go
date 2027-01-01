@@ -50,64 +50,53 @@ func TestPublishedDevServerSelectsTimersWithChildrenGroupsAndConditions(t *testi
 		t.Fatal(err)
 	}
 	child := func(name string) *workflow.Future[string] {
-		future, err := workflow.PrepareChildWorkflow(childFlow, item{Name: name})
-		if err != nil {
-			panic(err)
-		}
-		return future
+		return workflow.PrepareChildWorkflow(childFlow, item{Name: name})
 	}
 	group := func(names ...string) workflow.Awaitable {
 		futures := make([]*workflow.Future[string], len(names))
 		for i, name := range names {
 			futures[i] = child(name)
 		}
-		future, err := workflow.PrepareChildGroup(futures...)
-		if err != nil {
-			panic(err)
-		}
-		return future
+		return workflow.PrepareChildGroup(futures...)
 	}
 	approved := func(ctx workflow.Context) workflow.Awaitable {
 		state := ctx.Value(selectTimersStateKey{}).(*selectTimersState)
-		future, err := workflow.PrepareCondition(workflow.ConditionOptions{Key: "approved", Revision: "v1"},
+		return workflow.PrepareCondition(workflow.ConditionOptions{Key: "approved", Revision: "v1"},
 			func() bool { return state.approved })
-		if err != nil {
-			panic(err)
-		}
-		return future
 	}
 	timer := func(delay time.Duration) workflow.Awaitable { return workflow.PrepareTimer(delay) }
-	value := func(ctx workflow.Context, future workflow.Awaitable) (string, error) {
+	value := func(ctx workflow.Context, future workflow.Awaitable, isTimer bool) (string, error) {
 		switch future := future.(type) {
 		case *workflow.Future[string]:
 			return future.Get(ctx)
 		case *workflow.Future[[]string]:
 			results, err := future.Get(ctx)
 			return "group " + strings.Join(results, ","), err
-		case *workflow.Future[bool]:
-			satisfied, err := future.Get(ctx)
-			return fmt.Sprintf("condition %t", satisfied), err
 		case *workflow.Future[dw.Unit]:
 			_, err := future.Get(ctx)
-			return "timer", err
+			if isTimer {
+				return "timer", err
+			}
+			return "condition", err
 		}
 		return "", errors.New("unknown future")
 	}
-	pick := func(ctx workflow.Context, futures ...workflow.Awaitable) (string, error) {
+	// pick races a timer, which is futures[timerAt], against the other member.
+	pick := func(ctx workflow.Context, timerAt int, futures ...workflow.Awaitable) (string, error) {
 		selection, err := workflow.Select(ctx, futures...)
 		if err != nil {
 			return "", err
 		}
 		loser := futures[1-selection.Index()]
-		_, timerLost := loser.(*workflow.Future[dw.Unit])
+		timerLost := selection.Index() != timerAt
 		if err := selection.CancelLosers(); (err == nil) != timerLost {
 			return "", fmt.Errorf("CancelLosers with a %T loser returned %v", loser, err)
 		}
-		won, err := value(ctx, futures[selection.Index()])
+		won, err := value(ctx, futures[selection.Index()], !timerLost)
 		if err != nil {
 			return "", err
 		}
-		if _, lost := value(ctx, loser); !errors.Is(lost, workflow.ErrSelectionLost) {
+		if _, lost := value(ctx, loser, timerLost); !errors.Is(lost, workflow.ErrSelectionLost) {
 			return "", fmt.Errorf("loser returned %v", lost)
 		}
 		return fmt.Sprintf("%d:%s", selection.Index(), won), nil
@@ -130,30 +119,30 @@ func TestPublishedDevServerSelectsTimersWithChildrenGroupsAndConditions(t *testi
 	}
 	scenarios := []scenario{
 		{"child-beats-timer", func(ctx workflow.Context) (string, error) {
-			return pick(ctx, child("fast"), timer(time.Minute))
+			return pick(ctx, 1, child("fast"), timer(time.Minute))
 		}, nil, "0:child fast", true},
 		{"timer-beats-child", func(ctx workflow.Context) (string, error) {
-			return pick(ctx, timer(time.Second), child("slow"))
+			return pick(ctx, 0, timer(time.Second), child("slow"))
 		}, nil, "0:timer", false},
 		{"group-beats-timer", func(ctx workflow.Context) (string, error) {
-			return pick(ctx, timer(time.Minute), group("fast", "medium"))
+			return pick(ctx, 0, timer(time.Minute), group("fast", "medium"))
 		}, nil, "1:group child fast,child medium", true},
 		{"timer-beats-group", func(ctx workflow.Context) (string, error) {
-			return pick(ctx, group("fast", "slow"), timer(2*time.Second))
+			return pick(ctx, 1, group("fast", "slow"), timer(2*time.Second))
 		}, nil, "1:timer", false},
 		{"condition-beats-timer", func(ctx workflow.Context) (string, error) {
-			return pick(ctx, timer(time.Minute), approved(ctx))
-		}, signals{send(noise), send(approve)}, "1:condition true", true},
+			return pick(ctx, 0, timer(time.Minute), approved(ctx))
+		}, signals{send(noise), send(approve)}, "1:condition", true},
 		{"timer-beats-condition", func(ctx workflow.Context) (string, error) {
-			picked, err := pick(ctx, approved(ctx), timer(2*time.Second))
+			picked, err := pick(ctx, 1, approved(ctx), timer(2*time.Second))
 			if err != nil {
 				return "", err
 			}
 			// The losing condition is not evaluated again. A later
 			// approve still runs its handler.
 			state := ctx.Value(selectTimersStateKey{}).(*selectTimersState)
-			ok, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "after", Revision: "v1"}, func() bool { return state.approved })
-			return fmt.Sprintf("%s; then %t", picked, ok), err
+			err = workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "after", Revision: "v1"}, func() bool { return state.approved })
+			return fmt.Sprintf("%s; then %t", picked, err == nil), err
 		}, signals{send(noise), pause, pause, send(approve)}, "1:timer; then true", false},
 	}
 	flows := make([]dw.WorkflowRef[dw.Unit, string], len(scenarios))

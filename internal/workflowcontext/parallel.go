@@ -12,7 +12,7 @@ func WithParallelRuntime(ctx Context, run func(Context, []func(Context) error, S
 
 func Parallel(ctx Context, branches []func(Context) error, source Source) error {
 	if ctx.parallel == nil {
-		return errors.New("parallel workflow branches require an executing workflow")
+		return Refuse(ctx, errors.New("parallel workflow branches require an executing workflow"))
 	}
 	defer ctx.operation()()
 	return ctx.parallel(ctx, branches, source)
@@ -36,13 +36,13 @@ func ParallelBranch(parent Context, over func() bool, sleep func(time.Duration, 
 	localActivity func(string, string, ActivityOptions, any, Source) error,
 	child func(string, string, ChildWorkflowOptions, any, Source) error, condition func(Condition, func() bool, ReadOnlyContext, Source) (bool, error),
 	nested func(Context, []func(Context) error, Source) error) Context {
-	if localActivity == nil {
-		localActivity = refuseParallelLocalActivity
-	}
-	return Context{view: parent.view, logger: parent.logger, offline: parent.offline, sleep: sleep, activity: activity,
+	branch := Context{view: parent.view, logger: parent.logger, offline: parent.offline, sleep: sleep, activity: activity,
 		localActivity: localActivity, child: child, condition: condition, parallel: nested, scopes: parent.scopes, refuse: parent.refuse, over: over}
-}
-
-func refuseParallelLocalActivity(string, string, ActivityOptions, any, Source) error {
-	return errors.New("local activities cannot run inside parallel workflow branches")
+	if localActivity == nil {
+		refused := branch
+		branch.localActivity = func(string, string, ActivityOptions, any, Source) error {
+			return Refuse(refused, errors.New("local activities cannot run inside parallel workflow branches"))
+		}
+	}
+	return branch
 }

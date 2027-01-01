@@ -57,13 +57,13 @@ func receiveMessages[In any](ctx Context, ref durableworkflow.MessageStreamRef[I
 	defer workflowcontext.Pause(ctx.state())()
 	name := ref.Name()
 	if !messageStreamNamePattern.MatchString(name) {
-		return nil, errors.New("message stream name must be 1 to 128 letters, digits, periods, underscores, colons or hyphens")
+		return nil, workflowcontext.Refuse(ctx.state(), workflowcontext.Wrong("message stream name must be 1 to 128 letters, digits, periods, underscores, colons or hyphens", name))
 	}
 	if maxItems < 1 || maxItems > MaxMessageBatch {
-		return nil, errors.New("message stream batch size must be between 1 and 100")
+		return nil, workflowcontext.Refuse(ctx.state(), workflowcontext.Wrong("message stream batch size must be between 1 and 100", maxItems))
 	}
 	if reflect.TypeFor[In]().Kind() != reflect.Struct {
-		return nil, errors.New("message stream input must be a struct")
+		return nil, workflowcontext.Refuse(ctx.state(), errors.New("message stream input must be a struct"))
 	}
 	decode := func(value *avro.Value, in *In) error {
 		if value == nil {

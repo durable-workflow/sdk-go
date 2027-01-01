@@ -182,7 +182,7 @@ func TestInProcessSignalHandlerAndCondition(t *testing.T) {
 			run, registry, err := runStepsWith(t, func(ctx workflow.Context, _ number) (string, error) {
 				current := &state{}
 				ctx = workflow.WithValue(ctx, "state", current)
-				met, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "two", Revision: "1", Timeout: time.Hour}, func() bool { return len(current.got) == 2 })
+				met, err := workflow.AwaitConditionFor(ctx, time.Hour, workflow.ConditionOptions{Key: "two", Revision: "1"}, func() bool { return len(current.got) == 2 })
 				if err != nil {
 					return "", err
 				}
@@ -273,15 +273,10 @@ func TestInProcessSelect(t *testing.T) {
 			return fmt.Sprint(selection.Index(), " ", ctx.Now().Sub(stepStart)), nil
 		}
 	}
-	must := func(future workflow.Awaitable, err error) workflow.Awaitable {
-		if err != nil {
-			t.Fatal(err)
-		}
-		return future
-	}
-	slow := func() workflow.Awaitable { return must(workflow.PrepareActivity(stepSlow, number{1})) }
-	quick := func() workflow.Awaitable { return must(workflow.PrepareActivity(stepActivity, number{1})) }
-	child := func() workflow.Awaitable { return must(workflow.PrepareChildWorkflow(stepChild, number{1})) }
+
+	slow := func() workflow.Awaitable { return workflow.PrepareActivity(stepSlow, number{1}) }
+	quick := func() workflow.Awaitable { return workflow.PrepareActivity(stepActivity, number{1}) }
+	child := func() workflow.Awaitable { return workflow.PrepareChildWorkflow(stepChild, number{1}) }
 
 	run, err := runSteps(t, race(quick, time.Hour))
 	wantResult(t, run, err, "0 1m0s")
@@ -293,14 +288,8 @@ func TestInProcessSelect(t *testing.T) {
 	wantResult(t, run, err, "0 1m0s")
 
 	signals := func(ctx workflow.Context, _ number) (string, error) {
-		decision, err := workflow.PrepareSignal(stepDecision)
-		if err != nil {
-			return "", err
-		}
-		task, err := workflow.PrepareChildWorkflow(stepChild, number{1})
-		if err != nil {
-			return "", err
-		}
+		decision := workflow.PrepareSignal(stepDecision)
+		task := workflow.PrepareChildWorkflow(stepChild, number{1})
 		selection, err := workflow.Select(ctx, decision, task)
 		if err != nil {
 			return "", err
@@ -358,7 +347,7 @@ func TestInProcessCancellation(t *testing.T) {
 			return err
 		},
 		"condition": func(ctx workflow.Context) error {
-			_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "never", Revision: "1", Timeout: 24 * time.Hour}, func() bool { return false })
+			_, err := workflow.AwaitConditionFor(ctx, 24*time.Hour, workflow.ConditionOptions{Key: "never", Revision: "1"}, func() bool { return false })
 			return err
 		},
 		"wait for the child to stop": func(ctx workflow.Context) error {
@@ -386,19 +375,13 @@ func TestInProcessCancellation(t *testing.T) {
 			return err
 		},
 		"a child in a race": func(ctx workflow.Context) error {
-			child, err := workflow.PrepareChildWorkflow(stepChild, number{1})
-			if err != nil {
-				return err
-			}
-			_, err = workflow.Select(ctx, child, workflow.PrepareTimer(24*time.Hour))
+			child := workflow.PrepareChildWorkflow(stepChild, number{1})
+			_, err := workflow.Select(ctx, child, workflow.PrepareTimer(24*time.Hour))
 			return err
 		},
 		"select": func(ctx workflow.Context) error {
-			slow, err := workflow.PrepareActivity(stepSlow, number{1})
-			if err != nil {
-				return err
-			}
-			_, err = workflow.Select(ctx, slow, workflow.PrepareTimer(24*time.Hour))
+			slow := workflow.PrepareActivity(stepSlow, number{1})
+			_, err := workflow.Select(ctx, slow, workflow.PrepareTimer(24*time.Hour))
 			return err
 		},
 	}
@@ -432,10 +415,11 @@ func TestInProcessCancellation(t *testing.T) {
 // TestInProcessShapes runs combinations of steps, and replays each history.
 func TestInProcessShapes(t *testing.T) {
 	type inbox struct{ got []string }
+	const arriveLimit = 5 * time.Hour
 	arrived := func(count int) func(ctx workflow.Context) (workflow.ConditionOptions, func() bool) {
 		return func(ctx workflow.Context) (workflow.ConditionOptions, func() bool) {
 			box := ctx.Value("inbox").(*inbox)
-			return workflow.ConditionOptions{Key: fmt.Sprint("arrived-", count), Revision: "1", Timeout: 5 * time.Hour}, func() bool { return len(box.got) >= count }
+			return workflow.ConditionOptions{Key: fmt.Sprint("arrived-", count), Revision: "1"}, func() bool { return len(box.got) >= count }
 		}
 	}
 	add := func(value int) func(workflow.Context) (int, error) {
@@ -492,7 +476,7 @@ func TestInProcessShapes(t *testing.T) {
 			}
 			at := passed(ctx)
 			options, met := arrived(1)(ctx)
-			if _, err := workflow.AwaitCondition(ctx, options, met); err != nil {
+			if _, err := workflow.AwaitConditionFor(ctx, arriveLimit, options, met); err != nil {
 				return "", err
 			}
 			return fmt.Sprint(calls, " ", at, " ", ctx.Value("inbox").(*inbox).got), nil
@@ -501,7 +485,7 @@ func TestInProcessShapes(t *testing.T) {
 			branch := func(count int) func(workflow.Context) (bool, error) {
 				return func(ctx workflow.Context) (bool, error) {
 					options, met := arrived(count)(ctx)
-					return workflow.AwaitCondition(ctx, options, met)
+					return workflow.AwaitConditionFor(ctx, arriveLimit, options, met)
 				}
 			}
 			met, err := workflow.Parallel(ctx, branch(1), branch(3))
@@ -511,46 +495,31 @@ func TestInProcessShapes(t *testing.T) {
 		}, "[true false] 5h0m0s"},
 		{"a condition wins against a timer", func(ctx workflow.Context, _ number) (string, error) {
 			options, met := arrived(2)(ctx)
-			condition, err := workflow.PrepareCondition(options, met)
-			if err != nil {
-				return "", err
-			}
+			condition := workflow.PrepareConditionFor(arriveLimit, options, met)
 			return choose(ctx, condition, workflow.PrepareTimer(time.Hour))
 		}, []worker.InProcessOption{
 			worker.InProcessSignal(stepDecision, word{"a"}, time.Minute), worker.InProcessSignal(stepDecision, word{"b"}, 2*time.Minute),
 		}, "0 2m0s 2"},
 		{"a timer wins against a condition", func(ctx workflow.Context, _ number) (string, error) {
 			options, met := arrived(2)(ctx)
-			condition, err := workflow.PrepareCondition(options, met)
-			if err != nil {
-				return "", err
-			}
+			condition := workflow.PrepareConditionFor(arriveLimit, options, met)
 			return choose(ctx, condition, workflow.PrepareTimer(time.Hour))
 		}, []worker.InProcessOption{worker.InProcessSignal(stepDecision, word{"a"}, time.Minute)}, "1 1h0m0s 2"},
 		{"a condition's timeout ends a race", func(ctx workflow.Context, _ number) (string, error) {
 			options, met := arrived(2)(ctx)
-			condition, err := workflow.PrepareCondition(options, met)
-			if err != nil {
-				return "", err
-			}
-			child, err := workflow.PrepareChildWorkflow(stepSleeper, number{1})
-			if err != nil {
-				return "", err
-			}
+			condition := workflow.PrepareConditionFor(arriveLimit, options, met)
+			child := workflow.PrepareChildWorkflow(stepSleeper, number{1})
 			return choose(ctx, condition, child)
 		}, nil, "0 5h0m0s 2"},
 		{"a condition that lost stays open", func(ctx workflow.Context, _ number) (string, error) {
 			options, met := arrived(4)(ctx)
-			condition, err := workflow.PrepareCondition(options, met)
-			if err != nil {
-				return "", err
-			}
+			condition := workflow.PrepareConditionFor(arriveLimit, options, met)
 			result, err := choose(ctx, condition, workflow.PrepareTimer(time.Hour))
 			if err != nil {
 				return "", err
 			}
 			options, met = arrived(3)(ctx)
-			reached, err := workflow.AwaitCondition(ctx, options, met)
+			reached, err := workflow.AwaitConditionFor(ctx, arriveLimit, options, met)
 			if err != nil {
 				return "", err
 			}
@@ -560,32 +529,17 @@ func TestInProcessShapes(t *testing.T) {
 			worker.InProcessSignal(stepDecision, word{"c"}, 2*time.Hour), worker.InProcessSignal(stepDecision, word{"d"}, 3*time.Hour),
 		}, "1 1h0m0s 2 true"},
 		{"a group of children wins against a timer", func(ctx workflow.Context, _ number) (string, error) {
-			first, err := workflow.PrepareChildWorkflow(stepChild, number{1})
-			if err != nil {
-				return "", err
-			}
-			second, err := workflow.PrepareChildWorkflow(stepChild, number{2})
-			if err != nil {
-				return "", err
-			}
-			group, err := workflow.PrepareChildGroup(first, second)
-			if err != nil {
-				return "", err
-			}
+			first := workflow.PrepareChildWorkflow(stepChild, number{1})
+			second := workflow.PrepareChildWorkflow(stepChild, number{2})
+			group := workflow.PrepareChildGroup(first, second)
 			return choose(ctx, group, workflow.PrepareTimer(time.Hour))
 		}, nil, "0 0s 2"},
 		{"a failed activity wins a race", func(ctx workflow.Context, _ number) (string, error) {
-			activity, err := workflow.PrepareActivity(stepActivity, number{-1})
-			if err != nil {
-				return "", err
-			}
+			activity := workflow.PrepareActivity(stepActivity, number{-1})
 			return choose(ctx, activity, workflow.PrepareTimer(time.Hour))
 		}, nil, "0 0s 2"},
 		{"losers are cancelled", func(ctx workflow.Context, _ number) (string, error) {
-			activity, err := workflow.PrepareActivity(stepSlow, number{1})
-			if err != nil {
-				return "", err
-			}
+			activity := workflow.PrepareActivity(stepSlow, number{1})
 			selection, err := workflow.Select(ctx, activity, workflow.PrepareTimer(time.Hour))
 			if err != nil {
 				return "", err
@@ -597,33 +551,15 @@ func TestInProcessShapes(t *testing.T) {
 			return fmt.Sprint(selection.Index(), value), err
 		}, nil, "1 2"},
 		{"two signals", func(ctx workflow.Context, _ number) (string, error) {
-			first, err := workflow.PrepareSignal(stepOther)
-			if err != nil {
-				return "", err
-			}
-			second, err := workflow.PrepareSignal(stepLast)
-			if err != nil {
-				return "", err
-			}
+			first := workflow.PrepareSignal(stepOther)
+			second := workflow.PrepareSignal(stepLast)
 			return choose(ctx, first, second)
 		}, []worker.InProcessOption{worker.InProcessSignal(stepLast, number{1}, time.Hour)}, "1 1h0m0s 2"},
 		{"a signal wins against a group", func(ctx workflow.Context, _ number) (string, error) {
-			first, err := workflow.PrepareChildWorkflow(stepSleeper, number{1})
-			if err != nil {
-				return "", err
-			}
-			second, err := workflow.PrepareChildWorkflow(stepChild, number{2})
-			if err != nil {
-				return "", err
-			}
-			group, err := workflow.PrepareChildGroup(first, second)
-			if err != nil {
-				return "", err
-			}
-			signal, err := workflow.PrepareSignal(stepOther)
-			if err != nil {
-				return "", err
-			}
+			first := workflow.PrepareChildWorkflow(stepSleeper, number{1})
+			second := workflow.PrepareChildWorkflow(stepChild, number{2})
+			group := workflow.PrepareChildGroup(first, second)
+			signal := workflow.PrepareSignal(stepOther)
 			return choose(ctx, group, signal)
 		}, []worker.InProcessOption{worker.InProcessSignal(stepOther, number{1}, time.Hour)}, "1 1h0m0s 2"},
 		{"a child that is tried again", func(ctx workflow.Context, _ number) (string, error) {

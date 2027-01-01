@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/internal/names"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
@@ -216,16 +216,16 @@ func CallServiceOperation[In, Out any](ctx Context, ref durableworkflow.ServiceO
 // call as CallServiceOperation does. All and Select do not take service
 // operation futures, because the Server does not run a service call as a
 // member of a parallel group or a selection.
-func PrepareServiceOperation[In, Out any](ref durableworkflow.ServiceOperationRef[In, Out], input In, options ServiceOperationOptions) (*Future[ServiceOperationResult[Out]], error) {
+func PrepareServiceOperation[In, Out any](ref durableworkflow.ServiceOperationRef[In, Out], input In, options ServiceOperationOptions) *Future[ServiceOperationResult[Out]] {
 	operation, err := serviceOperation(ref, input, options)
 	if err != nil {
-		return unencodableFuture[ServiceOperationResult[Out]](serviceOperationKind, err)
+		return refusedFuture[ServiceOperationResult[Out]](serviceOperationKind, err)
 	}
 	future := &Future[ServiceOperationResult[Out]]{operation: preparedOperation{kind: serviceOperationKind, name: ref.Name()}}
 	future.run = func(ctx Context, source workflowcontext.Source) (ServiceOperationResult[Out], error) {
 		return callServiceOperation[Out](ctx, operation, source)
 	}
-	return future, nil
+	return future
 }
 
 func callServiceOperation[Out any](ctx Context, operation workflowcontext.ServiceOperation, source workflowcontext.Source) (ServiceOperationResult[Out], error) {
@@ -252,7 +252,7 @@ func serviceOperation[In, Out any](ref durableworkflow.ServiceOperationRef[In, O
 	var operation workflowcontext.ServiceOperation
 	for _, name := range []string{ref.Endpoint(), ref.Service(), ref.Operation()} {
 		if !validServiceText(name) {
-			return operation, errors.New("service operation requires endpoint, service and operation names of 1 to 255 bytes without surrounding whitespace")
+			return operation, workflowcontext.Wrong("service operation requires endpoint, service and operation names of 1 to 255 bytes of UTF-8 without surrounding whitespace and control characters", name)
 		}
 	}
 	if reflect.TypeFor[In]().Kind() != reflect.Struct {
@@ -261,7 +261,7 @@ func serviceOperation[In, Out any](ref durableworkflow.ServiceOperationRef[In, O
 	for _, text := range []string{options.Namespace, options.IdempotencyKey, options.TargetWorkflowID, options.TargetRunID,
 		options.TaskQueue, options.BusinessKey} {
 		if text != "" && !validServiceText(text) {
-			return operation, errors.New("service operation options must be empty or 1 to 255 bytes without surrounding whitespace")
+			return operation, workflowcontext.Wrong("service operation options must be empty or 1 to 255 bytes of UTF-8 without surrounding whitespace and control characters", text)
 		}
 	}
 	switch options.WaitFor {
@@ -269,16 +269,16 @@ func serviceOperation[In, Out any](ref durableworkflow.ServiceOperationRef[In, O
 		options.WaitFor = ServiceOperationWaitCompleted
 	case ServiceOperationWaitCompleted, ServiceOperationWaitAccepted:
 	default:
-		return operation, errors.New("invalid service operation WaitFor")
+		return operation, workflowcontext.Wrong("service operation WaitFor must be one of the ServiceOperationWait constants", options.WaitFor)
 	}
 	switch options.DuplicateStartPolicy {
 	case "", ServiceOperationRejectDuplicate, ServiceOperationReturnExistingActive:
 	default:
-		return operation, errors.New("invalid service operation duplicate start policy")
+		return operation, workflowcontext.Wrong("service operation DuplicateStartPolicy must be one of its constants", options.DuplicateStartPolicy)
 	}
 	if options.WaitTimeout != 0 {
 		if options.WaitTimeout < time.Second || options.WaitTimeout > time.Minute || options.WaitTimeout%time.Second != 0 {
-			return operation, errors.New("service operation WaitTimeout must be a whole number of seconds from 1 to 60")
+			return operation, workflowcontext.Wrong("service operation WaitTimeout must be a whole number of seconds from 1 to 60", options.WaitTimeout)
 		}
 		seconds := int64(options.WaitTimeout / time.Second)
 		operation.WaitTimeoutSeconds = &seconds
@@ -291,6 +291,9 @@ func serviceOperation[In, Out any](ref durableworkflow.ServiceOperationRef[In, O
 		if _, reserved := options.Metadata[key]; reserved {
 			return operation, errors.New("service operation metadata cannot set the Server's key " + key)
 		}
+	}
+	if !names.AllText(options.Metadata) {
+		return operation, workflowcontext.Wrong("service operation metadata must be valid UTF-8 without NUL", options.Metadata)
 	}
 	metadata := map[string]string{"caller_sdk_language": "sdk-go"}
 	for key, value := range options.Metadata {
@@ -325,10 +328,13 @@ func serviceOperation[In, Out any](ref durableworkflow.ServiceOperationRef[In, O
 		if *object.target, err = json.Marshal(object.value); err != nil {
 			return operation, errors.New("service operation labels, memo and search attributes must encode as JSON objects")
 		}
+		if !names.AllText(object.value) {
+			return operation, workflowcontext.Wrong("service operation labels, memo and search attributes must be valid UTF-8 without NUL", object.value)
+		}
 	}
 	return operation, nil
 }
 
 func validServiceText(text string) bool {
-	return text != "" && len(text) <= 255 && utf8.ValidString(text) && strings.TrimSpace(text) == text && !hasControl(text)
+	return text != "" && len(text) <= 255 && names.Text(text) && strings.TrimSpace(text) == text && !hasControl(text)
 }

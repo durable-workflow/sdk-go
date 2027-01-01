@@ -76,7 +76,7 @@ func TestPublishedDevServerRunsScopedWaits(t *testing.T) {
 		case "condition":
 			// The same with a condition wait that has a one-hour timeout.
 			err := scoped(func(ctx workflow.Context, _ *workflow.CancellationScope) error {
-				_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "ready", Revision: "v1", Timeout: time.Hour},
+				_, err := workflow.AwaitConditionFor(ctx, time.Hour, workflow.ConditionOptions{Key: "ready", Revision: "v1"},
 					func() bool { return state.ready })
 				return err
 			})
@@ -146,11 +146,8 @@ func TestPublishedDevServerRunsScopedWaits(t *testing.T) {
 		case "future":
 			// A prepared condition future, awaited with Get in the scope.
 			err := scoped(func(ctx workflow.Context, _ *workflow.CancellationScope) error {
-				future, err := workflow.PrepareCondition(workflow.ConditionOptions{Key: "ready", Revision: "v1"}, func() bool { return state.ready })
-				if err != nil {
-					return err
-				}
-				_, err = future.Get(ctx)
+				future := workflow.PrepareCondition(workflow.ConditionOptions{Key: "ready", Revision: "v1"}, func() bool { return state.ready })
+				_, err := future.Get(ctx)
 				return err
 			})
 			return after(ctx, "future", err)

@@ -18,8 +18,8 @@ func TestAnAlreadyTrueConditionInACancelledScopeReplays(t *testing.T) {
 				return err
 			}
 			_, cancelled := workflow.AwaitSignal(ctx, scopeWaitApprove)
-			ready, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "ready", Revision: "v1"}, func() bool { return true })
-			if err != nil || !ready {
+			err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "ready", Revision: "v1"}, func() bool { return true })
+			if err != nil {
 				return errors.New("the condition didn't hold in the cancelled scope")
 			}
 			return cancelled

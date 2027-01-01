@@ -240,7 +240,7 @@ func TestExternalSignalCommand(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			result, _ := runWorkflowReplay(t.Context(), history, start, input, send(call[0], call[1], call[2]), replayOptions{})
-			if !result.workflowReturnedError || result.err == nil || !strings.Contains(result.err.Error(), "external signal") {
+			if result.workflowReturnedError || result.err == nil || !strings.Contains(result.err.Error(), "external signal") {
 				t.Fatalf("invalid call produced %+v", result)
 			}
 		})

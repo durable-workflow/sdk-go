@@ -53,21 +53,20 @@ func (selection Selection) CancelLosers() error {
 //   - a child workflow or a child group and a timer;
 //   - a timer and a condition.
 //
-// Other combinations return an error before any operation starts. Later releases accept more members
-// without changing this signature.
+// Other combinations fail the workflow task before any operation starts.
 //
-// PrepareCondition makes a condition member and PrepareChildGroup a child
-// group member. A condition wins when a signal or update handler makes its predicate
-// true, and Get returns true. When its timeout expires first it wins with
-// false. A child group wins when its last child completes,
-// or at its first child failure.
+// PrepareCondition and PrepareConditionFor make a condition member, and
+// PrepareChildGroup a child group member. A condition wins when a signal or
+// update handler makes its predicate true. One from PrepareConditionFor also
+// wins when its limit is over, and its Get then returns false. A child group
+// wins when its last child completes, or at its first child failure.
 //
 // If a member is already decided when Select runs, because its signal has
-// arrived, its predicate is true or its timeout is negative, it wins at once,
+// arrived, its predicate is true or its limit is 0 or less, it wins at once,
 // the first one in the list. Select then doesn't start the other, and
-// CancelLosers has nothing to cancel. So
-// when the signal has already arrived, the child workflow doesn't start. If it
-// has to run in any case, call it after Select with [CallChildWorkflow].
+// CancelLosers has nothing to cancel. So when the signal has already arrived,
+// the child workflow doesn't start. If it has to run in any case, call it after
+// Select with [CallChildWorkflow].
 //
 // A losing child, or each child of a losing group, keeps running under its
 // parent-close policy. A timer that loses to a child, a group or a
@@ -85,21 +84,24 @@ func (selection Selection) CancelLosers() error {
 // before Select returns. It can make a condition member true.
 func Select(ctx Context, futures ...Awaitable) (Selection, error) {
 	defer workflowcontext.Pause(ctx.state())()
-	if len(futures) != 2 || futures[0] == nil || futures[1] == nil || !selectablePair(futures[0].prepared(), futures[1].prepared()) {
-		return Selection{}, errors.New("workflow selection takes an activity and a timer, a child workflow and a signal, two signals with different names, " +
-			"a child workflow or child group and a condition, a child group and a signal, a child workflow or child group and a timer, or a timer and a condition")
-	}
 	for _, future := range futures {
+		if future == nil {
+			continue
+		}
 		if err := future.prepared().refusal(); err != nil {
 			return Selection{}, workflowcontext.Refuse(ctx.state(), err)
 		}
+	}
+	if len(futures) != 2 || futures[0] == nil || futures[1] == nil || !selectablePair(futures[0].prepared(), futures[1].prepared()) {
+		return Selection{}, workflowcontext.Refuse(ctx.state(), errors.New("workflow selection takes an activity and a timer, a child workflow and a signal, two signals with different names, "+
+			"a child workflow or child group and a condition, a child group and a signal, a child workflow or child group and a timer, or a timer and a condition"))
 	}
 	for i, future := range futures {
 		if err := future.claimSelection(); err != nil {
 			for _, claimed := range futures[:i] {
 				claimed.release()
 			}
-			return Selection{}, err
+			return Selection{}, workflowcontext.Refuse(ctx.state(), err)
 		}
 	}
 	members := make([]workflowcontext.SelectMember, len(futures))
@@ -118,7 +120,7 @@ func Select(ctx Context, futures ...Awaitable) (Selection, error) {
 		if i == outcome.Winner {
 			failure = outcome.Failure
 			if futures[i].prepared().kind == conditionOperation {
-				*future.destination().(*bool) = outcome.Satisfied
+				tellCondition(future.destination(), outcome.Satisfied)
 			}
 		}
 		future.settle(i == outcome.Winner, failure)

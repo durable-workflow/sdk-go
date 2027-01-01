@@ -22,8 +22,14 @@ func TestAConditionsEndIsRecordedBeforeCodeRuns(t *testing.T) {
 			t.Run(fmt.Sprintf("%s, limit %s", step, limit), func(t *testing.T) {
 				ran := false
 				handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ string) (string, error) {
-					options := workflow.ConditionOptions{Key: "ready", Revision: "v1", Timeout: limit}
-					if _, err := workflow.AwaitCondition(ctx, options, func() bool { return true }); err != nil {
+					options := workflow.ConditionOptions{Key: "ready", Revision: "v1"}
+					var err error
+					if limit > 0 {
+						_, err = workflow.AwaitConditionFor(ctx, limit, options, func() bool { return true })
+					} else {
+						err = workflow.AwaitCondition(ctx, options, func() bool { return true })
+					}
+					if err != nil {
 						return "", err
 					}
 					if step == "local activity" {
@@ -92,8 +98,7 @@ func TestNoLocalActivityRunsBehindAStepThatTheServerCanRefuse(t *testing.T) {
 			return workflow.AppendStream(ctx, "progress", workflow.StreamItem{Payload: 1})
 		}, true},
 		"a new condition": {func(ctx workflow.Context) error {
-			_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "ready", Revision: "v1"}, func() bool { return true })
-			return err
+			return workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "ready", Revision: "v1"}, func() bool { return true })
 		}, true},
 	} {
 		t.Run(name, func(t *testing.T) {

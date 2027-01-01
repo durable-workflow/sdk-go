@@ -9,10 +9,7 @@ import (
 
 func TestSelectRefusesUnsupportedMembersBeforeStarting(t *testing.T) {
 	ref := dw.Activity[struct{ Value string }, string]("fixture.activity")
-	activity, err := PrepareActivity(ref, struct{ Value string }{Value: "x"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	activity := PrepareActivity(ref, struct{ Value string }{Value: "x"})
 	timer := PrepareTimer(time.Second)
 	other := PrepareTimer(2 * time.Second)
 	var uninitialized *Future[string]

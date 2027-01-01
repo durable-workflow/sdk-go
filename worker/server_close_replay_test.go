@@ -54,8 +54,8 @@ func TestReplayPublishedNativeServerCloses(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := ReplayExport(t.Context(), serverCloseRegistry(t, false), export); err != nil {
-				t.Fatalf("replay: %v", err)
+			if ended, err := replayEnds(t.Context(), serverCloseRegistry(t, false), export, ReplayOptions{}); err != nil || ended {
+				t.Fatalf("replay = ended %t, %v", ended, err)
 			}
 			var mismatch *ShapeMismatch
 			if err := ReplayExport(t.Context(), serverCloseRegistry(t, true), export); !errors.As(err, &mismatch) ||

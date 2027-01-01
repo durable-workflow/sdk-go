@@ -74,14 +74,14 @@ type WorkerSessionOptions struct {
 func (options WorkerSessionOptions) prepare(activityQueue string) (*workflowcontext.WorkerSession, error) {
 	id := names.TrimWire(options.ID)
 	if !names.Valid(id) {
-		return nil, errors.New("worker session ID must be 1–255 bytes of UTF-8")
+		return nil, workflowcontext.Wrong("worker session ID must be 1–255 bytes of UTF-8 without NUL", options.ID)
 	}
 	queue := names.TrimWire(options.TaskQueue)
 	if options.TaskQueue != "" && !names.Valid(queue) {
-		return nil, errors.New("worker session task queue must be 1–255 bytes of UTF-8")
+		return nil, workflowcontext.Wrong("worker session task queue must be 1–255 bytes of UTF-8 without NUL", options.TaskQueue)
 	}
 	if queue != "" && activityQueue != "" && queue != activityQueue {
-		return nil, errors.New("worker session task queue must match the activity task queue")
+		return nil, workflowcontext.Wrong("worker session task queue must match the activity task queue", queue)
 	}
 	if len(options.Requirements) > maxWorkerSessionActivities {
 		return nil, errors.New("worker session requirements are limited to 1000 entries")
@@ -90,7 +90,7 @@ func (options WorkerSessionOptions) prepare(activityQueue string) (*workflowcont
 	for _, requirement := range options.Requirements {
 		requirement = names.TrimWire(requirement)
 		if !names.Valid(requirement) {
-			return nil, errors.New("worker session requirements must be 1–255 bytes of UTF-8")
+			return nil, workflowcontext.Wrong("worker session requirements must be 1–255 bytes of UTF-8 without NUL", requirement)
 		}
 		requirements = append(requirements, requirement)
 	}
@@ -105,7 +105,7 @@ func (options WorkerSessionOptions) prepare(activityQueue string) (*workflowcont
 	}
 	activities := options.MaxConcurrentActivities
 	if activities < 0 || activities > maxWorkerSessionActivities {
-		return nil, errors.New("worker session max concurrent activities must be between zero and 1000")
+		return nil, workflowcontext.Wrong("worker session max concurrent activities must be between zero and 1000", activities)
 	}
 	return &workflowcontext.WorkerSession{
 		ID: id, Queue: queue, Requirements: slices.Compact(requirements),
@@ -119,7 +119,7 @@ func sessionSeconds(name string, duration, fallback, limit time.Duration) (int64
 		duration = fallback
 	}
 	if duration < time.Second || duration > limit || duration%time.Second != 0 {
-		return 0, errors.New("worker session " + name + " must be whole seconds from one second to " + limit.String())
+		return 0, workflowcontext.Wrong("worker session "+name+" must be whole seconds from one second to "+limit.String(), duration)
 	}
 	return int64(duration / time.Second), nil
 }

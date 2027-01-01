@@ -68,17 +68,13 @@ func TestPublishedServerCleanupUsesEveryStep(t *testing.T) {
 			return err
 		},
 		"race": func(ctx workflow.Context, _ dw.WorkflowRef[input, string]) error {
-			work, err := workflow.PrepareActivity(echo, input{})
-			if err == nil {
-				_, err = workflow.Select(ctx, work, workflow.PrepareTimer(time.Minute))
-			}
+			work := workflow.PrepareActivity(echo, input{})
+			_, err := workflow.Select(ctx, work, workflow.PrepareTimer(time.Minute))
 			return err
 		},
 		"race that the timer wins": func(ctx workflow.Context, _ dw.WorkflowRef[input, string]) error {
-			work, err := workflow.PrepareActivityWithOptions(echo, input{}, workflow.ActivityOptions{TaskQueue: "nobody"})
-			if err == nil {
-				_, err = workflow.Select(ctx, work, workflow.PrepareTimer(time.Second))
-			}
+			work := workflow.PrepareActivityWithOptions(echo, input{}, workflow.ActivityOptions{TaskQueue: "nobody"})
+			_, err := workflow.Select(ctx, work, workflow.PrepareTimer(time.Second))
 			return err
 		},
 		"group that ends with a failure": func(ctx workflow.Context, _ dw.WorkflowRef[input, string]) error {
@@ -105,7 +101,7 @@ func TestPublishedServerCleanupUsesEveryStep(t *testing.T) {
 			return err
 		},
 		"condition with a limit": func(ctx workflow.Context, _ dw.WorkflowRef[input, string]) error {
-			_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "never", Revision: "v1", Timeout: time.Second}, never)
+			_, err := workflow.AwaitConditionFor(ctx, time.Second, workflow.ConditionOptions{Key: "never", Revision: "v1"}, never)
 			return err
 		},
 		"signal": func(ctx workflow.Context, _ dw.WorkflowRef[input, string]) error {

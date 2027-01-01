@@ -91,6 +91,8 @@ type ReplayOptions struct {
 	// ArgumentsNotCompared is called with a description of each step whose
 	// recorded arguments can't be read, for example without their key.
 	ArgumentsNotCompared func(step string)
+
+	ended *bool
 }
 
 // ExportTooLarge reports an export that exceeds the configured byte limit.
@@ -221,6 +223,15 @@ func ReplayExport(ctx context.Context, registry *Registry, export []byte) error 
 // condition bindings and signature verification.
 func ReplayExportWithOptions(ctx context.Context, registry *Registry, export []byte, options ReplayOptions) error {
 	return replayExportBundle(ctx, registry, export, []ReplayOptions{options})
+}
+
+// replayEnds is ReplayExportWithOptions for the tests that all SDKs share. It also
+// says whether the workflow came to its end: after an immediate cancel or a
+// terminate, a replay is fine if the workflow still waits.
+func replayEnds(ctx context.Context, registry *Registry, export []byte, options ReplayOptions) (ended bool, err error) {
+	options.ended = &ended
+	err = ReplayExportWithOptions(ctx, registry, export, options)
+	return ended, err
 }
 
 func replayExportBundle(ctx context.Context, registry *Registry, export []byte, options []ReplayOptions) error {
@@ -384,6 +395,9 @@ func replayDecodedExport(ctx context.Context, registry *Registry, options []Repl
 		identity:    workflowcontext.Identity{WorkflowID: bundle.Workflow.InstanceID, RunID: bundle.Workflow.RunID},
 		closingTask: workflowClosingTask(terminal.Type, terminal.WorkflowTaskID),
 	})
+	if len(options) == 1 && options[0].ended != nil {
+		*options[0].ended = replayed.command != nil || replayed.workflowReturnedError
+	}
 	source := workflowcontext.Source{File: handler.site.File, Line: handler.site.Line}
 	if serverClosed {
 		// What the workflow would have returned next was never recorded.

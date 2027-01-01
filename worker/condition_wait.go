@@ -2,13 +2,13 @@ package worker
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"go.durable-workflow.com/sdk/internal/names"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	"go.durable-workflow.com/sdk/workflow"
 )
@@ -31,20 +31,20 @@ type conditionWait struct {
 }
 
 func newConditionWait(options workflowcontext.Condition, predicate func() bool, source workflowcontext.Source) (*conditionWait, error) {
-	if options.Key == "" || strings.TrimSpace(options.Key) != options.Key || !utf8.ValidString(options.Key) ||
-		utf8.RuneCountInString(options.Key) > 191 || strings.ContainsRune(options.Key, 0) {
-		return nil, errors.New("condition key must be 1 to 191 characters of UTF-8, without a space at its start or end and without NUL")
+	if options.Key == "" || strings.TrimSpace(options.Key) != options.Key || !names.Text(options.Key) ||
+		utf8.RuneCountInString(options.Key) > 191 {
+		return nil, workflowcontext.WrongAt(source, "condition key must be 1 to 191 characters of UTF-8, without a space at its start or end and without NUL", options.Key)
 	}
 	if !workflowRevisionPattern.MatchString(options.Revision) {
-		return nil, fmt.Errorf("condition revision %q must be 1 to 128 letters, digits, dots, underscores and hyphens, and begin with a letter or digit", options.Revision)
+		return nil, workflowcontext.WrongAt(source, "condition revision must be 1 to 128 letters, digits, dots, underscores and hyphens, and begin with a letter or digit", options.Revision)
 	}
 	if predicate == nil {
-		return nil, errors.New("condition requires a predicate")
+		return nil, workflowcontext.WrongAt(source, "condition requires a predicate", nil)
 	}
 	wait := &conditionWait{predicate: predicate, source: source,
 		fields: conditionFields{Key: options.Key, Revision: "revision:v1:" + options.Revision}}
-	if options.Timeout != 0 {
-		seconds := wholeSeconds(options.Timeout)
+	if options.Limit != nil {
+		seconds := wholeSeconds(*options.Limit)
 		wait.fields.Timeout = &seconds
 	}
 	return wait, nil
@@ -362,7 +362,17 @@ func (r *workflowReplay) executeSignalHandler(handler registeredHandler[workflow
 	}()
 	ctx, stop := r.handlerContext(view, live)
 	defer stop()
-	_, err = handler.execute(workflow.Context(ctx), frame, r.watch.run)
+	// The handler can hide the error of a mistake, and nobody else gets one.
+	var mistake error
+	ctx = workflowcontext.WithRefusal(ctx, func(err error) error {
+		if mistake == nil {
+			mistake = err
+		}
+		return err
+	})
+	if _, err = handler.execute(workflow.Context(ctx), frame, r.watch.run); mistake != nil {
+		return mistake
+	}
 	return err
 }
 

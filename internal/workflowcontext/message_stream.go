@@ -27,7 +27,7 @@ func WithMessageRuntime(ctx Context, receive func(stream string, maxItems int, c
 // maxItems messages in position order.
 func ReceiveMessages(ctx Context, stream string, maxItems int, check func(*avro.Value) error, source Source) ([]Message, error) {
 	if ctx.messages == nil {
-		return nil, errors.New("message streams require an executing workflow outside parallel branches")
+		return nil, Refuse(ctx, errors.New("message streams require an executing workflow outside parallel branches"))
 	}
 	defer ctx.operation()()
 	return ctx.messages(stream, maxItems, check, source)

@@ -43,7 +43,7 @@ func parallelWithPolicy[T any](ctx Context, source workflowcontext.Source, polic
 	callbacks := make([]func(workflowcontext.Context) error, len(branches))
 	for index, branch := range branches {
 		if branch == nil {
-			return nil, errors.New("parallel workflow branch must be a function")
+			return nil, workflowcontext.Refuse(ctx.state(), errors.New("parallel workflow branch must be a function"))
 		}
 		callbacks[index] = func(branchContext workflowcontext.Context) error {
 			var err error

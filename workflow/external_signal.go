@@ -1,7 +1,6 @@
 package workflow
 
 import (
-	"errors"
 	"reflect"
 	"strconv"
 	"strings"
@@ -74,13 +73,13 @@ func SignalExternalWorkflow[In any](ctx Context, workflowID, runID string, ref d
 	defer workflowcontext.Pause(ctx.state())()
 	name := names.TrimWire(ref.Name())
 	if !names.Valid(name) || utf8.RuneCountInString(name) > 191 || hasControl(name) || reflect.TypeFor[In]().Kind() != reflect.Struct {
-		return errors.New("external signal requires a wire name of at most 191 characters and an input struct")
+		return workflowcontext.Refuse(ctx.state(), workflowcontext.Wrong("external signal requires an input struct, and a name of 1–191 characters of UTF-8 without control characters", ref.Name()))
 	}
 	if names.Reserved(name) {
-		return errors.New("signal name " + name + " is reserved by the workflow runtime")
+		return workflowcontext.Refuse(ctx.state(), workflowcontext.Wrong("external signal requires a name that the workflow runtime doesn't reserve", name))
 	}
 	if !validExternalID(workflowID) || (runID != "" && !validExternalID(runID)) {
-		return errors.New("external signal target requires a workflow ID and optional run ID of 1 to 191 characters")
+		return workflowcontext.Refuse(ctx.state(), workflowcontext.Wrong("external signal target requires a workflow ID and optional run ID of 1 to 191 characters of UTF-8 without control characters", []string{workflowID, runID}))
 	}
 	blob, err := encodeInput("the input of external signal "+strconv.Quote(name), input)
 	if err != nil {

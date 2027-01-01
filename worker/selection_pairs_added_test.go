@@ -268,10 +268,7 @@ func TestSelectionPairsWithATimer(t *testing.T) {
 		t.Fatal(err)
 	}
 	child := func(name string) *workflow.Future[string] {
-		future, err := workflow.PrepareChildWorkflow(pairsChild, pairsInput{Case: name})
-		if err != nil {
-			panic(err)
-		}
+		future := workflow.PrepareChildWorkflow(pairsChild, pairsInput{Case: name})
 		return future
 	}
 	for name, test := range map[string]struct {
@@ -282,17 +279,11 @@ func TestSelectionPairsWithATimer(t *testing.T) {
 			return []workflow.Awaitable{child("a"), workflow.PrepareTimer(time.Second)}
 		}, []string{"start_child_workflow", "start_timer"}},
 		"timer and group": {func() []workflow.Awaitable {
-			group, err := workflow.PrepareChildGroup(child("a"), child("b"))
-			if err != nil {
-				panic(err)
-			}
+			group := workflow.PrepareChildGroup(child("a"), child("b"))
 			return []workflow.Awaitable{workflow.PrepareTimer(time.Second), group}
 		}, []string{"start_timer", "start_child_workflow", "start_child_workflow"}},
 		"condition and timer": {func() []workflow.Awaitable {
-			condition, err := workflow.PrepareCondition(workflow.ConditionOptions{Key: "ready", Revision: "v1"}, func() bool { return false })
-			if err != nil {
-				panic(err)
-			}
+			condition := workflow.PrepareCondition(workflow.ConditionOptions{Key: "ready", Revision: "v1"}, func() bool { return false })
 			return []workflow.Awaitable{condition, workflow.PrepareTimer(time.Second)}
 		}, []string{"open_condition_wait", "start_timer"}},
 	} {

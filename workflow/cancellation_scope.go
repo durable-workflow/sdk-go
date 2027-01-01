@@ -5,6 +5,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"go.durable-workflow.com/sdk/internal/names"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
@@ -26,10 +27,9 @@ const (
 // before it reached the Server. Nothing is recorded in history. Reason is one
 // of the CancellationScope* constants.
 //
-// Workflow code gets it only for CancellationScopeInvalidRequest. For the other
-// reasons this worker can't run the step: the workflow task fails with the
-// error, the worker logs it, and the Server retries the task, so another worker
-// can go on with the run.
+// An update handler gets it for CancellationScopeInvalidRequest. Otherwise the
+// workflow task fails with the error, the worker logs it, and the Server retries
+// the task, so another worker or corrected code can go on with the run.
 type CancellationScopeError struct {
 	Reason  string
 	Message string
@@ -39,8 +39,9 @@ func (err *CancellationScopeError) Error() string {
 	return err.Reason + ": " + err.Message
 }
 
-func scopeError(reason, message string) error {
-	return &CancellationScopeError{Reason: reason, Message: message}
+func wrongScopeRequest(rule string, value any) error {
+	err := &CancellationScopeError{Reason: CancellationScopeInvalidRequest, Message: rule}
+	return &workflowcontext.WrongCall{Rule: err.Error(), Value: value, Cause: err}
 }
 
 // CancellationScopeOptions controls a scope opened by WithCancellationScope.
@@ -76,7 +77,7 @@ func (scope *CancellationScope) Shielded() bool {
 // ScopeCancelOptions describes a scope cancellation request.
 type ScopeCancelOptions struct {
 	// Reason is recorded with the request and returned in the
-	// *CancellationError. It is at most 1000 characters. A worker with a
+	// *CancellationError. It is at most 1000 characters, without NUL. A worker with a
 	// payload protector leaves it out, because it would be readable.
 	Reason string
 	// CleanupTimeout bounds the scope's cleanup, in whole seconds from 1s
@@ -104,19 +105,19 @@ type ScopeCancelOptions struct {
 func (scope *CancellationScope) Cancel(ctx Context, options ScopeCancelOptions) error {
 	defer workflowcontext.Pause(ctx.state())()
 	if scope == nil || scope.scope == nil {
-		return errors.New("cancel requires a scope opened by WithCancellationScope")
+		return workflowcontext.Refuse(ctx.state(), errors.New("cancel requires a scope opened by WithCancellationScope"))
 	}
 	var request workflowcontext.ScopeRequest
 	if options.Reason != "" {
-		if !utf8.ValidString(options.Reason) || utf8.RuneCountInString(options.Reason) > 1000 {
-			return scopeError(CancellationScopeInvalidRequest, "the reason must be valid UTF-8 of at most 1000 characters")
+		if !names.Text(options.Reason) || utf8.RuneCountInString(options.Reason) > 1000 {
+			return workflowcontext.Refuse(ctx.state(), wrongScopeRequest("the reason must be valid UTF-8 of at most 1000 characters, without NUL", options.Reason))
 		}
 		reason := options.Reason
 		request.Reason = &reason
 	}
 	if timeout := options.CleanupTimeout; timeout != 0 {
 		if timeout < time.Second || timeout > time.Hour || timeout%time.Second != 0 {
-			return scopeError(CancellationScopeInvalidRequest, "the cleanup timeout must be whole seconds from 1s to 1h")
+			return workflowcontext.Refuse(ctx.state(), wrongScopeRequest("the cleanup timeout must be whole seconds from 1s to 1h", timeout))
 		}
 		request.CleanupTimeoutSeconds = int(timeout / time.Second)
 	}
@@ -174,7 +175,7 @@ func (scope *CancellationScope) Cancel(ctx Context, options ScopeCancelOptions) 
 // belongs to one run: ContinueAsNew starts the next run with none.
 func WithCancellationScope(ctx Context, options CancellationScopeOptions, body func(Context, *CancellationScope) error) error {
 	if body == nil {
-		return errors.New("cancellation scope body must be a function")
+		return workflowcontext.Refuse(ctx.state(), errors.New("cancellation scope body must be a function"))
 	}
 	scoped, scope, err := openScope(ctx, options)
 	if err != nil {

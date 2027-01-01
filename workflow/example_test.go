@@ -70,14 +70,8 @@ func ExampleParallel() {
 // Wait for an approval or for the delivery, whichever comes first.
 func ExampleSelect() {
 	registry := register(func(ctx workflow.Context, input order) (string, error) {
-		approval, err := workflow.PrepareSignal(approve)
-		if err != nil {
-			return "", err
-		}
-		delivery, err := workflow.PrepareChildWorkflow(ship, input)
-		if err != nil {
-			return "", err
-		}
+		approval := workflow.PrepareSignal(approve)
+		delivery := workflow.PrepareChildWorkflow(ship, input)
 		first, err := workflow.Select(ctx, approval, delivery)
 		if err != nil {
 			return "", err
@@ -103,8 +97,8 @@ func ExampleAwaitCondition() {
 	registry := register(func(ctx workflow.Context, input order) (string, error) {
 		state := &approvals{}
 		ctx = workflow.WithValue(ctx, "approvals", state)
-		approved, err := workflow.AwaitCondition(ctx,
-			workflow.ConditionOptions{Key: "approved", Revision: "1", Timeout: 24 * time.Hour},
+		approved, err := workflow.AwaitConditionFor(ctx, 24*time.Hour,
+			workflow.ConditionOptions{Key: "approved", Revision: "1"},
 			func() bool { return state.count == 2 })
 		if err != nil {
 			return "", err

@@ -84,19 +84,15 @@ func TestStepAfterScopeCancellationReturnsTheCancellation(t *testing.T) {
 			return err
 		},
 		"condition": func(ctx workflow.Context) error {
-			_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "ready", Revision: "v1"}, func() bool { return false })
-			return err
+			return workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "ready", Revision: "v1"}, func() bool { return false })
 		},
 		"group": func(ctx workflow.Context) error {
 			_, err := workflow.All(ctx, workflow.PrepareTimer(time.Second))
 			return err
 		},
 		"selection": func(ctx workflow.Context) error {
-			activity, err := workflow.PrepareActivity(cancelledScopeStep, cancelledScopeWork{})
-			if err != nil {
-				return err
-			}
-			_, err = workflow.Select(ctx, workflow.PrepareTimer(time.Second), activity)
+			activity := workflow.PrepareActivity(cancelledScopeStep, cancelledScopeWork{})
+			_, err := workflow.Select(ctx, workflow.PrepareTimer(time.Second), activity)
 			return err
 		},
 		"inner scope": func(ctx workflow.Context) error {

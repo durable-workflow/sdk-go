@@ -48,14 +48,10 @@ func TestCodeEndsWhereTheWorkflowWaits(t *testing.T) {
 	nap := func(ctx workflow.Context) (string, error) { return "", workflow.Sleep(ctx, time.Second) }
 	signal := durableworkflow.Signal[waitInput]("go")
 	never := workflow.ConditionOptions{Key: "never", Revision: "v1"}
-	soon := workflow.ConditionOptions{Key: "never", Revision: "v1", Timeout: time.Second}
 	child := durableworkflow.Workflow[waitInput, string]("child")
 	no := func() bool { return false }
 	prepared := func() *workflow.Future[string] {
-		future, err := workflow.PrepareActivity(waitStep, waitInput{})
-		if err != nil {
-			panic(err)
-		}
+		future := workflow.PrepareActivity(waitStep, waitInput{})
 		return future
 	}
 	for name, step := range map[string]func(workflow.Context) error{
@@ -66,9 +62,9 @@ func TestCodeEndsWhereTheWorkflowWaits(t *testing.T) {
 		},
 		"timer":     func(ctx workflow.Context) error { return workflow.Sleep(ctx, time.Second) },
 		"signal":    func(ctx workflow.Context) error { _, err := workflow.AwaitSignal(ctx, signal); return err },
-		"condition": func(ctx workflow.Context) error { _, err := workflow.AwaitCondition(ctx, never, no); return err },
+		"condition": func(ctx workflow.Context) error { err := workflow.AwaitCondition(ctx, never, no); return err },
 		"condition with a timeout": func(ctx workflow.Context) error {
-			_, err := workflow.AwaitCondition(ctx, soon, no)
+			_, err := workflow.AwaitConditionFor(ctx, time.Second, never, no)
 			return err
 		},
 		"race": func(ctx workflow.Context) error {
@@ -89,7 +85,7 @@ func TestCodeEndsWhereTheWorkflowWaits(t *testing.T) {
 		},
 		"group of conditions": func(ctx workflow.Context) error {
 			wait := branch(func(ctx workflow.Context) (string, error) {
-				_, err := workflow.AwaitCondition(ctx, never, no)
+				err := workflow.AwaitCondition(ctx, never, no)
 				return "", err
 			})
 			_, err := workflow.Parallel(ctx, wait, wait)
@@ -285,7 +281,7 @@ func TestCodeThatEndsItsGoroutineFailsTheTask(t *testing.T) {
 			return "", err
 		},
 		"predicate": func(ctx workflow.Context) (string, error) {
-			_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "a", Revision: "v1"}, func() bool { runtime.Goexit(); return true })
+			err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "a", Revision: "v1"}, func() bool { runtime.Goexit(); return true })
 			return "", err
 		},
 	} {

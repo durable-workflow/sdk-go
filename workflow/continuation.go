@@ -62,22 +62,22 @@ func ContinueAsNewWithOptions[In any](ctx Context, options ContinueAsNewOptions,
 
 func continueAsNew[In any](ctx Context, options ContinueAsNewOptions, input In, source workflowcontext.Source) error {
 	if reflect.TypeFor[In]().Kind() != reflect.Struct {
-		return errors.New("continue-as-new requires one input struct")
+		return workflowcontext.Refuse(ctx.state(), errors.New("continue-as-new requires one input struct"))
 	}
 	prepared := workflowcontext.ContinuationOptions{
 		WorkflowType: names.TrimWire(options.WorkflowType), Queue: names.TrimWire(options.TaskQueue),
 		TargetBuild: string(options.TargetBuild),
 	}
 	if options.WorkflowType != "" && !names.Valid(prepared.WorkflowType) {
-		return errors.New("continue-as-new workflow type must be 1–255 bytes of UTF-8")
+		return workflowcontext.Refuse(ctx.state(), workflowcontext.Wrong("continue-as-new workflow type must be 1–255 bytes of UTF-8 without NUL", options.WorkflowType))
 	}
 	if options.TaskQueue != "" && !names.Valid(prepared.Queue) {
-		return errors.New("continue-as-new task queue must be 1–255 bytes of UTF-8")
+		return workflowcontext.Refuse(ctx.state(), workflowcontext.Wrong("continue-as-new task queue must be 1–255 bytes of UTF-8 without NUL", options.TaskQueue))
 	}
 	switch options.TargetBuild {
 	case "", ContinueAsNewTargetBuildInherited, ContinueAsNewTargetBuildPromoted:
 	default:
-		return errors.New("continue-as-new target build must be inherited or promoted")
+		return workflowcontext.Refuse(ctx.state(), workflowcontext.Wrong("continue-as-new target build must be inherited or promoted", options.TargetBuild))
 	}
 	blob, err := encodeInput("the input of continue-as-new", input)
 	if err != nil {

@@ -2,7 +2,6 @@ package workflow
 
 import (
 	"errors"
-	"fmt"
 	"math"
 	"time"
 
@@ -67,7 +66,7 @@ type ActivityRetryPolicy struct {
 func (options ActivityOptions) prepare() (workflowcontext.ActivityOptions, error) {
 	queue := names.TrimWire(options.TaskQueue)
 	if options.TaskQueue != "" && !names.Valid(queue) {
-		return workflowcontext.ActivityOptions{}, errors.New("activity task queue must be 1–255 bytes of UTF-8")
+		return workflowcontext.ActivityOptions{}, workflowcontext.Wrong("activity task queue must be 1–255 bytes of UTF-8 without NUL", options.TaskQueue)
 	}
 	switch options.CancellationPolicy {
 	case "", ActivityCancellationTryCancel, ActivityCancellationWaitForStop:
@@ -76,7 +75,7 @@ func (options ActivityOptions) prepare() (workflowcontext.ActivityOptions, error
 			return workflowcontext.ActivityOptions{}, errors.New("activity cancellation policy abandon requires a schedule-to-close timeout")
 		}
 	default:
-		return workflowcontext.ActivityOptions{}, errors.New("invalid activity cancellation policy")
+		return workflowcontext.ActivityOptions{}, workflowcontext.Wrong("activity cancellation policy must be one of the ActivityCancellation constants", options.CancellationPolicy)
 	}
 	prepared := workflowcontext.ActivityOptions{TaskQueue: queue, CancellationPolicy: string(options.CancellationPolicy)}
 	for _, timeout := range []struct {
@@ -90,7 +89,7 @@ func (options ActivityOptions) prepare() (workflowcontext.ActivityOptions, error
 		{"heartbeat", options.HeartbeatTimeout, &prepared.Heartbeat},
 	} {
 		if timeout.duration < 0 || timeout.duration%time.Second != 0 {
-			return workflowcontext.ActivityOptions{}, fmt.Errorf("activity %s timeout must be whole nonnegative seconds", timeout.name)
+			return workflowcontext.ActivityOptions{}, workflowcontext.Wrong("activity "+timeout.name+" timeout must be whole nonnegative seconds", timeout.duration)
 		}
 		*timeout.seconds = int64(timeout.duration / time.Second)
 	}
@@ -119,7 +118,7 @@ func (options ActivityOptions) prepare() (workflowcontext.ActivityOptions, error
 
 func (policy ActivityRetryPolicy) prepare() (workflowcontext.ActivityRetryPolicy, error) {
 	if policy.MaxAttempts < 0 || policy.MaxAttempts > math.MaxInt32 {
-		return workflowcontext.ActivityRetryPolicy{}, errors.New("activity max attempts must be between zero and 2147483647")
+		return workflowcontext.ActivityRetryPolicy{}, workflowcontext.Wrong("activity max attempts must be between zero and 2147483647", policy.MaxAttempts)
 	}
 	if len(policy.Backoff) > 1000 || len(policy.NonRetryableErrorTypes) > 1000 {
 		return workflowcontext.ActivityRetryPolicy{}, errors.New("activity retry policy lists are limited to 1000 entries each")
@@ -130,7 +129,7 @@ func (policy ActivityRetryPolicy) prepare() (workflowcontext.ActivityRetryPolicy
 	}
 	for _, interval := range policy.Backoff {
 		if interval < 0 || interval%time.Second != 0 {
-			return workflowcontext.ActivityRetryPolicy{}, errors.New("activity retry backoff must be whole nonnegative seconds")
+			return workflowcontext.ActivityRetryPolicy{}, workflowcontext.Wrong("activity retry backoff must be whole nonnegative seconds", interval)
 		}
 		prepared.BackoffSeconds = append(prepared.BackoffSeconds, int64(interval/time.Second))
 	}
@@ -138,7 +137,7 @@ func (policy ActivityRetryPolicy) prepare() (workflowcontext.ActivityRetryPolicy
 	for _, kind := range policy.NonRetryableErrorTypes {
 		kind = names.TrimWire(kind)
 		if !names.Valid(kind) {
-			return workflowcontext.ActivityRetryPolicy{}, errors.New("activity non-retryable error types must be 1–255 bytes of UTF-8")
+			return workflowcontext.ActivityRetryPolicy{}, workflowcontext.Wrong("activity non-retryable error types must be 1–255 bytes of UTF-8 without NUL", kind)
 		}
 		if !seen[kind] {
 			prepared.NonRetryableErrorTypes = append(prepared.NonRetryableErrorTypes, kind)

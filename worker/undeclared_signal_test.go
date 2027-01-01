@@ -31,34 +31,24 @@ func TestAWaitForAnUndeclaredSignalFailsTheTask(t *testing.T) {
 		_, err := workflow.AwaitSignal(ctx, stepDecision)
 		return err
 	}
-	race := func(other func() (workflow.Awaitable, error)) func(workflow.Context) error {
+	race := func(other func() workflow.Awaitable) func(workflow.Context) error {
 		return func(ctx workflow.Context) error {
-			decision, err := workflow.PrepareSignal(stepDecision)
-			if err != nil {
-				return err
-			}
-			member, err := other()
-			if err != nil {
-				return err
-			}
-			_, err = workflow.Select(ctx, member, decision)
+			decision := workflow.PrepareSignal(stepDecision)
+			_, err := workflow.Select(ctx, other(), decision)
 			return err
 		}
 	}
 	for name, wait := range map[string]func(workflow.Context) error{
 		"await": await,
 		"prepared": func(ctx workflow.Context) error {
-			decision, err := workflow.PrepareSignal(stepDecision)
-			if err != nil {
-				return err
-			}
-			_, err = decision.Get(ctx)
+			decision := workflow.PrepareSignal(stepDecision)
+			_, err := decision.Get(ctx)
 			return err
 		},
 		"scope":   inScope(workflow.CancellationScopeOptions{}, await),
 		"shield":  inScope(workflow.CancellationScopeOptions{Shielded: true}, await),
-		"child":   race(func() (workflow.Awaitable, error) { return workflow.PrepareChildWorkflow(stepChild, number{1}) }),
-		"signals": race(func() (workflow.Awaitable, error) { return workflow.PrepareSignal(stepOther) }),
+		"child":   race(func() workflow.Awaitable { return workflow.PrepareChildWorkflow(stepChild, number{1}) }),
+		"signals": race(func() workflow.Awaitable { return workflow.PrepareSignal(stepOther) }),
 		"after a local activity": func(ctx workflow.Context) error {
 			if _, err := workflow.CallLocalActivity(ctx, stepActivity, number{1}); err != nil {
 				return err
@@ -99,7 +89,7 @@ func TestASignalWithoutAHandlerWaitsForAwaitSignal(t *testing.T) {
 		if err := workflow.Sleep(ctx, time.Hour); err != nil {
 			return "", err
 		}
-		if _, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "a", Revision: "1", Timeout: time.Hour}, func() bool { return false }); err != nil {
+		if _, err := workflow.AwaitConditionFor(ctx, time.Hour, workflow.ConditionOptions{Key: "a", Revision: "1"}, func() bool { return false }); err != nil {
 			return "", err
 		}
 		early, err := workflow.AwaitSignal(ctx, stepDecision)

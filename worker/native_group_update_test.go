@@ -63,10 +63,7 @@ func groupUpdateFinish(ctx workflow.Context, s *groupUpdateState, got []string, 
 
 func groupUpdateSelect(activityWait int, timer time.Duration, cancelLosers bool) func(workflow.Context, *groupUpdateState) (string, error) {
 	return func(ctx workflow.Context, s *groupUpdateState) (string, error) {
-		activity, err := workflow.PrepareActivity(groupUpdateSlow, groupUpdateInput{ID: "s", Wait: activityWait})
-		if err != nil {
-			return "", err
-		}
+		activity := workflow.PrepareActivity(groupUpdateSlow, groupUpdateInput{ID: "s", Wait: activityWait})
 		selection, err := workflow.Select(ctx, activity, workflow.PrepareTimer(timer))
 		if err != nil {
 			return groupUpdateFinish(ctx, s, nil, err)

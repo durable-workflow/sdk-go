@@ -54,14 +54,8 @@ func raceRegistry() (*Registry, error) {
 	err := errors.Join(
 		RegisterWorkflow(&r, raceSignals, func(ctx workflow.Context, in raceInput) (string, error) {
 			return steps(ctx, in, func() (string, error) {
-				kid, err := workflow.PrepareChildWorkflow(raceKid, raceInput{MS: 1000})
-				if err != nil {
-					return "", err
-				}
-				message, err := workflow.PrepareSignal(raceGo)
-				if err != nil {
-					return "", err
-				}
+				kid := workflow.PrepareChildWorkflow(raceKid, raceInput{MS: 1000})
+				message := workflow.PrepareSignal(raceGo)
 				if won, err := workflow.Select(ctx, kid, message); err != nil || won.Index() == 0 {
 					return "child", err
 				}
@@ -76,10 +70,7 @@ func raceRegistry() (*Registry, error) {
 				races++
 				needed := races
 				timer := workflow.PrepareTimer(time.Second)
-				ready, err := workflow.PrepareCondition(workflow.ConditionOptions{Key: "ready", Revision: "v1"}, func() bool { return count >= needed })
-				if err != nil {
-					return "", err
-				}
+				ready := workflow.PrepareCondition(workflow.ConditionOptions{Key: "ready", Revision: "v1"}, func() bool { return count >= needed })
 				won, err := workflow.Select(ctx, timer, ready)
 				if err != nil || won.Index() == 0 {
 					return "timer", err

@@ -46,28 +46,19 @@ func TestAValueThatCantBeEncodedFailsTheTask(t *testing.T) {
 		},
 		"memo": func(ctx workflow.Context) error { return workflow.UpsertMemo(ctx, map[string]any{"note": func() {}}) },
 		"future": func(ctx workflow.Context) error {
-			future, err := workflow.PrepareActivity(activity, bad)
-			if err != nil {
-				return err
-			}
-			_, err = future.Get(ctx)
+			future := workflow.PrepareActivity(activity, bad)
+			_, err := future.Get(ctx)
 			return err
 		},
 		"group": func(ctx workflow.Context) error {
-			fine, err := workflow.PrepareActivity(activity, anything{1})
-			broken, brokenErr := workflow.PrepareActivity(activity, bad)
-			if err := errors.Join(err, brokenErr); err != nil {
-				return err
-			}
-			_, err = workflow.All(ctx, fine, broken)
+			fine := workflow.PrepareActivity(activity, anything{1})
+			broken := workflow.PrepareActivity(activity, bad)
+			_, err := workflow.All(ctx, fine, broken)
 			return err
 		},
 		"race": func(ctx workflow.Context) error {
-			future, err := workflow.PrepareActivity(activity, bad)
-			if err != nil {
-				return err
-			}
-			_, err = workflow.Select(ctx, future, workflow.PrepareTimer(time.Hour))
+			future := workflow.PrepareActivity(activity, bad)
+			_, err := workflow.Select(ctx, future, workflow.PrepareTimer(time.Hour))
 			return err
 		},
 		"scope": func(ctx workflow.Context) error {

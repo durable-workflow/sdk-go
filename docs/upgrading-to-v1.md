@@ -66,7 +66,7 @@ unchanged; update the calls below. The compiler reports each one.
 | `worker.ReplayDirectory(ctx, r, dir, opts)` | `worker.ReplayDirectoryWithOptions(ctx, r, dir, opts)` |
 | `worker.ReplayContinuation(ctx, r, a, b, opts)` | `worker.ReplayContinuationWithOptions(ctx, r, a, b, opts)` |
 | `workflow.PrepareActivity(ref, in, opts)` | `workflow.PrepareActivityWithOptions(ref, in, opts)` |
-| `s, err := workflow.Select(ctx, ref, in, d)` | `a, err := workflow.PrepareActivity(ref, in)`, then `s, err := workflow.Select(ctx, a, workflow.PrepareTimer(d))` |
+| `s, err := workflow.Select(ctx, ref, in, d)` | `a := workflow.PrepareActivity(ref, in)`, then `s, err := workflow.Select(ctx, a, workflow.PrepareTimer(d))` |
 | `s.ActivityWon()` | `s.Index() == 0` |
 | `s.Get()` | `a.Get(ctx)` |
 | `s.CancelLoser()` | `s.CancelLosers()` |

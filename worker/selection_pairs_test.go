@@ -33,17 +33,11 @@ func selectPairRegistry(t *testing.T, swap bool) *Registry {
 		t.Fatal(err)
 	}
 	child := func(name string) workflow.Awaitable {
-		future, err := workflow.PrepareChildWorkflow(childFlow, selectPairItem{Name: name})
-		if err != nil {
-			panic(err)
-		}
+		future := workflow.PrepareChildWorkflow(childFlow, selectPairItem{Name: name})
 		return future
 	}
 	signal := func(ref dw.SignalRef[selectPairItem]) workflow.Awaitable {
-		future, err := workflow.PrepareSignal(ref)
-		if err != nil {
-			panic(err)
-		}
+		future := workflow.PrepareSignal(ref)
 		return future
 	}
 	value := func(ctx workflow.Context, future workflow.Awaitable) (string, error) {
@@ -161,27 +155,18 @@ func TestSelectionRefusesUnsupportedPairs(t *testing.T) {
 			return []workflow.Awaitable{workflow.PrepareTimer(time.Second), workflow.PrepareTimer(2 * time.Second)}, nil
 		},
 		"child and activity": func() ([]workflow.Awaitable, error) {
-			child, err := workflow.PrepareChildWorkflow(childFlow, selectPairItem{})
-			if err != nil {
-				return nil, err
-			}
-			call, err := workflow.PrepareActivity(activity, selectPairItem{})
+			child := workflow.PrepareChildWorkflow(childFlow, selectPairItem{})
+			call := workflow.PrepareActivity(activity, selectPairItem{})
 			return []workflow.Awaitable{child, call}, err
 		},
 		"activity and signal": func() ([]workflow.Awaitable, error) {
-			call, err := workflow.PrepareActivity(activity, selectPairItem{})
-			if err != nil {
-				return nil, err
-			}
-			signal, err := workflow.PrepareSignal(first)
+			call := workflow.PrepareActivity(activity, selectPairItem{})
+			signal := workflow.PrepareSignal(first)
 			return []workflow.Awaitable{call, signal}, err
 		},
 		"one signal twice": func() ([]workflow.Awaitable, error) {
-			left, err := workflow.PrepareSignal(first)
-			if err != nil {
-				return nil, err
-			}
-			right, err := workflow.PrepareSignal(first)
+			left := workflow.PrepareSignal(first)
+			right := workflow.PrepareSignal(first)
 			return []workflow.Awaitable{left, right}, err
 		},
 	} {
@@ -195,21 +180,18 @@ func TestSelectionRefusesUnsupportedPairs(t *testing.T) {
 				return "", err
 			})
 			opened, _ := runWorkflowReplay(t.Context(), bareHistory("StartAccepted", "WorkflowStarted"), start, input, handler, replayOptions{})
-			if len(opened.prefix) != 0 || opened.command != nil || !opened.workflowReturnedError ||
+			if len(opened.prefix) != 0 || opened.command != nil || opened.workflowReturnedError ||
 				opened.err == nil || !strings.Contains(opened.err.Error(), "workflow selection takes") {
 				t.Fatalf("Select(%s) = %+v (%v)", name, opened, opened.err)
 			}
 		})
 	}
 	handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ dw.Unit) ([]selectPairItem, error) {
-		signal, err := workflow.PrepareSignal(first)
-		if err != nil {
-			return nil, err
-		}
+		signal := workflow.PrepareSignal(first)
 		return workflow.All(ctx, signal)
 	})
 	opened, _ := runWorkflowReplay(t.Context(), bareHistory("StartAccepted", "WorkflowStarted"), start, input, handler, replayOptions{})
-	if len(opened.prefix) != 0 || opened.command != nil || !opened.workflowReturnedError ||
+	if len(opened.prefix) != 0 || opened.command != nil || opened.workflowReturnedError ||
 		opened.err == nil || !strings.Contains(opened.err.Error(), "signal futures") {
 		t.Fatalf("All over a signal future = %+v (%v)", opened, opened.err)
 	}

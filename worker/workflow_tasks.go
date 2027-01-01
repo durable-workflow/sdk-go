@@ -677,6 +677,17 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 		failure.Sequence = signalFault.sequence
 		failure.StackTrace = boundedHandlerText(fault.Error(), 4096)
 	}
+	var wrong *workflowcontext.WrongCall
+	if errors.As(fault, &wrong) {
+		text, what := wrong.Error(), "Go workflow task failed: "
+		if r.payloadCodec.Protector != nil {
+			text = wrong.WithoutValue()
+		}
+		if signalFault != nil {
+			what = "Go workflow signal handler failed: "
+		}
+		failure.Message = what + boundedHandlerText(text, 2048)
+	}
 	if causeReaderRequired(fault) {
 		failure.Type = "GoWorkflowCauseReaderRequired"
 		failure.Message = "The Server refused this worker a workflow history page that retains activity failure causes"

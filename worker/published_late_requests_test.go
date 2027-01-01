@@ -93,10 +93,7 @@ func TestPublishedServerReplaysRunsThatNeverGotTheirCancellation(t *testing.T) {
 						return "done", nil
 					}
 					if form == child {
-						left, err := workflow.PrepareChildWorkflow(long, aroundStep{})
-						if err != nil {
-							return "", err
-						}
+						left := workflow.PrepareChildWorkflow(long, aroundStep{})
 						if _, err := workflow.Select(ctx, workflow.PrepareTimer(time.Second), left); err != nil {
 							return "", err
 						}

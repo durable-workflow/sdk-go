@@ -212,10 +212,7 @@ func TestActivityFutureGetReusesTheOriginalScheduleAndResult(t *testing.T) {
 	}
 	handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (string, error) {
 		labels := map[string]string{"key": "original"}
-		future, err := workflow.PrepareActivity(ref, input{Labels: labels})
-		if err != nil {
-			return "", err
-		}
+		future := workflow.PrepareActivity(ref, input{Labels: labels})
 		labels["key"] = "changed"
 		value, err := future.Get(ctx)
 		if err != nil {

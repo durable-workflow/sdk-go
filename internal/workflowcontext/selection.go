@@ -37,7 +37,7 @@ func WithSelectionRuntime(ctx Context, run selectionRuntime) Context {
 
 func Select(ctx Context, members []SelectMember, source Source) (Selection, error) {
 	if ctx.selection == nil {
-		return Selection{}, errors.New("workflow selection requires an executing workflow")
+		return Selection{}, Refuse(ctx, errors.New("workflow selection requires an executing workflow"))
 	}
 	defer ctx.operation()()
 	selected, err := ctx.selection(members, ctx.view, source)
