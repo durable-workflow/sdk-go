@@ -93,7 +93,7 @@ func decodeNativeContinuationExport(wire []byte, signingKey string) (*exportedHi
 }
 
 func readContinuation(ctx context.Context, first, next *exportedHistoryBundle, reader replayPayloadReader) (recordedContinuation, error) {
-	events := withoutParentCloseRecords(first.Events, func(event exportedHistoryEvent) string { return event.Type })
+	events := untilOutcome(first.Events, func(event exportedHistoryEvent) string { return event.Type })
 	terminal, start := events[len(events)-1], next.Events[0]
 	var closed struct {
 		Sequence int    `json:"sequence"`

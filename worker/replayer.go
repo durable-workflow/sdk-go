@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -263,7 +264,7 @@ func replayDecodedExport(ctx context.Context, registry *Registry, options []Repl
 	if bundle.Events[len(bundle.Events)-1].Sequence != bundle.Workflow.Last {
 		return errors.New("workflow history export is missing its recorded outcome")
 	}
-	events := withoutParentCloseRecords(bundle.Events, func(event exportedHistoryEvent) string { return event.Type })
+	events := untilOutcome(bundle.Events, func(event exportedHistoryEvent) string { return event.Type })
 	terminal := events[len(events)-1]
 	events = events[:len(events)-1]
 	history := make([]historyEvent, 0, len(events))
@@ -304,6 +305,9 @@ func replayDecodedExport(ctx context.Context, registry *Registry, options []Repl
 		if err != nil {
 			return err
 		}
+	}
+	if slices.Contains([]string{"WorkflowCompleted", "WorkflowFailed", "WorkflowContinuedAsNew"}, terminal.Type) {
+		history = withoutUndeliveredCancellation(history)
 	}
 	switch {
 	case continuation != nil:

@@ -54,6 +54,11 @@ func (wait *conditionWait) open(sequence int) workflowCommand {
 	return workflowCommand{Type: "open_condition_wait", Sequence: sequence, conditionFields: wait.fields, source: wait.source}
 }
 
+// hasNoTime says that the wait's time limit is over when it begins.
+func (wait *conditionWait) hasNoTime() bool {
+	return wait.fields.Timeout != nil && *wait.fields.Timeout == 0
+}
+
 func (wait *conditionWait) resolve(sequence int) workflowCommand {
 	return workflowCommand{Type: resolveConditionCommand, Sequence: sequence, source: wait.source}
 }

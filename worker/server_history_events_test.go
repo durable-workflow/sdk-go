@@ -115,8 +115,7 @@ func TestReplayEndsAtTheOutcome(t *testing.T) {
 	}
 	registry := duplicateStartRegistry(t, "fixture.dev-server-start-options", "fixture.dev-server-start-options.release")
 	for kind, decision := range serverHistoryEvents {
-		// The Server also records the refusal of a late update there.
-		if decision != afterOutcome && kind != "UpdateRejected" {
+		if decision == outcome {
 			continue
 		}
 		var bundle map[string]any

@@ -268,11 +268,11 @@ func TestClosingStreamCursorsAreDropped(t *testing.T) {
 	kinds := func(events ...string) []string { return events }
 	identity := func(kind string) string { return kind }
 	closed := kinds("WorkflowStarted", "SignalApplied", "WorkflowCompleted", "SignalRejected", "MessageCursorAdvanced", "ParentClosePolicyApplied")
-	if got := withoutParentCloseRecords(closed, identity); !slices.Equal(got, closed[:3]) {
+	if got := untilOutcome(closed, identity); !slices.Equal(got, closed[:3]) {
 		t.Fatalf("closed run = %v", got)
 	}
 	open := kinds("WorkflowStarted", "SignalWaitOpened", "MessageCursorAdvanced")
-	if got := withoutParentCloseRecords(open, identity); !slices.Equal(got, open) {
+	if got := untilOutcome(open, identity); !slices.Equal(got, open) {
 		t.Fatalf("open run = %v", got)
 	}
 }

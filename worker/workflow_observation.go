@@ -73,7 +73,7 @@ func (r *Registration) replayObservation(ctx context.Context, task *workflowObse
 	if !task.Clock.matchesHistory(prefix) {
 		return workflow.ReadOnlyContext{}, errors.New("history does not match its canonical replay clock"), false
 	}
-	prefix = withoutParentCloseRecords(prefix, func(event historyEvent) string { return event.Kind })
+	prefix = untilOutcome(prefix, func(event historyEvent) string { return event.Kind })
 	prefix = withoutServerClose(prefix)
 	tail := prefix[len(prefix)-1]
 	// The workflow's next step in an open run is one that its own task still
