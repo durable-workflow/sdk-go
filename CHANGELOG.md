@@ -20,7 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   waited for other code, although such a value is ordinary for the time that is left until a deadline. Now:
   - A fraction is rounded up to the next whole second.
   - A timer of 0 seconds or less fires at once. Server 3.84.0 still refuses it in `workflow.Select`.
-  - With a negative `Timeout`, the wait ends at once if the predicate isn't true. 0 still means no limit.
+  - With a negative `Timeout`, the wait ends at once if the predicate isn't true. 0 still means no limit. In
+    `workflow.Select`, such a condition wins when the race begins, and the other member isn't started.
 - **A run no longer stands still if a worker stops while it delivers the cancellation of a scope.** If an update that cancels
   another scope arrived before the next worker took the run over, the worker answered the update first. The Server keeps the
   next step for the delivery, so it refused every further workflow task with `operation_cancellation_delivery_reserved`. Now
@@ -28,6 +29,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The history of a cancelled run replays when its cleanup left a group.** The run's cancellation arrived before a group
   started, a member of the cleanup's own group failed, and the run ended while another member still ran. `ReplayExport`
   refused that history with `activity close cleanup does not match a pending barrier sibling`.
+- **The history of a run replays when the run ended before an update or a cancellation reached it.** `ReplayExport` refused
+  two kinds of it:
+  - An update arrived just before the run's end or later. The Server records its answer or refusal after the end, and the
+    replay took that for the end: `workflow history export has an unsupported run outcome`.
+  - A cancellation was requested just before the run ended by itself: `workflow history event
+    "CooperativeCancellationRequested" is unsupported by sequential replay`.
 
 ## [1.37.0] - 2027-01-01
 

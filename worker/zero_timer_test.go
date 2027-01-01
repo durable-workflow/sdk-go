@@ -56,6 +56,26 @@ func oddDurationsWorkflow(ctx workflow.Context) (string, error) {
 		}
 		took = append(took, slept.Sub(start).Truncate(time.Second), ctx.Now().Sub(slept).Truncate(time.Second))
 	}
+	// A condition without time decides its race, and the other member never starts.
+	child, err := workflow.PrepareChildWorkflow(zeroTimersFlow, aroundStep{"race"})
+	if err != nil {
+		return "", err
+	}
+	for _, member := range []workflow.Awaitable{workflow.PrepareTimer(time.Hour), child} {
+		start := ctx.Now()
+		never, err := workflow.PrepareCondition(workflow.ConditionOptions{Key: "never", Revision: "v1", Timeout: -time.Second}, func() bool { return false })
+		if err != nil {
+			return "", err
+		}
+		race, err := workflow.Select(ctx, member, never)
+		if err != nil || race.Index() != 1 {
+			return "the wrong winner", err
+		}
+		if met, err := never.Get(ctx); err != nil || met {
+			return "met", err
+		}
+		took = append(took, ctx.Now().Sub(start).Truncate(time.Second))
+	}
 	return fmt.Sprint(took), nil
 }
 
@@ -84,7 +104,7 @@ func TestTimersOfZeroSecondsFireAtOnce(t *testing.T) {
 func TestOddDurationsTakeWholeSeconds(t *testing.T) {
 	start := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 	run, err := RunWorkflowInProcess(t.Context(), zeroTimersRegistry(t), zeroTimersFlow, aroundStep{"odd"}, start)
-	if want := "[2s 2s 0s 0s 0s 0s]"; err != nil || run.Result != want {
+	if want := "[2s 2s 0s 0s 0s 0s 0s 0s]"; err != nil || run.Result != want {
 		t.Errorf("%q, %v", run.Result, err)
 	}
 }

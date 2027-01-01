@@ -219,7 +219,7 @@ func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, v
 }
 
 // decidedByCondition reports whether the condition member is already true when
-// the selection begins. It then wins, and nothing else starts.
+// the selection begins, or has no time. It then wins, and nothing else starts.
 func (r *workflowReplay) decidedByCondition(condition *selectionCondition, base int) (bool, error) {
 	r.beginCondition()
 	if r.recordsCondition(condition.conditionWait) {
@@ -255,6 +255,11 @@ func (r *workflowReplay) scheduleSelection(leaves []selectionLeaf, condition *se
 	base := leaves[0].planned.base
 	if err := r.requestGroupCancellation(base, len(leaves)); err != nil {
 		return err
+	}
+	if condition != nil && condition.hasNoTime() {
+		// It decides the race, so nothing else starts. Its wait ends at once.
+		command := condition.open(base)
+		return r.yield(&command)
 	}
 	explicitPolicy := false
 	for _, leaf := range leaves {

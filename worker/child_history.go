@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"errors"
-	"slices"
 
 	dw "go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
@@ -172,89 +171,17 @@ func childPolicy(policy string) string {
 	return policy
 }
 
-// withoutParentCloseRecords drops the records Native appends after a run's
-// outcome. ParentClosePolicyApplied and ParentClosePolicyFailed record the
-// parent-close policies of its children, and ParentCloseCancellationRequested
-// the cancellation it asked of an open child. ActivityCancellationAcknowledged
-// records an activity worker that acknowledged a cancellation only after the
-// run had closed. StartRejected records a duplicate start refused after the
-// run closed, and WorkflowArchived that the run was archived. An activity under
-// the abandon policy can also run on after the close, and Native records its
-// events there. The workflow authored none of
-// them, so replay ends at the outcome. An activity's event is dropped only
-// when the run's outcome precedes it. At least one event
-// always remains. The message stream cursor advances of the completion that
-// closed the run, the rejections of signals no wait took and the refusals of
-// late updates follow its outcome too, and are dropped with them.
-func withoutParentCloseRecords[E any](history []E, kind func(E) string) []E {
-	history = withoutClosingStreamCursors(history, kind)
-	end := len(history)
-	activity := false
-	for end > 1 {
-		switch kind(history[end-1]) {
-		case "ParentClosePolicyApplied", "ParentClosePolicyFailed", "ParentCloseCancellationRequested", "StartRejected",
-			"ArchiveRequested", "WorkflowArchived":
-			end--
-			continue
-		case "ActivityCancellationAcknowledged", "ActivityStarted", "ActivityHeartbeatRecorded", "ActivityRetryScheduled",
-			"ActivityCompleted", "ActivityFailed", "ActivityTimedOut":
-			end--
-			activity = true
-			continue
-		}
-		break
-	}
-	if activity && !workflowOutcomeEvent(kind(history[end-1])) {
-		return withoutParentClosePolicies(history, kind)
-	}
-	return history[:end]
-}
-
-// withoutClosingStreamCursors drops the MessageCursorAdvanced events, the
-// SignalRejected events of signals no wait took and the UpdateRejected events
-// of late updates, among the records after a run's outcome. A run that is still open keeps them.
-func withoutClosingStreamCursors[E any](history []E, kind func(E) string) []E {
-	outcome := -1
-scan:
-	for i := len(history) - 1; i > 0; i-- {
-		switch event := kind(history[i]); event {
-		case "MessageCursorAdvanced", "SignalRejected", "UpdateRejected", "ParentClosePolicyApplied", "ParentClosePolicyFailed", "StartRejected",
-			"ParentCloseCancellationRequested", "ArchiveRequested", "WorkflowArchived",
-			"ActivityCancellationAcknowledged", "ActivityStarted", "ActivityHeartbeatRecorded",
-			"ActivityRetryScheduled", "ActivityCompleted", "ActivityFailed", "ActivityTimedOut":
-			continue
-		default:
-			if workflowOutcomeEvent(event) {
-				outcome = i
-			}
-			break scan
+// untilOutcome leaves out what the Server recorded after the run's outcome,
+// such as parent-close policies, answers and refusals of updates, and the end
+// of an abandoned activity. The workflow authored none of it, so replay ends
+// at the outcome. The history of an open run stays as it is.
+func untilOutcome[E any](history []E, kind func(E) string) []E {
+	for end := len(history); end > 0; end-- {
+		if workflowOutcomeEvent(kind(history[end-1])) {
+			return history[:end]
 		}
 	}
-	if outcome < 0 || outcome == len(history)-1 {
-		return history
-	}
-	kept := slices.Clone(history[:outcome+1])
-	for _, record := range history[outcome+1:] {
-		switch kind(record) {
-		case "MessageCursorAdvanced", "SignalRejected", "UpdateRejected":
-		default:
-			kept = append(kept, record)
-		}
-	}
-	return kept
-}
-
-func withoutParentClosePolicies[E any](history []E, kind func(E) string) []E {
-	end := len(history)
-	for end > 1 {
-		switch kind(history[end-1]) {
-		case "ParentClosePolicyApplied", "ParentClosePolicyFailed", "ParentCloseCancellationRequested":
-			end--
-			continue
-		}
-		break
-	}
-	return history[:end]
+	return history
 }
 
 func workflowOutcomeEvent(kind string) bool {

@@ -186,7 +186,7 @@ func recordedPath(name string) string {
 	switch {
 	case strings.HasPrefix(name, "kids-"):
 		version = "3.78.0"
-	case strings.HasPrefix(name, "begun-"), name == "group-in-cleanup", name == "zero-timers", name == "odd-durations", name == "scope-abandon-before":
+	case strings.HasPrefix(name, "begun-"), name == "group-in-cleanup", name == "zero-timers", name == "odd-durations", name == "scope-abandon-before", name == "late-update", name == "late-cancellation":
 		version = "3.84.0"
 	}
 	return filepath.Join("testdata", "native-"+version, name+".json")
@@ -409,6 +409,8 @@ func TestRecordHistories(t *testing.T) {
 		stories[name] = story{groupCleanupRegistry, start, drive, ends}
 	})
 	stories["odd-durations"] = story{zeroTimersRegistry, recordStart(zeroTimersFlow, aroundStep{"odd"}), func(*recording) {}, "WorkflowCompleted"}
+	stories["late-cancellation"] = story{lateUpdateRegistry, recordStart(lateUpdateFlow, aroundStep{}), lateCancellation, "WorkflowCompleted"}
+	stories["late-update"] = story{lateUpdateRegistry, recordStart(lateUpdateFlow, aroundStep{}), lateUpdates, "UpdateRejected"}
 	stories["zero-timers"] = story{zeroTimersRegistry, recordStart(zeroTimersFlow, aroundStep{"group"}), func(*recording) {}, "WorkflowCompleted"}
 
 	for _, name := range sortedNames(stories) {
