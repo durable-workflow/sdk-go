@@ -184,7 +184,8 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 				continue
 			}
 			underRequest := event.CommandID == cancellation.cause.RequestID
-			if underRequest && cancellation.delivery != 0 && event.Sequence > cancellation.delivery && !cancellation.covers(payload.Index) &&
+			if underRequest && cancellation.delivery != 0 && event.Sequence > cancellation.delivery &&
+				(!cancellation.covers(payload.Index) || steps[cancellation.Operation-1].cancelledBeforeSchedule) &&
 				(event.Kind == "TimerCancelled" || event.Kind == "ActivityCancelled") {
 				// The cleanup stopped this step. The Server names the request on it all the same.
 				event.CommandID, underRequest = "", false

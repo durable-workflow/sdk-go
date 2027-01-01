@@ -6,6 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A run no longer stands still if a worker stops while it delivers the cancellation of a scope.** If an update that cancels
+  another scope arrived before the next worker took the run over, the worker answered the update first. The Server keeps the
+  next step for the delivery, so it refused every further workflow task with `operation_cancellation_delivery_reserved`. Now
+  the worker finishes the delivery first and answers the update right after it.
+- **The history of a cancelled run replays when its cleanup left a group.** The run's cancellation arrived before a group
+  started, a member of the cleanup's own group failed, and the run ended while another member still ran. `ReplayExport`
+  refused that history with `activity close cleanup does not match a pending barrier sibling`.
+
 ## [1.37.0] - 2027-01-01
 
 ### Fixed

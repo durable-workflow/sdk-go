@@ -322,6 +322,20 @@ func (scopes *scopeHistory) pending(id string, sequence int, step *replayStep) *
 	return target
 }
 
+// begun returns the event that prepared a delivery at an operation that isn't
+// scheduled, or 0. Until it is delivered, the Server keeps the operation for it.
+func (scopes *scopeHistory) begun(operation int) int {
+	if scopes == nil {
+		return 0
+	}
+	for _, scope := range scopes.byID {
+		if scope.prepared != nil && scope.delivered == nil && scope.prepared.Operation == operation {
+			return scope.prepared.event
+		}
+	}
+	return 0
+}
+
 // delivered returns the outermost scope enclosing an operation in scope id
 // whose cancellation the workflow has received before the step at cursor. A
 // shielded scope stops the search, as it does for pending.
@@ -419,7 +433,7 @@ func collectScopeEvent(event historyEvent, scopes *scopeHistory, steps, held *[]
 		case delivery.Operation == len(*steps)+1:
 			*steps = append(*steps, replayStep{
 				scopeDelivery: scope, scopeKind: delivery.Kind, cancelledBeforeSchedule: true,
-				openedAt: event.Sequence, resolvedAt: event.Sequence, resolved: event.Recorded,
+				openedAt: scope.prepared.event, resolvedAt: event.Sequence, resolved: event.Recorded,
 			})
 		case delivery.Operation <= len(*steps):
 			step := &(*steps)[delivery.Operation-1]

@@ -197,7 +197,15 @@ func (r *workflowReplay) runMessages(span, before int) error {
 	for len(r.messages) != 0 {
 		next := r.stepAfter(span)
 		message := r.messages[0]
-		if before != 0 && message.applied >= before || next < len(r.steps) && message.applied >= r.steps[next].openedAt {
+		var opened int
+		if next < len(r.steps) {
+			opened = r.steps[next].openedAt
+		} else {
+			// A delivery that has begun goes first: a handler that cancels
+			// another scope would take its operation.
+			opened = r.scopes.begun(next + 1)
+		}
+		if before != 0 && message.applied >= before || opened != 0 && message.applied >= opened {
 			break
 		}
 		r.messages = r.messages[1:]

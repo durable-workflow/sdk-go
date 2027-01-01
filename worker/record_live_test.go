@@ -19,10 +19,12 @@ import (
 	"go.durable-workflow.com/sdk/workflow"
 )
 
-// recordGate holds the worker's requests to a route while it is closed.
+// recordGate holds the worker's requests to a route while it is closed, or
+// loses them.
 type recordGate struct {
 	mu    sync.Mutex
 	route string
+	lost  bool
 	open  chan struct{}
 }
 
@@ -32,11 +34,19 @@ func (g *recordGate) close(route string) {
 	g.route, g.open = route, make(chan struct{})
 }
 
+// refuse loses the requests to the route, like a worker that stops before them.
+func (g *recordGate) refuse(route string) {
+	g.close(route)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.lost = true
+}
+
 func (g *recordGate) release() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.route != "" {
-		g.route = ""
+		g.route, g.lost = "", false
 		close(g.open)
 	}
 }
@@ -45,7 +55,11 @@ func (g *recordGate) RoundTrip(request *http.Request) (*http.Response, error) {
 	g.mu.Lock()
 	open := g.open
 	held := g.route != "" && strings.HasSuffix(request.URL.Path, g.route)
+	lost := held && g.lost
 	g.mu.Unlock()
+	if lost {
+		return nil, errors.New("the request was lost")
+	}
 	if held {
 		select {
 		case <-open:
@@ -163,14 +177,17 @@ func recordStart[In, Out any](ref dw.WorkflowRef[In, Out], input In) func(*recor
 
 const recordedVersion = "3.77.1"
 
-// recordedPath is a history that TestRecordHistories recorded. Those of the cancelled children are from Server 3.78.0.
+// recordedPath is a history that TestRecordHistories recorded. The version in the path is the Server's.
 func recordedPath(name string) string {
 	if form, found := strings.CutPrefix(name, "around-"); found {
 		return filepath.Join("testdata", "around-a-scope", form+".json")
 	}
 	version := recordedVersion
-	if strings.HasPrefix(name, "kids-") {
+	switch {
+	case strings.HasPrefix(name, "kids-"):
 		version = "3.78.0"
+	case strings.HasPrefix(name, "begun-"), name == "group-in-cleanup":
+		version = "3.84.0"
 	}
 	return filepath.Join("testdata", "native-"+version, name+".json")
 }
@@ -383,6 +400,13 @@ func TestRecordHistories(t *testing.T) {
 
 	aroundStories(func(name string, start, drive func(*recording), ends string) {
 		stories[name] = story{func(t *testing.T) *Registry { return aroundRegistry(t, func(string) {}) }, start, drive, ends}
+	})
+
+	begunStories(func(name string, start, drive func(*recording), ends string) {
+		stories[name] = story{begunRegistry, start, drive, ends}
+	})
+	groupCleanupStories(func(name string, start, drive func(*recording), ends string) {
+		stories[name] = story{groupCleanupRegistry, start, drive, ends}
 	})
 
 	for _, name := range sortedNames(stories) {
