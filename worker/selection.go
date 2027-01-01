@@ -104,17 +104,6 @@ func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, v
 	for index := range leaves {
 		leaves[index].planned.size = len(leaves)
 	}
-	delays := make([]int64, len(leaves))
-	for index, leaf := range leaves {
-		if leaf.Kind == "timer" {
-			delay, err := r.timerDelay(leaf.Delay)
-			if err != nil {
-				r.fault = err
-				return result, err
-			}
-			delays[index] = delay
-		}
-	}
 	if waits {
 		winner, err := r.decidedBySignal(members, source)
 		if err != nil || winner >= 0 {
@@ -136,7 +125,7 @@ func (r *workflowReplay) selectMembers(members []workflowcontext.SelectMember, v
 		return result, err
 	}
 	if r.cursor == len(r.steps) {
-		return result, r.scheduleSelection(leaves, delays, condition, source)
+		return result, r.scheduleSelection(leaves, condition, source)
 	}
 	block, complete := selectionSteps(r.steps, r.cursor+1)
 	matches := complete && len(block) == len(leaves)
@@ -252,7 +241,7 @@ func (r *workflowReplay) decidedByCondition(condition *selectionCondition, base 
 }
 
 // scheduleSelection sends every member's command in one batch.
-func (r *workflowReplay) scheduleSelection(leaves []selectionLeaf, delays []int64, condition *selectionCondition, source workflowcontext.Source) error {
+func (r *workflowReplay) scheduleSelection(leaves []selectionLeaf, condition *selectionCondition, source workflowcontext.Source) error {
 	if r.offline {
 		return r.yield(nil)
 	}
@@ -282,19 +271,20 @@ func (r *workflowReplay) scheduleSelection(leaves []selectionLeaf, delays []int6
 		return r.fault
 	}
 	for index, leaf := range leaves {
-		command := selectionCommand(leaf, &delays[index], condition, source)
+		command := selectionCommand(leaf, condition, source)
 		command.Sequence, command.parallelGroup = base+index, leaf.planned.wire()
 		r.prefix = append(r.prefix, command)
 	}
 	return r.yield(nil)
 }
 
-func selectionCommand(leaf selectionLeaf, delay *int64, condition *selectionCondition, source workflowcontext.Source) workflowCommand {
+func selectionCommand(leaf selectionLeaf, condition *selectionCondition, source workflowcontext.Source) workflowCommand {
 	switch leaf.Kind {
 	case "activity":
 		return activityCommand(leaf.Name, leaf.Arguments, leaf.Activity, source)
 	case "timer":
-		return workflowCommand{Type: "start_timer", DelaySeconds: delay, source: source}
+		delay := wholeSeconds(leaf.Delay)
+		return workflowCommand{Type: "start_timer", DelaySeconds: &delay, source: source}
 	case "child":
 		return childWorkflowCommand(leaf.Name, leaf.Arguments, leaf.Child, source)
 	case "signal":

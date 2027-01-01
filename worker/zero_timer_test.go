@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -10,14 +11,17 @@ import (
 	"go.durable-workflow.com/sdk/workflow"
 )
 
-// A duration that comes from data can be 0. TestRecordHistories records the
-// form without a race.
+// The time that is left until a deadline can be 0, a fraction or negative.
+// TestRecordHistories records the forms without a race.
 var (
 	zeroTimersFlow = dw.Workflow[aroundStep, string]("zero-timers")
 	zeroTimersStep = dw.Activity[aroundStep, string]("step")
 )
 
 func zeroTimersWorkflow(ctx workflow.Context, in aroundStep) (string, error) {
+	if in.What == "odd" {
+		return oddDurationsWorkflow(ctx)
+	}
 	if err := workflow.Sleep(ctx, 0); err != nil {
 		return "", err
 	}
@@ -36,6 +40,23 @@ func zeroTimersWorkflow(ctx workflow.Context, in aroundStep) (string, error) {
 		func(ctx workflow.Context) (string, error) { return "", workflow.Sleep(ctx, 0) },
 		func(ctx workflow.Context) (string, error) { return workflow.CallActivity(ctx, zeroTimersStep, in) })
 	return "at once", err
+}
+
+func oddDurationsWorkflow(ctx workflow.Context) (string, error) {
+	var took []time.Duration
+	for _, odd := range []time.Duration{1500 * time.Millisecond, -300 * time.Millisecond, -2500 * time.Millisecond} {
+		start := ctx.Now()
+		if err := workflow.Sleep(ctx, odd); err != nil {
+			return "", err
+		}
+		slept := ctx.Now()
+		never := workflow.ConditionOptions{Key: "never", Revision: "v1", Timeout: odd}
+		if met, err := workflow.AwaitCondition(ctx, never, func() bool { return false }); err != nil || met {
+			return "met", err
+		}
+		took = append(took, slept.Sub(start).Truncate(time.Second), ctx.Now().Sub(slept).Truncate(time.Second))
+	}
+	return fmt.Sprint(took), nil
 }
 
 func zeroTimersRegistry(t *testing.T) *Registry {
@@ -60,8 +81,18 @@ func TestTimersOfZeroSecondsFireAtOnce(t *testing.T) {
 	}
 }
 
-func TestTimersOfZeroSecondsReplay(t *testing.T) {
-	if err := ReplayExport(t.Context(), zeroTimersRegistry(t), recordedExport(t, "zero-timers")); err != nil {
-		t.Fatal(err)
+func TestOddDurationsTakeWholeSeconds(t *testing.T) {
+	start := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	run, err := RunWorkflowInProcess(t.Context(), zeroTimersRegistry(t), zeroTimersFlow, aroundStep{"odd"}, start)
+	if want := "[2s 2s 0s 0s 0s 0s]"; err != nil || run.Result != want {
+		t.Errorf("%q, %v", run.Result, err)
+	}
+}
+
+func TestTimersOfAnyDurationReplay(t *testing.T) {
+	for _, name := range []string{"zero-timers", "odd-durations"} {
+		if err := ReplayExport(t.Context(), zeroTimersRegistry(t), recordedExport(t, name)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }

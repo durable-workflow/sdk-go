@@ -577,11 +577,7 @@ func (r *workflowReplay) sleep(duration time.Duration, source workflowcontext.So
 		return err
 	}
 	scope := r.takeScope()
-	delay, err := r.timerDelay(duration)
-	if err != nil {
-		r.fault = err
-		return err
-	}
+	delay := wholeSeconds(duration)
 	if err := r.scopeMember(scope, "timer"); err != nil {
 		return err
 	}
@@ -616,11 +612,14 @@ func (r *workflowReplay) sleep(duration time.Duration, source workflowcontext.So
 	return r.advance(step.resolved)
 }
 
-func (r *workflowReplay) timerDelay(duration time.Duration) (int64, error) {
-	if duration < 0 || duration%time.Second != 0 {
-		return 0, fmt.Errorf("timer duration must be whole seconds from 0s, not %s", duration)
+// wholeSeconds are the seconds that a timer or the limit of a wait takes: a
+// fraction counts as one more second, and a duration below 0 as 0.
+func wholeSeconds(duration time.Duration) int64 {
+	seconds := int64(duration / time.Second)
+	if duration%time.Second > 0 {
+		seconds++
 	}
-	return int64(duration / time.Second), nil
+	return max(seconds, 0)
 }
 
 func (r *workflowReplay) callActivity(name, arguments string, options workflowcontext.ActivityOptions, destination any, source workflowcontext.Source) error {
@@ -662,12 +661,8 @@ func (r *workflowReplay) callActivity(name, arguments string, options workflowco
 	if err := r.checkArguments(activity, "activity", r.cursor+1, arguments, source); err != nil {
 		return err
 	}
-	// A scoped abandon activity that finished before its scope's delivery
-	// returns its outcome (Server #1808).
-	if !step.abandonedOutcomeFirst() {
-		if err := r.atWait(step, "activity", source); err != nil {
-			return err
-		}
+	if err := r.atWait(step, "activity", source); err != nil {
+		return err
 	}
 	if step.resolved.IsZero() {
 		return r.yield(nil)

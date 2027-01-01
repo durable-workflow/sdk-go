@@ -6,11 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The cancellation of a scope also arrives at an abandoned activity that had just finished.** If an activity with
+  `ActivityCancellationAbandon` finished right before the scope's cancellation was delivered at it, the wait returned its
+  result. Now it returns the scope's `*CancellationError`, as for every other operation. What the workflow gets no longer
+  depends on which of the two came a moment earlier.
+
 ### Fixed
 
-- **A timer of 0 seconds works.** `workflow.Sleep` and `workflow.PrepareTimer` refused 0. The run then waited for other code,
-  and in a group it failed for good, although such a value often comes from data. Now the timer fires at once.
-  Server 3.84.0 still refuses it in `workflow.Select`.
+- **A timer and the limit of a condition take any duration.** `workflow.Sleep`, `workflow.PrepareTimer` and
+  `ConditionOptions.Timeout` refused fractions of a second and negative values, and a timer refused 0, too. The run then
+  waited for other code, although such a value is ordinary for the time that is left until a deadline. Now:
+  - A fraction is rounded up to the next whole second.
+  - A timer of 0 seconds or less fires at once. Server 3.84.0 still refuses it in `workflow.Select`.
+  - With a negative `Timeout`, the wait ends at once if the predicate isn't true. 0 still means no limit.
 - **A run no longer stands still if a worker stops while it delivers the cancellation of a scope.** If an update that cancels
   another scope arrived before the next worker took the run over, the worker answered the update first. The Server keeps the
   next step for the delivery, so it refused every further workflow task with `operation_cancellation_delivery_reserved`. Now

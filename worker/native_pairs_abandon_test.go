@@ -182,9 +182,8 @@ var abandonCases = []string{"before", "after", "open"}
 
 // abandonScoped awaits an abandon activity in a cancellation scope, which
 // the cancel-scope update cancels. In before the activity finishes after
-// the request and before the delivery, so the await returns its result. In
-// after and open it finishes after the delivery, and the await returns the
-// scope's cancellation. after then waits for a finish signal, during which
+// the request and before the delivery, and in after and open after the
+// delivery. The await always returns the scope's cancellation. after then waits for a finish signal, during which
 // the activity completes. open returns while the activity still runs.
 func abandonScoped(ctx workflow.Context, in abandonInput) (string, error) {
 	return abandonScopedWith(ctx, in, workflow.ActivityCancellationAbandon)
