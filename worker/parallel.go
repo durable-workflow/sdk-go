@@ -76,7 +76,7 @@ func (r *workflowReplay) startParallelBranch(parent workflowcontext.Context, cal
 				return r.refuse(err)
 			}
 			branch.events <- parallelBranchEvent{wait: &workflowCommand{
-				Type: "start_timer", DelaySeconds: delay, source: source,
+				Type: "start_timer", DelaySeconds: &delay, source: source,
 			}}
 			return resume().err
 		}

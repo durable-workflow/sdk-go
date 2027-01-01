@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A timer of 0 seconds works.** `workflow.Sleep` and `workflow.PrepareTimer` refused 0. The run then waited for other code,
+  and in a group it failed for good, although such a value often comes from data. Now the timer fires at once.
+  Server 3.84.0 still refuses it in `workflow.Select`.
 - **A run no longer stands still if a worker stops while it delivers the cancellation of a scope.** If an update that cancels
   another scope arrived before the next worker took the run over, the worker answered the update first. The Server keeps the
   next step for the delivery, so it refused every further workflow task with `operation_cancellation_delivery_reserved`. Now

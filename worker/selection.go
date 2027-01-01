@@ -282,23 +282,26 @@ func (r *workflowReplay) scheduleSelection(leaves []selectionLeaf, delays []int6
 		return r.fault
 	}
 	for index, leaf := range leaves {
-		var command workflowCommand
-		switch leaf.Kind {
-		case "activity":
-			command = activityCommand(leaf.Name, leaf.Arguments, leaf.Activity, source)
-		case "timer":
-			command = workflowCommand{Type: "start_timer", DelaySeconds: delays[index], source: source}
-		case "child":
-			command = childWorkflowCommand(leaf.Name, leaf.Arguments, leaf.Child, source)
-		case "signal":
-			command = workflowCommand{Type: "open_signal_wait", SignalName: leaf.Name, source: source}
-		case "condition":
-			command = condition.open(0)
-		}
+		command := selectionCommand(leaf, &delays[index], condition, source)
 		command.Sequence, command.parallelGroup = base+index, leaf.planned.wire()
 		r.prefix = append(r.prefix, command)
 	}
 	return r.yield(nil)
+}
+
+func selectionCommand(leaf selectionLeaf, delay *int64, condition *selectionCondition, source workflowcontext.Source) workflowCommand {
+	switch leaf.Kind {
+	case "activity":
+		return activityCommand(leaf.Name, leaf.Arguments, leaf.Activity, source)
+	case "timer":
+		return workflowCommand{Type: "start_timer", DelaySeconds: delay, source: source}
+	case "child":
+		return childWorkflowCommand(leaf.Name, leaf.Arguments, leaf.Child, source)
+	case "signal":
+		return workflowCommand{Type: "open_signal_wait", SignalName: leaf.Name, source: source}
+	default:
+		return condition.open(0)
+	}
 }
 
 // selectionWinnerOutcome reads the recorded winner's result or failure. It

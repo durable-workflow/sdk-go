@@ -152,7 +152,7 @@ type workflowCommand struct {
 	ParentClosePolicy  string                               `json:"parent_close_policy,omitempty"`
 	Type               string                               `json:"type"`
 	Sequence           int                                  `json:"sequence,omitempty"`
-	DelaySeconds       int64                                `json:"delay_seconds,omitempty"`
+	DelaySeconds       *int64                               `json:"delay_seconds,omitempty"`
 	ActivityType       string                               `json:"activity_type,omitempty"`
 	WorkflowType       string                               `json:"workflow_type,omitempty"`
 	SignalName         string                               `json:"signal_name,omitempty"`
@@ -590,7 +590,7 @@ func (r *workflowReplay) sleep(duration time.Duration, source workflowcontext.So
 	}
 	if r.cursor == len(r.steps) {
 		return r.yield(&workflowCommand{
-			Type: "start_timer", Sequence: r.nextSequence(), DelaySeconds: delay, source: source, scopeCommand: memberScope(scope),
+			Type: "start_timer", Sequence: r.nextSequence(), DelaySeconds: &delay, source: source, scopeCommand: memberScope(scope),
 		})
 	}
 
@@ -617,8 +617,8 @@ func (r *workflowReplay) sleep(duration time.Duration, source workflowcontext.So
 }
 
 func (r *workflowReplay) timerDelay(duration time.Duration) (int64, error) {
-	if duration <= 0 || duration%time.Second != 0 {
-		return 0, fmt.Errorf("timer duration must be whole seconds from 1s, not %s", duration)
+	if duration < 0 || duration%time.Second != 0 {
+		return 0, fmt.Errorf("timer duration must be whole seconds from 0s, not %s", duration)
 	}
 	return int64(duration / time.Second), nil
 }

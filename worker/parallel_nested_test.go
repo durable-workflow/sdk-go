@@ -69,7 +69,7 @@ func TestNestedParallelGroupsCarryTheirPath(t *testing.T) {
 			payload["activity_type"], payload["activity_execution_id"] = ref.Name(), "left-activity"
 			payload["activity"] = map[string]any{"arguments": avroEnvelope{Codec: "avro", Blob: encodeHistoryValue(t, []any{parallelActivityInput{"left"}})}}
 		} else {
-			payload["timer_id"], payload["delay_seconds"] = []string{"", "two", "three"}[index], command.DelaySeconds
+			payload["timer_id"], payload["delay_seconds"] = []string{"", "two", "three"}[index], *command.DelaySeconds
 		}
 		body, err := json.Marshal(payload)
 		if err != nil {
