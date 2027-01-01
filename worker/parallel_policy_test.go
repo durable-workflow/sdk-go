@@ -258,6 +258,26 @@ func TestParallelPolicyCommands(t *testing.T) {
 			},
 			policies: all, refused: "workflow.CallLocalActivity can't run in a parallel group with a failure policy: use workflow.Parallel, which has none, or workflow.CallActivity (parallel_policy_test.go:",
 		},
+		"a local activity in a nested group with a policy": {
+			run: func(ctx workflow.Context) error {
+				_, err := workflow.Parallel(ctx, call, func(ctx workflow.Context) (string, error) {
+					_, err := workflow.ParallelWithOptions(ctx, workflow.ParallelOptions{FailurePolicy: workflow.ParallelCancelRemaining}, call, local)
+					return "", err
+				})
+				return err
+			},
+			policies: all, refused: "outermost group's failure policy",
+		},
+		"a local activity beside a nested group with a policy": {
+			run: func(ctx workflow.Context) error {
+				_, err := workflow.Parallel(ctx, local, func(ctx workflow.Context) (string, error) {
+					_, err := workflow.ParallelSettled(ctx, call, call)
+					return "", err
+				})
+				return err
+			},
+			policies: all, refused: "outermost group's failure policy",
+		},
 		"a local activity in a nested group": {
 			run: func(ctx workflow.Context) error {
 				_, err := workflow.ParallelWithOptions(ctx, workflow.ParallelOptions{FailurePolicy: workflow.ParallelPropagate}, call, func(ctx workflow.Context) (string, error) {
