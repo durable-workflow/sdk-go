@@ -266,6 +266,12 @@ func collectHistory(ctx context.Context, history []historyEvent, options replayO
 			}
 		case "MessageCursorAdvanced", "SignalRejected", "UpdateRejected":
 			continue
+		case cancellationRequestedEvent:
+			// The workflow ended by itself before it got the cancellation.
+			if !options.decided {
+				return nil, nil, errors.New("workflow history has a cancellation that the replay doesn't know")
+			}
+			continue
 		case "SignalReceived":
 			if err := log.receiveSignal(event, payload.signalPayload); err != nil {
 				return nil, nil, err

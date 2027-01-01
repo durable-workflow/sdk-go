@@ -409,7 +409,7 @@ func TestRecordHistories(t *testing.T) {
 		stories[name] = story{groupCleanupRegistry, start, drive, ends}
 	})
 	stories["odd-durations"] = story{zeroTimersRegistry, recordStart(zeroTimersFlow, aroundStep{"odd"}), func(*recording) {}, "WorkflowCompleted"}
-	stories["late-cancellation"] = story{lateUpdateRegistry, recordStart(lateUpdateFlow, aroundStep{}), lateCancellation, "WorkflowCompleted"}
+	stories["late-cancellation"] = story{lateUpdateRegistry, recordStart(lateUpdateFlow, aroundStep{"shielded"}), lateCancellation, "WorkflowCompleted"}
 	stories["late-update"] = story{lateUpdateRegistry, recordStart(lateUpdateFlow, aroundStep{}), lateUpdates, "UpdateRejected"}
 	stories["zero-timers"] = story{zeroTimersRegistry, recordStart(zeroTimersFlow, aroundStep{"group"}), func(*recording) {}, "WorkflowCompleted"}
 
