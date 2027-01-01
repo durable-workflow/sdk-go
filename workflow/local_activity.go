@@ -65,7 +65,8 @@ type LocalActivityOptions struct {
 // The Server enforces the timeouts. A failure keeps its type, message and
 // retry decision, but not ApplicationError.Details. Cancelling the scope
 // stops the callback by cancelling its context, under the call's
-// CancellationPolicy. Local activities can't run in a selection.
+// CancellationPolicy. Local activities can't run in a selection, or in a
+// parallel group with a failure policy.
 func CallLocalActivity[In, Out any](ctx Context, ref durableworkflow.ActivityRef[In, Out], input In) (Out, error) {
 	defer workflowcontext.Pause(ctx.state())()
 	return callLocalActivity(ctx, ref, input, LocalActivityOptions{}, workflowcontext.Caller())

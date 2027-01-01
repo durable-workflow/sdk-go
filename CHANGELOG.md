@@ -47,6 +47,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and a local activity in it was still running when the run was cancelled. The Server stopped the activity, and after that every
   workflow task failed with "activity stop does not match the pending attempt". Now the workflow gets the child's failure, and
   the cancellation at its next step, as after a failed activity.
+- **A local activity in a parallel group with a failure policy is a mistake in the call.** The Server doesn't take such a group, and
+  refused it in each workflow task, so the run stood still without a reason. Now the task fails with the place of the call and
+  what to use instead: `workflow.Parallel`, which has no policy, or `workflow.CallActivity`. This is about
+  `workflow.ParallelWithOptions` with a policy and `workflow.ParallelSettled`, also if the local activity is in a nested group.
 - **An activity no longer stands still if the answer to its start is lost.** The worker asks the Server to start an activity
   that it has reserved. If the answer hadn't arrived when the reservation ended, for example because the worker stood still for
   a while, the worker gave the activity up. But the Server had started the attempt, so nobody ran the activity until its lease
