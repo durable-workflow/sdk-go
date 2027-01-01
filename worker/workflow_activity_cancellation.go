@@ -8,7 +8,8 @@ import (
 )
 
 type activityStopHistory struct {
-	eventID      string
+	eventID string
+	// attemptID is the attempt that was running, and has to confirm its stop.
 	attemptID    string
 	recordedAt   time.Time
 	acknowledged bool
@@ -43,8 +44,10 @@ func recordActivityStop(event historyEvent, payload stepEvent, steps []replaySte
 			payload.Activity != activity.name || payload.AttemptID != attempt || activity.schedule.CancellationPolicy == "abandon" {
 			return errors.New("activity stop does not match the pending attempt")
 		}
+		// Between two attempts, the event names the last one. That one has ended,
+		// so nobody confirms a stop.
 		activity.stop = &activityStopHistory{
-			eventID: event.ID, attemptID: payload.AttemptID, recordedAt: event.Recorded,
+			eventID: event.ID, attemptID: activity.attempt, recordedAt: event.Recorded,
 		}
 		return nil
 	}
