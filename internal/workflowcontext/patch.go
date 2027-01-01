@@ -11,7 +11,7 @@ func WithPatchRuntime(ctx Context, patch func(string, Source) (bool, error)) Con
 // PatchDecision evaluates the recorded version marker at the current turn.
 func PatchDecision(ctx Context, id string, source Source) (bool, error) {
 	if ctx.patch == nil {
-		return false, errors.New("workflow patch decisions require a tracked replay")
+		return false, Refuse(ctx, errors.New("workflow patch decisions require a tracked replay"))
 	}
 	defer ctx.operation()()
 	return ctx.patch(id, source)

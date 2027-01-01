@@ -19,8 +19,8 @@ func TestChildWorkflowOptionsAreChecked(t *testing.T) {
 		"workflow ID  ":     {WorkflowID: strings.Repeat("a", 129)},
 		"task queue":        {TaskQueue: " queue"},
 		"task queue ":       {TaskQueue: strings.Repeat("q", 192)},
-		"retry policy":      {RetryPolicy: &ChildWorkflowRetryPolicy{Backoff: []time.Duration{time.Millisecond}}},
-		"retry policy ":     {RetryPolicy: &ChildWorkflowRetryPolicy{MaxAttempts: -1}},
+		"retry backoff":     {RetryPolicy: &ChildWorkflowRetryPolicy{Backoff: []time.Duration{time.Millisecond}}},
+		"max attempts":      {RetryPolicy: &ChildWorkflowRetryPolicy{MaxAttempts: -1}},
 		"timeouts":          {RunTimeout: 1500 * time.Millisecond},
 		"timeouts ":         {ExecutionTimeout: -time.Second},
 		"run timeout":       {ExecutionTimeout: time.Second, RunTimeout: 2 * time.Second},
@@ -29,8 +29,9 @@ func TestChildWorkflowOptionsAreChecked(t *testing.T) {
 		"execution or run":  {TimeoutCleanup: time.Second},
 		"shorter than each": {ExecutionTimeout: time.Minute, RunTimeout: 10 * time.Second, TimeoutCleanup: 10 * time.Second},
 	} {
-		if _, err := PrepareChildWorkflowWithOptions(ref, order{}, options); err == nil || !strings.Contains(err.Error(), strings.TrimSpace(want)) {
-			t.Errorf("%+v = %v, want an error about %q", options, err, strings.TrimSpace(want))
+		future, err := PrepareChildWorkflowWithOptions(ref, order{}, options)
+		if refused := future.operation.refused; err != nil || refused == nil || !strings.Contains(refused.Error(), strings.TrimSpace(want)) {
+			t.Errorf("%+v = %v, want an error about %q", options, refused, strings.TrimSpace(want))
 		}
 	}
 	future, err := PrepareChildWorkflowWithOptions(ref, order{}, ChildWorkflowOptions{

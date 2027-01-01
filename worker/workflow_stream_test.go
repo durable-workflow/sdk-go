@@ -129,12 +129,10 @@ func TestWorkflowStreamNeedsADurableIdentityAndRefusesBadInput(t *testing.T) {
 		"long reason":  func(ctx workflow.Context) error { return workflow.FailStream(ctx, "t", strings.Repeat("x", 192), 0) },
 	} {
 		result := replayLocal(t, history, start, func(ctx workflow.Context) (string, error) {
-			if err := invalid(ctx); err == nil || errors.Is(err, errStreamIdentityMissing) {
-				return "", errors.New("accepted invalid stream input")
-			}
-			return "refused", nil
+			_ = invalid(ctx)
+			return "went on", nil
 		})
-		if result.err != nil {
+		if result.err == nil || errors.Is(result.err, errStreamIdentityMissing) || result.command != nil {
 			t.Errorf("%s: %v", name, result.err)
 		}
 	}

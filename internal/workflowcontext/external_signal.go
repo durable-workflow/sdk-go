@@ -27,7 +27,7 @@ func WithExternalSignalRuntime(ctx Context, send func(ExternalSignal, Source) (E
 // SignalExternalWorkflow sends or replays one external signal.
 func SignalExternalWorkflow(ctx Context, signal ExternalSignal, source Source) (ExternalSignalOutcome, error) {
 	if ctx.externalSignal == nil {
-		return ExternalSignalOutcome{}, errors.New("external signals require an executing workflow")
+		return ExternalSignalOutcome{}, Refuse(ctx, errors.New("external signals require an executing workflow"))
 	}
 	defer ctx.operation()()
 	return ctx.externalSignal(signal, source)

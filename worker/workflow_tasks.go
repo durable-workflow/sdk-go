@@ -651,6 +651,14 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 		failure.Message = undeclared.Error()
 		failure.Reason = "undeclared_signal"
 	}
+	var wrong *workflowcontext.WrongCall
+	if errors.As(fault, &wrong) {
+		text := wrong.Error()
+		if r.payloadCodec.Protector != nil {
+			text = wrong.WithoutValue()
+		}
+		failure.Message = "Go workflow task failed: " + boundedHandlerText(text, 2048)
+	}
 	var unencodable *workflowcontext.UnencodableValue
 	var output *handlerOutputError
 	if errors.As(fault, &unencodable) || errors.As(fault, &output) {

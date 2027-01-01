@@ -15,7 +15,7 @@ import (
 func SideEffect[T any](ctx Context, callback func() (T, error)) (T, error) {
 	if callback == nil {
 		var result T
-		return result, errors.New("side effect requires a callback")
+		return result, workflowcontext.Refuse(ctx.state(), errors.New("side effect requires a callback"))
 	}
 	return sideEffect(ctx, workflowcontext.Caller(), callback)
 }

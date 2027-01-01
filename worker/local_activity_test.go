@@ -536,12 +536,9 @@ func TestLocalActivityIsRefusedInsideAScopeAndParallel(t *testing.T) {
 			_, err := workflow.Parallel(ctx, func(ctx workflow.Context) (string, error) {
 				return workflow.CallLocalActivity(ctx, localRef, localInput{})
 			})
-			if err == nil || !strings.Contains(err.Error(), "parallel") {
-				return "", errors.New("a parallel branch ran a local activity")
-			}
-			return "refused", nil
+			return "went on", err
 		})
-	if result.err != nil || result.command == nil || result.command.Type != "complete_workflow" {
+	if result.err == nil || !strings.Contains(result.err.Error(), "parallel") || result.workflowReturnedError || result.command != nil {
 		t.Fatalf("parallel replay = %+v, %v", result.command, result.err)
 	}
 	if err := (&workflowReplay{}).scopeMember("scope-1", "local activity"); err == nil {

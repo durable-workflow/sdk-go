@@ -219,7 +219,7 @@ func CallServiceOperation[In, Out any](ctx Context, ref durableworkflow.ServiceO
 func PrepareServiceOperation[In, Out any](ref durableworkflow.ServiceOperationRef[In, Out], input In, options ServiceOperationOptions) (*Future[ServiceOperationResult[Out]], error) {
 	operation, err := serviceOperation(ref, input, options)
 	if err != nil {
-		return unencodableFuture[ServiceOperationResult[Out]](serviceOperationKind, err)
+		return refusedFuture[ServiceOperationResult[Out]](serviceOperationKind, err), nil
 	}
 	future := &Future[ServiceOperationResult[Out]]{operation: preparedOperation{kind: serviceOperationKind, name: ref.Name()}}
 	future.run = func(ctx Context, source workflowcontext.Source) (ServiceOperationResult[Out], error) {
@@ -252,7 +252,7 @@ func serviceOperation[In, Out any](ref durableworkflow.ServiceOperationRef[In, O
 	var operation workflowcontext.ServiceOperation
 	for _, name := range []string{ref.Endpoint(), ref.Service(), ref.Operation()} {
 		if !validServiceText(name) {
-			return operation, errors.New("service operation requires endpoint, service and operation names of 1 to 255 bytes without surrounding whitespace")
+			return operation, workflowcontext.Wrong("service operation requires endpoint, service and operation names of 1 to 255 bytes of UTF-8 without surrounding whitespace and control characters", name)
 		}
 	}
 	if reflect.TypeFor[In]().Kind() != reflect.Struct {
@@ -261,7 +261,7 @@ func serviceOperation[In, Out any](ref durableworkflow.ServiceOperationRef[In, O
 	for _, text := range []string{options.Namespace, options.IdempotencyKey, options.TargetWorkflowID, options.TargetRunID,
 		options.TaskQueue, options.BusinessKey} {
 		if text != "" && !validServiceText(text) {
-			return operation, errors.New("service operation options must be empty or 1 to 255 bytes without surrounding whitespace")
+			return operation, workflowcontext.Wrong("service operation options must be empty or 1 to 255 bytes of UTF-8 without surrounding whitespace and control characters", text)
 		}
 	}
 	switch options.WaitFor {
@@ -269,16 +269,16 @@ func serviceOperation[In, Out any](ref durableworkflow.ServiceOperationRef[In, O
 		options.WaitFor = ServiceOperationWaitCompleted
 	case ServiceOperationWaitCompleted, ServiceOperationWaitAccepted:
 	default:
-		return operation, errors.New("invalid service operation WaitFor")
+		return operation, workflowcontext.Wrong("service operation WaitFor must be one of the ServiceOperationWait constants", options.WaitFor)
 	}
 	switch options.DuplicateStartPolicy {
 	case "", ServiceOperationRejectDuplicate, ServiceOperationReturnExistingActive:
 	default:
-		return operation, errors.New("invalid service operation duplicate start policy")
+		return operation, workflowcontext.Wrong("service operation DuplicateStartPolicy must be one of its constants", options.DuplicateStartPolicy)
 	}
 	if options.WaitTimeout != 0 {
 		if options.WaitTimeout < time.Second || options.WaitTimeout > time.Minute || options.WaitTimeout%time.Second != 0 {
-			return operation, errors.New("service operation WaitTimeout must be a whole number of seconds from 1 to 60")
+			return operation, workflowcontext.Wrong("service operation WaitTimeout must be a whole number of seconds from 1 to 60", options.WaitTimeout)
 		}
 		seconds := int64(options.WaitTimeout / time.Second)
 		operation.WaitTimeoutSeconds = &seconds

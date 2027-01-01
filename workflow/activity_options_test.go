@@ -42,7 +42,7 @@ func TestInvalidActivityOptionsAreRejectedBeforeDispatch(t *testing.T) {
 func TestBlankActivityWireTypeIsRejectedBeforeDispatch(t *testing.T) {
 	ref := dw.Activity[dw.Unit, string]("\u200b ")
 	if _, err := CallActivity(Context{}, ref, dw.Unit{}); err == nil ||
-		!strings.Contains(err.Error(), "requires a name") {
+		!strings.Contains(err.Error(), "and a name") {
 		t.Fatalf("blank activity type = %v", err)
 	}
 }

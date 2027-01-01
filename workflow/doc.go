@@ -28,6 +28,11 @@
 // [durableworkflow.ActivityError], and a failed child a
 // [durableworkflow.ChildWorkflowError].
 //
+// A mistake in a call, such as an option that it doesn't take, isn't an error of
+// the step. The workflow task fails with it, whatever the workflow does with the
+// error, and the run waits for corrected code. In an update handler, only that
+// update fails.
+//
 // # Waiting
 //
 // At a step that has to wait, the worker ends the function's goroutine and frees

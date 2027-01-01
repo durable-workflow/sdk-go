@@ -49,9 +49,9 @@ func ParallelWithOptions[T any](ctx Context, options ParallelOptions, branches .
 	switch options.FailurePolicy {
 	case "", ParallelPropagate, ParallelCancelRemaining:
 	case ParallelSettle:
-		return nil, errors.New("a settled parallel group returns outcomes: use workflow.ParallelSettled")
+		return nil, workflowcontext.Refuse(ctx.state(), errors.New("a settled parallel group returns outcomes: use workflow.ParallelSettled"))
 	default:
-		return nil, errors.New("invalid parallel failure policy")
+		return nil, workflowcontext.Refuse(ctx.state(), errors.New("invalid parallel failure policy"))
 	}
 	return parallelWithPolicy(ctx, workflowcontext.Caller(), string(options.FailurePolicy), branches)
 }
@@ -66,7 +66,7 @@ func ParallelSettled[T any](ctx Context, branches ...func(Context) (T, error)) (
 	settled := make([]func(Context) (T, error), len(branches))
 	for index, branch := range branches {
 		if branch == nil {
-			return nil, errors.New("parallel workflow branch must be a function")
+			return nil, workflowcontext.Refuse(ctx.state(), errors.New("parallel workflow branch must be a function"))
 		}
 		settled[index] = func(ctx Context) (T, error) {
 			outcomes[index].Value, outcomes[index].Err = branch(ctx)

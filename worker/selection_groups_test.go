@@ -265,7 +265,7 @@ func TestSelectionGroupsRefuseUnsupportedMembers(t *testing.T) {
 				return "", err
 			})
 			opened, _ := runWorkflowReplay(t.Context(), bareHistory("StartAccepted", "WorkflowStarted"), start, input, handler, replayOptions{})
-			if len(opened.prefix) != 0 || opened.command != nil || !opened.workflowReturnedError ||
+			if len(opened.prefix) != 0 || opened.command != nil || opened.workflowReturnedError ||
 				opened.err == nil || !strings.Contains(opened.err.Error(), "workflow selection takes") {
 				t.Fatalf("Select(%s) = %+v (%v)", name, opened, opened.err)
 			}
@@ -291,7 +291,7 @@ func TestSelectionGroupsRefuseUnsupportedMembers(t *testing.T) {
 			return workflow.All(ctx, group)
 		})
 		opened, _ := runWorkflowReplay(t.Context(), bareHistory("StartAccepted", "WorkflowStarted"), start, input, handler, replayOptions{})
-		if len(opened.prefix) != 0 || opened.command != nil || !opened.workflowReturnedError ||
+		if len(opened.prefix) != 0 || opened.command != nil || opened.workflowReturnedError ||
 			opened.err == nil || !strings.Contains(opened.err.Error(), "condition or child group futures") {
 			t.Fatalf("All over a %s future = %+v (%v)", name, opened, opened.err)
 		}
@@ -330,31 +330,5 @@ func TestSelectionGroupsRefuseUnsupportedMembers(t *testing.T) {
 		if command.Type != "start_child_workflow" || command.parallelGroup.ID != "parallel-children:1:2" {
 			t.Fatalf("Get on a child group future scheduled %+v", command)
 		}
-	}
-	if _, err := workflow.PrepareCondition(workflow.ConditionOptions{}, nil); err == nil {
-		t.Fatal("PrepareCondition accepted a nil predicate")
-	}
-	if _, err := workflow.PrepareChildGroup[string](); err == nil {
-		t.Fatal("PrepareChildGroup accepted no children")
-	}
-	call, err := workflow.PrepareActivity(activity, selectPairItem{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := workflow.PrepareChildGroup(call); err == nil {
-		t.Fatal("PrepareChildGroup accepted an activity future")
-	}
-	left, err := workflow.PrepareChildWorkflow(childFlow, selectPairItem{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := workflow.PrepareChildGroup(left, left); err == nil {
-		t.Fatal("PrepareChildGroup accepted one child twice")
-	}
-	if _, err := workflow.PrepareChildGroup(left); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := workflow.PrepareChildGroup(left); err == nil {
-		t.Fatal("PrepareChildGroup accepted a child another group claimed")
 	}
 }

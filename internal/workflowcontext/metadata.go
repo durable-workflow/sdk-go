@@ -24,7 +24,7 @@ func WithMetadataRuntime(ctx Context, upsert func(MetadataUpsert, Source) error)
 // UpsertMetadata records or replays one memo or search attribute upsert.
 func UpsertMetadata(ctx Context, upsert MetadataUpsert, source Source) error {
 	if ctx.metadata == nil {
-		return errors.New("memo and search attribute upserts require an executing workflow")
+		return Refuse(ctx, errors.New("memo and search attribute upserts require an executing workflow"))
 	}
 	defer ctx.operation()()
 	return ctx.metadata(upsert, source)

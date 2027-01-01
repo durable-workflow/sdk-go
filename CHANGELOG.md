@@ -6,10 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.38.0] - 2027-01-01
-
 ### Changed
 
+- **A mistake in a call no longer ends the run.** A call with an option that it doesn't take returned an ordinary error. If the
+  workflow passed it on, the run failed for good. Now the workflow task fails, with the place of the call, what the call takes
+  and the value it got. The run waits for corrected code, and nothing that the workflow does after the call is recorded.
+  - **A workflow that handled such an error and went on now waits at that call.**
+  - This is only about mistakes in the code: names, options, limits of a call, futures that can't be combined. A failed step, a
+    cancellation and a time limit stay errors that the workflow can handle. In an update handler, only that update fails.
+  - The Prepare functions no longer return these errors. The future fails the workflow task when it's first used.
+  - With a payload protector, the report to the Server leaves the value out. It's in the worker's log.
 - **The time limit of a condition has its own function.** `ConditionOptions.Timeout` is gone. Use `workflow.AwaitConditionFor`
   and `workflow.PrepareConditionFor`, which take the limit as an argument:
 
@@ -23,6 +29,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     value.
   - Open runs replay as before: what's sent and recorded stays the same.
 
+### Fixed
+
+- **A NUL character in a workflow's own texts is a mistake in the call, too.** The Server refuses a command with such a text, and
+  with it the whole workflow task, each time, without the place in the code. That covers the reason of a scope's cancellation,
+  names and types, task queues, non-retryable error types, search attributes, the types of stream items, and the metadata,
+  labels, memo and search attributes of a service operation. An update handler that passes on its caller's reason to
+  `CancellationScope.Cancel` stopped the run. Now only that update fails.
+- **So is invalid UTF-8 in the name of a search attribute, or in the metadata, labels, memo or search attributes of a service
+  operation.** Each such byte became "�" without a word.
+- **`FailStream` takes any text as the reason.** Readers see "�" in place of a NUL. Before, it stopped the run.
+
+## [1.38.0] - 2027-01-01
+
 ### Changed
 
 - **The cancellation of a scope also arrives at an abandoned activity that had just finished.** If an activity with
@@ -32,14 +51,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **A NUL character in a workflow's own texts no longer stops the run.** The Server refuses a command with such a text, and with
-  it the whole workflow task, each time. For example, an update handler that passed on its caller's reason to
-  `CancellationScope.Cancel` stopped the run. Now the call returns an error. That covers the reason of a scope's cancellation,
-  names and types, task queues, non-retryable error types, search attributes, the types of stream items, and the metadata,
-  labels, memo and search attributes of a service operation. A change ID with a NUL fails the workflow task with that reason.
-- **Invalid UTF-8 in the name of a search attribute, or in the metadata, labels, memo or search attributes of a service
-  operation, is an error.** Each such byte became "�" without a word.
-- **`FailStream` takes any text as the reason.** Readers see "�" in place of a NUL. Before, it stopped the run.
 - **A timer and the limit of a condition take any duration.** `workflow.Sleep`, `workflow.PrepareTimer` and
   `ConditionOptions.Timeout` refused fractions of a second and negative values, and a timer refused 0, too. The run then
   waited for other code, although such a value is ordinary for the time that is left until a deadline. Now:

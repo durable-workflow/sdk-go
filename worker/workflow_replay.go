@@ -507,7 +507,7 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 		ctx = workflowcontext.WithScheduleOrigin(ctx, *r.scheduleOrigin)
 	}
 	ctx = workflowcontext.WithEnd(ctx, r.over)
-	ctx = workflowcontext.WithRefusal(ctx, r.refuse)
+	ctx = workflowcontext.WithRefusal(ctx, r.refuseCall)
 	if r.logHandler != nil {
 		ctx = workflowcontext.WithLogger(ctx, r.logGate.logger(r.logHandler))
 	}
@@ -716,6 +716,15 @@ func (r *workflowReplay) refuse(err error) error {
 		r.fault = err
 	}
 	return r.fault
+}
+
+// refuseCall is refuse for a mistake in a call of the workflow's code.
+func (r *workflowReplay) refuseCall(err error) error {
+	if r.observing {
+		// A query sees the state that the failed task leaves behind.
+		return r.yield(nil)
+	}
+	return r.refuse(err)
 }
 
 // over reports whether the workflow waits or its task fails. Its code then ends

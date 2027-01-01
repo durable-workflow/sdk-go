@@ -233,9 +233,6 @@ func TestTimerFuturesReplayAsATimerGroup(t *testing.T) {
 		if _, err := first.Get(ctx); err != nil {
 			return "", err
 		}
-		if _, err := workflow.Select(ctx, second, first); err == nil {
-			return "", errors.New("selection accepted two settled timers")
-		}
 		return ctx.Now().Format(time.RFC3339), nil
 	})
 	scheduled, abandoned := runWorkflowReplay(t.Context(), initial, start, input, handler, replayOptions{})

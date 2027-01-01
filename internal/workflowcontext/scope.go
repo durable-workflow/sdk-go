@@ -61,7 +61,7 @@ func ScopeID(ctx Context) string {
 // whose operations join it.
 func OpenScope(ctx Context, shielded bool, source Source) (Context, *Scope, error) {
 	if ctx.scopes == nil || ctx.scopes.Open == nil {
-		return ctx, nil, errors.New("cancellation scopes require an executing workflow")
+		return ctx, nil, Refuse(ctx, errors.New("cancellation scopes require an executing workflow"))
 	}
 	defer ctx.operation()()
 	parent := CurrentScope(ctx.view)
@@ -87,7 +87,7 @@ func LeaveScope(ctx Context, err error, source Source) error {
 // RequestScopeCancellation records the cancellation of scope.
 func RequestScopeCancellation(ctx Context, scope *Scope, request ScopeRequest, source Source) error {
 	if ctx.scopes == nil || ctx.scopes.Request == nil {
-		return errors.New("cancelling a scope requires workflow or update handler code")
+		return Refuse(ctx, errors.New("cancelling a scope requires workflow or update handler code"))
 	}
 	End(ctx)
 	defer End(ctx)

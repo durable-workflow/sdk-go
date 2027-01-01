@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -8,14 +9,15 @@ import (
 	"go.durable-workflow.com/sdk/avro"
 
 	durableworkflow "go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	"go.durable-workflow.com/sdk/workflow"
 )
 
 type textInput struct{ Value string }
 
 // The Server refuses a command with a NUL in a text, each time the worker sends
-// it, and encoding/json changes invalid UTF-8 without a word. So the call is an
-// error, and the workflow task goes on without the command.
+// it, and encoding/json changes invalid UTF-8 without a word. Such a call is a
+// mistake in the workflow's code, so the task fails with it.
 func TestACallRefusesATextThatTheServerCannotTake(t *testing.T) {
 	step := durableworkflow.Activity[textInput, string]("step")
 	child := durableworkflow.Workflow[textInput, string]("child")
@@ -88,12 +90,45 @@ func TestACallRefusesATextThatTheServerCannotTake(t *testing.T) {
 			return one(workflow.CallServiceOperation(ctx, service, in, options(text)))
 		}
 	}
+	for name, prepare := range map[string]func(text string) (workflow.Awaitable, error){
+		"an activity": func(text string) (workflow.Awaitable, error) {
+			return workflow.PrepareActivityWithOptions(step, in, workflow.ActivityOptions{TaskQueue: text})
+		},
+		"a child": func(text string) (workflow.Awaitable, error) {
+			return workflow.PrepareChildWorkflowWithOptions(child, in, workflow.ChildWorkflowOptions{TaskQueue: text})
+		},
+		"a signal": func(text string) (workflow.Awaitable, error) {
+			return workflow.PrepareSignal(durableworkflow.Signal[textInput](text))
+		},
+	} {
+		calls["select with "+name] = func(ctx workflow.Context, text string) error {
+			future, err := prepare(text)
+			if err != nil {
+				return nil
+			}
+			return one(workflow.Select(ctx, future, workflow.PrepareTimer(time.Hour)))
+		}
+	}
 	for name, call := range calls {
 		for _, text := range []string{"a\x00b", "a\xffb"} {
-			result := runTextWorkflow(t, func(ctx workflow.Context) error { return call(ctx, text) })
-			if result.err == nil || !strings.Contains(result.err.Error(), "NUL") && !strings.Contains(result.err.Error(), "name") &&
-				!strings.Contains(result.err.Error(), "1 to 191 bytes") || result.command != nil || len(result.prefix) != 0 {
+			result := runTextWorkflow(t, func(ctx workflow.Context) error {
+				// The error doesn't count, whatever the workflow does with it.
+				_ = call(ctx, text)
+				return workflow.Sleep(ctx, time.Hour)
+			})
+			if result.err == nil || result.workflowReturnedError || result.command != nil || len(result.prefix) != 0 {
 				t.Errorf("%s with %q: result = %+v", name, text, result)
+				continue
+			}
+			var wrong *workflowcontext.WrongCall
+			if !errors.As(result.err, &wrong) {
+				continue // GetVersion and AwaitCondition have errors of their own.
+			}
+			if text := wrong.Error(); !strings.Contains(text, "a") || !strings.Contains(text, "(command_texts_test.go:") {
+				t.Errorf("%s: %s", name, text)
+			}
+			if text := wrong.WithoutValue(); strings.Contains(text, `\x`) || !strings.Contains(text, "UTF-8") {
+				t.Errorf("%s, without the value: %s", name, text)
 			}
 		}
 	}
@@ -116,4 +151,50 @@ func runTextWorkflow(t *testing.T, body func(workflow.Context) error) replayResu
 	result, _ := runWorkflowReplay(t.Context(), scopeTestStart(), time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC), input, handler,
 		replayOptions{runID: "run-1", streamIdentity: "task-1"})
 	return result
+}
+
+// A future that was prepared with a mistake fails the task at its first use.
+func TestAFutureOfAWrongCallFailsTheTask(t *testing.T) {
+	child := func() *workflow.Future[string] {
+		future, err := workflow.PrepareChildWorkflow(durableworkflow.Workflow[textInput, string]("child"), textInput{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return future
+	}
+	activity, err := workflow.PrepareActivity(durableworkflow.Activity[textInput, string]("step"), textInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed := child()
+	if _, err := workflow.PrepareChildGroup(claimed); err != nil {
+		t.Fatal(err)
+	}
+	twice := child()
+	for name, futures := range map[string][]*workflow.Future[string]{
+		"no children": nil, "an activity": {activity}, "one child twice": {twice, twice}, "another group's child": {child(), claimed},
+	} {
+		group, err := workflow.PrepareChildGroup(futures...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := runTextWorkflow(t, func(ctx workflow.Context) error {
+			_, _ = group.Get(ctx)
+			return nil
+		})
+		if result.err == nil || result.workflowReturnedError || result.command != nil || len(result.prefix) != 0 {
+			t.Errorf("%s: result = %+v", name, result)
+		}
+	}
+	condition, err := workflow.PrepareCondition(workflow.ConditionOptions{Key: "k", Revision: "v1"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := runTextWorkflow(t, func(ctx workflow.Context) error {
+		_, _ = condition.Get(ctx)
+		return nil
+	})
+	if result.err == nil || result.workflowReturnedError || result.command != nil {
+		t.Errorf("no predicate: result = %+v", result)
+	}
 }

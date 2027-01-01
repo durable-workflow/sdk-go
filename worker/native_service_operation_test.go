@@ -435,7 +435,7 @@ func TestServiceOperationCommand(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			result, _ := runWorkflowReplay(t.Context(), history, start, input, svcCallHandler(options), replayOptions{})
-			if !result.workflowReturnedError || result.err == nil || !strings.Contains(result.err.Error(), "service operation") {
+			if result.workflowReturnedError || result.err == nil || !strings.Contains(result.err.Error(), "service operation") {
 				t.Fatalf("invalid call produced %+v", result)
 			}
 		})

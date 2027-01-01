@@ -84,14 +84,14 @@ func TestReceiveMessagesRefusesInvalidArguments(t *testing.T) {
 
 func TestSignalsRefuseTheMessageStreamSignal(t *testing.T) {
 	reserved := dw.Signal[streamOrder]("__durable_workflow_message_stream")
-	if _, err := AwaitSignal(Context{}, reserved); err == nil || !strings.Contains(err.Error(), "reserved") {
+	if _, err := AwaitSignal(Context{}, reserved); err == nil || !strings.Contains(err.Error(), "reserve") {
 		t.Fatalf("await = %v", err)
 	}
-	if _, err := PrepareSignal(reserved); err == nil || !strings.Contains(err.Error(), "reserved") {
+	if future, err := PrepareSignal(reserved); err != nil || future.operation.refused == nil {
 		t.Fatalf("prepare = %v", err)
 	}
 	err := SignalExternalWorkflow(Context{}, "order-7", "", reserved, streamOrder{})
-	if err == nil || !strings.Contains(err.Error(), "reserved") {
+	if err == nil || !strings.Contains(err.Error(), "reserve") {
 		t.Fatalf("external = %v", err)
 	}
 }

@@ -42,37 +42,37 @@ const (
 // Keys are 1 to 64 letters, digits, ".", "_", ":" and "-", and not an
 // integer. Values are encoded as Avro values, as activity arguments are.
 // The Server holds at most 100 keys, 10,240 Avro bytes per value and 65,536
-// bytes in all. UpsertMemo returns an error for a call beyond these limits,
+// bytes in all. A call beyond these limits fails the workflow task,
 // and the Server refuses the workflow task's completion when the merged memo
 // exceeds them. Memo entries are not sealed by a payload protector.
 func UpsertMemo(ctx Context, entries map[string]any) error {
 	defer workflowcontext.Pause(ctx.state())()
 	if len(entries) == 0 {
-		return errors.New("memo upsert requires at least one entry")
+		return workflowcontext.Refuse(ctx.state(), errors.New("memo upsert requires at least one entry"))
 	}
 	if len(entries) > maxMetadataKeys {
-		return fmt.Errorf("memo upsert names %d keys, more than the %d a run holds", len(entries), maxMetadataKeys)
+		return workflowcontext.Refuse(ctx.state(), workflowcontext.Wrong(fmt.Sprintf("memo upsert takes at most the %d keys that a run holds", maxMetadataKeys), len(entries)))
 	}
 	values := make(map[string]avro.Value, len(entries))
 	for key, value := range entries {
 		if !memoKeyPattern.MatchString(key) || integerKeyPattern.MatchString(key) {
-			return fmt.Errorf("memo key %q must be 1 to 64 letters, digits, \".\", \"_\", \":\" or \"-\", and not an integer", key)
+			return workflowcontext.Refuse(ctx.state(), workflowcontext.Wrong(`memo key must be 1 to 64 letters, digits, ".", "_", ":" or "-", and not an integer`, key))
 		}
 		encoded, err := avro.ValueOf(value)
 		if err != nil {
 			return workflowcontext.Refuse(ctx.state(), &workflowcontext.UnencodableValue{Use: fmt.Sprintf("memo entry %q", key), Cause: err})
 		}
 		if size, err := avroSize(encoded); err != nil || size > maxMemoValueBytes {
-			return fmt.Errorf("memo entry %q exceeds the %d-byte value limit", key, maxMemoValueBytes)
+			return workflowcontext.Refuse(ctx.state(), fmt.Errorf("memo entry %q exceeds the %d-byte value limit", key, maxMemoValueBytes))
 		}
 		values[key] = encoded
 	}
 	blob, err := avro.EncodeBlob(avro.Map(values))
 	if err != nil {
-		return err
+		return workflowcontext.Refuse(ctx.state(), &workflowcontext.UnencodableValue{Use: "the memo", Cause: err})
 	}
 	if size, err := avroSize(avro.Map(values)); err != nil || size > maxMemoTotalBytes {
-		return fmt.Errorf("memo upsert exceeds the %d-byte total limit", maxMemoTotalBytes)
+		return workflowcontext.Refuse(ctx.state(), fmt.Errorf("memo upsert exceeds the %d-byte total limit", maxMemoTotalBytes))
 	}
 	return workflowcontext.UpsertMetadata(ctx.state(), workflowcontext.MetadataUpsert{Memo: blob}, workflowcontext.Caller())
 }
@@ -140,7 +140,7 @@ func SearchAttributeInt(key string, value int64) SearchAttributeUpdate {
 func SearchAttributeFloat(key string, value float64) SearchAttributeUpdate {
 	var err error
 	if math.IsNaN(value) || math.IsInf(value, 0) {
-		err = fmt.Errorf("search attribute %q must be a finite number", key)
+		err = workflowcontext.Wrong(fmt.Sprintf("search attribute %q must be a finite number", key), value)
 	}
 	return SearchAttributeUpdate{key: key, kind: SearchAttributeTypeFloat, value: value, err: err}
 }
@@ -198,16 +198,16 @@ func UpsertSearchAttributes(ctx Context, updates ...SearchAttributeUpdate) error
 	types := make(map[string]string, len(updates))
 	for _, update := range updates {
 		if update.kind == "" && !update.removal {
-			return fmt.Errorf("search attribute %q needs a typed update", update.key)
+			return workflowcontext.Refuse(ctx.state(), workflowcontext.Wrong("search attribute needs a typed update", update.key))
 		}
 		if update.err != nil {
-			return update.err
+			return workflowcontext.Refuse(ctx.state(), update.err)
 		}
 		if !names.AllText([]any{update.key, update.value}) {
-			return fmt.Errorf("search attribute %q must be valid UTF-8 without NUL", update.key)
+			return workflowcontext.Refuse(ctx.state(), workflowcontext.Wrong("search attribute must have a name and values of valid UTF-8 without NUL", []any{update.key, update.value}))
 		}
 		if _, repeated := attributes[update.key]; repeated {
-			return fmt.Errorf("search attribute %q appears more than once", update.key)
+			return workflowcontext.Refuse(ctx.state(), workflowcontext.Wrong("search attributes must each appear once", update.key))
 		}
 		attributes[update.key] = update.value
 		if !update.removal {

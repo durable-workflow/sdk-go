@@ -53,8 +53,7 @@ func (selection Selection) CancelLosers() error {
 //   - a child workflow or a child group and a timer;
 //   - a timer and a condition.
 //
-// Other combinations return an error before any operation starts. Later releases accept more members
-// without changing this signature.
+// Other combinations fail the workflow task before any operation starts.
 //
 // PrepareCondition and PrepareConditionFor make a condition member, and
 // PrepareChildGroup a child group member. A condition wins when a signal or
@@ -85,21 +84,24 @@ func (selection Selection) CancelLosers() error {
 // before Select returns. It can make a condition member true.
 func Select(ctx Context, futures ...Awaitable) (Selection, error) {
 	defer workflowcontext.Pause(ctx.state())()
-	if len(futures) != 2 || futures[0] == nil || futures[1] == nil || !selectablePair(futures[0].prepared(), futures[1].prepared()) {
-		return Selection{}, errors.New("workflow selection takes an activity and a timer, a child workflow and a signal, two signals with different names, " +
-			"a child workflow or child group and a condition, a child group and a signal, a child workflow or child group and a timer, or a timer and a condition")
-	}
 	for _, future := range futures {
+		if future == nil {
+			continue
+		}
 		if err := future.prepared().refusal(); err != nil {
 			return Selection{}, workflowcontext.Refuse(ctx.state(), err)
 		}
+	}
+	if len(futures) != 2 || futures[0] == nil || futures[1] == nil || !selectablePair(futures[0].prepared(), futures[1].prepared()) {
+		return Selection{}, workflowcontext.Refuse(ctx.state(), errors.New("workflow selection takes an activity and a timer, a child workflow and a signal, two signals with different names, "+
+			"a child workflow or child group and a condition, a child group and a signal, a child workflow or child group and a timer, or a timer and a condition"))
 	}
 	for i, future := range futures {
 		if err := future.claimSelection(); err != nil {
 			for _, claimed := range futures[:i] {
 				claimed.release()
 			}
-			return Selection{}, err
+			return Selection{}, workflowcontext.Refuse(ctx.state(), err)
 		}
 	}
 	members := make([]workflowcontext.SelectMember, len(futures))

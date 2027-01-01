@@ -1,7 +1,6 @@
 package workflow
 
 import (
-	"errors"
 	"time"
 
 	"go.durable-workflow.com/sdk"
@@ -83,7 +82,7 @@ func callLocalActivity[In, Out any](ctx Context, ref durableworkflow.ActivityRef
 	var out Out
 	prepared, err := options.prepare()
 	if err != nil {
-		return out, err
+		return out, workflowcontext.Refuse(ctx.state(), err)
 	}
 	name, blob, err := activityArguments(ref, input)
 	if err != nil {
@@ -97,7 +96,7 @@ func (options LocalActivityOptions) prepare() (workflowcontext.ActivityOptions, 
 	switch options.CancellationPolicy {
 	case "", ActivityCancellationTryCancel, ActivityCancellationWaitForStop:
 	default:
-		return workflowcontext.ActivityOptions{}, errors.New("a local activity's cancellation policy must be try_cancel or wait_cancellation_completed")
+		return workflowcontext.ActivityOptions{}, workflowcontext.Wrong("a local activity's cancellation policy must be try_cancel or wait_cancellation_completed", options.CancellationPolicy)
 	}
 	prepared, err := ActivityOptions{
 		StartToCloseTimeout:    options.StartToCloseTimeout,
@@ -111,7 +110,7 @@ func (options LocalActivityOptions) prepare() (workflowcontext.ActivityOptions, 
 	}
 	if policy := prepared.RetryPolicy; policy != nil {
 		if policy.MaxAttempts > maxLocalActivityAttempts {
-			return workflowcontext.ActivityOptions{}, errors.New("local activities support at most 100 attempts")
+			return workflowcontext.ActivityOptions{}, workflowcontext.Wrong("local activities support at most 100 attempts", policy.MaxAttempts)
 		}
 		policy.MaxAttempts = max(1, policy.MaxAttempts)
 	}

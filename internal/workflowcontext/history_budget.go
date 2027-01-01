@@ -21,7 +21,7 @@ func WithHistoryBudgetRuntime(ctx Context, read func(Source) (HistoryBudget, err
 // ReadHistoryBudget records or replays one history budget reading.
 func ReadHistoryBudget(ctx Context, source Source) (HistoryBudget, error) {
 	if ctx.historyBudget == nil {
-		return HistoryBudget{}, errors.New("history budget requires a workflow replay")
+		return HistoryBudget{}, Refuse(ctx, errors.New("history budget requires a workflow replay"))
 	}
 	End(ctx)
 	defer End(ctx)

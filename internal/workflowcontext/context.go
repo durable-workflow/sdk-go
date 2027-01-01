@@ -191,7 +191,7 @@ func Pause(ctx Context) func() {
 // CallActivity dispatches a prepared Avro argument list and decodes the result.
 func CallActivity(ctx Context, name, arguments string, options ActivityOptions, destination any, source Source) error {
 	if ctx.activity == nil {
-		return errors.New("workflow activities require an executing workflow")
+		return Refuse(ctx, errors.New("workflow activities require an executing workflow"))
 	}
 	defer ctx.operation()()
 	return ctx.activity(name, arguments, options, destination, source)
@@ -206,7 +206,7 @@ func WithLocalActivityRuntime(ctx Context, call func(string, string, ActivityOpt
 // CallLocalActivity runs or replays a local activity and decodes its result.
 func CallLocalActivity(ctx Context, name, arguments string, options ActivityOptions, destination any, source Source) error {
 	if ctx.localActivity == nil {
-		return errors.New("local activities require an executing workflow")
+		return Refuse(ctx, errors.New("local activities require an executing workflow"))
 	}
 	defer ctx.operation()()
 	return ctx.localActivity(name, arguments, options, destination, source)
@@ -221,7 +221,7 @@ func WithOfflineReplay(ctx Context, offline bool) Context {
 // ReplayActivity matches a prepared positional argument list during offline replay.
 func ReplayActivity(ctx Context, name, arguments string, destination any, source Source) error {
 	if !ctx.offline {
-		return errors.New("positional activity replay requires an offline workflow context")
+		return Refuse(ctx, errors.New("positional activity replay requires an offline workflow context"))
 	}
 	return CallActivity(ctx, name, arguments, ActivityOptions{}, destination, source)
 }
@@ -251,7 +251,7 @@ func WithChildRuntime(ctx Context, call func(string, string, ChildWorkflowOption
 // CallChildWorkflow dispatches a prepared child workflow argument list.
 func CallChildWorkflow(ctx Context, name, arguments string, options ChildWorkflowOptions, destination any, source Source) error {
 	if ctx.child == nil {
-		return errors.New("child workflows require an executing workflow")
+		return Refuse(ctx, errors.New("child workflows require an executing workflow"))
 	}
 	defer ctx.operation()()
 	return ctx.child(name, arguments, options, destination, source)
@@ -260,7 +260,7 @@ func CallChildWorkflow(ctx Context, name, arguments string, options ChildWorkflo
 // ReplayChildWorkflow supplies the recorded call's positional arguments.
 func ReplayChildWorkflow(ctx Context, name, arguments string, destination any, source Source) error {
 	if !ctx.offline {
-		return errors.New("positional child replay requires an offline workflow context")
+		return Refuse(ctx, errors.New("positional child replay requires an offline workflow context"))
 	}
 	return CallChildWorkflow(ctx, name, arguments, ChildWorkflowOptions{}, destination, source)
 }
@@ -283,13 +283,13 @@ func WithContinuationRuntime(ctx Context, continuation func(string, Continuation
 func ContinueAsNew(ctx Context, arguments string, options ContinuationOptions, source Source) error {
 	if options != (ContinuationOptions{}) {
 		if ctx.continueWith == nil {
-			return errors.New("continue-as-new options require an executing workflow")
+			return Refuse(ctx, errors.New("continue-as-new options require an executing workflow"))
 		}
 		defer ctx.operation()()
 		return ctx.continueWith(arguments, options, source)
 	}
 	if ctx.continuation == nil {
-		return errors.New("continue-as-new requires an executing workflow")
+		return Refuse(ctx, errors.New("continue-as-new requires an executing workflow"))
 	}
 	defer ctx.operation()()
 	return ctx.continuation(arguments, source)
@@ -298,7 +298,7 @@ func ContinueAsNew(ctx Context, arguments string, options ContinuationOptions, s
 // SideEffect reads or records the result of a synchronous observation.
 func SideEffect(ctx Context, callback func() (avro.Value, error), destination any, source Source) error {
 	if ctx.sideEffect == nil {
-		return errors.New("side effects require an executing workflow")
+		return Refuse(ctx, errors.New("side effects require an executing workflow"))
 	}
 	defer ctx.operation()()
 	return ctx.sideEffect(callback, destination, source)
@@ -307,7 +307,7 @@ func SideEffect(ctx Context, callback func() (avro.Value, error), destination an
 // AwaitSignal binds the delivered input for an open workflow signal wait.
 func AwaitSignal(ctx Context, name string, destination any, source Source) error {
 	if ctx.awaitSignal == nil {
-		return errors.New("signal waits require an executing workflow")
+		return Refuse(ctx, errors.New("signal waits require an executing workflow"))
 	}
 	defer ctx.operation()()
 	return ctx.awaitSignal(name, destination, source)
@@ -316,7 +316,7 @@ func AwaitSignal(ctx Context, name string, destination any, source Source) error
 // Sleep calls the replay-owned yield point.
 func Sleep(ctx Context, duration time.Duration, source Source) error {
 	if ctx.sleep == nil {
-		return errors.New("workflow sleep requires an executing workflow")
+		return Refuse(ctx, errors.New("workflow sleep requires an executing workflow"))
 	}
 	defer ctx.operation()()
 	return ctx.sleep(duration, source)
