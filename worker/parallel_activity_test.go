@@ -42,14 +42,8 @@ func testActivityBarrierReplay(t *testing.T, useFutures bool) {
 	run := func(ctx workflow.Context, _ dw.Unit) ([]string, error) {
 		started <- string(currentGoroutineHeader())
 		if useFutures {
-			first, err := workflow.PrepareActivity(ref, left)
-			if err != nil {
-				return nil, err
-			}
-			second, err := workflow.PrepareActivity(ref, right)
-			if err != nil {
-				return nil, err
-			}
+			first := workflow.PrepareActivity(ref, left)
+			second := workflow.PrepareActivity(ref, right)
 			values, err := workflow.All(ctx, first, second, first)
 			if err != nil {
 				var activity *dw.ActivityError

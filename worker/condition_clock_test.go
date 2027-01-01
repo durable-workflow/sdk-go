@@ -32,14 +32,8 @@ func TestConditionMovesTheClock(t *testing.T) {
 	}
 	race := func(count int) func(workflow.Context) error {
 		return func(ctx workflow.Context) error {
-			ready, err := workflow.PrepareConditionFor(24*time.Hour, options, reached(ctx, count))
-			if err != nil {
-				return err
-			}
-			child, err := workflow.PrepareChildWorkflow(stepChild, number{1})
-			if err != nil {
-				return err
-			}
+			ready := workflow.PrepareConditionFor(24*time.Hour, options, reached(ctx, count))
+			child := workflow.PrepareChildWorkflow(stepChild, number{1})
 			selection, err := workflow.Select(ctx, ready, child)
 			if err == nil && selection.Index() != 0 {
 				err = fmt.Errorf("member %d won", selection.Index())

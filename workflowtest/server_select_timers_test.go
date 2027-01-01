@@ -50,10 +50,7 @@ func TestPublishedDevServerSelectsTimersWithChildrenGroupsAndConditions(t *testi
 		t.Fatal(err)
 	}
 	child := func(name string) *workflow.Future[string] {
-		future, err := workflow.PrepareChildWorkflow(childFlow, item{Name: name})
-		if err != nil {
-			panic(err)
-		}
+		future := workflow.PrepareChildWorkflow(childFlow, item{Name: name})
 		return future
 	}
 	group := func(names ...string) workflow.Awaitable {
@@ -61,19 +58,13 @@ func TestPublishedDevServerSelectsTimersWithChildrenGroupsAndConditions(t *testi
 		for i, name := range names {
 			futures[i] = child(name)
 		}
-		future, err := workflow.PrepareChildGroup(futures...)
-		if err != nil {
-			panic(err)
-		}
+		future := workflow.PrepareChildGroup(futures...)
 		return future
 	}
 	approved := func(ctx workflow.Context) workflow.Awaitable {
 		state := ctx.Value(selectTimersStateKey{}).(*selectTimersState)
-		future, err := workflow.PrepareCondition(workflow.ConditionOptions{Key: "approved", Revision: "v1"},
+		future := workflow.PrepareCondition(workflow.ConditionOptions{Key: "approved", Revision: "v1"},
 			func() bool { return state.approved })
-		if err != nil {
-			panic(err)
-		}
 		return future
 	}
 	timer := func(delay time.Duration) workflow.Awaitable { return workflow.PrepareTimer(delay) }

@@ -69,14 +69,8 @@ func TestPublishedDevServerAppliesParallelFailurePolicies(t *testing.T) {
 				})
 			return describe(outcomes), err
 		case "settle-futures":
-			failing, err := workflow.PrepareActivityWithOptions(work, note{Text: "fail"}, oneAttempt)
-			if err != nil {
-				return "", err
-			}
-			passing, err := workflow.PrepareActivityWithOptions(work, note{Text: "ok"}, oneAttempt)
-			if err != nil {
-				return "", err
-			}
+			failing := workflow.PrepareActivityWithOptions(work, note{Text: "fail"}, oneAttempt)
+			passing := workflow.PrepareActivityWithOptions(work, note{Text: "ok"}, oneAttempt)
 			outcomes, err := workflow.AllSettled(ctx, failing, passing, failing)
 			if err != nil {
 				return "", err

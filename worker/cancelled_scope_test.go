@@ -91,11 +91,8 @@ func TestStepAfterScopeCancellationReturnsTheCancellation(t *testing.T) {
 			return err
 		},
 		"selection": func(ctx workflow.Context) error {
-			activity, err := workflow.PrepareActivity(cancelledScopeStep, cancelledScopeWork{})
-			if err != nil {
-				return err
-			}
-			_, err = workflow.Select(ctx, workflow.PrepareTimer(time.Second), activity)
+			activity := workflow.PrepareActivity(cancelledScopeStep, cancelledScopeWork{})
+			_, err := workflow.Select(ctx, workflow.PrepareTimer(time.Second), activity)
 			return err
 		},
 		"inner scope": func(ctx workflow.Context) error {

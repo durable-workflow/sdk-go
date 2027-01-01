@@ -68,17 +68,13 @@ func TestPublishedServerCleanupUsesEveryStep(t *testing.T) {
 			return err
 		},
 		"race": func(ctx workflow.Context, _ dw.WorkflowRef[input, string]) error {
-			work, err := workflow.PrepareActivity(echo, input{})
-			if err == nil {
-				_, err = workflow.Select(ctx, work, workflow.PrepareTimer(time.Minute))
-			}
+			work := workflow.PrepareActivity(echo, input{})
+			_, err := workflow.Select(ctx, work, workflow.PrepareTimer(time.Minute))
 			return err
 		},
 		"race that the timer wins": func(ctx workflow.Context, _ dw.WorkflowRef[input, string]) error {
-			work, err := workflow.PrepareActivityWithOptions(echo, input{}, workflow.ActivityOptions{TaskQueue: "nobody"})
-			if err == nil {
-				_, err = workflow.Select(ctx, work, workflow.PrepareTimer(time.Second))
-			}
+			work := workflow.PrepareActivityWithOptions(echo, input{}, workflow.ActivityOptions{TaskQueue: "nobody"})
+			_, err := workflow.Select(ctx, work, workflow.PrepareTimer(time.Second))
 			return err
 		},
 		"group that ends with a failure": func(ctx workflow.Context, _ dw.WorkflowRef[input, string]) error {

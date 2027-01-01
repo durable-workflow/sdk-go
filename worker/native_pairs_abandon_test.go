@@ -44,18 +44,12 @@ func pairsSelect(swap bool) func(workflow.Context, pairsInput) (string, error) {
 		state := &pairsState{}
 		ctx = workflow.WithValue(ctx, pairsStateKey{}, state)
 		child := func(name string, wait int) *workflow.Future[string] {
-			future, err := workflow.PrepareChildWorkflow(pairsChild, pairsInput{Case: name, Wait: wait})
-			if err != nil {
-				panic(err)
-			}
+			future := workflow.PrepareChildWorkflow(pairsChild, pairsInput{Case: name, Wait: wait})
 			return future
 		}
 		approved := func() *workflow.Future[bool] {
-			future, err := workflow.PrepareConditionFor(time.Hour, workflow.ConditionOptions{Key: "approved", Revision: "v1"},
+			future := workflow.PrepareConditionFor(time.Hour, workflow.ConditionOptions{Key: "approved", Revision: "v1"},
 				func() bool { return state.approved })
-			if err != nil {
-				panic(err)
-			}
 			return future
 		}
 		var futures []workflow.Awaitable
@@ -68,10 +62,7 @@ func pairsSelect(swap bool) func(workflow.Context, pairsInput) (string, error) {
 			futures = []workflow.Awaitable{child("slow", 3), workflow.PrepareTimer(time.Second)}
 			after = 6 * time.Second
 		case "group-beats-timer":
-			group, err := workflow.PrepareChildGroup(child("fast", 0), child("medium", 2))
-			if err != nil {
-				return "", err
-			}
+			group := workflow.PrepareChildGroup(child("fast", 0), child("medium", 2))
 			futures = []workflow.Awaitable{group, workflow.PrepareTimer(time.Minute)}
 		case "timer-beats-condition":
 			futures = []workflow.Awaitable{workflow.PrepareTimer(time.Second), approved()}

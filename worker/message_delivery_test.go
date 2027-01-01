@@ -62,10 +62,7 @@ func messageDeliveryRegistry(t *testing.T) *Registry {
 		}),
 		RegisterSignal(registry, passed, approve, noHandler),
 		RegisterWorkflow(registry, decided, func(ctx workflow.Context, order deliveredOrder) (string, error) {
-			charged, err := workflow.PrepareActivity(charge, order)
-			if err != nil {
-				return "", err
-			}
+			charged := workflow.PrepareActivity(charge, order)
 			if _, err := workflow.Select(ctx, charged, workflow.PrepareTimer(time.Hour)); err != nil {
 				return cleanUp(ctx, giveBack(order), err)
 			}
@@ -75,14 +72,8 @@ func messageDeliveryRegistry(t *testing.T) *Registry {
 			return "shipped", nil
 		}),
 		RegisterWorkflow(registry, lost, func(ctx workflow.Context, _ deliveredOrder) ([]string, error) {
-			first, err := workflow.PrepareSignal(approve)
-			if err != nil {
-				return nil, err
-			}
-			second, err := workflow.PrepareSignal(reject)
-			if err != nil {
-				return nil, err
-			}
+			first := workflow.PrepareSignal(approve)
+			second := workflow.PrepareSignal(reject)
 			if _, err := workflow.Select(ctx, first, second); err != nil {
 				return nil, err
 			}

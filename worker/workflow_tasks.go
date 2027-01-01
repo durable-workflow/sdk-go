@@ -651,14 +651,6 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 		failure.Message = undeclared.Error()
 		failure.Reason = "undeclared_signal"
 	}
-	var wrong *workflowcontext.WrongCall
-	if errors.As(fault, &wrong) {
-		text := wrong.Error()
-		if r.payloadCodec.Protector != nil {
-			text = wrong.WithoutValue()
-		}
-		failure.Message = "Go workflow task failed: " + boundedHandlerText(text, 2048)
-	}
 	var unencodable *workflowcontext.UnencodableValue
 	var output *handlerOutputError
 	if errors.As(fault, &unencodable) || errors.As(fault, &output) {
@@ -684,6 +676,17 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 		failure.Reason = "signal_handler_failed"
 		failure.Sequence = signalFault.sequence
 		failure.StackTrace = boundedHandlerText(fault.Error(), 4096)
+	}
+	var wrong *workflowcontext.WrongCall
+	if errors.As(fault, &wrong) {
+		text, what := wrong.Error(), "Go workflow task failed: "
+		if r.payloadCodec.Protector != nil {
+			text = wrong.WithoutValue()
+		}
+		if signalFault != nil {
+			what = "Go workflow signal handler failed: "
+		}
+		failure.Message = what + boundedHandlerText(text, 2048)
 	}
 	if causeReaderRequired(fault) {
 		failure.Type = "GoWorkflowCauseReaderRequired"

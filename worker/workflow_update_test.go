@@ -120,6 +120,11 @@ func TestClaimedWorkflowUpdateFailureOutcomes(t *testing.T) {
 			handler: wrap(func(workflow.Context, input) (string, error) { return "", errors.New(private) })},
 		{name: "durable operation", class: "GoUpdateHandlerFailure", message: "Go update handler failed",
 			handler: wrap(func(ctx workflow.Context, _ input) (string, error) { return "", workflow.Sleep(ctx, time.Second) })},
+		{name: "hidden mistake", class: "GoUpdateHandlerFailure", message: "Go update handler failed",
+			handler: wrap(func(ctx workflow.Context, _ input) (string, error) {
+				_ = workflow.Sleep(ctx, time.Second)
+				return "done", nil
+			})},
 		{name: "payload size", class: "UpdateResultTooLarge", reason: "UpdateResultTooLarge", limit: 4,
 			message: "the update's result is 36 bytes and exceeds the Server's limit of 4 bytes",
 			handler: wrap(func(workflow.Context, input) (string, error) { return "longer result", nil })},

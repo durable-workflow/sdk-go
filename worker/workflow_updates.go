@@ -89,6 +89,9 @@ func (r *workflowReplay) answerUpdate(update *workflowUpdate, live bool) (comman
 	if r.fault != nil {
 		return failed, nil, nil
 	}
+	if err == nil && r.handlerMistake != nil {
+		err = r.handlerMistake
+	}
 	if err != nil {
 		var inputError *handlerInputError
 		var outputError *handlerOutputError

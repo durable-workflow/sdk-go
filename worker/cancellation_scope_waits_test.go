@@ -118,19 +118,13 @@ func TestCancellationScopeWaitsJoinTheScope(t *testing.T) {
 			return err
 		}, "open_condition_wait"},
 		"prepared condition": {func(ctx workflow.Context) error {
-			future, err := workflow.PrepareCondition(workflow.ConditionOptions{Key: "ready", Revision: "v1"}, func() bool { return false })
-			if err != nil {
-				return err
-			}
-			_, err = future.Get(ctx)
+			future := workflow.PrepareCondition(workflow.ConditionOptions{Key: "ready", Revision: "v1"}, func() bool { return false })
+			_, err := future.Get(ctx)
 			return err
 		}, "open_condition_wait"},
 		"prepared signal": {func(ctx workflow.Context) error {
-			future, err := workflow.PrepareSignal(scopeTestSignal)
-			if err != nil {
-				return err
-			}
-			_, err = future.Get(ctx)
+			future := workflow.PrepareSignal(scopeTestSignal)
+			_, err := future.Get(ctx)
 			return err
 		}, "open_signal_wait"},
 	} {

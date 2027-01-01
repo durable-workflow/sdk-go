@@ -76,26 +76,17 @@ func kidsParent(ctx workflow.Context, in kidsInput) (string, error) {
 	case "race", "race-lost", "race-late":
 		length := map[string]time.Duration{"race": time.Minute, "race-late": time.Minute, "race-lost": time.Second}[in.Case]
 		wait := map[string]int{"race": 60, "race-late": 2, "race-lost": 60}[in.Case]
-		prepared, failed := workflow.PrepareChildWorkflowWithOptions(kidsChild, kidsInput{Wait: wait}, options)
-		if failed != nil {
-			return "", failed
-		}
+		prepared := workflow.PrepareChildWorkflowWithOptions(kidsChild, kidsInput{Wait: wait}, options)
 		if _, err = workflow.Select(ctx, prepared, workflow.PrepareTimer(length)); err == nil {
 			_, err = sleep(ctx)
 		}
 	case "race-group":
 		var children []*workflow.Future[string]
 		for range 2 {
-			prepared, failed := workflow.PrepareChildWorkflowWithOptions(kidsChild, kidsInput{Wait: 60}, options)
-			if failed != nil {
-				return "", failed
-			}
+			prepared := workflow.PrepareChildWorkflowWithOptions(kidsChild, kidsInput{Wait: 60}, options)
 			children = append(children, prepared)
 		}
-		group, failed := workflow.PrepareChildGroup(children...)
-		if failed != nil {
-			return "", failed
-		}
+		group := workflow.PrepareChildGroup(children...)
 		_, err = workflow.Select(ctx, group, workflow.PrepareTimer(time.Minute))
 	case "scope", "scope-run":
 		err = workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {

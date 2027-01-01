@@ -216,16 +216,16 @@ func CallServiceOperation[In, Out any](ctx Context, ref durableworkflow.ServiceO
 // call as CallServiceOperation does. All and Select do not take service
 // operation futures, because the Server does not run a service call as a
 // member of a parallel group or a selection.
-func PrepareServiceOperation[In, Out any](ref durableworkflow.ServiceOperationRef[In, Out], input In, options ServiceOperationOptions) (*Future[ServiceOperationResult[Out]], error) {
+func PrepareServiceOperation[In, Out any](ref durableworkflow.ServiceOperationRef[In, Out], input In, options ServiceOperationOptions) *Future[ServiceOperationResult[Out]] {
 	operation, err := serviceOperation(ref, input, options)
 	if err != nil {
-		return refusedFuture[ServiceOperationResult[Out]](serviceOperationKind, err), nil
+		return refusedFuture[ServiceOperationResult[Out]](serviceOperationKind, err)
 	}
 	future := &Future[ServiceOperationResult[Out]]{operation: preparedOperation{kind: serviceOperationKind, name: ref.Name()}}
 	future.run = func(ctx Context, source workflowcontext.Source) (ServiceOperationResult[Out], error) {
 		return callServiceOperation[Out](ctx, operation, source)
 	}
-	return future, nil
+	return future
 }
 
 func callServiceOperation[Out any](ctx Context, operation workflowcontext.ServiceOperation, source workflowcontext.Source) (ServiceOperationResult[Out], error) {

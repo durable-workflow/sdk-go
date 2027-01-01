@@ -215,11 +215,8 @@ func TestPublishedDevServerCancelsParallelGroups(t *testing.T) {
 	}
 	if err := worker.RegisterWorkflow(&registry, selection, func(ctx workflow.Context, _ dw.Unit) (string, error) {
 		// The activity's queue has no worker, so the selection stays open.
-		activity, err := workflow.PrepareActivityWithOptions(cleanup, dw.Unit{}, workflow.ActivityOptions{TaskQueue: queue + ".unserved"})
-		if err != nil {
-			return "", err
-		}
-		_, err = workflow.Select(ctx, activity, workflow.PrepareTimer(time.Hour))
+		activity := workflow.PrepareActivityWithOptions(cleanup, dw.Unit{}, workflow.ActivityOptions{TaskQueue: queue + ".unserved"})
+		_, err := workflow.Select(ctx, activity, workflow.PrepareTimer(time.Hour))
 		return finish(ctx, err)
 	}); err != nil {
 		t.Fatal(err)

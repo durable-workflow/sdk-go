@@ -319,6 +319,8 @@ type workflowReplay struct {
 	cancellationIntent  *cancellationBoundary
 	cancelSelections    []*selectionHistory
 	inHandler           bool
+	// handlerMistake is the first mistake in a call of the running handler.
+	handlerMistake error
 
 	scopes          *scopeHistory
 	runOpen         bool

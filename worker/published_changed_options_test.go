@@ -79,10 +79,8 @@ func TestPublishedServerKeepsRecordedOptions(t *testing.T) {
 			if changed {
 				wait = time.Hour
 			}
-			condition, err := workflow.PrepareCondition(named("never"), never)
-			if err == nil {
-				_, err = workflow.Select(ctx, workflow.PrepareTimer(wait), condition)
-			}
+			condition := workflow.PrepareCondition(named("never"), never)
+			_, err := workflow.Select(ctx, workflow.PrepareTimer(wait), condition)
 			return err
 		},
 		"group": func(ctx workflow.Context, in input, queue string, wait time.Duration, changed bool) error {

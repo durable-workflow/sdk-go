@@ -96,22 +96,19 @@ func TestACallRefusesATextThatTheServerCannotTake(t *testing.T) {
 			return one(workflow.CallServiceOperation(ctx, service, in, options(text)))
 		}
 	}
-	for name, prepare := range map[string]func(text string) (workflow.Awaitable, error){
-		"an activity": func(text string) (workflow.Awaitable, error) {
+	for name, prepare := range map[string]func(text string) workflow.Awaitable{
+		"an activity": func(text string) workflow.Awaitable {
 			return workflow.PrepareActivityWithOptions(step, in, workflow.ActivityOptions{TaskQueue: text})
 		},
-		"a child": func(text string) (workflow.Awaitable, error) {
+		"a child": func(text string) workflow.Awaitable {
 			return workflow.PrepareChildWorkflowWithOptions(child, in, workflow.ChildWorkflowOptions{TaskQueue: text})
 		},
-		"a signal": func(text string) (workflow.Awaitable, error) {
+		"a signal": func(text string) workflow.Awaitable {
 			return workflow.PrepareSignal(durableworkflow.Signal[textInput](text))
 		},
 	} {
 		calls["select with "+name] = func(ctx workflow.Context, text string) error {
-			future, err := prepare(text)
-			if err != nil {
-				return nil
-			}
+			future := prepare(text)
 			return one(workflow.Select(ctx, future, workflow.PrepareTimer(time.Hour)))
 		}
 	}
@@ -162,28 +159,17 @@ func runTextWorkflow(t *testing.T, body func(workflow.Context) error) replayResu
 // A future that was prepared with a mistake fails the task at its first use.
 func TestAFutureOfAWrongCallFailsTheTask(t *testing.T) {
 	child := func() *workflow.Future[string] {
-		future, err := workflow.PrepareChildWorkflow(durableworkflow.Workflow[textInput, string]("child"), textInput{})
-		if err != nil {
-			t.Fatal(err)
-		}
+		future := workflow.PrepareChildWorkflow(durableworkflow.Workflow[textInput, string]("child"), textInput{})
 		return future
 	}
-	activity, err := workflow.PrepareActivity(durableworkflow.Activity[textInput, string]("step"), textInput{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	activity := workflow.PrepareActivity(durableworkflow.Activity[textInput, string]("step"), textInput{})
 	claimed := child()
-	if _, err := workflow.PrepareChildGroup(claimed); err != nil {
-		t.Fatal(err)
-	}
+	workflow.PrepareChildGroup(claimed)
 	twice := child()
 	for name, futures := range map[string][]*workflow.Future[string]{
 		"no children": nil, "an activity": {activity}, "one child twice": {twice, twice}, "another group's child": {child(), claimed},
 	} {
-		group, err := workflow.PrepareChildGroup(futures...)
-		if err != nil {
-			t.Fatal(err)
-		}
+		group := workflow.PrepareChildGroup(futures...)
 		result := runTextWorkflow(t, func(ctx workflow.Context) error {
 			_, _ = group.Get(ctx)
 			return nil
@@ -192,10 +178,7 @@ func TestAFutureOfAWrongCallFailsTheTask(t *testing.T) {
 			t.Errorf("%s: result = %+v", name, result)
 		}
 	}
-	condition, err := workflow.PrepareCondition(workflow.ConditionOptions{Key: "k", Revision: "v1"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	condition := workflow.PrepareCondition(workflow.ConditionOptions{Key: "k", Revision: "v1"}, nil)
 	result := runTextWorkflow(t, func(ctx workflow.Context) error {
 		_, _ = condition.Get(ctx)
 		return nil
@@ -228,5 +211,29 @@ func TestAReportOfAWrongCallLeavesAProtectedValueOut(t *testing.T) {
 		if err != nil || body.Failure.Message != want || protector != nil && body.Failure.StackTrace != "" {
 			t.Errorf("reported %+v, %v, want %q", body.Failure, err, want)
 		}
+	}
+}
+
+// A signal handler that hides the error of a mistake fails the task as well.
+func TestAMistakeInASignalHandlerIsNotLost(t *testing.T) {
+	r := &workflowReplay{}
+	reached := false
+	hides := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ textInput) (durableworkflow.Unit, error) {
+		var scope *workflow.CancellationScope
+		_ = scope.Cancel(ctx, workflow.ScopeCancelOptions{})
+		_, _ = workflow.AwaitSignal(ctx, durableworkflow.Signal[textInput]("other"))
+		reached = true
+		return durableworkflow.Unit{}, nil
+	})
+	frame := mustAvro(t, textInput{})
+	err := r.executeSignalHandler(hides, workflowcontext.ReadOnlyContext(r.operationContext), frame, false)
+	if !reached || err == nil || !strings.Contains(err.Error(), "WithCancellationScope") {
+		t.Fatalf("the signal handler ended with %v", err)
+	}
+	fine := bindHandler(RegistrationSite{}, func(workflow.Context, textInput) (durableworkflow.Unit, error) {
+		return durableworkflow.Unit{}, nil
+	})
+	if err := r.executeSignalHandler(fine, workflowcontext.ReadOnlyContext(r.operationContext), frame, false); err != nil {
+		t.Fatalf("the next handler ended with %v", err)
 	}
 }

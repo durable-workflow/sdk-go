@@ -87,8 +87,8 @@ func TestSignalsRefuseTheMessageStreamSignal(t *testing.T) {
 	if _, err := AwaitSignal(Context{}, reserved); err == nil || !strings.Contains(err.Error(), "reserve") {
 		t.Fatalf("await = %v", err)
 	}
-	if future, err := PrepareSignal(reserved); err != nil || future.operation.refused == nil {
-		t.Fatalf("prepare = %v", err)
+	if PrepareSignal(reserved).operation.refused == nil {
+		t.Fatal("prepare took the reserved name")
 	}
 	err := SignalExternalWorkflow(Context{}, "order-7", "", reserved, streamOrder{})
 	if err == nil || !strings.Contains(err.Error(), "reserve") {

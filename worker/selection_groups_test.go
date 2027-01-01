@@ -33,10 +33,7 @@ func selectGroupsRegistry(t *testing.T, swap bool) *Registry {
 	approve := dw.Signal[selectPairItem](queue + ".approve")
 	noise := dw.Signal[selectPairItem](queue + ".noise")
 	child := func(name string) *workflow.Future[string] {
-		future, err := workflow.PrepareChildWorkflow(childFlow, selectPairItem{Name: name})
-		if err != nil {
-			panic(err)
-		}
+		future := workflow.PrepareChildWorkflow(childFlow, selectPairItem{Name: name})
 		return future
 	}
 	group := func(names ...string) workflow.Awaitable {
@@ -44,26 +41,17 @@ func selectGroupsRegistry(t *testing.T, swap bool) *Registry {
 		for i, name := range names {
 			futures[i] = child(name)
 		}
-		future, err := workflow.PrepareChildGroup(futures...)
-		if err != nil {
-			panic(err)
-		}
+		future := workflow.PrepareChildGroup(futures...)
 		return future
 	}
 	approved := func(ctx workflow.Context, limit time.Duration) workflow.Awaitable {
 		state := ctx.Value(selectGroupsStateKey{}).(*selectGroupsState)
-		future, err := workflow.PrepareConditionFor(limit, workflow.ConditionOptions{Key: "approved", Revision: "v1"},
+		future := workflow.PrepareConditionFor(limit, workflow.ConditionOptions{Key: "approved", Revision: "v1"},
 			func() bool { return state.approved })
-		if err != nil {
-			panic(err)
-		}
 		return future
 	}
 	signal := func(ref dw.SignalRef[selectPairItem]) workflow.Awaitable {
-		future, err := workflow.PrepareSignal(ref)
-		if err != nil {
-			panic(err)
-		}
+		future := workflow.PrepareSignal(ref)
 		return future
 	}
 	value := func(ctx workflow.Context, future workflow.Awaitable) (string, error) {
@@ -199,69 +187,44 @@ func TestSelectionGroupsRefuseUnsupportedMembers(t *testing.T) {
 	activity := dw.Activity[selectPairItem, string]("pair.echo")
 	first := dw.Signal[selectPairItem]("pair.first")
 	named := dw.Signal[selectPairItem]("group")
-	children := func() (*workflow.Future[[]string], error) {
-		left, err := workflow.PrepareChildWorkflow(childFlow, selectPairItem{Name: "left"})
-		if err != nil {
-			return nil, err
-		}
-		right, err := workflow.PrepareChildWorkflow(childFlow, selectPairItem{Name: "right"})
-		if err != nil {
-			return nil, err
-		}
+	children := func() *workflow.Future[[]string] {
+		left := workflow.PrepareChildWorkflow(childFlow, selectPairItem{Name: "left"})
+		right := workflow.PrepareChildWorkflow(childFlow, selectPairItem{Name: "right"})
 		return workflow.PrepareChildGroup(left, right)
 	}
-	condition := func() (*workflow.Future[dw.Unit], error) {
+	condition := func() *workflow.Future[dw.Unit] {
 		return workflow.PrepareCondition(workflow.ConditionOptions{Key: "ready", Revision: "v1"}, func() bool { return false })
 	}
-	for name, futures := range map[string]func() ([]workflow.Awaitable, error){
-		"group and activity": func() ([]workflow.Awaitable, error) {
-			group, err := children()
-			if err != nil {
-				return nil, err
-			}
-			call, err := workflow.PrepareActivity(activity, selectPairItem{})
-			return []workflow.Awaitable{call, group}, err
+	for name, futures := range map[string]func() []workflow.Awaitable{
+		"group and activity": func() []workflow.Awaitable {
+			group := children()
+			call := workflow.PrepareActivity(activity, selectPairItem{})
+			return []workflow.Awaitable{call, group}
 		},
-		"two groups": func() ([]workflow.Awaitable, error) {
-			left, err := children()
-			if err != nil {
-				return nil, err
-			}
-			right, err := children()
-			return []workflow.Awaitable{left, right}, err
+		"two groups": func() []workflow.Awaitable {
+			left := children()
+			right := children()
+			return []workflow.Awaitable{left, right}
 		},
-		"condition and signal": func() ([]workflow.Awaitable, error) {
-			wait, err := condition()
-			if err != nil {
-				return nil, err
-			}
-			signal, err := workflow.PrepareSignal(first)
-			return []workflow.Awaitable{signal, wait}, err
+		"condition and signal": func() []workflow.Awaitable {
+			wait := condition()
+			signal := workflow.PrepareSignal(first)
+			return []workflow.Awaitable{signal, wait}
 		},
-		"two conditions": func() ([]workflow.Awaitable, error) {
-			left, err := condition()
-			if err != nil {
-				return nil, err
-			}
-			right, err := condition()
-			return []workflow.Awaitable{left, right}, err
+		"two conditions": func() []workflow.Awaitable {
+			left := condition()
+			right := condition()
+			return []workflow.Awaitable{left, right}
 		},
-		"group and a signal named group": func() ([]workflow.Awaitable, error) {
-			group, err := children()
-			if err != nil {
-				return nil, err
-			}
-			signal, err := workflow.PrepareSignal(named)
-			return []workflow.Awaitable{group, signal}, err
+		"group and a signal named group": func() []workflow.Awaitable {
+			group := children()
+			signal := workflow.PrepareSignal(named)
+			return []workflow.Awaitable{group, signal}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ dw.Unit) (string, error) {
-				members, err := futures()
-				if err != nil {
-					return "", err
-				}
-				_, err = workflow.Select(ctx, members...)
+				_, err := workflow.Select(ctx, futures()...)
 				return "", err
 			})
 			opened, _ := runWorkflowReplay(t.Context(), bareHistory("StartAccepted", "WorkflowStarted"), start, input, handler, replayOptions{})
@@ -271,24 +234,13 @@ func TestSelectionGroupsRefuseUnsupportedMembers(t *testing.T) {
 			}
 		})
 	}
-	for name, member := range map[string]func() (*workflow.Future[[]string], error){
-		"condition": func() (*workflow.Future[[]string], error) { return nil, nil },
-		"group":     children,
-	} {
+	for _, name := range []string{"condition", "group"} {
 		handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ dw.Unit) ([][]string, error) {
 			if name == "condition" {
-				wait, err := condition()
-				if err != nil {
-					return nil, err
-				}
-				_, err = workflow.All(ctx, wait)
+				_, err := workflow.All(ctx, condition())
 				return nil, err
 			}
-			group, err := member()
-			if err != nil {
-				return nil, err
-			}
-			return workflow.All(ctx, group)
+			return workflow.All(ctx, children())
 		})
 		opened, _ := runWorkflowReplay(t.Context(), bareHistory("StartAccepted", "WorkflowStarted"), start, input, handler, replayOptions{})
 		if len(opened.prefix) != 0 || opened.command != nil || opened.workflowReturnedError ||
@@ -299,7 +251,7 @@ func TestSelectionGroupsRefuseUnsupportedMembers(t *testing.T) {
 	// Outside Select, Get on a condition opens a plain condition wait, and
 	// Get on a group starts its children as All does.
 	handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ dw.Unit) (string, error) {
-		wait, err := condition()
+		wait := condition()
 		if err != nil {
 			return "", err
 		}
@@ -312,10 +264,7 @@ func TestSelectionGroupsRefuseUnsupportedMembers(t *testing.T) {
 		t.Fatalf("Get on a condition future = %+v (%v)", opened.command, opened.err)
 	}
 	handler = bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ dw.Unit) ([]string, error) {
-		group, err := children()
-		if err != nil {
-			return nil, err
-		}
+		group := children()
 		return group.Get(ctx)
 	})
 	opened, _ = runWorkflowReplay(t.Context(), bareHistory("StartAccepted", "WorkflowStarted"), start, input, handler, replayOptions{})

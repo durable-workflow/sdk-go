@@ -69,10 +69,19 @@ func (r *workflowReplay) stopWorkflowLogging() {
 	}
 }
 
+// handlerContext returns the context of a signal or update handler. The handler
+// gets the error of a mistake in a call, and r.handlerMistake keeps it, because
+// the handler can hide it.
 func (r *workflowReplay) handlerContext(view workflowcontext.ReadOnlyContext, live bool) (workflowcontext.Context, func()) {
 	ctx := workflowcontext.WithIdentity(workflowcontext.HandlerContext(view), r.identity)
 	ctx = workflowcontext.WithEnd(ctx, r.over)
-	r.inHandler = true
+	r.inHandler, r.handlerMistake = true, nil
+	ctx = workflowcontext.WithRefusal(ctx, func(err error) error {
+		if r.handlerMistake == nil {
+			r.handlerMistake = err
+		}
+		return err
+	})
 	if !live || r.logHandler == nil {
 		return ctx, func() { r.inHandler = false }
 	}

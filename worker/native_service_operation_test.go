@@ -141,10 +141,7 @@ func svcCallerWorkflow(change func(*svcChange)) func(workflow.Context, svcCaller
 			}
 			return "", errors.New("hold completed without cancellation")
 		case "restart":
-			future, err := workflow.PrepareServiceOperation(svcHold, svcOrder{OrderID: "o-7", Amount: 7}, inBilling)
-			if err != nil {
-				return "", err
-			}
+			future := workflow.PrepareServiceOperation(svcHold, svcOrder{OrderID: "o-7", Amount: 7}, inBilling)
 			result, err := future.Get(ctx)
 			if err != nil {
 				return "", err
@@ -466,18 +463,12 @@ func TestServiceOperationFuturesStayOutOfGroups(t *testing.T) {
 	}
 	for name, body := range map[string]func(workflow.Context) error{
 		"all": func(ctx workflow.Context) error {
-			future, err := workflow.PrepareServiceOperation(svcInvoice, svcOrder{OrderID: "o-1"}, workflow.ServiceOperationOptions{})
-			if err != nil {
-				return err
-			}
+			future := workflow.PrepareServiceOperation(svcInvoice, svcOrder{OrderID: "o-1"}, workflow.ServiceOperationOptions{})
 			_, err = workflow.All(ctx, future)
 			return err
 		},
 		"select": func(ctx workflow.Context) error {
-			future, err := workflow.PrepareServiceOperation(svcInvoice, svcOrder{OrderID: "o-1"}, workflow.ServiceOperationOptions{})
-			if err != nil {
-				return err
-			}
+			future := workflow.PrepareServiceOperation(svcInvoice, svcOrder{OrderID: "o-1"}, workflow.ServiceOperationOptions{})
 			_, err = workflow.Select(ctx, future, workflow.PrepareTimer(time.Second))
 			return err
 		},

@@ -61,10 +61,7 @@ func TestPublishedDevServerSelectsActivityOrTimer(t *testing.T) {
 		if in.DelaySeconds == 1 {
 			options.TaskQueue = queue + ".unserved"
 		}
-		activity, err := workflow.PrepareActivityWithOptions(greet, in, options)
-		if err != nil {
-			return "", err
-		}
+		activity := workflow.PrepareActivityWithOptions(greet, in, options)
 		timer := workflow.PrepareTimer(time.Duration(in.DelaySeconds) * time.Second)
 		selected, err := workflow.Select(ctx, activity, timer)
 		if err != nil {

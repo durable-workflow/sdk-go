@@ -48,10 +48,7 @@ func groupCancelSleep(d time.Duration) func(workflow.Context) (string, error) {
 
 func groupCancelSelect(wait int, then func(workflow.Context, workflow.Selection) (string, error)) func(workflow.Context, groupCancelInput) (string, error) {
 	return func(ctx workflow.Context, _ groupCancelInput) (string, error) {
-		activity, err := workflow.PrepareActivity(groupCancelSlow, groupCancelInput{Wait: wait})
-		if err != nil {
-			return "", err
-		}
+		activity := workflow.PrepareActivity(groupCancelSlow, groupCancelInput{Wait: wait})
 		selection, err := workflow.Select(ctx, activity, workflow.PrepareTimer(time.Minute))
 		if err != nil {
 			return groupCancelFinish(ctx, err)

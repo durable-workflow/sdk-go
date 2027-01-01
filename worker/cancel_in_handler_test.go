@@ -37,10 +37,7 @@ func handlerCancelRegistry() (*Registry, error) {
 		RegisterWorkflow(&r, handlerCancelFlow, func(ctx workflow.Context, _ durableworkflow.Unit) (string, error) {
 			state := &handlerCancelState{}
 			ctx = workflow.WithValue(ctx, handlerCancelKey{}, state)
-			idle, err := workflow.PrepareActivityWithOptions(handlerCancelIdle, durableworkflow.Unit{}, workflow.ActivityOptions{TaskQueue: "nobody"})
-			if err != nil {
-				return "", err
-			}
+			idle := workflow.PrepareActivityWithOptions(handlerCancelIdle, durableworkflow.Unit{}, workflow.ActivityOptions{TaskQueue: "nobody"})
 			race, err := workflow.Select(ctx, idle, workflow.PrepareTimer(time.Second))
 			if err != nil {
 				return "", err
@@ -91,10 +88,7 @@ func TestAScopeOpensRightBehindCancelLosers(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ string) (string, error) {
-		idle, err := workflow.PrepareActivityWithOptions(handlerCancelIdle, durableworkflow.Unit{}, workflow.ActivityOptions{TaskQueue: "nobody"})
-		if err != nil {
-			return "", err
-		}
+		idle := workflow.PrepareActivityWithOptions(handlerCancelIdle, durableworkflow.Unit{}, workflow.ActivityOptions{TaskQueue: "nobody"})
 		race, err := workflow.Select(ctx, idle, workflow.PrepareTimer(time.Second))
 		if err != nil {
 			return "", err

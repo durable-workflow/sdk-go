@@ -70,14 +70,8 @@ func ExampleParallel() {
 // Wait for an approval or for the delivery, whichever comes first.
 func ExampleSelect() {
 	registry := register(func(ctx workflow.Context, input order) (string, error) {
-		approval, err := workflow.PrepareSignal(approve)
-		if err != nil {
-			return "", err
-		}
-		delivery, err := workflow.PrepareChildWorkflow(ship, input)
-		if err != nil {
-			return "", err
-		}
+		approval := workflow.PrepareSignal(approve)
+		delivery := workflow.PrepareChildWorkflow(ship, input)
 		first, err := workflow.Select(ctx, approval, delivery)
 		if err != nil {
 			return "", err

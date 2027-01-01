@@ -51,10 +51,7 @@ func TestCodeEndsWhereTheWorkflowWaits(t *testing.T) {
 	child := durableworkflow.Workflow[waitInput, string]("child")
 	no := func() bool { return false }
 	prepared := func() *workflow.Future[string] {
-		future, err := workflow.PrepareActivity(waitStep, waitInput{})
-		if err != nil {
-			panic(err)
-		}
+		future := workflow.PrepareActivity(waitStep, waitInput{})
 		return future
 	}
 	for name, step := range map[string]func(workflow.Context) error{

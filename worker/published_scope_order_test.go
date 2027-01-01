@@ -58,11 +58,11 @@ func TestPublishedServerReplaysAScopeBehindAMessage(t *testing.T) {
 						case "signal":
 							_, err = workflow.AwaitSignal(ctx, noted)
 						case "race with a signal":
-							first, _ := workflow.PrepareSignal(noted)
-							second, _ := workflow.PrepareSignal(tell)
+							first := workflow.PrepareSignal(noted)
+							second := workflow.PrepareSignal(tell)
 							_, err = workflow.Select(ctx, first, second)
 						case "race with a condition":
-							condition, _ := workflow.PrepareCondition(options("told"), told)
+							condition := workflow.PrepareCondition(options("told"), told)
 							_, err = workflow.Select(ctx, workflow.PrepareTimer(time.Hour), condition)
 						case "group of conditions":
 							one := func(ctx workflow.Context) (bool, error) {

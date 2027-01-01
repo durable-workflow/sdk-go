@@ -362,7 +362,9 @@ func (r *workflowReplay) executeSignalHandler(handler registeredHandler[workflow
 	}()
 	ctx, stop := r.handlerContext(view, live)
 	defer stop()
-	_, err = handler.execute(workflow.Context(ctx), frame, r.watch.run)
+	if _, err = handler.execute(workflow.Context(ctx), frame, r.watch.run); r.handlerMistake != nil {
+		return r.handlerMistake
+	}
 	return err
 }
 

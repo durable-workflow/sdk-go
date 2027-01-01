@@ -13,9 +13,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the value it got. The run waits for corrected code, and nothing that the workflow does after the call is recorded.
   - **A workflow that handled such an error and went on now waits at that call.**
   - This is only about mistakes in the code: names, options, limits of a call, futures that can't be combined. A failed step, a
-    cancellation and a time limit stay errors that the workflow can handle. In an update handler, only that update fails.
-  - The Prepare functions no longer return these errors. The future fails the workflow task when it's first used.
+    cancellation and a time limit stay errors that the workflow can handle.
+  - A signal handler gets the error, and the workflow task fails once the handler returns, also if it hid the error. In an
+    update handler, only that update fails, also if the handler hid the error.
   - With a payload protector, the report to the Server leaves the value out. It's in the worker's log.
+- **The Prepare functions return only the future.** `PrepareActivity`, `PrepareActivityWithOptions`, `PrepareChildWorkflow`,
+  `PrepareChildWorkflowWithOptions`, `PrepareSignal`, `PrepareCondition`, `PrepareChildGroup` and `PrepareServiceOperation`
+  returned an error, too. A mistake in such a call now fails the workflow task when the future is first used. Remove the error
+  and its check, or put the call right into `workflow.Select`:
+
+  ```go
+  race, err := workflow.Select(ctx, workflow.PrepareSignal(approved), workflow.PrepareTimer(time.Hour))
+  ```
+
 - **The time limit of a condition has its own function.** `ConditionOptions.Timeout` is gone. Use `workflow.AwaitConditionFor`
   and `workflow.PrepareConditionFor`, which take the limit as an argument:
 

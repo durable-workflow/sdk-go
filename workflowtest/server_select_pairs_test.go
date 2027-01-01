@@ -34,17 +34,11 @@ func TestPublishedDevServerSelectsChildrenAndSignals(t *testing.T) {
 		t.Fatal(err)
 	}
 	child := func(name string) workflow.Awaitable {
-		future, err := workflow.PrepareChildWorkflow(childFlow, item{Name: name})
-		if err != nil {
-			panic(err)
-		}
+		future := workflow.PrepareChildWorkflow(childFlow, item{Name: name})
 		return future
 	}
 	signal := func(ref dw.SignalRef[item]) workflow.Awaitable {
-		future, err := workflow.PrepareSignal(ref)
-		if err != nil {
-			panic(err)
-		}
+		future := workflow.PrepareSignal(ref)
 		return future
 	}
 	value := func(ctx workflow.Context, future workflow.Awaitable) (string, error) {

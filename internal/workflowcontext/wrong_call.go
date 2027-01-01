@@ -93,15 +93,15 @@ func caller() Source {
 	return Source{}
 }
 
-// WithRefusal supplies the function that fails the workflow task.
+// WithRefusal supplies the function that gets the workflow's mistakes.
 func WithRefusal(ctx Context, refuse func(error) error) Context {
 	ctx.refuse = refuse
 	return ctx
 }
 
 // Refuse fails the workflow task, whatever the workflow does with the error:
-// err is a mistake in its code, so the run waits for corrected code. In a
-// signal or update handler, err is an ordinary error.
+// err is a mistake in its code, so the run waits for corrected code. So does a
+// signal handler, once it returns. An update handler only fails its update.
 func Refuse(ctx Context, err error) error {
 	if ctx.refuse == nil {
 		return err

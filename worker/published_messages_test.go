@@ -237,11 +237,8 @@ func messageStepIn(ctx workflow.Context, text string) (string, error) {
 
 func messageRace(ctx workflow.Context, count int) (int, error) {
 	state := messagesOf(ctx)
-	ready, err := workflow.PrepareCondition(workflow.ConditionOptions{Key: fmt.Sprint("race-", count), Revision: "v1"},
+	ready := workflow.PrepareCondition(workflow.ConditionOptions{Key: fmt.Sprint("race-", count), Revision: "v1"},
 		func() bool { return len(state.got) >= count })
-	if err != nil {
-		return 0, err
-	}
 	won, err := workflow.Select(ctx, workflow.PrepareTimer(time.Hour), ready)
 	if err != nil {
 		return 0, err

@@ -51,10 +51,7 @@ func TestPublishedDevServerSelectsConditionsAndChildGroups(t *testing.T) {
 		t.Fatal(err)
 	}
 	child := func(name string) *workflow.Future[string] {
-		future, err := workflow.PrepareChildWorkflow(childFlow, item{Name: name})
-		if err != nil {
-			panic(err)
-		}
+		future := workflow.PrepareChildWorkflow(childFlow, item{Name: name})
 		return future
 	}
 	group := func(names ...string) workflow.Awaitable {
@@ -62,26 +59,17 @@ func TestPublishedDevServerSelectsConditionsAndChildGroups(t *testing.T) {
 		for i, name := range names {
 			futures[i] = child(name)
 		}
-		future, err := workflow.PrepareChildGroup(futures...)
-		if err != nil {
-			panic(err)
-		}
+		future := workflow.PrepareChildGroup(futures...)
 		return future
 	}
 	approved := func(ctx workflow.Context, limit time.Duration) workflow.Awaitable {
 		state := ctx.Value(selectGroupsStateKey{}).(*selectGroupsState)
-		future, err := workflow.PrepareConditionFor(limit, workflow.ConditionOptions{Key: "approved", Revision: "v1"},
+		future := workflow.PrepareConditionFor(limit, workflow.ConditionOptions{Key: "approved", Revision: "v1"},
 			func() bool { return state.approved })
-		if err != nil {
-			panic(err)
-		}
 		return future
 	}
 	signal := func(ref dw.SignalRef[item]) workflow.Awaitable {
-		future, err := workflow.PrepareSignal(ref)
-		if err != nil {
-			panic(err)
-		}
+		future := workflow.PrepareSignal(ref)
 		return future
 	}
 	value := func(ctx workflow.Context, future workflow.Awaitable) (string, error) {

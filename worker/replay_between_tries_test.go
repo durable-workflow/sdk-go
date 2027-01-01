@@ -70,7 +70,7 @@ func TestReplayReportsAMismatchThatTheWorkflowIgnores(t *testing.T) {
 			_, _ = workflow.Parallel(ctx, step, step)
 		},
 		"race": func(ctx workflow.Context) {
-			activity, _ := workflow.PrepareActivity(fails, struct{}{})
+			activity := workflow.PrepareActivity(fails, struct{}{})
 			_, _ = workflow.Select(ctx, activity, workflow.PrepareTimer(time.Hour))
 		},
 		"scope": func(ctx workflow.Context) {

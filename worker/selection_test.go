@@ -33,10 +33,7 @@ func TestSelectUsesRecordedWinnerAndCancelsExactLoser(t *testing.T) {
 			waitAfterCancellation := false
 			handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ dw.Unit) (string, error) {
 				started <- string(currentGoroutineHeader())
-				activity, err := workflow.PrepareActivity(ref, in)
-				if err != nil {
-					return "", err
-				}
+				activity := workflow.PrepareActivity(ref, in)
 				timer := workflow.PrepareTimer(time.Second)
 				selection, err := workflow.Select(ctx, activity, timer)
 				if err != nil {

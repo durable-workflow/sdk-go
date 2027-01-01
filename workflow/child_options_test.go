@@ -29,16 +29,16 @@ func TestChildWorkflowOptionsAreChecked(t *testing.T) {
 		"execution or run":  {TimeoutCleanup: time.Second},
 		"shorter than each": {ExecutionTimeout: time.Minute, RunTimeout: 10 * time.Second, TimeoutCleanup: 10 * time.Second},
 	} {
-		future, err := PrepareChildWorkflowWithOptions(ref, order{}, options)
-		if refused := future.operation.refused; err != nil || refused == nil || !strings.Contains(refused.Error(), strings.TrimSpace(want)) {
+		future := PrepareChildWorkflowWithOptions(ref, order{}, options)
+		if refused := future.operation.refused; refused == nil || !strings.Contains(refused.Error(), strings.TrimSpace(want)) {
 			t.Errorf("%+v = %v, want an error about %q", options, refused, strings.TrimSpace(want))
 		}
 	}
-	future, err := PrepareChildWorkflowWithOptions(ref, order{}, ChildWorkflowOptions{
+	future := PrepareChildWorkflowWithOptions(ref, order{}, ChildWorkflowOptions{
 		WorkflowID: "order-1.child", TaskQueue: "children", RetryPolicy: &ChildWorkflowRetryPolicy{MaxAttempts: 2},
 		ExecutionTimeout: time.Minute, RunTimeout: time.Minute, TimeoutCleanup: 59 * time.Second,
 	})
-	if err != nil {
+	if err := future.operation.refused; err != nil {
 		t.Fatal(err)
 	}
 	prepared := future.operation.child

@@ -84,14 +84,8 @@ func parallelPolicyRegistry(t *testing.T, change workflow.ParallelFailurePolicy)
 			outcomes, err := workflow.ParallelSettled(ctx, branches...)
 			return describe(outcomes), err
 		case "settle-futures":
-			failing, err := workflow.PrepareActivity(work, parallelPolicyMode{Text: "fail"})
-			if err != nil {
-				return "", err
-			}
-			passing, err := workflow.PrepareActivity(work, parallelPolicyMode{Text: "ok"})
-			if err != nil {
-				return "", err
-			}
+			failing := workflow.PrepareActivity(work, parallelPolicyMode{Text: "fail"})
+			passing := workflow.PrepareActivity(work, parallelPolicyMode{Text: "ok"})
 			if change != "" {
 				_, err := workflow.AllWithOptions(ctx, policy(""), failing, passing, failing)
 				return "", err

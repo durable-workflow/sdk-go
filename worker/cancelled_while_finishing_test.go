@@ -32,11 +32,8 @@ func finishingRegistry(t *testing.T, while time.Duration, sawCancellation *bool)
 	t.Helper()
 	step := func(ctx workflow.Context, input finishingInput) error {
 		if input.Form == "race" {
-			pending, err := workflow.PrepareActivity(finishingActivity, finishingStep{X: 5})
-			if err != nil {
-				return err
-			}
-			_, err = workflow.Select(ctx, pending, workflow.PrepareTimer(600*time.Second))
+			pending := workflow.PrepareActivity(finishingActivity, finishingStep{X: 5})
+			_, err := workflow.Select(ctx, pending, workflow.PrepareTimer(600*time.Second))
 			return err
 		}
 		_, err := workflow.CallActivityWithOptions(ctx, finishingActivity, finishingStep{X: 5}, workflow.ActivityOptions{StartToCloseTimeout: time.Minute})
