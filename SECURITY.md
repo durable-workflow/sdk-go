@@ -4,7 +4,7 @@
 
 Security fixes land on `main` and ship in a release of the latest minor version
 of the current major version, v1. Earlier v0 releases are not patched; upgrade
-to v1 (see [Upgrading to v1](docs/upgrading-to-v1.md)). Companion modules are
+to v1. Companion modules are
 fixed in their latest release.
 
 ## Reporting a vulnerability

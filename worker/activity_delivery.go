@@ -16,13 +16,12 @@ import (
 // for a worker and starting its attempt (activity delivery admission).
 const activityDeliveryCapability = "activity_delivery_release_v1"
 
-// activityDeliveryRequestBudget bounds each admit or release request. The
-// reservation's own expiry bounds all tries together.
+// activityDeliveryRequestBudget bounds each admit or release request.
 const activityDeliveryRequestBudget = 10 * time.Second
 
 // ErrActivityDeliveryAbandoned reports a provisional activity delivery that
 // the worker gave back without running its callback: it released the
-// delivery while stopping, or the reservation ended before admission. The
+// delivery while stopping, or the reservation had ended before admission. The
 // Server returns such a delivery to its queue without recording an attempt
 // or a retry.
 var ErrActivityDeliveryAbandoned = errors.New("provisional activity delivery abandoned")
@@ -57,29 +56,25 @@ func (r *Registration) settleActivityDelivery(pollContext, taskContext context.C
 		LeaseOwner        string `json:"lease_owner"`
 		RegistrationToken string `json:"registration_token"`
 	}{AttemptID: claim.AttemptID, LeaseOwner: claim.LeaseOwner, RegistrationToken: r.token}
-	// A drain still settles the delivery it holds, so only the reservation
-	// bounds the requests.
-	ctx, cancel := context.WithDeadline(context.WithoutCancel(taskContext), claim.LeaseExpires)
-	defer cancel()
+	// A drain still settles the delivery it holds.
+	ctx := context.WithoutCancel(taskContext)
 	var receipt activityDeliveryReceipt
 	var err error
 	// Repeat an ambiguous answer with the same reservation and registration: a
 	// repeated admit reports the existing grant, and a repeated release returns
-	// the earlier receipt. The Server may have started the attempt already, so
-	// giving up early would cost the attempt. A stopping worker tries twice.
+	// the earlier receipt. The Server may have started the attempt already, and
+	// nobody else runs it then, so the end of the reservation doesn't end the
+	// tries: the Server's answer does. A stopping worker tries twice.
 	delay := firstReportRetryDelay
 	for try := 0; ; try++ {
 		receipt = activityDeliveryReceipt{}
 		requestContext, cancelRequest := context.WithTimeout(ctx, activityDeliveryRequestBudget)
 		err = r.http.Request(requestContext, operation, http.MethodPost, path, protocolHeader, protocolVersion, request, &receipt)
 		cancelRequest()
-		if err == nil || ctx.Err() != nil || !ambiguousDeliveryAnswer(err) || try > 0 && pollContext.Err() != nil {
+		if err == nil || !ambiguousDeliveryAnswer(err) || try > 0 && pollContext.Err() != nil {
 			break
 		}
-		select {
-		case <-time.After(delay):
-		case <-ctx.Done():
-		}
+		time.Sleep(delay)
 		delay = min(2*delay, maxReportRetryDelay)
 	}
 	if err != nil {
@@ -88,9 +83,6 @@ func (r *Registration) settleActivityDelivery(pollContext, taskContext context.C
 			// The reservation ended: it expired, the run was cancelled, a
 			// deadline passed, or this registration was replaced.
 			return errors.Join(ErrActivityDeliveryAbandoned, err)
-		}
-		if ctx.Err() != nil {
-			return errors.Join(ErrActivityDeliveryAbandoned, ctx.Err(), err)
 		}
 		return err
 	}

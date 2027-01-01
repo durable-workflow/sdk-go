@@ -41,6 +41,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An activity no longer stands still if the answer to its start is lost.** The worker asks the Server to start an activity
+  that it has reserved. If the answer hadn't arrived when the reservation ended, for example because the worker stood still for
+  a while, the worker gave the activity up. But the Server had started the attempt, so nobody ran the activity until its lease
+  of 300 seconds ended. **An activity with `MaxAttempts: 1` then failed without ever having run.** Now the worker asks again
+  until the Server answers.
 - **A NUL character in a workflow's own texts is a mistake in the call, too.** The Server refuses a command with such a text, and
   with it the whole workflow task, each time, without the place in the code. That covers the reason of a scope's cancellation,
   names and types, task queues, non-retryable error types, search attributes, the types of stream items, and the metadata,
@@ -3550,8 +3555,7 @@ tagged `workflowtest/v0.4.0`.
 The first stable release. The API frozen in v0.34.0 and extended in v0.35.0
 and here is covered by semantic versioning: within v1, exported identifiers
 keep their meaning, and only identifiers documented as `Experimental:` can
-change in a minor release. See [Upgrading to v1](docs/upgrading-to-v1.md) for
-the changes since v0.33.
+change in a minor release.
 
 This commit was first tagged `v1.0.0-rc.2` and passed the release gates as
 that candidate: cross-release replay against v0.35.0 in both directions, the
@@ -3746,9 +3750,7 @@ v0.11.0, tagged `integrations/laravel/v0.11.0`.
 
 ## [0.34.0] - 2026-12-12
 
-This release freezes the API for v1. See
-[Upgrading to v1](docs/upgrading-to-v1.md) for every change that needs
-action.
+This release freezes the API for v1.
 
 ### Added
 
@@ -3790,11 +3792,9 @@ action.
   task. When a worker on this release claims that task, it fails the run with
   `GoWorkflowFailure`. To keep the old retry-until-fixed behaviour for an
   error, panic instead of returning it, or fix the workflow before upgrading.
-  See [Upgrading to v1](docs/upgrading-to-v1.md).
 
 - **Breaking:** the API is frozen for v1. Each change below is a rename or a
-  reshaped signature with the same behaviour. See
-  [Upgrading to v1](docs/upgrading-to-v1.md#api-freeze) for a migration table
+  reshaped signature with the same behaviour.
   ([#245](https://github.com/durable-workflow/sdk-go/issues/245)).
 - **Breaking:** `worker.RegistrationConfig` is now `worker.Config`.
 - **Breaking:** `worker.Config.PollTimeoutSeconds *int` is now
