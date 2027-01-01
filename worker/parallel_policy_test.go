@@ -190,6 +190,9 @@ func TestParallelPolicyCommands(t *testing.T) {
 	call := func(ctx workflow.Context) (string, error) {
 		return workflow.CallActivity(ctx, work, parallelPolicyMode{Text: "x"})
 	}
+	local := func(ctx workflow.Context) (string, error) {
+		return workflow.CallLocalActivity(ctx, work, parallelPolicyMode{Text: "x"})
+	}
 	all := []string{groupPolicyPropagate, groupPolicyCancelRemaining, groupPolicySettle}
 	for name, test := range map[string]struct {
 		run      func(workflow.Context) error
@@ -248,12 +251,29 @@ func TestParallelPolicyCommands(t *testing.T) {
 			},
 			policies: all, refused: "condition groups take no failure policy",
 		},
+		"a local activity": {
+			run: func(ctx workflow.Context) error {
+				_, err := workflow.ParallelSettled(ctx, call, local)
+				return err
+			},
+			policies: all, refused: "workflow.CallLocalActivity can't run in a parallel group with a failure policy: use workflow.Parallel, which has none, or workflow.CallActivity (parallel_policy_test.go:",
+		},
+		"a local activity in a nested group": {
+			run: func(ctx workflow.Context) error {
+				_, err := workflow.ParallelWithOptions(ctx, workflow.ParallelOptions{FailurePolicy: workflow.ParallelPropagate}, call, func(ctx workflow.Context) (string, error) {
+					_, err := workflow.Parallel(ctx, call, local)
+					return "", err
+				})
+				return err
+			},
+			policies: all, refused: "workflow.CallLocalActivity can't run in a parallel group with a failure policy: use workflow.Parallel, which has none, or workflow.CallActivity (parallel_policy_test.go:",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ parallelPolicyMode) (string, error) {
 				return "", test.run(ctx)
 			})
-			result, _ := runWorkflowReplay(t.Context(), history, start, input, handler, replayOptions{})
+			result, _ := runWorkflowReplay(t.Context(), history, start, input, handler, preparedReplayOptions(t))
 			if test.refused != "" {
 				if result.err == nil || !strings.Contains(result.err.Error(), test.refused) || len(result.prefix) != 0 {
 					t.Fatalf("result = %v, %d commands, want refusal %q", result.err, len(result.prefix), test.refused)

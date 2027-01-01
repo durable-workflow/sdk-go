@@ -469,7 +469,13 @@ func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, policy str
 	kind := paths[0][0].Kind
 	locals := false
 	for _, entry := range waits {
-		locals = locals || entry.wait.Type == preparedLocalGroupCommand
+		local := entry.wait.Type == preparedLocalGroupCommand
+		if local && policy != "" {
+			// The Server admits a group with local members only without a policy.
+			return nil, r.refuse(workflowcontext.WrongAt(entry.wait.source, "workflow.CallLocalActivity can't run in a parallel group with a failure policy: "+
+				"use workflow.Parallel, which has none, or workflow.CallActivity", nil))
+		}
+		locals = locals || local
 	}
 	if cancelled, err := r.groupCancellation(base, count, waits[0].wait.source); cancelled {
 		return nil, err
