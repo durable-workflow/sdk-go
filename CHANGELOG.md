@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.36.0] - 2027-01-01
+
 ### Fixed
 
 - **A workflow that tries a failed step again in a loop runs now.** When a workflow had to wait, its step returned an
@@ -4276,7 +4278,8 @@ no environment variables.
 - `ApplicationError` maps wrapped activity errors to portable failure reports.
 - The `workflowtest` module starts an isolated pinned dev server and exports selected-run history.
 
-[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.35.0...HEAD
+[Unreleased]: https://github.com/durable-workflow/sdk-go/compare/v1.36.0...HEAD
+[1.36.0]: https://github.com/durable-workflow/sdk-go/compare/v1.35.0...v1.36.0
 [1.35.0]: https://github.com/durable-workflow/sdk-go/compare/v1.34.0...v1.35.0
 [1.34.0]: https://github.com/durable-workflow/sdk-go/compare/v1.33.0...v1.34.0
 [1.33.0]: https://github.com/durable-workflow/sdk-go/compare/v1.32.0...v1.33.0
