@@ -335,25 +335,22 @@ func TestAClockAheadOfTheServersDoesNotEndTheReservation(t *testing.T) {
 	}
 }
 
-func TestAdmissionDoesNotOutliveTheReservation(t *testing.T) {
+// The Server starts the attempt, and its answer is lost. By then the reservation
+// is over, but nobody else runs the activity.
+func TestALostAdmissionIsRepeatedAfterTheReservation(t *testing.T) {
 	t.Parallel()
 	fake := &deliveryServer{expires: time.Now().Add(300 * time.Millisecond)}
-	hang := make(chan struct{})
-	defer close(hang)
-	fake.admit = []func(http.ResponseWriter){func(http.ResponseWriter) { <-hang }}
+	fake.admit = []func(http.ResponseWriter){func(http.ResponseWriter) {
+		time.Sleep(400 * time.Millisecond)
+		panic(http.ErrAbortHandler)
+	}}
 	server := fake.start(t)
 	var callbacks atomic.Int32
-	started := time.Now()
 	worked, err := deliveryRegistration(t, server, &callbacks).RunOneActivity(t.Context())
-	if !worked || !errors.Is(err, ErrActivityDeliveryAbandoned) || callbacks.Load() != 0 {
+	if !worked || err != nil || callbacks.Load() != 1 {
 		t.Fatalf("worked=%t err=%v callbacks=%d", worked, err, callbacks.Load())
 	}
-	if elapsed := time.Since(started); elapsed > 2*time.Second {
-		t.Fatalf("admission waited %s past the reservation", elapsed)
-	}
-	if admits := len(fake.bodies(deliveryTaskPath + "/admit")); admits != 1 {
-		t.Fatalf("sent %d admits after the reservation expired", admits)
-	}
+	assertSettlementFence(t, fake.bodies(deliveryTaskPath+"/admit"), 2)
 }
 
 // afterPoll cancels the poll context once the poll reply has arrived.
