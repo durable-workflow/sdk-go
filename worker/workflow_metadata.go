@@ -6,7 +6,6 @@ import (
 	"errors"
 	"math"
 	"strconv"
-	"strings"
 
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
@@ -150,8 +149,7 @@ func (r *workflowReplay) recordMetadata(upsert workflowcontext.MetadataUpsert, m
 }
 
 // compareSearchAttributes compares an authored upsert with the recorded one.
-// The Server records each value as it was sent. Before 3.77.0 it trimmed
-// strings and recorded an empty one as a removal, so that form matches too.
+// The Server records each value as it was sent.
 // It returns a replay reason, or "" when they match.
 func compareSearchAttributes(upsert workflowcontext.MetadataUpsert, recorded *metadataStep) string {
 	if len(upsert.Attributes) != len(recorded.attributes) {
@@ -163,41 +161,13 @@ func compareSearchAttributes(upsert workflowcontext.MetadataUpsert, recorded *me
 			return "search_attribute_value_mismatch"
 		}
 		if !sameSearchAttributeValue(authored, raw) {
-			authored = normalizeSearchAttribute(authored)
-			if !sameSearchAttributeValue(authored, raw) {
-				return "search_attribute_value_mismatch"
-			}
+			return "search_attribute_value_mismatch"
 		}
 		if authored != nil && recorded.types != nil && recorded.types[key] != upsert.Types[key] {
 			return "search_attribute_type_mismatch"
 		}
 	}
 	return ""
-}
-
-// normalizeSearchAttribute returns what a Server before 3.77.0 recorded for
-// value.
-func normalizeSearchAttribute(value any) any {
-	switch value := value.(type) {
-	case string:
-		if trimmed := phpTrim(value); trimmed != "" {
-			return trimmed
-		}
-		return nil
-	case []any:
-		list := make([]any, len(value))
-		for i, item := range value {
-			text, _ := item.(string)
-			list[i] = phpTrim(text)
-		}
-		return list
-	default:
-		return value
-	}
-}
-
-func phpTrim(text string) string {
-	return strings.Trim(text, " \t\n\r\x00\x0b")
 }
 
 func sameSearchAttributeValue(authored any, raw json.RawMessage) bool {

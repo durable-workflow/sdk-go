@@ -40,8 +40,7 @@ func (recorded recordedValue) isNull() bool {
 	return err == nil && value.IsNull()
 }
 
-// recordedPlainValue is the recorded value of a payload that is always plain
-// and inline.
+// recordedPlainValue is the recorded value of a payload that is never protected.
 func recordedPlainValue(limits avro.DecodeOptions, blob string) (recordedValue, error) {
 	frame, err := avro.BlobFrame(blob)
 	if err == nil {

@@ -595,10 +595,6 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 	failure := workflowTaskFailure{
 		Type: "GoWorkflowTaskFailure", Message: "Go workflow task failed", StackTrace: fault.Error(),
 	}
-	if errors.Is(fault, errRunOfEarlierRelease) {
-		failure.Type = "GoWorkflowRunOfEarlierRelease"
-		failure.Message = errRunOfEarlierRelease.Error()
-	}
 	var mismatch *ShapeMismatch
 	if errors.As(fault, &mismatch) {
 		failure.Reason = mismatch.Reason

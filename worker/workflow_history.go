@@ -116,9 +116,6 @@ func collectWorkflowHistory(ctx context.Context, history []historyEvent, options
 }
 
 func collectHistory(ctx context.Context, history []historyEvent, options replayOptions) ([]replayStep, *messageLog, error) {
-	if !options.offline && ofEarlierRelease(history) {
-		return nil, nil, errRunOfEarlierRelease
-	}
 	start, err := workflowStartLength(history)
 	if err != nil {
 		return nil, nil, err
@@ -627,7 +624,7 @@ func recordedStep(ctx context.Context, event historyEvent, payload stepEvent, re
 		return recordedChildStep(payload)
 	}
 	if kind == "ExternalSignalRequested" {
-		return recordedExternalSignal(event, reader.codec.DecodeOptions)
+		return recordedExternalSignal(ctx, event, reader)
 	}
 	if strings.HasPrefix(kind, "ServiceCall") {
 		return recordedServiceCall(ctx, event, reader)

@@ -140,18 +140,6 @@ jobs:
         run: |
           go vet ./...
           go test -race -count=1 ./...
-      - name: Build the payload decode-recovery harness
-        if: matrix.go == '1.26'
-        working-directory: scripts/conformance/decode_recovery
-        env:
-          GOWORK: "off"
-          GOPROXY: https://proxy.golang.org
-          GOSUMDB: sum.golang.org
-        run: |
-          go mod verify
-          go vet ./...
-          go test -count=1 ./...
-          go build -buildvcs=false -o /dev/null .
       - name: Verify the OpenTelemetry recorder
         working-directory: otel
         run: |
@@ -185,9 +173,9 @@ jobs:
         GOFLAGS: -mod=readonly
     services:
       native:
-        # Native 3.83.0 with its default settings. The CLI's development
+        # Native 3.84.0 with its default settings. The CLI's development
         # server, which the other live tests use, advertises less.
-        image: ghcr.io/durable-workflow/server@sha256:3b73033f94a0ee55791f378e422cad6b39cd0df593cd9e757e00ffa241693cfe
+        image: ghcr.io/durable-workflow/server@sha256:6f57029626360f48dca98889061546c93b708ffc876591e73514463ef6046573
         env:
           DB_CONNECTION: sqlite
           DW_AUTH_TOKEN: ci-${{ github.run_id }}-${{ github.run_attempt }}

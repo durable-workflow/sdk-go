@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"regexp"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -14,23 +13,19 @@ import (
 )
 
 var (
-	memoKeyPattern            = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,64}$`)
-	searchAttributeKeyPattern = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,64}$`)
-	integerKeyPattern         = regexp.MustCompile(`^-?[0-9]+$`)
+	memoKeyPattern    = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,64}$`)
+	integerKeyPattern = regexp.MustCompile(`^-?[0-9]+$`)
 )
 
-// maxMetadataKeys is the Server's limit on memo keys and search attributes
-// per run, which also bounds one upsert.
+// maxMetadataKeys is the Server's limit on memo keys per run, which also
+// bounds one upsert.
 const maxMetadataKeys = 100
 
 // The Server's fixed limits on one memo value and on all of an upsert's
-// values, as Avro bytes, and on search attribute strings and list
-// items, in characters.
+// values, as Avro bytes.
 const (
-	maxMemoValueBytes  = 10_240
-	maxMemoTotalBytes  = 65_536
-	maxAttributeString = 2048
-	maxAttributeItem   = 255
+	maxMemoValueBytes = 10_240
+	maxMemoTotalBytes = 65_536
 )
 
 // UpsertMemo sets or removes entries of the run's memo. A nil value removes
@@ -117,27 +112,24 @@ func (update SearchAttributeUpdate) Type() SearchAttributeType { return update.k
 // SearchAttributeString sets key to a full-text string value. The Server keeps
 // it as it is, also an empty one. RemoveSearchAttribute removes the key.
 func SearchAttributeString(key, value string) SearchAttributeUpdate {
-	value = fitText(value, maxAttributeString)
-	return SearchAttributeUpdate{key: key, kind: SearchAttributeTypeString, value: value, err: validText(key, value, maxAttributeString)}
+	return SearchAttributeUpdate{key: key, kind: SearchAttributeTypeString, value: value, err: validText(key, value)}
 }
 
 // SearchAttributeKeyword sets key to an exact-match keyword. The Server keeps
 // it as it is, also an empty one. RemoveSearchAttribute removes the key.
 func SearchAttributeKeyword(key, value string) SearchAttributeUpdate {
-	value = fitText(value, maxAttributeItem)
-	return SearchAttributeUpdate{key: key, kind: SearchAttributeTypeKeyword, value: value, err: validText(key, value, maxAttributeString)}
+	return SearchAttributeUpdate{key: key, kind: SearchAttributeTypeKeyword, value: value, err: validText(key, value)}
 }
 
-// SearchAttributeKeywordList sets key to a list of keywords, which a list
-// query matches by membership.
+// SearchAttributeKeywordList sets key to a list of keywords, which a list query
+// matches by membership.
 func SearchAttributeKeywordList(key string, values ...string) SearchAttributeUpdate {
 	list := make([]any, len(values))
 	var err error
 	for i, value := range values {
-		value = fitText(value, maxAttributeItem)
 		list[i] = value
 		if err == nil {
-			err = validText(key, value, maxAttributeItem)
+			err = validText(key, value)
 		}
 	}
 	return SearchAttributeUpdate{key: key, kind: SearchAttributeTypeKeywordList, value: list, err: err}
@@ -180,23 +172,10 @@ func RemoveSearchAttribute(key string) SearchAttributeUpdate {
 	return SearchAttributeUpdate{key: key, removal: true}
 }
 
-// fitText returns value as it was given. If it's over the Server's limit in
-// bytes, it returns it without the characters at its ends that Servers before
-// 3.77.0 trimmed.
-func fitText(value string, limit int) string {
-	if len(value) > limit {
-		return strings.Trim(value, " \t\n\r\x00\x0b")
-	}
-	return value
-}
-
-// validText checks a string the way the Server does, which counts spaces too.
-func validText(key, value string, limit int) error {
+// validText checks what JSON can't carry. Everything else is the Server's to check.
+func validText(key, value string) error {
 	if !utf8.ValidString(value) {
 		return fmt.Errorf("search attribute %q must be valid UTF-8", key)
-	}
-	if utf8.RuneCountInString(value) > limit {
-		return fmt.Errorf("search attribute %q must be up to %d characters", key, limit)
 	}
 	return nil
 }
@@ -220,27 +199,16 @@ func avroSize(value avro.Value) (int, error) {
 // "search_attribute_value_mismatch" or "search_attribute_type_mismatch"
 // when the workflow authors a different change at that point.
 //
-// Keys are 1 to 64 letters, digits, ".", "_", ":" and "-", and not an
-// integer, and each key appears once. A string or keyword is at most 2,048
-// characters and a list item at most 255, after trimming, and the
-// constructors record an error for a longer value that UpsertSearchAttributes
-// returns. A run holds at most 100 attributes and 65,536 bytes of them, and
-// the Server refuses values that its registered attribute types or its
-// configured byte limits don't accept.
+// The Server takes keys of 1 to 64 letters, digits and "_" that begin with a
+// letter, strings of up to 2,048 bytes, keywords and list items of up to 255,
+// and 100 attributes with 65,536 bytes for each run. If it refuses one, the
+// run waits, names the attribute and the reason under task_attention, and goes
+// on with corrected code.
 func UpsertSearchAttributes(ctx Context, updates ...SearchAttributeUpdate) error {
 	defer workflowcontext.Pause(ctx.state())()
-	if len(updates) == 0 {
-		return errors.New("search attribute upsert requires at least one update")
-	}
-	if len(updates) > maxMetadataKeys {
-		return fmt.Errorf("search attribute upsert names %d keys, more than the %d a run holds", len(updates), maxMetadataKeys)
-	}
 	attributes := make(map[string]any, len(updates))
 	types := make(map[string]string, len(updates))
 	for _, update := range updates {
-		if !searchAttributeKeyPattern.MatchString(update.key) || integerKeyPattern.MatchString(update.key) {
-			return fmt.Errorf("search attribute key %q must be 1 to 64 letters, digits, \".\", \"_\", \":\" or \"-\", and not an integer", update.key)
-		}
 		if update.kind == "" && !update.removal {
 			return fmt.Errorf("search attribute %q needs a typed update", update.key)
 		}

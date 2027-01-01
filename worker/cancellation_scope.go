@@ -105,7 +105,7 @@ type scopeEventPayload struct {
 	} `json:"descendant_members"`
 	Waits       json.RawMessage `json:"wait_members"`
 	Preparation string          `json:"preparation_history_event_id"`
-	// CleanupEnds is when the scope's cleanup time ends. Only a delivery always has it, and only from Server 3.79.0 on.
+	// CleanupEnds is when the scope's cleanup time ends. Only a delivery always has it.
 	CleanupEnds *time.Time `json:"cleanup_ends_at"`
 }
 
@@ -599,10 +599,6 @@ func (r *workflowReplay) openScope(parent string, authored *bool, source workflo
 		// would send the workflow down a path that its own task doesn't take.
 		return "", r.yield(nil)
 	}
-	if !opening && r.cancellation != nil && !r.canOpenAfterRequest() {
-		return "", scopeRefusal(workflow.CancellationScopeRunNotActive,
-			"the run's cancellation was requested, so no new cancellation scope can open")
-	}
 	if r.cursor < len(r.steps) {
 		return r.reopenScope(parent, source)
 	}
@@ -633,15 +629,6 @@ func (r *workflowReplay) reopenScope(parent string, source workflowcontext.Sourc
 	}
 	r.advanceReplayCursor()
 	return recorded.id, nil
-}
-
-// canOpenAfterRequest reports whether the claim should ask the Server for a
-// new scope although the run's cancellation was requested. The cleanup may
-// open one as well. A recorded step at this position shows that the scope was
-// refused before, as Servers before 3.77.0 did after the delivery.
-func (r *workflowReplay) canOpenAfterRequest() bool {
-	return r.cursor == len(r.steps) && !r.offline &&
-		r.cancellation.scopeRefused != r.nextSequence()
 }
 
 func (r *workflowReplay) requestScope(scopeID string, request workflowcontext.ScopeRequest, source workflowcontext.Source) error {
@@ -802,7 +789,7 @@ func (r *workflowReplay) raiseScope(step replayStep, scope string, source workfl
 // request of a scope enclosing the operation at sequence.
 func (r *workflowReplay) requestScopeDelivery(kind, scope string, sequence int, step *replayStep) error {
 	target := r.scopes.pending(scope, sequence, step)
-	if target == nil || step != nil && r.wentOn() {
+	if target == nil {
 		return nil
 	}
 	if step != nil && r.cursor == len(r.steps)-1 && r.observing && r.runOpen {

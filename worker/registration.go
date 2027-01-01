@@ -594,8 +594,7 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 	if responsesFlag.confirmed(response.ServerCapabilities.AvroJSON, response.Capabilities) {
 		httpClient.SetAvroJSONResponseToken(response.Token)
 	}
-	// An older receipt can omit the cadence. Start a heartbeat only when
-	// the registration supplies one within the supported range.
+	// Send heartbeats only at an interval within the supported range.
 	var heartbeatEvery time.Duration
 	if response.HeartbeatSeconds > 0 && response.HeartbeatSeconds <= 3600 {
 		heartbeatEvery = time.Duration(response.HeartbeatSeconds) * time.Second

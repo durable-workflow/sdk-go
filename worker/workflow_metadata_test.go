@@ -103,46 +103,6 @@ func metadataRegistry(t *testing.T, variant metadataVariant) *Registry {
 // workflow that changes an upsert fails replay with the Server's reason
 // (sdk-go#450).
 func TestReplayPublishedNativeMetadataUpserts(t *testing.T) {
-	for _, file := range []string{"native-3.71.0-metadata-upserts-export.json"} {
-		t.Run(file, func(t *testing.T) {
-			export, err := os.ReadFile("testdata/" + file)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := ReplayExport(t.Context(), metadataRegistry(t, metadataVariant{}), export); err != nil {
-				t.Fatalf("replay: %v", err)
-			}
-			// Native trims string values, so the trimmed spelling authors the
-			// same upsert.
-			if err := ReplayExport(t.Context(), metadataRegistry(t, metadataVariant{note: "first pass"}), export); err != nil {
-				t.Fatalf("replay with the trimmed note: %v", err)
-			}
-			for name, test := range map[string]struct {
-				variant metadataVariant
-				reason  string
-			}{
-				"changed memo":           {metadataVariant{stage: "archived"}, "memo_update_mismatch"},
-				"changed value":          {metadataVariant{attempts: workflow.SearchAttributeInt("Attempts", 2)}, "search_attribute_value_mismatch"},
-				"changed type":           {metadataVariant{attempts: workflow.SearchAttributeFloat("Attempts", 1)}, "search_attribute_type_mismatch"},
-				"removed key":            {metadataVariant{attempts: workflow.RemoveSearchAttribute("Attempts")}, "search_attribute_value_mismatch"},
-				"missing memo upsert":    {metadataVariant{skipMemo: true}, "recorded_command_mismatch"},
-				"memo instead of a wait": {metadataVariant{extraMemo: true}, "recorded_command_mismatch"},
-			} {
-				t.Run(name, func(t *testing.T) {
-					var mismatch *ShapeMismatch
-					err := ReplayExport(t.Context(), metadataRegistry(t, test.variant), export)
-					if !errors.As(err, &mismatch) || mismatch.Reason != test.reason {
-						t.Fatalf("replay = %v, want %s", err, test.reason)
-					}
-				})
-			}
-		})
-	}
-}
-
-// Server 3.77.1 records a text with its spaces. A worker that compared the
-// trimmed text refused its own upsert, and the run stood still.
-func TestReplayNativeSearchAttributesAsSent(t *testing.T) {
 	export, err := os.ReadFile("testdata/native-3.77.1-metadata-upserts-export.json")
 	if err != nil {
 		t.Fatal(err)
@@ -150,20 +110,33 @@ func TestReplayNativeSearchAttributesAsSent(t *testing.T) {
 	if err := ReplayExport(t.Context(), metadataRegistry(t, metadataVariant{}), export); err != nil {
 		t.Fatalf("replay: %v", err)
 	}
-	var mismatch *ShapeMismatch
-	err = ReplayExport(t.Context(), metadataRegistry(t, metadataVariant{note: "first pass"}), export)
-	if !errors.As(err, &mismatch) || mismatch.Reason != "search_attribute_value_mismatch" {
-		t.Fatalf("replay with the trimmed note = %v, want search_attribute_value_mismatch", err)
+	for name, test := range map[string]struct {
+		variant metadataVariant
+		reason  string
+	}{
+		"changed memo":           {metadataVariant{stage: "archived"}, "memo_update_mismatch"},
+		"changed value":          {metadataVariant{attempts: workflow.SearchAttributeInt("Attempts", 2)}, "search_attribute_value_mismatch"},
+		"changed type":           {metadataVariant{attempts: workflow.SearchAttributeFloat("Attempts", 1)}, "search_attribute_type_mismatch"},
+		"text without spaces":    {metadataVariant{note: "first pass"}, "search_attribute_value_mismatch"},
+		"removed key":            {metadataVariant{attempts: workflow.RemoveSearchAttribute("Attempts")}, "search_attribute_value_mismatch"},
+		"missing memo upsert":    {metadataVariant{skipMemo: true}, "recorded_command_mismatch"},
+		"memo instead of a wait": {metadataVariant{extraMemo: true}, "recorded_command_mismatch"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var mismatch *ShapeMismatch
+			err := ReplayExport(t.Context(), metadataRegistry(t, test.variant), export)
+			if !errors.As(err, &mismatch) || mismatch.Reason != test.reason {
+				t.Fatalf("replay = %v, want %s", err, test.reason)
+			}
+		})
 	}
 }
 
-// Before 3.77.0, the Server trimmed texts and recorded an empty one as a
-// removal, without a type. Both forms match what the workflow sent.
-func TestSearchAttributesMatchAsSentAndTrimmed(t *testing.T) {
+func TestSearchAttributesMatchAsSent(t *testing.T) {
 	for name, test := range map[string]struct {
-		authored    any
-		sent, older string
-		kind        string
+		authored      any
+		sent, trimmed string
+		kind          string
 	}{
 		"text":        {"  x  ", `"  x  "`, `"x"`, "string"},
 		"empty":       {"", `""`, `null`, "string"},
@@ -171,26 +144,19 @@ func TestSearchAttributesMatchAsSentAndTrimmed(t *testing.T) {
 		"list":        {[]any{"  a ", "b"}, `["  a ","b"]`, `["a","b"]`, "keyword_list"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			upsert := workflowcontext.MetadataUpsert{Attributes: map[string]any{"Key": test.authored}, Types: map[string]string{"Key": test.kind}}
-			for _, recorded := range []string{test.sent, test.older} {
-				types := map[string]string{"Key": test.kind}
-				if recorded == "null" {
-					types = map[string]string{}
-				}
-				step := &metadataStep{attributes: map[string]json.RawMessage{"Key": json.RawMessage(recorded)}, types: types}
-				if reason := compareSearchAttributes(upsert, step); reason != "" {
-					t.Errorf("recorded %s: %s", recorded, reason)
-				}
-				if recorded != "null" {
-					step.types["Key"] = "int"
-					if reason := compareSearchAttributes(upsert, step); reason != "search_attribute_type_mismatch" {
-						t.Errorf("recorded %s with another type: %q", recorded, reason)
-					}
-				}
+			compare := func(recorded, kind string) string {
+				return compareSearchAttributes(
+					workflowcontext.MetadataUpsert{Attributes: map[string]any{"Key": test.authored}, Types: map[string]string{"Key": test.kind}},
+					&metadataStep{attributes: map[string]json.RawMessage{"Key": json.RawMessage(recorded)}, types: map[string]string{"Key": kind}})
 			}
-			other := &metadataStep{attributes: map[string]json.RawMessage{"Key": json.RawMessage(`"other"`)}}
-			if reason := compareSearchAttributes(upsert, other); reason != "search_attribute_value_mismatch" {
-				t.Errorf("another value: %q", reason)
+			for want, got := range map[string]string{
+				"":                                compare(test.sent, test.kind),
+				"search_attribute_type_mismatch":  compare(test.sent, "int"),
+				"search_attribute_value_mismatch": compare(test.trimmed, test.kind),
+			} {
+				if got != want {
+					t.Errorf("reason = %q, want %q", got, want)
+				}
 			}
 		})
 	}
@@ -244,7 +210,7 @@ func TestReplayMetadataUpsertRegression(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ReplayExport(t.Context(), metadataRegistry(t, metadataVariant{}), export); err != nil {
+	if err := ReplayExport(t.Context(), metadataRegistry(t, metadataVariant{note: "first pass"}), export); err != nil {
 		t.Fatalf("replay the regression fixture: %v", err)
 	}
 }

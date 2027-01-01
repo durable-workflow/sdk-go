@@ -91,12 +91,6 @@ func TestReplayContinuationVerifiesTheRecordedSuccessor(t *testing.T) {
 			if protector != nil && (protector.inputOpened.Load() != 1 || protector.sealed.Load() != 0) {
 				t.Fatal("continuation did not open the recorded successor exactly once without sealing")
 			}
-			if err := ReplayExport(t.Context(), &registry, first); err == nil {
-				t.Fatal("single-export replay accepted a continuation")
-			}
-			if calls.Load() != test.calls {
-				t.Fatal("single-export replay invoked the workflow")
-			}
 		})
 	}
 }

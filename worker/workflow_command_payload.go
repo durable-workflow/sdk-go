@@ -124,7 +124,7 @@ func (r *Registration) storeWorkflowPayloads(ctx context.Context, claim *workflo
 			value.part += " of the command " + command.Type
 			size := len((*value.envelope).Blob)
 			_, err := r.payloadLimits.inline(ctx, value.part, size)
-			if inline || !r.storesValuesOf(command.Type) {
+			if inline {
 				if err != nil {
 					return err
 				}
@@ -149,16 +149,6 @@ func (r *Registration) workflowPayloadStore(claim *workflowClaim) payloadStore {
 		_, reference, err := r.http.UploadExternalPayload(ctx, capability, blob)
 		return reference, err
 	}}
-}
-
-// storesValuesOf reports whether the Server takes the arguments and the
-// result of this command by reference.
-func (r *Registration) storesValuesOf(command string) bool {
-	switch command {
-	case "complete_workflow", "complete_update", "record_side_effect", localActivityCommand, "schedule_activity":
-		return true
-	}
-	return r.payloadCodec.Protector != nil
 }
 
 func workflowCommandBoundaries(kind string) (arguments, result payload.Boundary) {

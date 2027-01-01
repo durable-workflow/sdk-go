@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"go.durable-workflow.com/sdk/internal/transport"
-	"go.durable-workflow.com/sdk/workflow"
 )
 
 // scopeClaimLimit bounds the scope protocol calls of one workflow task.
@@ -101,11 +100,6 @@ func (r *Registration) replayScopes(ctx context.Context, path string, claim *wor
 				scopeCalls++ // Settling always records something, so it ends by itself.
 			}
 			refreshed, err = r.callScopeRoute(ctx, path, claim, history, result.scopeIntent)
-			if cancel != nil && cancel.delivery == 0 && result.scopeIntent.route == "open" && scopeRunNotActive(err) {
-				// The workflow gets the refusal at this scope and goes on.
-				cancel.scopeRefused = result.scopeIntent.sequence
-				err = nil
-			}
 		}
 		if errors.Is(err, errScopeWaiting) || errors.Is(err, errPreparedWaiting) {
 			// The claim ends without commands, as at any open wait.
@@ -176,14 +170,6 @@ func (r *Registration) requestedCancellation(ctx context.Context, path string, c
 	return response.Cancellation, nil
 }
 
-// scopeRunNotActive reports the Server's refusal of a new scope in a run that
-// is being cancelled or is past its deadline.
-func scopeRunNotActive(err error) bool {
-	var refusal *transport.Error
-	return errors.As(err, &refusal) && refusal.StatusCode == http.StatusConflict &&
-		refusal.Code == workflow.CancellationScopeRunNotActive
-}
-
 // conditionEndedBefore reports a checkpoint that names a condition whose race,
 // group or time limit ended first.
 func conditionEndedBefore(err error) bool {
@@ -227,7 +213,7 @@ func (r *Registration) callScopeRoute(ctx context.Context, path string, claim *w
 			Span      int    `json:"sequence_span"`
 			Operation *int   `json:"operation_sequence"`
 			Members   int    `json:"operation_sequence_span"`
-			// AcceptsCleanupEnds asks a Server from 3.79.0 on to record when the cleanup time ends.
+			// AcceptsCleanupEnds asks the Server to record when the cleanup time ends.
 			AcceptsCleanupEnds bool `json:"accepts_cleanup_ends_at"`
 		}{
 			claim.workflowFence, intent.scopeID, intent.requestID, intent.boundary.Operation, intent.boundary.Kind, 1, nil, 1, true,

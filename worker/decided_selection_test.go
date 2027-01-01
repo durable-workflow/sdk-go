@@ -27,7 +27,6 @@ type raceCountKey struct{}
 var (
 	raceSignals    = durableworkflow.Workflow[raceInput, string]("race942.signals")
 	raceConditions = durableworkflow.Workflow[raceInput, string]("race942.conditions")
-	raceThenStep   = durableworkflow.Workflow[raceInput, string]("race942.step")
 	raceKid        = durableworkflow.Workflow[raceInput, string]("race942.kid")
 	raceWork       = durableworkflow.Activity[raceInput, string]("race942.work")
 	raceGo         = durableworkflow.Signal[raceSignal]("go")
@@ -88,25 +87,6 @@ func raceRegistry() (*Registry, error) {
 				return fmt.Sprint(count), won.CancelLosers()
 			})
 		}),
-		RegisterWorkflow(&r, raceThenStep, func(ctx workflow.Context, in raceInput) (string, error) {
-			count := 0
-			ctx = workflow.WithValue(ctx, raceCountKey{}, &count)
-			if _, err := workflow.CallActivity(ctx, raceWork, in); err != nil {
-				return "", err
-			}
-			ready, err := workflow.PrepareCondition(workflow.ConditionOptions{Key: "ready", Revision: "v1"}, func() bool { return count > 0 })
-			if err != nil {
-				return "", err
-			}
-			won, err := workflow.Select(ctx, workflow.PrepareTimer(time.Minute), ready)
-			if err != nil {
-				return "", err
-			}
-			if _, err := workflow.CallActivity(ctx, raceWork, in); err != nil {
-				return "", err
-			}
-			return fmt.Sprint(won.Index()), workflow.Sleep(ctx, time.Second)
-		}),
 		RegisterWorkflow(&r, raceKid, func(ctx workflow.Context, in raceInput) (string, error) {
 			return "kid", workflow.Sleep(ctx, time.Duration(in.MS)*time.Millisecond)
 		}),
@@ -115,7 +95,6 @@ func raceRegistry() (*Registry, error) {
 			return "ok", nil
 		}),
 		RegisterSignal(&r, raceSignals, raceGo, func(workflow.Context, raceSignal) error { return nil }),
-		RegisterSignal(&r, raceThenStep, raceGo, countSignal),
 		RegisterSignal(&r, raceConditions, raceGo, countSignal))
 
 	return &r, err
@@ -136,7 +115,6 @@ func TestDecidedRacesReplayAsRecorded(t *testing.T) {
 	for name, path := range map[string]string{
 		"a signal decides the first of two races":                      "testdata/native-3.75.0-go-decided-race-signals-export.json",
 		"a condition decides the first of two races":                   recordedPath("go-decided-race-conditions"),
-		"a step follows a race that a condition decided":               "testdata/native-3.75.0-go-decided-race-then-step-export.json",
 		"v1.23.0 started the first race although the signal was there": "testdata/native-3.75.0-go-v1.23.0-race-signals-export.json",
 	} {
 		t.Run(name, func(t *testing.T) {

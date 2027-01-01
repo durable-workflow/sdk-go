@@ -75,7 +75,7 @@ func (runtime *forgetfulRuntime) ServeHTTP(w http.ResponseWriter, request *http.
 		if runtime.known {
 			answer(200, `{"recorded":true}`)
 		} else {
-			answer(409, `{"reason":"worker_not_registered","message":"worker_not_registered"}`) // As Servers since 3.76.0 answer.
+			answer(409, `{"reason":"worker_not_registered","message":"worker_not_registered"}`)
 		}
 	case path == "/cluster/info":
 		answer(200, clusterInfo)
@@ -98,7 +98,7 @@ func (runtime *forgetfulRuntime) ServeHTTP(w http.ResponseWriter, request *http.
 		answer(200, `{"task_id":"task-1","activity_attempt_id":"attempt-1","attempt_id":"attempt-1","outcome":"completed","recorded":true}`)
 	case path == "/worker/query-tasks/poll" && (runtime.staleQueries || !runtime.known):
 		runtime.staleQueryPolls++
-		answer(200, `{"task":null,"poll_status":"stale_worker_registration"}`) // As Servers before 3.76.0 answer.
+		answer(200, `{"task":null,"poll_status":"stale_worker_registration"}`) // A poll for queries says it this way.
 	case strings.HasSuffix(path, "/poll") && !runtime.known:
 		answer(409, `{"reason":"worker_not_registered","message":"worker_not_registered"}`)
 	case strings.HasSuffix(path, "/poll") && runtime.offer:

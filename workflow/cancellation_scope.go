@@ -20,20 +20,16 @@ const (
 	// CancellationScopeInvalidRequest: the scope cancellation options are
 	// out of range.
 	CancellationScopeInvalidRequest = "invalid_scope_cancellation_request"
-	// CancellationScopeRunNotActive: the time of the run's cleanup is over,
-	// so no new scope can open. Servers before 3.77.0 refused every new scope
-	// once the run's cancellation was delivered.
-	CancellationScopeRunNotActive = "cancellation_scope_run_not_active"
 )
 
 // CancellationScopeError reports a scope operation that the worker refused
 // before it reached the Server. Nothing is recorded in history. Reason is one
 // of the CancellationScope* constants.
 //
-// Workflow code gets it only for CancellationScopeInvalidRequest and
-// CancellationScopeRunNotActive. For the other reasons this worker can't run
-// the step: the workflow task fails with the error, the worker logs it, and the
-// Server retries the task, so another worker can go on with the run.
+// Workflow code gets it only for CancellationScopeInvalidRequest. For the other
+// reasons this worker can't run the step: the workflow task fails with the
+// error, the worker logs it, and the Server retries the task, so another worker
+// can go on with the run.
 type CancellationScopeError struct {
 	Reason  string
 	Message string

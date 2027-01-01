@@ -6,6 +6,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- **Support for Servers before 3.84.0.** The worker says so when it starts. With it go the checks for runs that began on
+  a Server before 3.77.1.
+- **`workflow.CancellationScopeRunNotActive`.** Nothing returns it any more. The Server refuses a new cancellation scope
+  only when the time for the run's cleanup or the run's own time is over, and then it closes the run by itself.
+  Workflow code needs nothing instead.
+
+### Changed
+
+- **Arguments of child workflows, of `ContinueAsNew` and of signals to other workflows can be larger than the Server's
+  limit of one payload** if the namespace has external payload storage. The worker stores them there, like results. Before,
+  the workflow task failed on every try
+  ([server#2341](https://github.com/durable-workflow/server/issues/2341)).
+- **`worker.ReplayExport` compares only the type of a failed run's failure**, as the other SDKs do. Its message, its details
+  and whether it can be retried may differ.
+- **`worker.ReplayExport` replays a run that continued as new.** It checks that the workflow still does. To compare what the
+  next run got, use `worker.ReplayContinuation`.
+- **The Server alone checks search attributes.** The SDK sends keys and values as they are, also with the spaces around a
+  text. If the Server refuses one, the run waits, names the attribute and the reason under `task_attention`, and goes on
+  with corrected code. Some mistakes used to end the run with an error of the SDK, and others didn't.
+- `StartDevServer` runs CLI 2.50.0 with Server 3.84.0 (was CLI 2.49.0 with Server 3.83.0).
+
+### Fixed
+
+- **A new `AwaitCondition` in an old run is a mismatch, also if the condition already holds.** Replay skipped such a wait
+  if history didn't have it, so the changed workflow went on without a word. Put a new wait behind `workflow.Patched`.
+
 ## [1.34.0] - 2026-12-31
 
 ### Removed

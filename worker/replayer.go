@@ -14,7 +14,6 @@ import (
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	"go.durable-workflow.com/sdk/payload"
-	"go.durable-workflow.com/sdk/worker/internal/failure"
 )
 
 type exportedHistoryEvent struct {
@@ -275,7 +274,7 @@ func replayDecodedExport(ctx context.Context, registry *Registry, options []Repl
 	}
 	var outputBlob string
 	var recordedOutput avro.Value
-	var recordedFailure *failure.Application
+	var recordedFailure string
 	var recordedCancellation *cancellationReplay
 	var timeoutCleanup string
 	execution, cancel := replayExecutionContext(ctx)
@@ -316,7 +315,7 @@ func replayDecodedExport(ctx context.Context, registry *Registry, options []Repl
 	case bundle.Workflow.Status == "completed" && terminal.Type == "WorkflowCompleted":
 		outputBlob, recordedOutput, err = readExportCompletion(execution, terminal, bundle.Payloads.Output, reader)
 	case bundle.Workflow.Status == "failed" && terminal.Type == "WorkflowFailed":
-		recordedFailure, err = readExportFailure(terminal, bundle.Payloads.Output, reader)
+		recordedFailure, err = readExportFailure(terminal)
 	case bundle.Workflow.Status == "cancelled" && terminal.Type == "WorkflowCancelled":
 		recordedCancellation, err = readCancellationReplay(bundle, history, terminal.historyEvent)
 		var closed cancelledByServer
@@ -324,6 +323,8 @@ func replayDecodedExport(ctx context.Context, registry *Registry, options []Repl
 			history, serverClosed = closed.before(history), true
 			recordedCancellation, err = readCancellationHistory(history, bundle.Workflow.RunID)
 		}
+	case terminal.Type == "WorkflowContinuedAsNew":
+		// The event doesn't hold what the next run got. ReplayContinuation compares it.
 	default:
 		return errors.New("workflow history export has an unsupported run outcome")
 	}
@@ -372,6 +373,7 @@ func replayDecodedExport(ctx context.Context, registry *Registry, options []Repl
 	}
 	replayed, _ := runWorkflowReplay(execution, history, startedAt, input, handler, replayOptions{
 		offline:        true,
+		decided:        !serverClosed && recordedCancellation == nil,
 		updateHandlers: declaration.UpdateHandlers[bundle.Workflow.Type],
 		signalHandlers: declaration.SignalHandlers[bundle.Workflow.Type],
 		reader:         reader,
@@ -393,8 +395,8 @@ func replayDecodedExport(ctx context.Context, registry *Registry, options []Repl
 	if recordedCancellation != nil {
 		return matchCancelledReplay(replayed, recordedCancellation, bundle.Workflow.Last, source)
 	}
-	if recordedFailure != nil {
-		return matchExportFailure(replayed, recordedFailure, bundle.Workflow.Last, source, reader.codec.DecodeOptions)
+	if recordedFailure != "" {
+		return matchExportFailure(replayed, recordedFailure, bundle.Workflow.Last, source)
 	}
 	if replayed.err != nil {
 		return replayed.err
@@ -402,15 +404,19 @@ func replayDecodedExport(ctx context.Context, registry *Registry, options []Repl
 	if continuation != nil {
 		return continuation.match(replayed.command, bundle.Workflow.Last, source, reader.codec.DecodeOptions)
 	}
+	ended := "complete_workflow"
+	if terminal.Type == "WorkflowContinuedAsNew" {
+		ended = "continue_as_new"
+	}
 	if replayed.command == nil {
-		return shapeMismatch(bundle.Workflow.Last, "complete_workflow", "workflow completion",
+		return shapeMismatch(bundle.Workflow.Last, ended, "workflow completion",
 			"recorded_command_mismatch", "workflow suspended before replaying its completion", source)
 	}
-	if replayed.command.Type != "complete_workflow" {
-		return shapeMismatch(bundle.Workflow.Last, replayed.command.Type, "complete_workflow",
+	if replayed.command.Type != ended {
+		return shapeMismatch(bundle.Workflow.Last, replayed.command.Type, ended,
 			"recorded_command_mismatch", "workflow emitted a new command before its recorded completion", replayed.command.source)
 	}
-	if replayed.command.Result.Blob != outputBlob {
+	if ended == "complete_workflow" && replayed.command.Result.Blob != outputBlob {
 		// Writers can encode equivalent Avro maps in different key orders.
 		output, err := reader.codec.DecodeOptions.DecodeBlob(replayed.command.Result.Blob)
 		if err != nil {
@@ -449,38 +455,22 @@ func readExportCompletion(ctx context.Context, terminal exportedHistoryEvent, ou
 	return blob, value, err
 }
 
-func readExportFailure(terminal exportedHistoryEvent, output exportedPayload, reader replayPayloadReader) (*failure.Application, error) {
+func readExportFailure(terminal exportedHistoryEvent) (string, error) {
 	var event struct {
-		Type         string `json:"exception_type"`
-		Message      string `json:"message"`
-		NonRetryable *bool  `json:"non_retryable"`
-		Exception    struct {
-			Details *failure.Details `json:"details"`
-		} `json:"exception"`
+		Type string `json:"exception_type"`
 	}
 	if err := json.Unmarshal(terminal.Payload, &event); err != nil {
-		return nil, err
+		return "", err
 	}
-	if output.Available || output.Codec != "" || (len(output.Data) != 0 && string(output.Data) != "null") ||
-		event.Type == "" || event.Message == "" || event.NonRetryable == nil {
-		return nil, errors.New("workflow history export is missing a consistent classified failure")
+	if event.Type == "" {
+		return "", errors.New("workflow history export is missing the type of its failure")
 	}
-	details := event.Exception.Details
-	if details != nil {
-		if reader.codec.Protector != nil && !reader.codec.AllowPlainRead {
-			return nil, unsupportedFailureDetails()
-		}
-		if details.Codec != "avro" {
-			return nil, errors.New("workflow failure details require the Avro codec")
-		}
-		if _, err := reader.codec.DecodeOptions.DecodeBlob(details.Blob); err != nil {
-			return nil, err
-		}
-	}
-	return &failure.Application{Type: event.Type, Message: event.Message, NonRetryable: *event.NonRetryable, Details: details}, nil
+	return event.Type, nil
 }
 
-func matchExportFailure(replayed replayResult, recorded *failure.Application, sequence int, source workflowcontext.Source, decode avro.DecodeOptions) error {
+// matchExportFailure compares the failure's type. Its message and its details
+// can hold an ID or a number, or be written better by now.
+func matchExportFailure(replayed replayResult, recorded string, sequence int, source workflowcontext.Source) error {
 	if replayed.err != nil && !replayed.workflowReturnedError {
 		return replayed.err
 	}
@@ -488,25 +478,11 @@ func matchExportFailure(replayed replayResult, recorded *failure.Application, se
 		return shapeMismatch(sequence, "workflow failure", "different workflow outcome", "recorded_command_mismatch",
 			"workflow did not return an error at its recorded outcome", source)
 	}
-	actual := workflowRunFailure(replayed.err)
-	if actual.Type != recorded.Type || actual.Message != recorded.Message || actual.NonRetryable != recorded.NonRetryable ||
-		!sameFailureDetails(actual.Details, recorded.Details, decode) {
-		return shapeMismatch(sequence, "workflow failure", "workflow failure", "recorded_command_detail_mismatch",
+	if actual := workflowRunFailure(replayed.err); actual.Type != recorded {
+		return shapeMismatch(sequence, "workflow failure "+actual.Type, "workflow failure "+recorded, "recorded_command_detail_mismatch",
 			"workflow failure differs from its recorded outcome", source)
 	}
 	return nil
-}
-
-func sameFailureDetails(left, right *failure.Details, decode avro.DecodeOptions) bool {
-	if left == nil || right == nil {
-		return left == right
-	}
-	if left.Blob == right.Blob {
-		return true
-	}
-	first, firstErr := decode.DecodeBlob(left.Blob)
-	second, secondErr := decode.DecodeBlob(right.Blob)
-	return firstErr == nil && secondErr == nil && first.Equal(second)
 }
 
 func replayExecutionContext(ctx context.Context) (context.Context, context.CancelFunc) {
