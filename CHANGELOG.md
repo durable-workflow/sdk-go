@@ -6,14 +6,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-
-- **An update is answered before the next attempt of a local activity.** An update could arrive while a local activity in a group
-  or a scope waited for its next attempt. Its handler ran, but the worker asked for the attempt without sending the answer. The
-  caller got it after the attempt at the earliest. If the attempt wasn't due yet, the Server refused the workflow task, and the
-  caller and the run waited until the task's lease had ended. Now the answer goes out first.
-  - If the handler cancels the scope, the next attempt doesn't start any more.
-
 ## [1.39.0] - 2027-01-02
 
 ### Changed
@@ -51,6 +43,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A local activity that exceeds its time limit no longer stops the others in its group.** The Server ends the attempt at the
+  limit by itself. If it came before the worker's next question, which is usual, the worker took the whole workflow task as lost
+  and stopped the other local activities of the `Parallel` call halfway. They ran a second time when the task's lease had ended,
+  and one with `MaxAttempts: 1` counted as failed, although nothing was wrong with it. Now they run to their end.
+- **An update is answered before the next attempt of a local activity.** An update could arrive while a local activity in a group
+  or a scope waited for its next attempt. Its handler ran, but the worker asked for the attempt without sending the answer. The
+  caller got it after the attempt at the earliest. If the attempt wasn't due yet, the Server refused the workflow task, and the
+  caller and the run waited until the task's lease had ended. Now the answer goes out first.
+  - If the handler cancels the scope, the next attempt doesn't start any more.
 - **A run no longer stands still if it's cancelled beside a failed child workflow.** A child had already failed a `Parallel` call,
   and a local activity in it was still running when the run was cancelled. The Server stopped the activity, and after that every
   workflow task failed with "activity stop does not match the pending attempt". Now the workflow gets the child's failure, and

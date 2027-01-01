@@ -235,6 +235,10 @@ type preparedServer struct {
 	live int
 	// limit refuses a larger outcome with 413.
 	limit int
+	// ended is an attempt that history says has ended.
+	ended string
+	// taken refuses every request but an ended attempt's: another worker has the task.
+	taken bool
 }
 
 func (server *preparedServer) ServeHTTP(w http.ResponseWriter, request *http.Request) {
@@ -255,6 +259,18 @@ func (server *preparedServer) ServeHTTP(w http.ResponseWriter, request *http.Req
 		server.busy[kind]--
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_, _ = io.WriteString(w, `{"reason":"backend_unavailable"}`)
+		return
+	}
+	refusal := ""
+	if server.taken && path != "/local-activities/prepare" {
+		refusal = "workflow_claim_mismatch"
+	}
+	if server.ended != "" && strings.Contains(path, "/"+server.ended+"/") {
+		refusal = attemptAlreadyEnded
+	}
+	if refusal != "" {
+		w.WriteHeader(http.StatusConflict)
+		_, _ = fmt.Fprintf(w, `{"reason":%q}`, refusal)
 		return
 	}
 	switch {
@@ -460,6 +476,48 @@ func TestPreparedLocalGroupRecordsNonRetryableFailuresBeforeRetries(t *testing.T
 	if !slices.Equal(outcomes, []string{"attempt-2", "attempt-1"}) || server.reports["attempt-2"]["non_retryable"] != true {
 		t.Fatalf("outcomes = %v, reports = %v", outcomes, server.reports)
 	}
+}
+
+// The Server can end an attempt at its time limit before the worker asks.
+func TestPreparedLocalAttemptEndedByTheServerLeavesTheOthers(t *testing.T) {
+	for name, returns := range map[string]bool{"while it runs": false, "before its outcome arrives": true} {
+		for _, taken := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, task taken %t", name, taken), func(t *testing.T) {
+				server := &preparedServer{ended: "attempt-1", taken: taken}
+				err := runPreparedAttempts(t, server, func(ctx context.Context, in localInput) (string, error) {
+					if in.Order == "limited" && returns {
+						return "late", nil
+					}
+					if in.Order == "limited" {
+						<-ctx.Done()
+						return "", ctx.Err()
+					}
+					select {
+					case <-ctx.Done():
+						return "", ctx.Err()
+					case <-time.After(100 * time.Millisecond):
+						return "done", nil
+					}
+				}, preparedTestCall(t, 1, "limited", ""), preparedTestCall(t, 2, "other", ""))
+				if taken != errors.Is(err, errLocalClaimLost) || !taken && err != nil {
+					t.Fatalf("err = %v", err)
+				}
+				if report := server.reports["attempt-2"]; !taken && (report["outcome"] != "completed" || server.calls("/history") != 1) {
+					t.Fatalf("the other one reported %v, requests = %v", report, server.requests)
+				}
+			})
+		}
+	}
+	t.Run("alone, task taken", func(t *testing.T) {
+		server := &preparedServer{ended: "attempt-1", taken: true}
+		err := runPreparedAttempts(t, server, func(ctx context.Context, _ localInput) (string, error) {
+			<-ctx.Done()
+			return "", ctx.Err()
+		}, preparedTestCall(t, 1, "limited", ""))
+		if !errors.Is(err, errLocalClaimLost) {
+			t.Fatalf("err = %v", err)
+		}
+	})
 }
 
 func TestPreparedLocalRecoveryWaitsForTheLostAttemptsLease(t *testing.T) {
