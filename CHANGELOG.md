@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.38.0] - 2027-01-01
+
 ### Changed
 
 - **The cancellation of a scope also arrives at an abandoned activity that had just finished.** If an activity with
