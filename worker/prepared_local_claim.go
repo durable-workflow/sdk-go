@@ -185,7 +185,12 @@ func (r *Registration) refreshPrepared(ctx context.Context, path string, claim *
 	if token == "" {
 		token = "MA=="
 	}
-	return r.refreshCancellationHistory(ctx, path, claim, history, token)
+	refreshed, err := r.refreshCancellationHistory(ctx, path, claim, history, token)
+	var refusal *transport.Error
+	if errors.As(err, &refusal) && refusal.StatusCode == http.StatusConflict {
+		return workflowHistoryPage{}, errors.Join(errLocalClaimLost, err)
+	}
+	return refreshed, err
 }
 
 // recoverLocal records the end of an attempt that a lost claim left
@@ -370,7 +375,8 @@ func (r *Registration) startPreparedCallback(parent context.Context, claim *work
 	ctx = withActivityLogger(ctx, r.logger, activity)
 	ctx = context.WithValue(ctx, activityInfoKey{}, info.ActivityInfo)
 	beats := &preparedHeartbeats{
-		r: r, route: attempt.route, fence: claim.workflowFence, attempt: attempt, signals: signals, maxBytes: r.payloadLimits.payload(),
+		r: r, route: attempt.route, fence: claim.workflowFence, attempt: attempt, closed: ctx.Done(), signals: signals,
+		maxBytes: r.payloadLimits.payload(),
 	}
 	ctx = context.WithValue(ctx, activityHeartbeatKey{}, activityHeartbeats{activity: ctx, prepared: beats, maxBytes: r.payloadLimits.payload()})
 	go func() {
@@ -386,6 +392,7 @@ type preparedHeartbeats struct {
 	route    string
 	fence    workflowFence
 	attempt  *preparedAttempt
+	closed   <-chan struct{}
 	signals  chan<- preparedSignal
 	maxBytes int
 }
@@ -410,6 +417,7 @@ func (beats *preparedHeartbeats) record(ctx context.Context, progress ActivityPr
 	}
 	select {
 	case beats.signals <- preparedSignal{attempt: beats.attempt, reply: reply, err: err}:
+	case <-beats.closed: // Nobody listens any more, also if ctx isn't the attempt's own.
 	case <-ctx.Done():
 	}
 	if err != nil {
@@ -510,9 +518,22 @@ func (s *preparedSupervisor) observe(attempt *preparedAttempt, reply preparedCon
 			attempt.cancel(errors.New("local activity exceeded its timeout"))
 			attempt.state, attempt.report = attemptReturned, map[string]any{"outcome": "timed_out"}
 		}
+	case reply.Reason == attemptAlreadyEnded:
+		s.endedByTheServer(attempt)
 	default:
 		s.err = errors.Join(errLocalClaimLost, fmt.Errorf("local activity attempt stopped: %s", reply.Reason))
 	}
+}
+
+// attemptAlreadyEnded refuses a request for an attempt that isn't running.
+const attemptAlreadyEnded = "stale_activity_attempt"
+
+// endedByTheServer settles an attempt whose end history has already, for
+// example its time limit. The others go on. If the claim is lost, too, the
+// next answer for them or for the history says so.
+func (s *preparedSupervisor) endedByTheServer(attempt *preparedAttempt) {
+	attempt.cancel(errLocalAttemptClosed)
+	attempt.state = attemptSettled
 }
 
 func (s *preparedSupervisor) stopWhenReturned(attempt *preparedAttempt) {
@@ -624,6 +645,10 @@ func (s *preparedSupervisor) recordOutcome(attempt *preparedAttempt) {
 		attempt.report = localReport(s.r.logger, nil, activityResultTooLarge(&workflowPayloadTooLarge{
 			part: "the activity's result", bytes: size, limit: s.r.payloadLimits.payload(),
 		}), s.r.payloadCodec.DecodeOptions)
+		return
+	}
+	if errors.As(err, &refusal) && refusal.Code == attemptAlreadyEnded {
+		s.endedByTheServer(attempt)
 		return
 	}
 	if err != nil {
