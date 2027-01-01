@@ -120,11 +120,6 @@ func TestClaimedWorkflowUpdateFailureOutcomes(t *testing.T) {
 			handler: wrap(func(workflow.Context, input) (string, error) { return "", errors.New(private) })},
 		{name: "durable operation", class: "GoUpdateHandlerFailure", message: "Go update handler failed",
 			handler: wrap(func(ctx workflow.Context, _ input) (string, error) { return "", workflow.Sleep(ctx, time.Second) })},
-		{name: "hidden mistake", class: "GoUpdateHandlerFailure", message: "Go update handler failed",
-			handler: wrap(func(ctx workflow.Context, _ input) (string, error) {
-				_ = workflow.Sleep(ctx, time.Second)
-				return "done", nil
-			})},
 		{name: "payload size", class: "UpdateResultTooLarge", reason: "UpdateResultTooLarge", limit: 4,
 			message: "the update's result is 36 bytes and exceeds the Server's limit of 4 bytes",
 			handler: wrap(func(workflow.Context, input) (string, error) { return "longer result", nil })},
@@ -170,6 +165,31 @@ func TestClaimedWorkflowUpdateFailureOutcomes(t *testing.T) {
 				t.Fatal("failed update lost its non-retryable classification")
 			}
 		})
+	}
+}
+
+// The author of the handler decides what the caller gets.
+func TestAnUpdateHandlerCanHandleTheErrorOfAMistake(t *testing.T) {
+	claim := newWorkflowClaimFixture(t)
+	history := append(claim.Events,
+		timerEvent(3, "TimerScheduled", 1, "timer-1", 1, claim.Clock.Start),
+		updateAdmissionFixture(t, struct{ Value int64 }{Value: 300}),
+		historyEvent{Sequence: 5, Kind: "UpdateApplied", Payload: json.RawMessage(`{"update_id":"update-1"}`)})
+	flow := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (string, error) {
+		return "", workflow.Sleep(ctx, time.Second)
+	})
+	update := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ struct{ Value int64 }) (string, error) {
+		if err := workflow.Sleep(ctx, time.Second); err == nil {
+			return "slept", nil
+		}
+		return "went on", nil
+	})
+	r, abandoned := runWorkflowReplay(t.Context(), history, claim.Clock.Start, workflowUpdateTestInput(t), flow, replayOptions{
+		runID: "run-1", updateHandlers: map[string]registeredHandler[workflow.Context]{"record": update},
+	})
+	if abandoned || r.err != nil || len(r.prefix) != 1 || r.prefix[0].Type != "complete_update" ||
+		r.prefix[0].Result.Blob != encodeHistoryValue(t, "went on") {
+		t.Fatalf("the update was answered with %+v, error %v", r.prefix, r.err)
 	}
 }
 

@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - This is only about mistakes in the code: names, options, limits of a call, futures that can't be combined. A failed step, a
     cancellation and a time limit stay errors that the workflow can handle.
   - A signal handler gets the error, and the workflow task fails once the handler returns, also if it hid the error. In an
-    update handler, only that update fails, also if the handler hid the error.
+    update handler it stays an ordinary error: the update fails only if the handler returns it.
   - With a payload protector, the report to the Server leaves the value out. It's in the worker's log.
 - **The Prepare functions return only the future.** `PrepareActivity`, `PrepareActivityWithOptions`, `PrepareChildWorkflow`,
   `PrepareChildWorkflowWithOptions`, `PrepareSignal`, `PrepareCondition`, `PrepareChildGroup` and `PrepareServiceOperation`

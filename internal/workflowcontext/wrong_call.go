@@ -100,8 +100,9 @@ func WithRefusal(ctx Context, refuse func(error) error) Context {
 }
 
 // Refuse fails the workflow task, whatever the workflow does with the error:
-// err is a mistake in its code, so the run waits for corrected code. So does a
-// signal handler, once it returns. An update handler only fails its update.
+// err is a mistake in its code, so the run waits for corrected code. A signal
+// handler goes on, and the task fails once it returns. In an update handler, err
+// is an ordinary error: the update's caller gets the handler's answer.
 func Refuse(ctx Context, err error) error {
 	if ctx.refuse == nil {
 		return err

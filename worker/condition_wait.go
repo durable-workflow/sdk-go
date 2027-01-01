@@ -362,8 +362,16 @@ func (r *workflowReplay) executeSignalHandler(handler registeredHandler[workflow
 	}()
 	ctx, stop := r.handlerContext(view, live)
 	defer stop()
-	if _, err = handler.execute(workflow.Context(ctx), frame, r.watch.run); r.handlerMistake != nil {
-		return r.handlerMistake
+	// The handler can hide the error of a mistake, and nobody else gets one.
+	var mistake error
+	ctx = workflowcontext.WithRefusal(ctx, func(err error) error {
+		if mistake == nil {
+			mistake = err
+		}
+		return err
+	})
+	if _, err = handler.execute(workflow.Context(ctx), frame, r.watch.run); mistake != nil {
+		return mistake
 	}
 	return err
 }
