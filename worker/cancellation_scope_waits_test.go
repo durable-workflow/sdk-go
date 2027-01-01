@@ -16,7 +16,7 @@ func TestScopedWaitExportsReplay(t *testing.T) {
 	for _, name := range []string{"signal", "condition", "future", "resolved", "late", "self", "nested", "timed-out", "run", "kept"} {
 		t.Run(name, func(t *testing.T) {
 			export := scopeWaitExport(t, name)
-			if err := ReplayExport(t.Context(), registry, export); err != nil {
+			if ended, err := replayEnds(t.Context(), registry, export, ReplayOptions{}); err != nil || !ended {
 				t.Fatal(err)
 			}
 			if name == "kept" {

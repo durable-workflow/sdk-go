@@ -1,7 +1,11 @@
 package worker
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -9,7 +13,9 @@ import (
 	"go.durable-workflow.com/sdk/avro"
 
 	durableworkflow "go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/internal/transport"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
+	"go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/workflow"
 )
 
@@ -196,5 +202,31 @@ func TestAFutureOfAWrongCallFailsTheTask(t *testing.T) {
 	})
 	if result.err == nil || result.workflowReturnedError || result.command != nil {
 		t.Errorf("no predicate: result = %+v", result)
+	}
+}
+
+// With a payload protector, the Server gets the rule and the place, and the
+// value stays in the worker's log.
+func TestAReportOfAWrongCallLeavesAProtectedValueOut(t *testing.T) {
+	wrong := workflowcontext.WrongAt(workflowcontext.Source{File: "/src/order.go", Line: 7}, "the queue must be UTF-8", "secret")
+	for want, protector := range map[string]payload.Protector{
+		`Go workflow task failed: the queue must be UTF-8, not "secret" (order.go:7)`: nil,
+		"Go workflow task failed: the queue must be UTF-8 (order.go:7)":               &commandPayloadProtector{},
+	} {
+		var body struct{ Failure workflowTaskFailure }
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			_, _ = io.WriteString(w, `{"recorded":true}`)
+		}))
+		client, err := transport.New(transport.Config{Endpoint: server.URL})
+		if err != nil {
+			t.Fatal(err)
+		}
+		registration := &Registration{http: client, payloadCodec: payload.Codec{Protector: protector}}
+		err = registration.failWorkflowTask(t.Context(), workflowTaskPath+"/task-1", &workflowClaim{}, wrong)
+		server.Close()
+		if err != nil || body.Failure.Message != want || protector != nil && body.Failure.StackTrace != "" {
+			t.Errorf("reported %+v, %v, want %q", body.Failure, err, want)
+		}
 	}
 }

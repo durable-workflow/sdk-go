@@ -24,6 +24,11 @@ type WrongCall struct {
 // Wrong returns the error of a call that doesn't take value.
 func Wrong(rule string, value any) error { return &WrongCall{Rule: rule, Value: value} }
 
+// WrongAt is Wrong for a runtime that knows where the call is.
+func WrongAt(site Source, rule string, value any) error {
+	return &WrongCall{Rule: rule, Value: value, site: site}
+}
+
 func (e *WrongCall) Error() string {
 	text := e.Rule
 	switch value := e.Value.(type) {

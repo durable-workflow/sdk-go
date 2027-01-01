@@ -292,6 +292,9 @@ func serviceOperation[In, Out any](ref durableworkflow.ServiceOperationRef[In, O
 			return operation, errors.New("service operation metadata cannot set the Server's key " + key)
 		}
 	}
+	if !names.AllText(options.Metadata) {
+		return operation, workflowcontext.Wrong("service operation metadata must be valid UTF-8 without NUL", options.Metadata)
+	}
 	metadata := map[string]string{"caller_sdk_language": "sdk-go"}
 	for key, value := range options.Metadata {
 		if key == "" {
@@ -325,9 +328,9 @@ func serviceOperation[In, Out any](ref durableworkflow.ServiceOperationRef[In, O
 		if *object.target, err = json.Marshal(object.value); err != nil {
 			return operation, errors.New("service operation labels, memo and search attributes must encode as JSON objects")
 		}
-	}
-	if !names.AllText([]any{options.Metadata, options.Labels, options.Memo, options.SearchAttributes}) {
-		return operation, errors.New("service operation metadata, labels, memo and search attributes must be valid UTF-8 without NUL")
+		if !names.AllText(object.value) {
+			return operation, workflowcontext.Wrong("service operation labels, memo and search attributes must be valid UTF-8 without NUL", object.value)
+		}
 	}
 	return operation, nil
 }

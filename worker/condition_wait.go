@@ -2,7 +2,6 @@ package worker
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -34,13 +33,13 @@ type conditionWait struct {
 func newConditionWait(options workflowcontext.Condition, predicate func() bool, source workflowcontext.Source) (*conditionWait, error) {
 	if options.Key == "" || strings.TrimSpace(options.Key) != options.Key || !names.Text(options.Key) ||
 		utf8.RuneCountInString(options.Key) > 191 {
-		return nil, errors.New("condition key must be 1 to 191 characters of UTF-8, without a space at its start or end and without NUL")
+		return nil, workflowcontext.WrongAt(source, "condition key must be 1 to 191 characters of UTF-8, without a space at its start or end and without NUL", options.Key)
 	}
 	if !workflowRevisionPattern.MatchString(options.Revision) {
-		return nil, fmt.Errorf("condition revision %q must be 1 to 128 letters, digits, dots, underscores and hyphens, and begin with a letter or digit", options.Revision)
+		return nil, workflowcontext.WrongAt(source, "condition revision must be 1 to 128 letters, digits, dots, underscores and hyphens, and begin with a letter or digit", options.Revision)
 	}
 	if predicate == nil {
-		return nil, errors.New("condition requires a predicate")
+		return nil, workflowcontext.WrongAt(source, "condition requires a predicate", nil)
 	}
 	wait := &conditionWait{predicate: predicate, source: source,
 		fields: conditionFields{Key: options.Key, Revision: "revision:v1:" + options.Revision}}

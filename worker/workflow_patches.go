@@ -38,7 +38,7 @@ func (r *workflowReplay) patched(changeID string, source workflowcontext.Source)
 		return false, err
 	}
 	if !validChangeID(changeID) {
-		r.fault = errors.New("a workflow patch requires a nonempty change ID without surrounding whitespace or NUL characters")
+		r.fault = workflowcontext.WrongAt(source, "a workflow patch requires a nonempty change ID of UTF-8 without surrounding whitespace and NUL characters", changeID)
 		return false, r.fault
 	}
 	if active, known := r.patchDecisions[changeID]; known {
