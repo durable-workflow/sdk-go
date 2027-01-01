@@ -74,11 +74,11 @@ type WorkerSessionOptions struct {
 func (options WorkerSessionOptions) prepare(activityQueue string) (*workflowcontext.WorkerSession, error) {
 	id := names.TrimWire(options.ID)
 	if !names.Valid(id) {
-		return nil, errors.New("worker session ID must be 1–255 bytes of UTF-8")
+		return nil, errors.New("worker session ID must be 1–255 bytes of UTF-8 without NUL")
 	}
 	queue := names.TrimWire(options.TaskQueue)
 	if options.TaskQueue != "" && !names.Valid(queue) {
-		return nil, errors.New("worker session task queue must be 1–255 bytes of UTF-8")
+		return nil, errors.New("worker session task queue must be 1–255 bytes of UTF-8 without NUL")
 	}
 	if queue != "" && activityQueue != "" && queue != activityQueue {
 		return nil, errors.New("worker session task queue must match the activity task queue")
@@ -90,7 +90,7 @@ func (options WorkerSessionOptions) prepare(activityQueue string) (*workflowcont
 	for _, requirement := range options.Requirements {
 		requirement = names.TrimWire(requirement)
 		if !names.Valid(requirement) {
-			return nil, errors.New("worker session requirements must be 1–255 bytes of UTF-8")
+			return nil, errors.New("worker session requirements must be 1–255 bytes of UTF-8 without NUL")
 		}
 		requirements = append(requirements, requirement)
 	}

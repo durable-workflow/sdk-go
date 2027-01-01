@@ -32,6 +32,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A NUL character in a workflow's own texts no longer stops the run.** The Server refuses a command with such a text, and with
+  it the whole workflow task, each time. For example, an update handler that passed on its caller's reason to
+  `CancellationScope.Cancel` stopped the run. Now the call returns an error. That covers the reason of a scope's cancellation,
+  names and types, task queues, non-retryable error types, search attributes, the types of stream items, and the metadata,
+  labels, memo and search attributes of a service operation. A change ID with a NUL fails the workflow task with that reason.
+- **Invalid UTF-8 in the name of a search attribute, or in the metadata, labels, memo or search attributes of a service
+  operation, is an error.** Each such byte became "�" without a word.
+- **`FailStream` takes any text as the reason.** Readers see "�" in place of a NUL. Before, it stopped the run.
 - **A timer and the limit of a condition take any duration.** `workflow.Sleep`, `workflow.PrepareTimer` and
   `ConditionOptions.Timeout` refused fractions of a second and negative values, and a timer refused 0, too. The run then
   waited for other code, although such a value is ordinary for the time that is left until a deadline. Now:

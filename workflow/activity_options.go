@@ -67,7 +67,7 @@ type ActivityRetryPolicy struct {
 func (options ActivityOptions) prepare() (workflowcontext.ActivityOptions, error) {
 	queue := names.TrimWire(options.TaskQueue)
 	if options.TaskQueue != "" && !names.Valid(queue) {
-		return workflowcontext.ActivityOptions{}, errors.New("activity task queue must be 1–255 bytes of UTF-8")
+		return workflowcontext.ActivityOptions{}, errors.New("activity task queue must be 1–255 bytes of UTF-8 without NUL")
 	}
 	switch options.CancellationPolicy {
 	case "", ActivityCancellationTryCancel, ActivityCancellationWaitForStop:
@@ -138,7 +138,7 @@ func (policy ActivityRetryPolicy) prepare() (workflowcontext.ActivityRetryPolicy
 	for _, kind := range policy.NonRetryableErrorTypes {
 		kind = names.TrimWire(kind)
 		if !names.Valid(kind) {
-			return workflowcontext.ActivityRetryPolicy{}, errors.New("activity non-retryable error types must be 1–255 bytes of UTF-8")
+			return workflowcontext.ActivityRetryPolicy{}, errors.New("activity non-retryable error types must be 1–255 bytes of UTF-8 without NUL")
 		}
 		if !seen[kind] {
 			prepared.NonRetryableErrorTypes = append(prepared.NonRetryableErrorTypes, kind)

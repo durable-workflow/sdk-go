@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"go.durable-workflow.com/sdk"
+	"go.durable-workflow.com/sdk/internal/names"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
@@ -326,9 +326,12 @@ func serviceOperation[In, Out any](ref durableworkflow.ServiceOperationRef[In, O
 			return operation, errors.New("service operation labels, memo and search attributes must encode as JSON objects")
 		}
 	}
+	if !names.AllText([]any{options.Metadata, options.Labels, options.Memo, options.SearchAttributes}) {
+		return operation, errors.New("service operation metadata, labels, memo and search attributes must be valid UTF-8 without NUL")
+	}
 	return operation, nil
 }
 
 func validServiceText(text string) bool {
-	return text != "" && len(text) <= 255 && utf8.ValidString(text) && strings.TrimSpace(text) == text && !hasControl(text)
+	return text != "" && len(text) <= 255 && names.Text(text) && strings.TrimSpace(text) == text && !hasControl(text)
 }

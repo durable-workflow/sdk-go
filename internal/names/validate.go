@@ -2,13 +2,57 @@
 package names
 
 import (
+	"reflect"
 	"strings"
 	"unicode/utf8"
 )
 
+// Text reports whether the Server takes text in a command: it is valid UTF-8
+// and has no NUL. With a NUL, the Server refuses the whole workflow task, each
+// time, and encoding/json changes invalid UTF-8 without a word.
+func Text(text string) bool {
+	return utf8.ValidString(text) && !strings.ContainsRune(text, 0)
+}
+
+// AllText reports whether that holds for every string that encoding/json writes
+// for value, also for the keys of its maps. A value that encoding/json refuses
+// may contain itself, so encode it first.
+func AllText(value any) bool {
+	return allText(reflect.ValueOf(value))
+}
+
+func allText(value reflect.Value) bool {
+	switch value.Kind() {
+	case reflect.String:
+		return Text(value.String())
+	case reflect.Interface, reflect.Pointer:
+		return value.IsNil() || allText(value.Elem())
+	case reflect.Slice, reflect.Array:
+		for i := range value.Len() {
+			if !allText(value.Index(i)) {
+				return false
+			}
+		}
+	case reflect.Map:
+		for entry := value.MapRange(); entry.Next(); {
+			if !allText(entry.Key()) || !allText(entry.Value()) {
+				return false
+			}
+		}
+	case reflect.Struct:
+		for i := range value.NumField() {
+			field := value.Type().Field(i)
+			if field.IsExported() && field.Tag.Get("json") != "-" && !allText(value.Field(i)) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // Valid reports whether name fits the SDK's UTF-8 wire-name contract.
 func Valid(name string) bool {
-	return name != "" && len(name) <= 255 && utf8.ValidString(name)
+	return name != "" && len(name) <= 255 && Text(name)
 }
 
 // TrimWire removes the same edge characters as the Server's Laravel request

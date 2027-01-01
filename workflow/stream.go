@@ -2,9 +2,12 @@ package workflow
 
 import (
 	"fmt"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/names"
 	"go.durable-workflow.com/sdk/internal/streamname"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
@@ -57,8 +60,8 @@ func appendStream(ctx Context, source workflowcontext.Source, name string, optio
 	directive := workflowcontext.StreamDirective{Operation: "append", Name: name, MaxPendingItems: options.MaxPendingItems}
 	for index, item := range items {
 		encoded := workflowcontext.StreamItem{ItemType: item.ItemType, ContentType: item.ContentType}
-		if len(item.ItemType) > 64 || len(item.ContentType) > 191 {
-			return fmt.Errorf("workflow stream item %d: item type is at most 64 bytes, content type at most 191", index)
+		if len(item.ItemType) > 64 || len(item.ContentType) > 191 || !names.Text(item.ItemType+item.ContentType) {
+			return fmt.Errorf("workflow stream item %d: item type is at most 64 bytes, content type at most 191, both of UTF-8 without NUL", index)
 		}
 		value, err := avro.ValueOf(item.Payload)
 		if err == nil {
@@ -80,12 +83,23 @@ func CloseStream(ctx Context, name string, retention time.Duration) error {
 }
 
 // FailStream ends the run's named stream with an error reason readers see,
-// up to 191 bytes.
+// up to 191 bytes. In place of a NUL or a byte that isn't UTF-8, they see "�".
 func FailStream(ctx Context, name, reason string, retention time.Duration) error {
+	reason = repaired(reason)
 	if err := streamname.Reason(reason); err != nil {
 		return err
 	}
 	return finishStream(ctx, workflowcontext.Caller(), name, reason, retention)
+}
+
+// repaired puts "�" in place of a NUL and of each byte that isn't UTF-8.
+func repaired(text string) string {
+	return strings.Map(func(ch rune) rune {
+		if ch == 0 {
+			return utf8.RuneError
+		}
+		return ch
+	}, text)
 }
 
 func finishStream(ctx Context, source workflowcontext.Source, name, reason string, retention time.Duration) error {

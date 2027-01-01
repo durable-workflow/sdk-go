@@ -69,10 +69,10 @@ func continueAsNew[In any](ctx Context, options ContinueAsNewOptions, input In, 
 		TargetBuild: string(options.TargetBuild),
 	}
 	if options.WorkflowType != "" && !names.Valid(prepared.WorkflowType) {
-		return errors.New("continue-as-new workflow type must be 1–255 bytes of UTF-8")
+		return errors.New("continue-as-new workflow type must be 1–255 bytes of UTF-8 without NUL")
 	}
 	if options.TaskQueue != "" && !names.Valid(prepared.Queue) {
-		return errors.New("continue-as-new task queue must be 1–255 bytes of UTF-8")
+		return errors.New("continue-as-new task queue must be 1–255 bytes of UTF-8 without NUL")
 	}
 	switch options.TargetBuild {
 	case "", ContinueAsNewTargetBuildInherited, ContinueAsNewTargetBuildPromoted:

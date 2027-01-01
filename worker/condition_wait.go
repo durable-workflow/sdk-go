@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"go.durable-workflow.com/sdk/internal/names"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 	"go.durable-workflow.com/sdk/workflow"
 )
@@ -31,8 +32,8 @@ type conditionWait struct {
 }
 
 func newConditionWait(options workflowcontext.Condition, predicate func() bool, source workflowcontext.Source) (*conditionWait, error) {
-	if options.Key == "" || strings.TrimSpace(options.Key) != options.Key || !utf8.ValidString(options.Key) ||
-		utf8.RuneCountInString(options.Key) > 191 || strings.ContainsRune(options.Key, 0) {
+	if options.Key == "" || strings.TrimSpace(options.Key) != options.Key || !names.Text(options.Key) ||
+		utf8.RuneCountInString(options.Key) > 191 {
 		return nil, errors.New("condition key must be 1 to 191 characters of UTF-8, without a space at its start or end and without NUL")
 	}
 	if !workflowRevisionPattern.MatchString(options.Revision) {

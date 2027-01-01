@@ -6,9 +6,9 @@ import (
 	"math"
 	"regexp"
 	"time"
-	"unicode/utf8"
 
 	"go.durable-workflow.com/sdk/avro"
+	"go.durable-workflow.com/sdk/internal/names"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
@@ -112,27 +112,23 @@ func (update SearchAttributeUpdate) Type() SearchAttributeType { return update.k
 // SearchAttributeString sets key to a full-text string value. The Server keeps
 // it as it is, also an empty one. RemoveSearchAttribute removes the key.
 func SearchAttributeString(key, value string) SearchAttributeUpdate {
-	return SearchAttributeUpdate{key: key, kind: SearchAttributeTypeString, value: value, err: validText(key, value)}
+	return SearchAttributeUpdate{key: key, kind: SearchAttributeTypeString, value: value}
 }
 
 // SearchAttributeKeyword sets key to an exact-match keyword. The Server keeps
 // it as it is, also an empty one. RemoveSearchAttribute removes the key.
 func SearchAttributeKeyword(key, value string) SearchAttributeUpdate {
-	return SearchAttributeUpdate{key: key, kind: SearchAttributeTypeKeyword, value: value, err: validText(key, value)}
+	return SearchAttributeUpdate{key: key, kind: SearchAttributeTypeKeyword, value: value}
 }
 
 // SearchAttributeKeywordList sets key to a list of keywords, which a list query
 // matches by membership.
 func SearchAttributeKeywordList(key string, values ...string) SearchAttributeUpdate {
 	list := make([]any, len(values))
-	var err error
 	for i, value := range values {
 		list[i] = value
-		if err == nil {
-			err = validText(key, value)
-		}
 	}
-	return SearchAttributeUpdate{key: key, kind: SearchAttributeTypeKeywordList, value: list, err: err}
+	return SearchAttributeUpdate{key: key, kind: SearchAttributeTypeKeywordList, value: list}
 }
 
 // SearchAttributeInt sets key to a 64-bit integer.
@@ -172,14 +168,6 @@ func RemoveSearchAttribute(key string) SearchAttributeUpdate {
 	return SearchAttributeUpdate{key: key, removal: true}
 }
 
-// validText checks what JSON can't carry. Everything else is the Server's to check.
-func validText(key, value string) error {
-	if !utf8.ValidString(value) {
-		return fmt.Errorf("search attribute %q must be valid UTF-8", key)
-	}
-	return nil
-}
-
 // avroSize is the length of value's single-object Avro encoding, which the
 // Server measures memo limits on.
 func avroSize(value avro.Value) (int, error) {
@@ -214,6 +202,9 @@ func UpsertSearchAttributes(ctx Context, updates ...SearchAttributeUpdate) error
 		}
 		if update.err != nil {
 			return update.err
+		}
+		if !names.AllText([]any{update.key, update.value}) {
+			return fmt.Errorf("search attribute %q must be valid UTF-8 without NUL", update.key)
 		}
 		if _, repeated := attributes[update.key]; repeated {
 			return fmt.Errorf("search attribute %q appears more than once", update.key)

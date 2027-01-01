@@ -4,8 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"unicode/utf8"
 
+	"go.durable-workflow.com/sdk/internal/names"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
@@ -13,7 +13,7 @@ const legacyPatchVersion = -1
 const activePatchVersion = 1
 
 func validChangeID(id string) bool {
-	return id != "" && utf8.ValidString(id) && strings.Trim(id, " \t\n\r\v\x00") == id
+	return id != "" && names.Text(id) && strings.Trim(id, " \t\n\r\v\x00") == id
 }
 
 type workflowPatchMarker struct {

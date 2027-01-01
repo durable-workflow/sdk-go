@@ -5,6 +5,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"go.durable-workflow.com/sdk/internal/names"
 	"go.durable-workflow.com/sdk/internal/workflowcontext"
 )
 
@@ -76,7 +77,7 @@ func (scope *CancellationScope) Shielded() bool {
 // ScopeCancelOptions describes a scope cancellation request.
 type ScopeCancelOptions struct {
 	// Reason is recorded with the request and returned in the
-	// *CancellationError. It is at most 1000 characters. A worker with a
+	// *CancellationError. It is at most 1000 characters, without NUL. A worker with a
 	// payload protector leaves it out, because it would be readable.
 	Reason string
 	// CleanupTimeout bounds the scope's cleanup, in whole seconds from 1s
@@ -108,8 +109,8 @@ func (scope *CancellationScope) Cancel(ctx Context, options ScopeCancelOptions) 
 	}
 	var request workflowcontext.ScopeRequest
 	if options.Reason != "" {
-		if !utf8.ValidString(options.Reason) || utf8.RuneCountInString(options.Reason) > 1000 {
-			return scopeError(CancellationScopeInvalidRequest, "the reason must be valid UTF-8 of at most 1000 characters")
+		if !names.Text(options.Reason) || utf8.RuneCountInString(options.Reason) > 1000 {
+			return scopeError(CancellationScopeInvalidRequest, "the reason must be valid UTF-8 of at most 1000 characters, without NUL")
 		}
 		reason := options.Reason
 		request.Reason = &reason
