@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Cancelling a run no longer stops it while an activity waits for its next try.** With `ActivityCancellationWaitForStop`,
+  the worker waited for a confirmation that the failed attempt had stopped. Nobody was running it, so none came, and every
+  workflow task failed with `workflow cancellation delivery lacks the required activity stop`. Now only an attempt that was
+  running has to confirm its stop.
+- **The documentation of `Context.Now` was wrong about conditions.** After `AwaitCondition` returns true, it is the time when
+  the workflow task began that found the condition true. The code does that already.
+
 ## [1.36.0] - 2027-01-01
 
 ### Fixed

@@ -24,9 +24,8 @@ func (ctx Context) state() workflowcontext.Context { return workflowcontext.Cont
 // ended, or after AwaitSignal when the signal arrived. It stays the same until
 // the next operation, so every replay of the same history sees the same values.
 //
-// After AwaitCondition returns true, it is still the time before the wait. To
-// know when a signal or update made the condition true, record the time with
-// SideEffect and time.Now.
+// After AwaitCondition returns true, it is the time when the workflow task
+// began that found the condition true.
 func (ctx Context) Now() time.Time { return ctx.state().Now() }
 
 // Logger returns the worker's logger with workflow and task identity.
