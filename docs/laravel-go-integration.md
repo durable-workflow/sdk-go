@@ -28,12 +28,11 @@ integration should meet, and it measures the PHP and Rust integrations against t
   - `client.Start` with `client.StartOptions`, for the facade in §5.6.
 
   Every input type is one struct. The workflow-side commands are not on `main` yet: running an
-  activity, durable timers, and the `Get`, `Select`, `All` and `Parallel` futures of the v0
-  design. Examples write them as `workflow.ExecuteActivity`, `workflow.ActivityOptions` and
+  activity, durable timers, and the `Get`, `Select`, `All` and `Parallel` futures. Examples write them as `workflow.ExecuteActivity`, `workflow.ActivityOptions` and
   `worker.ActivityInfo`, each marked `// pending core API`, and their final names come from the
   core. [§5.15](#515-what-the-integration-needs-from-the-core-sdk) lists what this design needs
   from the core SDK.
-- **The core v0 design.** [`docs/v0-design.md`](v0-design.md) specifies kind-specific typed
+- **The core design.** The core SDK has kind-specific typed
   references built around `Ref[In, Out]`, explicit wire names, one input struct, a unit type for
   operations without a result, and dynamic string calls for types that live in another SDK. It
   gives workflow code a distinct `workflow.Context`, while activities use `context.Context`.
@@ -982,7 +981,7 @@ states this limit.
 | `type Checkout struct{…}` with `Handle(run *workflow.Run)` | `dw.Workflow[CheckoutInput, Receipt]("orders.checkout")`, and `worker.RegisterWorkflow(r, Checkout, func(ctx workflow.Context, in CheckoutInput) (Receipt, error))` | Explicit name, typed input struct and result |
 | `run.Step("charge card", fn)` / `run.Do` | An activity reference, run from the workflow (pending core API) | An activity runs on any worker that polls its queue, in any language |
 | `workflow.Tries`, `Backoff`, `Timeout`, `Fatal`, `RetryAfter` | Activity retry policy, `StartToClose` and `ScheduleToClose`, and non-retryable errors | Errors cross languages as data |
-| `run.Go` | `All`, `Select` and `Parallel` over futures (v0 design §2, pending core API) | Activities run on any worker, not on the current one |
+| `run.Go` | `All`, `Select` and `Parallel` over futures (pending core API) | Activities run on any worker, not on the current one |
 | `run.Sleep`, `SleepUntil` | A durable timer (pending core API) | A durable timer kept by the runtime |
 | `run.WaitFor(token)`, `WaitWithin` | A `worker.RegisterSignal` handler for `Decide`, which updates workflow state that the workflow waits on | Signals are addressed by workflow ID and name, not by token |
 | `run.Inbox(token)` | The same signal handler, called once per signal | No 1,000-read limit. Continue-as-new handles long histories |
@@ -1039,7 +1038,7 @@ states this limit.
    signal.
 4. **The registry's workflow and activity names,** for the startup line.
 5. **Workflow-side commands.** Running an activity or child workflow from a typed reference,
-   durable timers, and the v0 design's futures. The examples mark these as pending core API. The
+   durable timers, and futures. The examples mark these as pending core API. The
    references themselves are already on `main`, and a reference with no registered handler
    already serves as the reference to another language (§5.4).
 6. **Start options.** ID, queue, execution and run timeouts (unset values are omitted), the
@@ -1179,8 +1178,7 @@ application with `worker.register_typed_activity("billing.render_invoice_pdf", �
    application to add the routes.
 5. **The test guard** that refuses runtime calls under `APP_ENV=testing` without a fake or
    `DevServer`. PHP and Rust could adopt it after Go proves it.
-6. **Core API.** The design uses the references and registration on `main`, as specified in
-   [`docs/v0-design.md`](v0-design.md): name-only references (`dw.Workflow`, `dw.Activity`,
+6. **Core API.** The design uses the references and registration on `main`: name-only references (`dw.Workflow`, `dw.Activity`,
    `dw.Signal`, `dw.Query`, `dw.Update`), handlers bound with `worker.Register…`, one input
    struct, and `workflow.Context`. Only the workflow-side commands marked as pending core API
    remain to be named by the core.
