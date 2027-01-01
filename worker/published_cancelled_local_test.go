@@ -31,6 +31,7 @@ func TestPublishedServerCancelsDuringALocalActivity(t *testing.T) {
 	}
 	local, other := dw.Activity[input, string]("local"), dw.Activity[input, string]("other")
 	cleanup, broken := dw.Activity[input, string]("cleanup"), dw.Activity[input, string]("broken")
+	child := dw.Workflow[input, string]("broken child")
 	call := func(ref dw.ActivityRef[input, string], in input) func(workflow.Context) (string, error) {
 		policy := &workflow.ActivityRetryPolicy{MaxAttempts: 1}
 		if in.Case == "between attempts" {
@@ -46,6 +47,7 @@ func TestPublishedServerCancelsDuringALocalActivity(t *testing.T) {
 		"alone": "ended", "failing": "failed", "before another": "cancelled", "just before another": "either", "before many": "cancelled", "long": "cancelled", "stubborn": "ended",
 		"between attempts": "cancelled", "twice": "cancelled",
 		"in a scope": "cancelled", "in a group": "cancelled", "in a failed group": "failed",
+		"beside a failed child": "failed",
 	}
 	sdk, err := client.New(client.Config{Endpoint: endpoint, Token: token})
 	if err != nil {
@@ -80,6 +82,10 @@ func TestPublishedServerCancelsDuringALocalActivity(t *testing.T) {
 						_, err = workflow.Parallel(ctx, call(local, in), func(ctx workflow.Context) (string, error) {
 							return workflow.CallActivityWithOptions(ctx, broken, in, workflow.ActivityOptions{RetryPolicy: &workflow.ActivityRetryPolicy{MaxAttempts: 1}})
 						})
+					case "beside a failed child":
+						_, err = workflow.Parallel(ctx, call(local, in), func(ctx workflow.Context) (string, error) {
+							return workflow.CallChildWorkflow(ctx, child, in)
+						})
 					case "twice":
 						if _, err = call(other, in)(ctx); err == nil {
 							_, err = call(local, in)(ctx)
@@ -93,9 +99,10 @@ func TestPublishedServerCancelsDuringALocalActivity(t *testing.T) {
 					}
 					outcome := "ended"
 					var failed *dw.ActivityError
+					var failedChild *dw.ChildWorkflowError
 					var cancelled *workflow.CancellationError
 					switch {
-					case errors.As(err, &failed):
+					case errors.As(err, &failed), errors.As(err, &failedChild):
 						outcome = "failed"
 					case errors.As(err, &cancelled):
 						outcome = "cancelled"
@@ -123,9 +130,10 @@ func TestPublishedServerCancelsDuringALocalActivity(t *testing.T) {
 					attempts++
 					lock.Unlock()
 					<-started
-					if in.Case == "in a failed group" {
-						// The other member's failure is recorded before the cancellation.
-						if err := recorded(ctx, run, "ActivityFailed"); err != nil {
+					// The other member's failure is recorded before the cancellation.
+					failure := map[string]string{"in a failed group": "ActivityFailed", "beside a failed child": "ChildRunFailed"}[in.Case]
+					if failure != "" {
+						if err := recorded(ctx, run, failure); err != nil {
 							t.Error(err)
 						}
 					}
@@ -138,7 +146,7 @@ func TestPublishedServerCancelsDuringALocalActivity(t *testing.T) {
 					switch in.Case {
 					case "failing", "between attempts":
 						return "", errors.New("no")
-					case "long", "twice", "in a failed group":
+					case "long", "twice", "in a failed group", "beside a failed child":
 						<-activity.Done()
 						return "", context.Cause(activity)
 					case "stubborn":
@@ -159,6 +167,7 @@ func TestPublishedServerCancelsDuringALocalActivity(t *testing.T) {
 					return "done", nil
 				}),
 				worker.RegisterActivity(&registry, broken, func(context.Context, input) (string, error) { return "", errors.New("no") }),
+				worker.RegisterWorkflow(&registry, child, func(workflow.Context, input) (string, error) { return "", errors.New("no") }),
 				worker.RegisterActivity(&registry, cleanup, func(context.Context, input) (string, error) {
 					lock.Lock()
 					cleaned = time.Now()

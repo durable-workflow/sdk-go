@@ -43,6 +43,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A run no longer stands still if it's cancelled beside a failed child workflow.** A child had already failed a `Parallel` call,
+  and a local activity in it was still running when the run was cancelled. The Server stopped the activity, and after that every
+  workflow task failed with "activity stop does not match the pending attempt". Now the workflow gets the child's failure, and
+  the cancellation at its next step, as after a failed activity.
 - **An activity no longer stands still if the answer to its start is lost.** The worker asks the Server to start an activity
   that it has reserved. If the answer hadn't arrived when the reservation ended, for example because the worker stood still for
   a while, the worker gave the activity up. But the Server had started the attempt, so nobody ran the activity until its lease
