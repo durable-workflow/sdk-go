@@ -6,6 +6,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A workflow that tries a failed step again in a loop runs now.** When a workflow had to wait, its step returned an
+  error, so that the function would return. A loop such as `for { if err := step(); err == nil { break } }` got that error
+  at its first wait and never ended. The step wasn't even scheduled, the run stood still, and the loop kept a CPU thread
+  busy. As many such runs as the worker had workflow slots (10 by default) also stopped every other run of that worker.
+  Since this version, the worker ends the function's goroutine at a wait, and code behind the step runs only once the
+  result is there. Deferred functions still run at each wait.
+- **A deferred function that compensates an error no longer does so because the workflow waits.** It found the same error
+  in the function's named result. Its steps had no effect then, but its other code ran.
+- **A failed workflow task always has a `reason`.** It was missing if the recorded causes of an activity's failure, the
+  arguments of an external signal or the request of a service call can't be read. The Server then searched the message
+  for one.
+
+### Changed
+
+- **A mistake in a branch of a group fails the workflow task**, like the same mistake outside a group: a second wait in
+  one branch, a duration that isn't in whole seconds, or an option that a group doesn't take. The run goes on with
+  corrected code. Before, `workflow.Parallel` returned an error, which could end the run.
+- **A workflow whose code calls `runtime.Goexit` in a branch fails its task too**, for example through a test's `FailNow`.
+  Before, `workflow.Parallel` returned an error.
+
 ## [workflowtest 1.20.0] - 2027-01-01
 
 These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.20.0,

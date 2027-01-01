@@ -189,7 +189,7 @@ func classifyFailure(err error) (code, reason string, status int) {
 	case errors.As(err, &mismatch):
 		return "shape_mismatch", mismatch.Reason, 0
 	case errors.As(err, &history):
-		return "decode_failure", history.reason, 0
+		return "decode_failure", history.code(), 0
 	case errors.As(err, &update):
 		return updateHandlerUnavailableReason, "", 0
 	case errors.As(err, &input):

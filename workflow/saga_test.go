@@ -264,38 +264,3 @@ func TestSagaRefusesMisuse(t *testing.T) {
 		expectPanic(t, "called from a compensation", func() { _ = saga.Compensate(testSagaContext(), nil) })
 	})
 }
-
-func TestSagaStopsWhenTheWorkflowSuspends(t *testing.T) {
-	suspended := false
-	ctx := Context(workflowcontext.WithInterruption(workflowcontext.New(time.Unix(0, 0)), func() bool { return suspended }))
-	suspension := errors.New("workflow suspended at a durable operation")
-	var ran []string
-	saga := NewSaga(SagaOptions{ContinueOnError: true})
-	saga.AddCompensation("first", func(Context) error {
-		ran = append(ran, "first")
-		return errors.New("must not run after suspension")
-	})
-	saga.AddCompensation("second", func(Context) error {
-		ran = append(ran, "second")
-		suspended = true
-		return suspension
-	})
-	if err := saga.Compensate(ctx, errors.New("forward failed")); err != suspension {
-		t.Fatalf("Compensate = %v, want the suspension error unchanged", err)
-	}
-	if !slices.Equal(ran, []string{"second"}) {
-		t.Fatalf("ran %v after the workflow suspended", ran)
-	}
-}
-
-func TestSagaDoesNotCompensateASuspendedForwardStep(t *testing.T) {
-	ctx := Context(workflowcontext.WithInterruption(workflowcontext.New(time.Unix(0, 0)), func() bool { return true }))
-	suspension := errors.New("workflow suspended at a durable operation")
-	recorder := &sagaRecorder{}
-	var saga Saga
-	recorder.add(&saga, "release")
-	if err := saga.Compensate(ctx, suspension); err != suspension || len(recorder.ran) != 0 {
-		t.Fatalf("Compensate = %v after running %v", err, recorder.ran)
-	}
-	saga.AddCompensation("later", func(Context) error { return nil })
-}

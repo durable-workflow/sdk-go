@@ -23,6 +23,6 @@ func AwaitCondition(ctx Context, condition Condition, predicate func() bool, sou
 	if ctx.condition == nil {
 		return false, errors.New("condition waits require an executing workflow")
 	}
-	ctx.observe()
+	defer ctx.operation()()
 	return ctx.condition(condition, predicate, ctx.view, source)
 }

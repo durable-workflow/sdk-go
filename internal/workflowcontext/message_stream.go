@@ -29,6 +29,6 @@ func ReceiveMessages(ctx Context, stream string, maxItems int, check func(*avro.
 	if ctx.messages == nil {
 		return nil, errors.New("message streams require an executing workflow outside parallel branches")
 	}
-	ctx.observe()
+	defer ctx.operation()()
 	return ctx.messages(stream, maxItems, check, source)
 }

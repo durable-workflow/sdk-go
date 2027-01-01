@@ -3,6 +3,7 @@ package worker
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"runtime/debug"
 	"time"
 
@@ -24,6 +25,8 @@ type parallelBranchResult struct {
 	child     *childStep
 	nested    []replayStep
 	err       error
+	// over is set when the group doesn't go on, so the branch has to end.
+	over bool
 }
 
 type parallelBranch struct {
@@ -38,25 +41,28 @@ func (r *workflowReplay) startParallelBranch(parent workflowcontext.Context, cal
 	}
 	go func() {
 		defer close(branch.done)
-		result := parallelBranchEvent{err: errors.New("parallel workflow branch ended without returning")}
-		var invalid error
+		result := parallelBranchEvent{err: errWorkflowExited}
 		defer func() {
 			if value := recover(); value != nil {
 				result.err = &workflowPanicError{value: value, stack: string(debug.Stack())}
-			} else if invalid != nil {
-				result.err = invalid
 			}
 			branch.events <- result
 		}()
-		var waited bool
+		var waited, over bool
+		// resume waits for the outcome. A branch whose group doesn't go on ends here.
+		resume := func() parallelBranchResult {
+			result := <-branch.resume
+			if over = result.over; over {
+				runtime.Goexit()
+			}
+			return result
+		}
 		beginWait := func() error {
 			if r.evaluatingCondition {
-				r.fault = errors.New("condition predicates cannot issue workflow commands")
-				return r.fault
+				return r.refuse(errors.New("condition predicates cannot issue workflow commands"))
 			}
 			if waited {
-				invalid = errors.New("a parallel branch can wait only once")
-				return invalid
+				return r.refuse(errors.New("a parallel branch can wait only once"))
 			}
 			waited = true
 			return nil
@@ -67,25 +73,23 @@ func (r *workflowReplay) startParallelBranch(parent workflowcontext.Context, cal
 			}
 			delay, err := r.timerDelay(duration)
 			if err != nil {
-				invalid = err
-				return err
+				return r.refuse(err)
 			}
 			branch.events <- parallelBranchEvent{wait: &workflowCommand{
 				Type: "start_timer", DelaySeconds: delay, source: source,
 			}}
-			return (<-branch.resume).err
+			return resume().err
 		}
 		activity := func(name, arguments string, options workflowcontext.ActivityOptions, destination any, source workflowcontext.Source) error {
 			if err := beginWait(); err != nil {
 				return err
 			}
 			if options.CancellationPolicy != "" {
-				invalid = errors.New("parallel activities do not support explicit cancellation policies")
-				return invalid
+				return r.refuse(errors.New("parallel activities do not support explicit cancellation policies"))
 			}
 			command := activityCommand(name, arguments, options, source)
 			branch.events <- parallelBranchEvent{wait: &command, options: options}
-			result := <-branch.resume
+			result := resume()
 			if result.err != nil {
 				return result.err
 			}
@@ -99,13 +103,12 @@ func (r *workflowReplay) startParallelBranch(parent workflowcontext.Context, cal
 					return err
 				}
 				if options.CancellationPolicy != "" {
-					invalid = errors.New("parallel local activities do not support cancellation policies")
-					return invalid
+					return r.refuse(errors.New("parallel local activities do not support cancellation policies"))
 				}
 				command := localDescriptor(name, arguments, options, rootScope)
 				command.Type, command.source = preparedLocalGroupCommand, source
 				branch.events <- parallelBranchEvent{wait: &command, options: options}
-				result := <-branch.resume
+				result := resume()
 				if result.err != nil {
 					return result.err
 				}
@@ -117,12 +120,11 @@ func (r *workflowReplay) startParallelBranch(parent workflowcontext.Context, cal
 				return err
 			}
 			if options.CancellationPolicy == "wait_cancellation_completed" {
-				invalid = errGroupedChildWait
-				return invalid
+				return r.refuse(errGroupedChildWait)
 			}
 			command := childWorkflowCommand(name, arguments, options, source)
 			branch.events <- parallelBranchEvent{wait: &command, child: options}
-			result := <-branch.resume
+			result := resume()
 			if result.err != nil {
 				return result.err
 			}
@@ -134,28 +136,24 @@ func (r *workflowReplay) startParallelBranch(parent workflowcontext.Context, cal
 			}
 			wait, err := newConditionWait(options, predicate, source)
 			if err != nil {
-				invalid = err
-				return false, err
+				return false, r.refuse(err)
 			}
 			if r.evaluateCondition(predicate) || r.fault != nil {
 				return r.fault == nil, r.fault
 			}
 			branch.events <- parallelBranchEvent{condition: wait}
-			result := <-branch.resume
+			result := resume()
 			return result.satisfied, result.err
 		}
 		nested := func(ctx workflowcontext.Context, callbacks []func(workflowcontext.Context) error, _ workflowcontext.Source) error {
 			if r.evaluatingCondition {
-				r.fault = errors.New("condition predicates cannot issue workflow commands")
-				return r.fault
+				return r.refuse(errors.New("condition predicates cannot issue workflow commands"))
 			}
 			if waited {
-				invalid = errors.New("a parallel branch can wait only once")
-				return invalid
+				return r.refuse(errors.New("a parallel branch can wait only once"))
 			}
 			if workflowcontext.ParallelPolicy(ctx) != "" {
-				invalid = errors.New("a nested parallel group takes the outermost group's failure policy, not its own")
-				return invalid
+				return r.refuse(errors.New("a nested parallel group takes the outermost group's failure policy, not its own"))
 			}
 			group, err := r.collectNested(ctx, callbacks)
 			if err != nil || group == nil {
@@ -164,13 +162,13 @@ func (r *workflowReplay) startParallelBranch(parent workflowcontext.Context, cal
 			waited = true
 			branch.events <- parallelBranchEvent{nested: group}
 			result := <-branch.resume
-			if result.err != nil {
-				group.abandon(result.err)
-				return result.err
+			if over = result.over; over {
+				group.abandon()
+				runtime.Goexit()
 			}
 			return r.resumeBranches(group.parked, group.waits, result.nested)
 		}
-		result.err = callback(workflowcontext.ParallelBranch(parent, sleep, activity, localActivity, child, condition, nested))
+		result.err = callback(workflowcontext.ParallelBranch(parent, func() bool { return over || r.over() }, sleep, activity, localActivity, child, condition, nested))
 	}()
 	return branch
 }
@@ -182,9 +180,9 @@ type nestedGroup struct {
 	waits  []parallelBranchEvent
 }
 
-func (group *nestedGroup) abandon(err error) {
+func (group *nestedGroup) abandon() {
 	for _, branch := range group.parked {
-		_ = branch.join(parallelBranchResult{err: err})
+		_ = branch.join(parallelBranchResult{over: true})
 	}
 	group.parked = nil
 }
@@ -198,12 +196,6 @@ func (r *workflowReplay) collectNested(parent workflowcontext.Context, callbacks
 	}
 	group := &nestedGroup{}
 	for _, callback := range callbacks {
-		select {
-		case <-r.unwind:
-			group.abandon(errWorkflowSuspended)
-			return nil, errWorkflowSuspended
-		default:
-		}
 		branch := r.startParallelBranch(parent, callback)
 		event := <-branch.events
 		switch {
@@ -212,18 +204,18 @@ func (r *workflowReplay) collectNested(parent workflowcontext.Context, callbacks
 			group.waits = append(group.waits, event)
 		case event.condition != nil:
 			group.parked = append(group.parked, branch)
-			group.abandon(errWorkflowSuspended)
 			r.fault = errors.New("nested parallel groups cannot hold condition waits")
+			group.abandon()
 			return nil, r.fault
 		default:
 			<-branch.done
 			if event.err != nil {
-				group.abandon(errWorkflowSuspended)
+				group.abandon()
 				return nil, r.parallelBranchError(event.err)
 			}
 		}
 		if r.fault != nil {
-			group.abandon(errWorkflowSuspended)
+			group.abandon()
 			return nil, r.fault
 		}
 	}
@@ -365,7 +357,7 @@ func stepLeafKind(step replayStep) string {
 func (r *workflowReplay) decodeChildResult(child *childStep, destination any) error {
 	if err := child.result.Decode(destination); err != nil {
 		r.fault = &workflowHistoryDecodeError{
-			event: "ChildRunCompleted", sequence: child.resultSequence, reason: "payload_type_mismatch", cause: err,
+			event: "ChildRunCompleted", sequence: child.resultSequence, cause: err,
 		}
 		return r.fault
 	}
@@ -398,16 +390,11 @@ func (r *workflowReplay) parallel(parent workflowcontext.Context, callbacks []fu
 	r.runningParallel = true
 	defer func() {
 		for _, branch := range parked {
-			_ = branch.join(parallelBranchResult{err: errWorkflowSuspended})
+			_ = branch.join(parallelBranchResult{over: true})
 		}
 		r.runningParallel = false
 	}()
 	for _, callback := range callbacks {
-		select {
-		case <-r.unwind:
-			return errWorkflowSuspended
-		default:
-		}
 		branch := r.startParallelBranch(parent, callback)
 		event := <-branch.events
 		if event.wait != nil || event.nested != nil {
@@ -464,8 +451,8 @@ func (r *workflowReplay) parallel(parent workflowcontext.Context, callbacks []fu
 
 func (r *workflowReplay) parallelBranchError(err error) error {
 	var panicError *workflowPanicError
-	if errors.As(err, &panicError) {
-		r.fault = panicError
+	if errors.As(err, &panicError) || errors.Is(err, errWorkflowExited) {
+		return r.refuse(err)
 	}
 	return err
 }

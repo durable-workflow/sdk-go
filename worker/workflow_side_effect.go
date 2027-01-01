@@ -60,7 +60,7 @@ func (r *workflowReplay) sideEffect(callback func() (avro.Value, error), destina
 	defer r.watch.pause()()
 	if err := step.sideEffect.result.Decode(destination); err != nil {
 		r.fault = &workflowHistoryDecodeError{
-			event: "SideEffectRecorded", sequence: step.sideEffect.sequence, reason: "payload_type_mismatch", cause: err,
+			event: "SideEffectRecorded", sequence: step.sideEffect.sequence, cause: err,
 		}
 		return r.fault
 	}

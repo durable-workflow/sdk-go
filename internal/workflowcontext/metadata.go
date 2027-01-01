@@ -26,6 +26,6 @@ func UpsertMetadata(ctx Context, upsert MetadataUpsert, source Source) error {
 	if ctx.metadata == nil {
 		return errors.New("memo and search attribute upserts require an executing workflow")
 	}
-	ctx.observe()
+	defer ctx.operation()()
 	return ctx.metadata(upsert, source)
 }

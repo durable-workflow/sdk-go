@@ -246,8 +246,7 @@ func PrepareTimer(duration time.Duration) *Future[durableworkflow.Unit] {
 }
 
 // Get waits for the operation and reuses the result of any earlier successful
-// or failed resolution of this future. Return suspension errors promptly so
-// the worker can join the coroutine at the task boundary.
+// or failed resolution of this future.
 func (future *Future[T]) Get(ctx Context) (T, error) {
 	value, claimed, err := future.claim()
 	if !claimed {

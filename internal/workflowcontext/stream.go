@@ -31,6 +31,6 @@ func EmitStream(ctx Context, directive StreamDirective, source Source) error {
 	if ctx.stream == nil {
 		return errors.New("workflow streams require an executing workflow outside parallel branches")
 	}
-	ctx.observe()
+	defer ctx.operation()()
 	return ctx.stream(directive, source)
 }

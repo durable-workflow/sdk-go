@@ -399,7 +399,7 @@ func assertActivityIntegrityFault(t *testing.T, err error) {
 	t.Helper()
 	var fault *workflowHistoryDecodeError
 	if !errors.As(err, &fault) || fault.sequence != 5 || fault.event != "ActivityCompleted" ||
-		fault.reason != "payload_type_mismatch" || !strings.Contains(fault.Error(), "external_payload_integrity_mismatch") {
+		fault.code() != "payload_type_mismatch" || !strings.Contains(fault.Error(), "external_payload_integrity_mismatch") {
 		t.Fatalf("unexpected stored payload fault: %v", err)
 	}
 }

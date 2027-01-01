@@ -29,6 +29,6 @@ func SignalExternalWorkflow(ctx Context, signal ExternalSignal, source Source) (
 	if ctx.externalSignal == nil {
 		return ExternalSignalOutcome{}, errors.New("external signals require an executing workflow")
 	}
-	ctx.observe()
+	defer ctx.operation()()
 	return ctx.externalSignal(signal, source)
 }

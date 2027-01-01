@@ -41,8 +41,7 @@ func (selection Selection) CancelLosers() error {
 // the first one to finish. Read the winner's result or failure with its
 // Get method. Get on a losing future returns ErrSelectionLost. An activity
 // retry keeps the selection open, and replay consumes the same recorded
-// winner. Return a suspension error promptly so the worker can join the
-// workflow coroutine at the task boundary.
+// winner.
 //
 // Select takes two futures, in either order, from these pairs:
 //

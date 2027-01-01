@@ -334,7 +334,7 @@ func (r *workflowReplay) decodeSignal(receipt *signalReceipt, destination any) e
 	}
 	if err != nil {
 		r.fault = &workflowHistoryDecodeError{
-			event: "SignalReceived", sequence: receipt.sequence, reason: "payload_type_mismatch",
+			event: "SignalReceived", sequence: receipt.sequence,
 			value: signalValue(receipt.SignalName, destination), cause: err,
 		}
 		return r.fault
@@ -366,7 +366,7 @@ func (r *workflowReplay) runSignalHandler(message *workflowMessage) error {
 		}
 	}
 	return &workflowHistoryDecodeError{
-		event: "SignalReceived", sequence: message.signal.sequence, reason: "payload_type_mismatch",
+		event: "SignalReceived", sequence: message.signal.sequence,
 		value: fmt.Sprintf("signal %q", message.signal.SignalName), cause: err,
 	}
 }

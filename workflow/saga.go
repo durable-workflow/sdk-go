@@ -73,24 +73,17 @@ func (saga *Saga) AddCompensation(name string, compensation func(Context) error)
 //
 // Compensations run once. A later call returns the first call's result
 // without running them again. Calling Compensate from a compensation panics.
-// When the worker has suspended the workflow at a durable operation, as when
-// cause is a forward step's suspension, Compensate returns that error at once
-// without running anything. Return it promptly.
-//
 // If a forward step runs inside WithCancellationScope, call Compensate outside
 // that scope, as in the example of WithCancellationScope. A cancelled scope
 // starts no compensation.
 func (saga *Saga) Compensate(ctx Context, cause error) error {
+	// A deferred Compensate also runs when the workflow only waits.
+	workflowcontext.End(ctx.state())
 	if saga.compensating {
 		panic("workflow: Saga.Compensate called from a compensation")
 	}
 	if saga.compensated {
 		return saga.result
-	}
-	if workflowcontext.Interrupted(ctx.state()) {
-		// cause is the suspension of a forward step. The worker discards
-		// this attempt, so there is nothing to compensate yet.
-		return cause
 	}
 	saga.compensating = true
 	var failures []SagaCompensationFailure
@@ -99,10 +92,6 @@ func (saga *Saga) Compensate(ctx Context, cause error) error {
 		err := compensation.run(ctx)
 		if err == nil {
 			continue
-		}
-		if workflowcontext.Interrupted(ctx.state()) {
-			saga.finish(err)
-			return err
 		}
 		failures = append(failures, SagaCompensationFailure{
 			Name: compensation.name, RegistrationOrder: index + 1, Err: err,

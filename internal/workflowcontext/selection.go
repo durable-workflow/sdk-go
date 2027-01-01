@@ -39,6 +39,14 @@ func Select(ctx Context, members []SelectMember, source Source) (Selection, erro
 	if ctx.selection == nil {
 		return Selection{}, errors.New("workflow selection requires an executing workflow")
 	}
-	ctx.observe()
-	return ctx.selection(members, ctx.view, source)
+	defer ctx.operation()()
+	selected, err := ctx.selection(members, ctx.view, source)
+	if cancel := selected.Cancel; cancel != nil {
+		selected.Cancel = func(source Source) error {
+			End(ctx)
+			defer End(ctx)
+			return cancel(source)
+		}
+	}
+	return selected, err
 }

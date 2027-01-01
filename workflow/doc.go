@@ -28,6 +28,15 @@
 // [durableworkflow.ActivityError], and a failed child a
 // [durableworkflow.ChildWorkflowError].
 //
+// # Waiting
+//
+// At a step that has to wait, the worker ends the function's goroutine and frees
+// it for other runs. Once the result is there, the function runs again and goes
+// on. Code behind the step doesn't run in between, so a loop that tries a failed
+// step again is ordinary code. Deferred functions do run at every wait: use them
+// only for what belongs to this process, such as closing a span, and don't
+// compensate there.
+//
 // # Several steps at once
 //
 // [Parallel] runs branches, each with one step, and returns their results in

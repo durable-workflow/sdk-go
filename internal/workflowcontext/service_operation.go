@@ -55,6 +55,6 @@ func CallServiceOperation(ctx Context, operation ServiceOperation, destination a
 	if ctx.serviceOperation == nil {
 		return ServiceOperationOutcome{}, errors.New("service operations require an executing workflow")
 	}
-	ctx.observe()
+	defer ctx.operation()()
 	return ctx.serviceOperation(operation, destination, source)
 }

@@ -89,7 +89,7 @@ func (step *replayStep) recordChild(ctx context.Context, event historyEvent, pay
 	if status == "completed" {
 		result, err := reader.recordEnvelope(ctx, payloadcodec.WorkflowResult, payload.Result)
 		if err != nil {
-			return &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence, reason: "payload_type_mismatch", cause: err}
+			return &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence, cause: err}
 		}
 		child.result, child.resultSequence = result, event.Sequence
 	} else {
@@ -158,7 +158,7 @@ func (r *workflowReplay) callChildWorkflow(name, arguments string, options workf
 	}
 	if err := child.result.Decode(destination); err != nil {
 		r.fault = &workflowHistoryDecodeError{
-			event: "ChildRunCompleted", sequence: child.resultSequence, reason: "payload_type_mismatch", cause: err,
+			event: "ChildRunCompleted", sequence: child.resultSequence, cause: err,
 		}
 		return r.fault
 	}

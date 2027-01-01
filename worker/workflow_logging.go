@@ -71,6 +71,7 @@ func (r *workflowReplay) stopWorkflowLogging() {
 
 func (r *workflowReplay) handlerContext(view workflowcontext.ReadOnlyContext, live bool) (workflowcontext.Context, func()) {
 	ctx := workflowcontext.WithIdentity(workflowcontext.HandlerContext(view), r.identity)
+	ctx = workflowcontext.WithEnd(ctx, r.over)
 	r.inHandler = true
 	if !live || r.logHandler == nil {
 		return ctx, func() { r.inHandler = false }

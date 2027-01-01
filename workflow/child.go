@@ -160,7 +160,6 @@ const (
 // child failure returns a *durableworkflow.ChildWorkflowError.
 // Replay uses the child identity and outcome in parent history. The child
 // run's export contains its input arguments.
-// Return a suspension error promptly so the worker can join the coroutine.
 func CallChildWorkflow[In, Out any](ctx Context, ref durableworkflow.WorkflowRef[In, Out], input In) (Out, error) {
 	return callChildWorkflow(ctx, ref, input, ChildWorkflowOptions{}, workflowcontext.Caller())
 }

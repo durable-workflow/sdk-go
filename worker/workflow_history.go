@@ -57,7 +57,8 @@ type stepEvent struct {
 type workflowHistoryDecodeError struct {
 	event    string
 	sequence int
-	reason   string
+	// reason is empty for a value that doesn't fit its type.
+	reason string
 	// value names what was read, such as a signal and the Go type it should fit.
 	value string
 	cause error
@@ -68,6 +69,14 @@ func (err *workflowHistoryDecodeError) Error() string {
 		return fmt.Sprintf("decode %s of %s at history sequence %d: %v", err.value, err.event, err.sequence, err.cause)
 	}
 	return fmt.Sprintf("decode %s payload at history sequence %d: %v", err.event, err.sequence, err.cause)
+}
+
+// code is what the Server goes by.
+func (err *workflowHistoryDecodeError) code() string {
+	if err.reason != "" {
+		return err.reason
+	}
+	return "payload_type_mismatch"
 }
 
 // place describes the failure without the decoder's text.
@@ -743,7 +752,7 @@ func (step *replayStep) record(ctx context.Context, event historyEvent, payload 
 	}
 	result, err := reader.recordEnvelope(ctx, payloadcodec.ActivityResult, payload.Result)
 	if err != nil {
-		return &workflowHistoryDecodeError{event: kind, sequence: event.Sequence, reason: "payload_type_mismatch", cause: err}
+		return &workflowHistoryDecodeError{event: kind, sequence: event.Sequence, cause: err}
 	}
 	activity.result = result
 	activity.resultSequence = event.Sequence
@@ -848,7 +857,7 @@ func reusedActivityStep(ctx context.Context, event historyEvent, payload stepEve
 	}
 	result, err := reader.recordEnvelope(ctx, payloadcodec.ActivityResult, payload.Result)
 	if err != nil {
-		return replayStep{}, &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence, reason: "payload_type_mismatch", cause: err}
+		return replayStep{}, &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence, cause: err}
 	}
 	return replayStep{
 		id: payload.ActivityID, historySeq: event.Sequence, openedAt: event.Sequence, resolvedAt: event.Sequence,

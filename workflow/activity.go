@@ -11,8 +11,7 @@ import (
 )
 
 // CallActivity schedules one remote activity and waits for its result. Input
-// must be a struct. Return a suspension error promptly so the worker can join
-// the coroutine at the task boundary.
+// must be a struct.
 // A terminal failure or timeout recorded by the Server returns a
 // *durableworkflow.ActivityError. A timeout sets TimeoutKind and has no
 // application error cause. Cooperative workflow cancellation returns a
@@ -26,7 +25,7 @@ func CallActivity[In, Out any](ctx Context, ref durableworkflow.ActivityRef[In, 
 // deadlines, retries, and cancellation. An explicit cancellation policy
 // requires a cooperative Server and worker. Replay compares explicit overrides
 // with the effective schedule in history. Unset options use the recorded
-// schedule. See CallActivity for the result and suspension behavior.
+// schedule. See CallActivity for the result.
 func CallActivityWithOptions[In, Out any](ctx Context, ref durableworkflow.ActivityRef[In, Out], input In, options ActivityOptions) (Out, error) {
 	defer workflowcontext.Pause(ctx.state())()
 	prepared, err := options.prepare()

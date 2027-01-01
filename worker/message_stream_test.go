@@ -256,7 +256,7 @@ func TestStreamInboxOrdersAndDeduplicatesDeliveries(t *testing.T) {
 	})
 	var decode *workflowHistoryDecodeError
 	if err := inbox.accept(t.Context(), replayPayloadReader{}, extra, 12); !errors.As(err, &decode) ||
-		decode.reason != "payload_type_mismatch" || decode.sequence != 12 {
+		decode.code() != "payload_type_mismatch" || decode.sequence != 12 {
 		t.Fatalf("undecodable input = %v", err)
 	}
 }

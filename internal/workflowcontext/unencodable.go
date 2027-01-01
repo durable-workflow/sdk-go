@@ -27,5 +27,7 @@ func Refuse(ctx Context, err error) error {
 	if ctx.refuse == nil || !errors.As(err, &unencodable) {
 		return err
 	}
+	End(ctx)
+	defer End(ctx)
 	return ctx.refuse(err)
 }
