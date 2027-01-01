@@ -61,11 +61,9 @@ func localDescriptor(name, arguments string, options workflowcontext.ActivityOpt
 // prepareLocal asks the claim to admit and run a scoped local activity at
 // the frontier.
 func (r *workflowReplay) prepareLocal(name, arguments string, options workflowcontext.ActivityOptions, scope string) error {
-	r.preparedIntent = &preparedIntent{
-		checkpoint: slices.Clone(r.prefix), start: len(r.steps) + 1,
+	return r.askClaim(preparedIntent{
 		calls: []preparedCall{{sequence: r.nextSequence(), descriptor: localDescriptor(name, arguments, options, scope), attempt: 1}},
-	}
-	return r.yield(nil)
+	})
 }
 
 // resumeLocal asks the claim to run the next attempt of a recorded local
@@ -76,8 +74,18 @@ func (r *workflowReplay) resumeLocal(step replayStep, descriptor workflowCommand
 		r.fault = errors.New("a recorded local activity has no outcome, and this worker does not run local activities")
 		return r.fault
 	}
-	r.preparedIntent = &preparedIntent{calls: []preparedCall{r.pendingLocal(step, r.cursor+1, descriptor)}}
-	return r.yield(nil)
+	return r.askClaim(preparedIntent{calls: []preparedCall{r.pendingLocal(step, r.cursor+1, descriptor)}})
+}
+
+// askClaim asks the claim for the intent's work. What the handlers of updates
+// add here commits before it: an answer must not wait for an attempt.
+func (r *workflowReplay) askClaim(intent preparedIntent) error {
+	if err := r.runMessages(len(r.steps)-r.cursor, 0); err != nil {
+		return err
+	}
+	intent.checkpoint, intent.start = slices.Clone(r.prefix), len(r.steps)+1
+	r.preparedIntent = &intent
+	return r.suspend(nil)
 }
 
 func (r *workflowReplay) pendingLocal(step replayStep, sequence int, descriptor workflowCommand) preparedCall {
@@ -106,8 +114,5 @@ func (r *workflowReplay) admitLocalGroup(base int, commands []workflowCommand) e
 		r.prefix = append(r.prefix, commands...)
 		return r.yield(nil)
 	}
-	r.preparedIntent = &preparedIntent{
-		checkpoint: slices.Clone(r.prefix), start: len(r.steps) + 1, group: commands, groupStart: base,
-	}
-	return r.yield(nil)
+	return r.askClaim(preparedIntent{group: commands, groupStart: base})
 }

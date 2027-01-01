@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **An update is answered before the next attempt of a local activity.** An update could arrive while a local activity in a group
+  or a scope waited for its next attempt. Its handler ran, but the worker asked for the attempt without sending the answer. The
+  caller got it after the attempt at the earliest. If the attempt wasn't due yet, the Server refused the workflow task, and the
+  caller and the run waited until the task's lease had ended. Now the answer goes out first.
+  - If the handler cancels the scope, the next attempt doesn't start any more.
+
 ## [1.39.0] - 2027-01-02
 
 ### Changed
