@@ -1,7 +1,7 @@
 # Go SDK v0 design
 
 Status: historical. This record describes the v0 preview design. Go SDK
-v1.0.0 is stable; see [Upgrading to v1](upgrading-to-v1.md) and the
+v1.0.0 is stable; see the
 [v1.0.0 plan](https://github.com/durable-workflow/sdk-go/issues/245).
 
 This record defines the proposed v0 API and replay boundaries for [the prototype qualification

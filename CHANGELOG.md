@@ -3550,8 +3550,7 @@ tagged `workflowtest/v0.4.0`.
 The first stable release. The API frozen in v0.34.0 and extended in v0.35.0
 and here is covered by semantic versioning: within v1, exported identifiers
 keep their meaning, and only identifiers documented as `Experimental:` can
-change in a minor release. See [Upgrading to v1](docs/upgrading-to-v1.md) for
-the changes since v0.33.
+change in a minor release.
 
 This commit was first tagged `v1.0.0-rc.2` and passed the release gates as
 that candidate: cross-release replay against v0.35.0 in both directions, the
@@ -3746,9 +3745,7 @@ v0.11.0, tagged `integrations/laravel/v0.11.0`.
 
 ## [0.34.0] - 2026-12-12
 
-This release freezes the API for v1. See
-[Upgrading to v1](docs/upgrading-to-v1.md) for every change that needs
-action.
+This release freezes the API for v1.
 
 ### Added
 
@@ -3790,11 +3787,9 @@ action.
   task. When a worker on this release claims that task, it fails the run with
   `GoWorkflowFailure`. To keep the old retry-until-fixed behaviour for an
   error, panic instead of returning it, or fix the workflow before upgrading.
-  See [Upgrading to v1](docs/upgrading-to-v1.md).
 
 - **Breaking:** the API is frozen for v1. Each change below is a rename or a
-  reshaped signature with the same behaviour. See
-  [Upgrading to v1](docs/upgrading-to-v1.md#api-freeze) for a migration table
+  reshaped signature with the same behaviour.
   ([#245](https://github.com/durable-workflow/sdk-go/issues/245)).
 - **Breaking:** `worker.RegistrationConfig` is now `worker.Config`.
 - **Breaking:** `worker.Config.PollTimeoutSeconds *int` is now
