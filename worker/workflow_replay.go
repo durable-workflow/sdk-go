@@ -696,7 +696,7 @@ func activityCommand(name, arguments string, options workflowcontext.ActivityOpt
 func (r *workflowReplay) decodeActivityResult(activity *activityStep, destination any) error {
 	if err := activity.result.Decode(destination); err != nil {
 		r.fault = &workflowHistoryDecodeError{
-			event: "ActivityCompleted", sequence: activity.resultSequence, reason: "payload_type_mismatch", cause: err,
+			event: "ActivityCompleted", sequence: activity.resultSequence, cause: err,
 		}
 		return r.fault
 	}

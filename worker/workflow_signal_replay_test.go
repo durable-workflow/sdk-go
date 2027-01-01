@@ -152,7 +152,7 @@ func TestWorkflowTakesASignalOnceItIsApplied(t *testing.T) {
 	})
 	refused, abandoned := runWorkflowReplay(ctx, history, start, wfInput, wrong, replayOptions{})
 	var fault *workflowHistoryDecodeError
-	if abandoned || refused.command != nil || !errors.As(refused.err, &fault) || fault.reason != "payload_type_mismatch" || fault.sequence != 4 {
+	if abandoned || refused.command != nil || !errors.As(refused.err, &fault) || fault.code() != "payload_type_mismatch" || fault.sequence != 4 {
 		t.Fatalf("wrong Go signal destination produced %+v, abandoned=%t", refused, abandoned)
 	}
 }
@@ -354,7 +354,7 @@ func TestRecordedSignalDecodeFaultIdentifiesOriginalReceipt(t *testing.T) {
 		if !errors.As(err, &fault) || fault.event != sharedEvent {
 			t.Fatalf("expected a decode fault from %s, got %v", sharedEvent, err)
 		}
-		got := decodeRecoveryFailure{Sequence: fault.sequence, Reason: fault.reason, CodecError: decodeRecoveryCodecError(err)}
+		got := decodeRecoveryFailure{Sequence: fault.sequence, Reason: fault.code(), CodecError: decodeRecoveryCodecError(err)}
 		if got != sharedFailure {
 			t.Fatalf("normalized fault = %+v, want %+v (%v)", got, sharedFailure, err)
 		}

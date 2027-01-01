@@ -357,7 +357,7 @@ func stepLeafKind(step replayStep) string {
 func (r *workflowReplay) decodeChildResult(child *childStep, destination any) error {
 	if err := child.result.Decode(destination); err != nil {
 		r.fault = &workflowHistoryDecodeError{
-			event: "ChildRunCompleted", sequence: child.resultSequence, reason: "payload_type_mismatch", cause: err,
+			event: "ChildRunCompleted", sequence: child.resultSequence, cause: err,
 		}
 		return r.fault
 	}

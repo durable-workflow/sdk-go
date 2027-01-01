@@ -143,6 +143,6 @@ func failedUpdateArguments(command *workflowCommand, update *workflowUpdate, cau
 	nonRetryable := true
 	command.NonRetryable = &nonRetryable
 	return command, nil, &workflowHistoryDecodeError{
-		event: "UpdateAccepted", sequence: update.accepted, reason: "payload_type_mismatch", cause: cause,
+		event: "UpdateAccepted", sequence: update.accepted, cause: cause,
 	}
 }

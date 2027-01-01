@@ -628,7 +628,7 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 		if r.payloadCodec.Protector != nil {
 			failure.Message = decodeFailure.place()
 		}
-		failure.Reason = decodeFailure.reason
+		failure.Reason = decodeFailure.code()
 		failure.Sequence = decodeFailure.sequence
 	}
 	var unfit *unfitSignal

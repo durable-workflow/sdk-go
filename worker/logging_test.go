@@ -455,7 +455,7 @@ func TestFailureTextLeavesOutWhatADecoderQuotes(t *testing.T) {
 		{errors.New("own text"), "*errors.errorString", "", "own text"},
 		{&durableworkflow.ApplicationError{Type: "PaymentDeclined", Message: "card declined"}, "application_error", "PaymentDeclined", "card declined"},
 		{&ShapeMismatch{Reason: "timer_delay_mismatch", Expected: "timer 5s"}, "shape_mismatch", "timer_delay_mismatch", "workflow.GetVersion"},
-		{&workflowHistoryDecodeError{event: "SignalReceived", sequence: 7, value: signalValue("approve", new(input)), reason: "payload_type_mismatch", cause: errors.New(marker)},
+		{&workflowHistoryDecodeError{event: "SignalReceived", sequence: 7, value: signalValue("approve", new(input)), cause: errors.New(marker)},
 			"decode_failure", "payload_type_mismatch", `SignalReceived at history sequence 7: signal "approve" as struct { Value string } can't be read`},
 		{&handlerInputError{cause: errors.New(marker)}, "decode_failure", "", "handler's Go type"},
 		{&workflowPanicError{value: "index out of range"}, "workflow_panic", "", "index out of range"},

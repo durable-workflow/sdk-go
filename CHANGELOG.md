@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   result is there. Deferred functions still run at each wait.
 - **A deferred function that compensates an error no longer does so because the workflow waits.** It found the same error
   in the function's named result. Its steps had no effect then, but its other code ran.
+- **A failed workflow task always has a `reason`.** It was missing if the recorded causes of an activity's failure, the
+  arguments of an external signal or the request of a service call can't be read. The Server then searched the message
+  for one.
 
 ### Changed
 

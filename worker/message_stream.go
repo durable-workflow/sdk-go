@@ -164,7 +164,7 @@ func (inbox *streamInbox) accept(ctx context.Context, reader replayPayloadReader
 		err = errors.New("Go message stream messages carry at most one input argument")
 	}
 	if err != nil {
-		return &workflowHistoryDecodeError{event: "SignalReceived", sequence: sequence, reason: "payload_type_mismatch", cause: err}
+		return &workflowHistoryDecodeError{event: "SignalReceived", sequence: sequence, cause: err}
 	}
 	position, stream := *delivery.Position, delivery.Stream
 	if position <= inbox.cursors[stream] || slices.ContainsFunc(inbox.pending[stream], func(message streamMessage) bool {
@@ -261,7 +261,7 @@ func (r *workflowReplay) receiveMessages(stream string, maxItems int, check func
 			received := make([]workflowcontext.Message, len(batch))
 			for i, message := range batch {
 				if err := check(message.Input); err != nil {
-					r.fault = &workflowHistoryDecodeError{event: "SignalReceived", sequence: message.sequence, reason: "payload_type_mismatch", cause: err}
+					r.fault = &workflowHistoryDecodeError{event: "SignalReceived", sequence: message.sequence, cause: err}
 					return nil, r.fault
 				}
 				received[i] = message.Message

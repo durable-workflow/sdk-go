@@ -181,7 +181,7 @@ func (step *replayStep) resolveServiceCall(ctx context.Context, event historyEve
 		if len(payload.Response) != 0 && string(payload.Response) != "null" {
 			result, err := reader.recordEnvelope(ctx, payloadcodec.WorkflowResult, payload.Response)
 			if err != nil {
-				return &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence, reason: "payload_type_mismatch", cause: err}
+				return &workflowHistoryDecodeError{event: event.Kind, sequence: event.Sequence, cause: err}
 			}
 			call.result, call.resultSequence = result, event.Sequence
 		}
@@ -294,7 +294,7 @@ func (r *workflowReplay) callServiceOperation(operation workflowcontext.ServiceO
 	// result struct such as durableworkflow.Unit takes as no value.
 	if call.outcome.Completed && call.resultSequence != 0 && (!emptyStructPointer(destination) || !call.result.isNull()) {
 		if err := call.result.Decode(destination); err != nil {
-			r.fault = &workflowHistoryDecodeError{event: "ServiceCallCompleted", sequence: call.resultSequence, reason: "payload_type_mismatch", cause: err}
+			r.fault = &workflowHistoryDecodeError{event: "ServiceCallCompleted", sequence: call.resultSequence, cause: err}
 			return none, r.fault
 		}
 	}
