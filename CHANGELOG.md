@@ -28,6 +28,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   text. If the Server refuses one, the run waits, names the attribute and the reason under `task_attention`, and goes on
   with corrected code. Some mistakes used to end the run with an error of the SDK, and others didn't.
 - `StartDevServer` runs CLI 2.50.0 with Server 3.84.0 (was CLI 2.49.0 with Server 3.83.0).
+- **The message of a failed workflow task says what went wrong:** the step that differs from history, the value of a panic,
+  or the name of an update handler that is missing. The Server shows it under `task_attention`, so nobody has to search the
+  worker's log.
+- **With a payload `Protector`, the text of an error stays in the worker**
+  ([.github#1095](https://github.com/durable-workflow/.github/issues/1095)). It can quote a value that is otherwise
+  encrypted. For a failed activity, workflow, workflow task, update or update validation, the Server now gets the error's
+  type and a fixed sentence, and no causes or stack trace. If your workflow or client reads the message of such a failure, for
+  example of an `ApplicationError`, let it go by the type instead. The worker logs the text.
+- The worker logs why the handler of an update failed, and the value of a panic in a query or an update's validator.
 
 ### Fixed
 

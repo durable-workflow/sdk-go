@@ -256,6 +256,9 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 			// Panics, decode failures and replay drift never reach here:
 			// they stay task failures that a fixed worker can resume.
 			failure := workflowRunFailure(replay.err)
+			if r.payloadCodec.Protector != nil {
+				failure.Message, failure.Causes = withoutProtectedText(replay.err, "The workflow failed"), nil
+			}
 			replay.command = &workflowCommand{
 				Type:          "fail_workflow",
 				Exception:     &failure,
@@ -590,27 +593,41 @@ type workflowTaskFailure struct {
 }
 
 func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim *workflowClaim, fault error) error {
-	// Keep the protocol's type and message independent of application data.
-	// The original fault remains available in diagnostics and to the caller.
+	// The Server shows the message to whoever looks for the reason why a run waits. An error of the workflow's own can
+	// quote a value, so a worker that encrypts payloads leaves its text out.
+	says := func(what, why string) string {
+		if r.payloadCodec.Protector != nil || why == "" {
+			return what
+		}
+		return what + ": " + boundedHandlerText(why, 2048)
+	}
 	failure := workflowTaskFailure{
-		Type: "GoWorkflowTaskFailure", Message: "Go workflow task failed", StackTrace: fault.Error(),
+		Type: "GoWorkflowTaskFailure", Message: says("Go workflow task failed", failureText(fault)), StackTrace: fault.Error(),
+		// Without a reason, the Server looks for one in the message.
+		Reason: "workflow_task_failure",
 	}
 	var mismatch *ShapeMismatch
 	if errors.As(fault, &mismatch) {
 		failure.Reason = mismatch.Reason
-		failure.Message = "Go workflow command does not match history"
+		if r.payloadCodec.Protector != nil {
+			mismatch = mismatch.withoutKeys()
+		}
+		failure.Message = "Go workflow command does not match history: " + failureText(mismatch)
 		failure.Sequence = mismatch.HistorySequence
 	}
 	var entryFailure *handlerInputError
 	if errors.As(fault, &entryFailure) {
 		failure.Type = "GoWorkflowPayloadDecodeFailure"
-		failure.Message = "Go workflow entry arguments could not be decoded"
+		failure.Message = says("Go workflow entry arguments could not be decoded", entryFailure.Error())
 		failure.Reason = "payload_type_mismatch"
 	}
 	var decodeFailure *workflowHistoryDecodeError
 	if errors.As(fault, &decodeFailure) {
 		failure.Type = "GoWorkflowPayloadDecodeFailure"
-		failure.Message = "Go workflow history payload could not be decoded"
+		failure.Message = says("Go workflow history payload could not be decoded", decodeFailure.Error())
+		if r.payloadCodec.Protector != nil {
+			failure.Message = decodeFailure.place()
+		}
 		failure.Reason = decodeFailure.reason
 		failure.Sequence = decodeFailure.sequence
 	}
@@ -624,7 +641,7 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 	var unavailable *updateHandlerUnavailable
 	if errors.As(fault, &unavailable) {
 		failure.Type = "GoWorkflowUpdateHandlerUnavailable"
-		failure.Message = "Go workflow update handler is not registered"
+		failure.Message = fmt.Sprintf("Go workflow update handler %q is not registered", unavailable.name)
 		failure.Reason = updateHandlerUnavailableReason
 		failure.Sequence = unavailable.sequence
 	}
@@ -638,12 +655,12 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 	var output *handlerOutputError
 	if errors.As(fault, &unencodable) || errors.As(fault, &output) {
 		failure.Type = "GoWorkflowPayloadEncodeFailure"
-		failure.Message = "A value of the Go workflow can't be encoded"
+		failure.Message = says("A value of the Go workflow can't be encoded", fault.Error())
 		failure.Reason = "payload_encode_failed"
 	}
 	var panicFailure *workflowPanicError
 	if errors.As(fault, &panicFailure) {
-		failure.Message = "Go workflow handler panicked"
+		failure.Message = says("Go workflow handler panicked", fmt.Sprint(panicFailure.value))
 		failure.StackTrace += "\n" + panicFailure.stack
 	}
 	var oversized *workflowPayloadTooLarge
@@ -655,7 +672,7 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 	var signalFault *signalHandlerFault
 	if errors.As(fault, &signalFault) {
 		failure.Type = "GoWorkflowSignalHandlerFailure"
-		failure.Message = "Go workflow signal handler failed"
+		failure.Message = says("Go workflow signal handler failed", signalFault.cause.Error())
 		failure.Reason = "signal_handler_failed"
 		failure.Sequence = signalFault.sequence
 		failure.StackTrace = boundedHandlerText(fault.Error(), 4096)
@@ -664,6 +681,9 @@ func (r *Registration) failWorkflowTask(ctx context.Context, path string, claim 
 		failure.Type = "GoWorkflowCauseReaderRequired"
 		failure.Message = "The Server refused this worker a workflow history page that retains activity failure causes"
 		failure.Reason = causeReaderRequiredReason
+	}
+	if r.payloadCodec.Protector != nil {
+		failure.StackTrace = ""
 	}
 	return r.reportWorkflowTaskFailure(ctx, path, claim, failure)
 }

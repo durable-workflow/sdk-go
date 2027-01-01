@@ -305,7 +305,7 @@ func assertRecoverablePayloadFault(t *testing.T, fault error, diagnostic string)
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || r.Method != http.MethodPost ||
 			r.URL.Path != "/api/worker/workflow-tasks/task-1/fail" || body.LeaseOwner != "owner" || body.Attempt != 2 ||
 			body.Failure.Type != "GoWorkflowPayloadDecodeFailure" || body.Failure.Reason != "payload_type_mismatch" || body.Failure.Sequence != 5 ||
-			body.Failure.Message != "Go workflow history payload could not be decoded" ||
+			body.Failure.Message != "Go workflow history payload could not be decoded: "+body.Failure.StackTrace ||
 			!strings.Contains(body.Failure.StackTrace, diagnostic) {
 			t.Errorf("unexpected payload task failure %s %s %+v, decode error %v", r.Method, r.URL.Path, body, err)
 		}

@@ -17,6 +17,7 @@ import (
 	"go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
 	"go.durable-workflow.com/sdk/internal/transport"
+	"go.durable-workflow.com/sdk/payload"
 	"go.durable-workflow.com/sdk/workflow"
 )
 
@@ -532,7 +533,7 @@ func TestRunOneWorkflowReportsHistoryMismatchThroughTheTypedReason(t *testing.T)
 			err := json.NewDecoder(r.Body).Decode(&body)
 			if err != nil || body.workflowFence != claim.workflowFence ||
 				body.Failure.Type != "GoWorkflowTaskFailure" ||
-				body.Failure.Message != "Go workflow command does not match history" ||
+				!strings.Contains(body.Failure.Message, "expected side effect, recorded timer") ||
 				body.Failure.Reason != "recorded_command_mismatch" ||
 				!strings.Contains(body.Failure.Stack, "side effect") {
 				t.Errorf("unexpected workflow failure report %+v, %v", body, err)
@@ -547,6 +548,33 @@ func TestRunOneWorkflowReportsHistoryMismatchThroughTheTypedReason(t *testing.T)
 	var mismatch *ShapeMismatch
 	if !worked || reports.Load() != 1 || !errors.As(err, &mismatch) || mismatch.Reason != "recorded_command_mismatch" {
 		t.Fatalf("unexpected worker result, worked=%v reports=%d fault=%v", worked, reports.Load(), err)
+	}
+}
+
+// An application's own text can quote a value that the worker otherwise sends only encrypted.
+func TestAWorkerThatEncryptsLeavesTheApplicationsTextOut(t *testing.T) {
+	claim := newWorkflowClaimFixture(t)
+	var failure workflowTaskFailure
+	registration := newWorkflowTaskHTTPWorker(t, func(workflow.Context, durableworkflow.Unit) (string, error) {
+		panic("card 4111")
+	}, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == workflowTaskPath+"/poll" {
+			writeWorkflowClaimFixture(w, claim)
+			return
+		}
+		var report struct{ Failure workflowTaskFailure }
+		if err := json.NewDecoder(r.Body).Decode(&report); err != nil {
+			t.Error(err)
+		}
+		failure = report.Failure
+		_, _ = io.WriteString(w, `{"recorded":true}`)
+	})
+	registration.payloadCodec, registration.namespace = payload.Codec{Protector: avroJSONProtector{}, AllowPlainRead: true}, "fixture"
+	if _, err := registration.RunOneWorkflow(t.Context()); err == nil || !strings.Contains(err.Error(), "card 4111") {
+		t.Fatalf("the worker's own error is %v", err)
+	}
+	if want := (workflowTaskFailure{Type: "GoWorkflowTaskFailure", Message: "Go workflow handler panicked", Reason: "workflow_task_failure"}); failure != want {
+		t.Fatalf("the Server got %+v", failure)
 	}
 }
 
@@ -568,7 +596,7 @@ func checkWorkflowFailureFixture(t *testing.T, body io.Reader, fence workflowFen
 		stackMatches = stackMatches && strings.Contains(received.Failure.Stack, "TestRunOneWorkflowReportsPanicValueAndStack")
 	}
 	if err != nil || received.workflowFence != fence || received.Failure.Type != "GoWorkflowTaskFailure" ||
-		received.Failure.Message != message || !stackMatches {
+		!strings.HasPrefix(received.Failure.Message, message+": ") || !strings.Contains(received.Failure.Message, diagnostic) || !stackMatches {
 		t.Errorf("unexpected workflow failure report %+v, %v", received, err)
 	}
 }

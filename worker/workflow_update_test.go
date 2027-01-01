@@ -247,13 +247,13 @@ func TestRecordedWorkflowUpdateDecodeFailureKeepsTheRunRecoverable(t *testing.T)
 				workflowFence
 				Failure workflowTaskFailure `json:"failure"`
 			}
-			kind, reason, message := "GoWorkflowPayloadDecodeFailure", "payload_type_mismatch", "Go workflow history payload could not be decoded"
+			kind, reason, message := "GoWorkflowPayloadDecodeFailure", "payload_type_mismatch", "Go workflow history payload could not be decoded: decode UpdateAccepted payload at history sequence "
 			if reportNumber == 2 {
-				kind, reason, message = "GoWorkflowUpdateHandlerUnavailable", updateHandlerUnavailableReason, "Go workflow update handler is not registered"
+				kind, reason, message = "GoWorkflowUpdateHandlerUnavailable", updateHandlerUnavailableReason, `Go workflow update handler "record" is not registered`
 			}
 			if err := json.NewDecoder(request.Body).Decode(&report); err != nil || report.workflowFence != claim.workflowFence ||
 				report.Failure.Type != kind || report.Failure.Reason != reason ||
-				report.Failure.Sequence != admission.Sequence || report.Failure.Message != message {
+				report.Failure.Sequence != admission.Sequence || !strings.HasPrefix(report.Failure.Message, message) {
 				t.Errorf("recorded argument failure did not release the original fenced task: %+v, %v", report, err)
 			}
 			_, _ = io.WriteString(w, `{"recorded":true}`)

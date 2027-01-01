@@ -132,7 +132,7 @@ func TestWorkflowEntryRefusesIncompatibleInputBeforeCallingTheReplacement(t *tes
 			err := json.NewDecoder(request.Body).Decode(&body)
 			if err != nil || body.workflowFence != claim.workflowFence ||
 				body.Failure.Type != "GoWorkflowPayloadDecodeFailure" ||
-				body.Failure.Message != "Go workflow entry arguments could not be decoded" ||
+				body.Failure.Message != "Go workflow entry arguments could not be decoded: "+body.Failure.StackTrace ||
 				body.Failure.Reason != "payload_type_mismatch" || body.Failure.StackTrace == "" {
 				t.Errorf("entry validation produced an invalid task fault: %+v, %v", body, err)
 			}

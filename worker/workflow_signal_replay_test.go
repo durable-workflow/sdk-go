@@ -49,7 +49,7 @@ func TestRunOneWorkflowReportsSignalWaitIdentityMismatch(t *testing.T) {
 			err := json.NewDecoder(request.Body).Decode(&report)
 			if err != nil || report.workflowFence != claim.workflowFence ||
 				report.Failure.Type != "GoWorkflowTaskFailure" ||
-				report.Failure.Message != "Go workflow command does not match history" ||
+				!strings.Contains(report.Failure.Message, "expected signal confirmed, recorded signal approved") ||
 				report.Failure.Reason != "signal_wait_identity_mismatch" {
 				t.Errorf("unexpected signal identity report: %+v, %v", report, err)
 			}

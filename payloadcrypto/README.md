@@ -52,8 +52,10 @@ compensation for its earlier steps doesn't run. The reason that a workflow gives
 to `CancellationScope.Cancel` isn't sent, and the worker logs that once. The reason of a client's `Handle.Cancel` isn't
 encrypted, because operators see it in Waterline and `dw`.
 
-The details of an error stay in the worker, which logs that once: a failed
-activity or workflow is reported with its type and message only. A heartbeat is
-sent without its details too, so a later attempt finds none. Workflow and command identifiers, search fields, memo, labels,
-heartbeat messages and error text remain metadata. Strict FIPS-only mode refuses XChaCha20-Poly1305
+The text of an error can quote a value, so it stays in the worker, which logs it. The
+Server gets the error's type and a fixed sentence for a failed activity, workflow, workflow
+task, query, update or update validation, without the message, causes, details and stack
+trace. A workflow or client that handles such a failure goes by its type. A heartbeat is
+sent without its details too, so a later attempt finds none. Workflow and command identifiers, search fields, memo, labels
+and heartbeat messages remain metadata. Strict FIPS-only mode refuses XChaCha20-Poly1305
 when the keyring is constructed.

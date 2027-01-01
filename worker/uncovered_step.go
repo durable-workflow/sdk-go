@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"errors"
 	"fmt"
 
 	"go.durable-workflow.com/sdk/avro"
@@ -20,6 +21,20 @@ func (err *uncoveredStep) Error() string {
 
 func (err *uncoveredStep) Unwrap() error {
 	return &avro.Error{Code: avro.CodePayloadEnvelopeUnsupported, Message: err.steps + " do not support payload protection"}
+}
+
+// withoutProtectedText is what the Server is told about err by a worker with a Protector. The text of a failure stays
+// readable there, and application code can quote a protected value in it, so only the SDK's own text is sent.
+func withoutProtectedText(err error, fixed string) string {
+	var uncovered *uncoveredStep
+	var oversized *workflowPayloadTooLarge
+	switch {
+	case errors.As(err, &uncovered):
+		return uncovered.Error()
+	case errors.As(err, &oversized):
+		return oversized.Error()
+	}
+	return fixed + ". Payload protection doesn't cover the text of the error, so it stays in the worker."
 }
 
 // refuseUncovered ends the run at a new step that payload protection doesn't

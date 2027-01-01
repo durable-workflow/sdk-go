@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"time"
@@ -184,8 +185,8 @@ func (r *Registration) executeQuery(ctx context.Context, task *queryClaim) ([]by
 	go func() {
 		answer := result{fault: newQueryFailure("query_rejected", "Go query handler ended without returning", nil)}
 		defer func() {
-			if recover() != nil {
-				answer = result{fault: newQueryFailure("query_rejected", "Go query handler panicked", nil)}
+			if value := recover(); value != nil {
+				answer = result{fault: newQueryFailure("query_rejected", "Go query handler panicked", fmt.Errorf("it panicked: %v", value))}
 			}
 			done <- answer
 		}()
