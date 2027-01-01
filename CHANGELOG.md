@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.39.0] - 2027-01-02
+
 ### Changed
 
 - **A mistake in a call no longer ends the run.** A call with an option that it doesn't take returned an ordinary error. If the
