@@ -51,9 +51,6 @@ func TestWorkflowCatchesOnlyTheTerminalActivityFailure(t *testing.T) {
 		var activity *durableworkflow.ActivityError
 		var application *durableworkflow.ApplicationError
 		if !errors.As(err, &activity) || !errors.As(err, &application) {
-			if errors.Is(err, errWorkflowSuspended) {
-				return 0, err
-			}
 			return 0, fmt.Errorf("expected a catchable recorded activity failure: %w", err)
 		}
 		if activity.ActivityType != "echo" || activity.ActivityExecutionID != "activity-1" ||

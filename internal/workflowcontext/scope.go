@@ -63,7 +63,7 @@ func OpenScope(ctx Context, shielded bool, source Source) (Context, *Scope, erro
 	if ctx.scopes == nil || ctx.scopes.Open == nil {
 		return ctx, nil, errors.New("cancellation scopes require an executing workflow")
 	}
-	ctx.observe()
+	defer ctx.operation()()
 	parent := CurrentScope(ctx.view)
 	id, err := ctx.scopes.Open(ScopeID(ctx), &shielded, source)
 	if err != nil {
@@ -79,6 +79,8 @@ func LeaveScope(ctx Context, err error, source Source) error {
 	if ctx.scopes == nil || ctx.scopes.Leave == nil {
 		return nil
 	}
+	End(ctx)
+	defer End(ctx)
 	return ctx.scopes.Leave(err, source)
 }
 
@@ -87,6 +89,8 @@ func RequestScopeCancellation(ctx Context, scope *Scope, request ScopeRequest, s
 	if ctx.scopes == nil || ctx.scopes.Request == nil {
 		return errors.New("cancelling a scope requires workflow or update handler code")
 	}
+	End(ctx)
+	defer End(ctx)
 	return ctx.scopes.Request(scope.ID, request, source)
 }
 

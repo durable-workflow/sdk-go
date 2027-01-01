@@ -78,7 +78,7 @@ func WithValue(ctx Context, key, value any) Context {
 }
 
 // Sleep waits for a durable timer. Durations must be positive whole seconds.
-// Return any error promptly so the worker can join the coroutine at a yield.
+// It returns an error only when the run or its cancellation scope is cancelled.
 func Sleep(ctx Context, duration time.Duration) error {
 	defer workflowcontext.Pause(ctx.state())()
 	return workflowcontext.Sleep(ctx.state(), duration, workflowcontext.Caller())

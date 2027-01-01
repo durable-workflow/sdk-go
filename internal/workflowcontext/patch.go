@@ -13,6 +13,6 @@ func PatchDecision(ctx Context, id string, source Source) (bool, error) {
 	if ctx.patch == nil {
 		return false, errors.New("workflow patch decisions require a tracked replay")
 	}
-	ctx.observe()
+	defer ctx.operation()()
 	return ctx.patch(id, source)
 }

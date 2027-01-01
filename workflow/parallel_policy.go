@@ -60,7 +60,7 @@ func ParallelWithOptions[T any](ctx Context, options ParallelOptions, branches .
 // group returns once every member has an outcome, with each branch's
 // result or error in authored order. A failed member doesn't end the group
 // or cancel its siblings. The returned error reports a group that couldn't
-// run, such as a suspension or a cancellation delivered while it waited.
+// run, such as a cancellation delivered while it waited.
 func ParallelSettled[T any](ctx Context, branches ...func(Context) (T, error)) ([]ParallelOutcome[T], error) {
 	outcomes := make([]ParallelOutcome[T], len(branches))
 	settled := make([]func(Context) (T, error), len(branches))

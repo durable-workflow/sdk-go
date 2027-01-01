@@ -24,8 +24,8 @@ Replay every task from the start with a fresh dispatcher. The dispatcher owns a 
 and the coroutines for SDK-controlled combinators. Expose typed futures with `Get`, `Select`, `All`,
 and `Parallel` in v0. Defer a general workflow goroutine API. The dispatcher controls when each
 branch runs and gives each branch an identity based on its authored order. History determines
-recorded winners and cancellations. At a task boundary, suspended coroutines unwind at SDK yield
-points and the dispatcher joins them. The event sequence orders recorded events within a run.
+recorded winners and cancellations. At a task boundary, `runtime.Goexit` ends the coroutines at SDK
+yield points, which runs their deferred functions, and the dispatcher joins them. The event sequence orders recorded events within a run.
 Tracked histories retain turn boundaries. When the history records an input application, replay
 uses its recorded turn. [Dispatcher and replay](https://github.com/durable-workflow/sdk-go/issues/4)
 
@@ -67,8 +67,7 @@ Repeating a future in `All` repeats its output in that position and schedules
 one activity. A terminal group failure is returned by each future scheduled by
 that `All` call. A workflow can catch the group failure and complete. Offline
 replay preserves that failure and treats the terminal cleanup of pending siblings
-as part of closing the run. Create futures inside the workflow and return
-suspension errors to the worker. [Activity future fixture](../worker/parallel_activity_test.go)
+as part of closing the run. Create futures inside the workflow. [Activity future fixture](../worker/parallel_activity_test.go)
 
 ### Child cancellation
 

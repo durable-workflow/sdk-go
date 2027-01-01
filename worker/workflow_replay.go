@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"time"
 
@@ -18,7 +19,8 @@ import (
 	"go.durable-workflow.com/sdk/workflow"
 )
 
-var errWorkflowSuspended = errors.New("workflow suspended at a durable operation")
+// errWorkflowExited is the fault of workflow code that ends its own goroutine.
+var errWorkflowExited = errors.New("workflow code ended its goroutine without returning, with runtime.Goexit or a test's FailNow")
 
 // ShapeMismatch reports a workflow's divergence from recorded history.
 type ShapeMismatch struct {
@@ -429,7 +431,7 @@ func runWorkflowReplay(ctx context.Context, history []historyEvent, start time.T
 	defer r.watch.stop()
 	done := make(chan replayResult, 1)
 	go func() {
-		result := replayResult{err: errors.New("workflow coroutine ended without returning")}
+		result := replayResult{err: errWorkflowExited}
 		defer func() {
 			value := recover()
 			switch {
@@ -504,7 +506,7 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 	if r.scheduleOrigin != nil {
 		ctx = workflowcontext.WithScheduleOrigin(ctx, *r.scheduleOrigin)
 	}
-	ctx = workflowcontext.WithInterruption(ctx, func() bool { return r.suspended || r.fault != nil })
+	ctx = workflowcontext.WithEnd(ctx, r.over)
 	ctx = workflowcontext.WithRefusal(ctx, r.refuse)
 	if r.logHandler != nil {
 		ctx = workflowcontext.WithLogger(ctx, r.logGate.logger(r.logHandler))
@@ -530,14 +532,11 @@ func (r *workflowReplay) invoke(input []byte, handler registeredHandler[workflow
 	if r.observing || len(r.updateHandlers) != 0 || len(r.signalHandlers) != 0 {
 		r.operationContext = workflow.ReadOnlyContext(ctx.ReadOnly())
 		ctx = workflowcontext.ObserveOperations(ctx, func(view workflowcontext.ReadOnlyContext) {
-			// Deferred workflow code may still try to call SDK operations while unwinding.
-			if !r.suspended {
-				r.operationContext = workflow.ReadOnlyContext(view)
-			}
+			r.operationContext = workflow.ReadOnlyContext(view)
 		})
 	}
 	result, err := handler.execute(workflow.Context(ctx), input, r.watch.run)
-	if r.fault != nil || r.suspended {
+	if r.over() {
 		return replayResult{}
 	}
 	if r.cancellation != nil && r.cancellation.delivery != 0 && !r.cancellationApplied {
@@ -716,21 +715,21 @@ func (r *workflowReplay) canRun() error {
 }
 
 // refuse fails the task over a mistake in the workflow's code. The first fault
-// counts, and a workflow that is already suspended only unwinds.
+// counts.
 func (r *workflowReplay) refuse(err error) error {
-	if r.suspended {
-		return errWorkflowSuspended
-	}
 	if r.fault == nil {
 		r.fault = err
 	}
 	return r.fault
 }
 
+// over reports whether the workflow waits or its task fails. Its code then ends
+// at the operation that it is in.
+func (r *workflowReplay) over() bool {
+	return r.suspended || r.fault != nil
+}
+
 func (r *workflowReplay) canExecute() error {
-	if r.suspended {
-		return errWorkflowSuspended
-	}
 	if r.computingSideEffect && r.fault == nil {
 		r.fault = errors.New("side effect callbacks cannot issue workflow commands")
 	}
@@ -859,6 +858,7 @@ func (r *workflowReplay) yield(command *workflowCommand) error {
 	return r.suspend(command)
 }
 
+// suspend never returns.
 func (r *workflowReplay) suspend(command *workflowCommand) error {
 	r.stopWorkflowLogging()
 	r.suspended = true
@@ -867,7 +867,8 @@ func (r *workflowReplay) suspend(command *workflowCommand) error {
 		<-r.unwind
 	case <-r.unwind:
 	}
-	return errWorkflowSuspended
+	runtime.Goexit()
+	return nil
 }
 
 // activityFailureBoundary identifies the activity step whose recorded

@@ -23,5 +23,7 @@ func ReadHistoryBudget(ctx Context, source Source) (HistoryBudget, error) {
 	if ctx.historyBudget == nil {
 		return HistoryBudget{}, errors.New("history budget requires a workflow replay")
 	}
+	End(ctx)
+	defer End(ctx)
 	return ctx.historyBudget(source)
 }

@@ -92,7 +92,8 @@ type Context struct {
 	offline       bool
 	pause         func() func()
 	atOperation   func(ReadOnlyContext)
-	interrupted   func() bool
+	// over reports whether the code's part of this workflow task has ended.
+	over func() bool
 	// refuse fails the workflow task.
 	refuse func(error) error
 	scopes *ScopeRuntime
@@ -127,11 +128,15 @@ func HandlerContext(view ReadOnlyContext) Context {
 	return Context{view: view}
 }
 
-func (ctx Context) observe() {
+// operation starts a durable operation. The function that it returns has to run
+// at the operation's end.
+func (ctx Context) operation() func() {
+	End(ctx)
 	if ctx.atOperation != nil {
 		ctx.atOperation(ctx.view)
 	}
 	ctx.enterScope()
+	return func() { End(ctx) }
 }
 
 // Source identifies the workflow call that authored a durable command.
@@ -159,17 +164,20 @@ func WithRuntime(clock func() time.Time, sleep func(time.Duration, Source) error
 	}
 }
 
-// WithInterruption reports when the replay has suspended at a task boundary
-// or faulted, so helpers stop calling workflow code that cannot run.
-func WithInterruption(ctx Context, interrupted func() bool) Context {
-	ctx.interrupted = interrupted
+// WithEnd reports when the code's part of this workflow task is over, because
+// the workflow waits or the task fails.
+func WithEnd(ctx Context, over func() bool) Context {
+	ctx.over = over
 	return ctx
 }
 
-// Interrupted reports whether the replay can no longer run workflow
-// operations in this attempt. Every later operation returns the same error.
-func Interrupted(ctx Context) bool {
-	return ctx.interrupted != nil && ctx.interrupted()
+// End ends the goroutine of workflow code whose part of the task is over. An
+// error would reach code that tries again on errors, and that never ends.
+// Deferred functions still run, and each of them ends at its first operation.
+func End(ctx Context) {
+	if ctx.over != nil && ctx.over() {
+		runtime.Goexit()
+	}
 }
 
 // Pause pauses workflow diagnostics while an SDK operation runs.
@@ -185,7 +193,7 @@ func CallActivity(ctx Context, name, arguments string, options ActivityOptions, 
 	if ctx.activity == nil {
 		return errors.New("workflow activities require an executing workflow")
 	}
-	ctx.observe()
+	defer ctx.operation()()
 	return ctx.activity(name, arguments, options, destination, source)
 }
 
@@ -200,7 +208,7 @@ func CallLocalActivity(ctx Context, name, arguments string, options ActivityOpti
 	if ctx.localActivity == nil {
 		return errors.New("local activities require an executing workflow")
 	}
-	ctx.observe()
+	defer ctx.operation()()
 	return ctx.localActivity(name, arguments, options, destination, source)
 }
 
@@ -245,7 +253,7 @@ func CallChildWorkflow(ctx Context, name, arguments string, options ChildWorkflo
 	if ctx.child == nil {
 		return errors.New("child workflows require an executing workflow")
 	}
-	ctx.observe()
+	defer ctx.operation()()
 	return ctx.child(name, arguments, options, destination, source)
 }
 
@@ -277,13 +285,13 @@ func ContinueAsNew(ctx Context, arguments string, options ContinuationOptions, s
 		if ctx.continueWith == nil {
 			return errors.New("continue-as-new options require an executing workflow")
 		}
-		ctx.observe()
+		defer ctx.operation()()
 		return ctx.continueWith(arguments, options, source)
 	}
 	if ctx.continuation == nil {
 		return errors.New("continue-as-new requires an executing workflow")
 	}
-	ctx.observe()
+	defer ctx.operation()()
 	return ctx.continuation(arguments, source)
 }
 
@@ -292,7 +300,7 @@ func SideEffect(ctx Context, callback func() (avro.Value, error), destination an
 	if ctx.sideEffect == nil {
 		return errors.New("side effects require an executing workflow")
 	}
-	ctx.observe()
+	defer ctx.operation()()
 	return ctx.sideEffect(callback, destination, source)
 }
 
@@ -301,7 +309,7 @@ func AwaitSignal(ctx Context, name string, destination any, source Source) error
 	if ctx.awaitSignal == nil {
 		return errors.New("signal waits require an executing workflow")
 	}
-	ctx.observe()
+	defer ctx.operation()()
 	return ctx.awaitSignal(name, destination, source)
 }
 
@@ -310,7 +318,7 @@ func Sleep(ctx Context, duration time.Duration, source Source) error {
 	if ctx.sleep == nil {
 		return errors.New("workflow sleep requires an executing workflow")
 	}
-	ctx.observe()
+	defer ctx.operation()()
 	return ctx.sleep(duration, source)
 }
 

@@ -13,7 +13,7 @@ func RecordedVersion(ctx Context, changeID string, source Source) (int, error) {
 	if ctx.version == nil {
 		return 0, errors.New("numeric version markers require untracked offline replay")
 	}
-	ctx.observe()
+	defer ctx.operation()()
 	return ctx.version(changeID, source)
 }
 
@@ -28,6 +28,6 @@ func GetVersion(ctx Context, changeID string, minSupported, maxSupported int, so
 	if ctx.getVersion == nil {
 		return 0, errors.New("workflow version markers require an executing workflow")
 	}
-	ctx.observe()
+	defer ctx.operation()()
 	return ctx.getVersion(changeID, minSupported, maxSupported, source)
 }
