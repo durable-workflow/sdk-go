@@ -69,7 +69,8 @@ func TestWorkflowReplaysTwoTimersAndJoinsAtEachYield(t *testing.T) {
 			continue
 		}
 		command := result.command
-		if command == nil || command.Type != tc.wantType || command.Sequence != tc.index || command.DelaySeconds != tc.seconds {
+		if command == nil || command.Type != tc.wantType || command.Sequence != tc.index || (command.DelaySeconds == nil) != (tc.seconds == 0) ||
+			command.DelaySeconds != nil && *command.DelaySeconds != tc.seconds {
 			t.Fatalf("replay %d command = %+v, want %+v", i, command, tc)
 		}
 		if tc.wantType == "complete_workflow" {
@@ -152,7 +153,7 @@ func TestWorkflowYieldPreservesItsCommandDuringUnwinding(t *testing.T) {
 		panic("after a replay fault")
 	})
 	result, abandoned := replayWorkflow(t.Context(), history, time.Now(), input, handler, nil)
-	if abandoned || result.command != nil || result.err == nil || !strings.Contains(result.err.Error(), "whole seconds from 1s, not -1s") {
+	if abandoned || result.command != nil || result.err == nil || !strings.Contains(result.err.Error(), "whole seconds from 0s, not -1s") {
 		t.Fatalf("recorded fault was replaced by the panic: %+v, abandoned=%t", result, abandoned)
 	}
 }

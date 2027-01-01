@@ -145,8 +145,8 @@ func (server *stickyServer) ServeHTTP(w http.ResponseWriter, request *http.Reque
 				id := fmt.Sprintf("timer-%d", command.Sequence)
 				scheduled := server.start.Add(time.Duration(command.Sequence-1) * time.Second)
 				server.events = append(server.events,
-					timerEvent(next, "TimerScheduled", command.Sequence, id, command.DelaySeconds, scheduled),
-					timerEvent(next+1, "TimerFired", command.Sequence, id, command.DelaySeconds, scheduled.Add(time.Second)))
+					timerEvent(next, "TimerScheduled", command.Sequence, id, *command.DelaySeconds, scheduled),
+					timerEvent(next+1, "TimerFired", command.Sequence, id, *command.DelaySeconds, scheduled.Add(time.Second)))
 			case "complete_workflow":
 				status = "completed"
 			}

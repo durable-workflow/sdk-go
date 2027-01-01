@@ -252,14 +252,14 @@ func (run *inProcessRun) recordCommands(commands []workflowCommand) error {
 
 func (run *inProcessRun) openTimer(step *inProcessStep) error {
 	command := step.command
-	step.due = run.now.Add(time.Duration(command.DelaySeconds) * time.Second)
+	step.due = run.now.Add(time.Duration(*command.DelaySeconds) * time.Second)
 	if step.due.Year() > 9999 {
 		return errors.New("in-process workflow timer exceeded the history timestamp range")
 	}
 	step.id = fmt.Sprintf("timer-%d", command.Sequence)
-	maps.Copy(step.fields, map[string]any{"timer_id": step.id, "delay_seconds": command.DelaySeconds, "fire_at": step.due})
+	maps.Copy(step.fields, map[string]any{"timer_id": step.id, "delay_seconds": *command.DelaySeconds, "fire_at": step.due})
 	step.timer = map[string]any{
-		"id": step.id, "sequence": command.Sequence, "status": "pending", "delay_seconds": command.DelaySeconds,
+		"id": step.id, "sequence": command.Sequence, "status": "pending", "delay_seconds": *command.DelaySeconds,
 		"created_at": run.now, "fire_at": step.due, "fired_at": nil,
 	}
 	run.timers = append(run.timers, step.timer)

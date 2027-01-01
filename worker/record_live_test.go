@@ -186,7 +186,7 @@ func recordedPath(name string) string {
 	switch {
 	case strings.HasPrefix(name, "kids-"):
 		version = "3.78.0"
-	case strings.HasPrefix(name, "begun-"), name == "group-in-cleanup":
+	case strings.HasPrefix(name, "begun-"), name == "group-in-cleanup", name == "zero-timers":
 		version = "3.84.0"
 	}
 	return filepath.Join("testdata", "native-"+version, name+".json")
@@ -408,6 +408,7 @@ func TestRecordHistories(t *testing.T) {
 	groupCleanupStories(func(name string, start, drive func(*recording), ends string) {
 		stories[name] = story{groupCleanupRegistry, start, drive, ends}
 	})
+	stories["zero-timers"] = story{zeroTimersRegistry, recordStart(zeroTimersFlow, aroundStep{"group"}), func(*recording) {}, "WorkflowCompleted"}
 
 	for _, name := range sortedNames(stories) {
 		if only := os.Getenv("DW_RECORD_ONLY"); only != "" && !strings.Contains(name, only) {

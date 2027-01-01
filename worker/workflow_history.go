@@ -640,7 +640,7 @@ func recordedStep(ctx context.Context, event historyEvent, payload stepEvent, re
 		return recordedServiceCall(ctx, event, reader)
 	}
 	if kind == "TimerScheduled" {
-		if payload.TimerID == "" || payload.Delay <= 0 {
+		if payload.TimerID == "" || payload.Delay < 0 {
 			return replayStep{}, errors.New("invalid timer schedule")
 		}
 		return replayStep{id: payload.TimerID, delay: payload.Delay, timerFireAt: payload.FireAt}, nil

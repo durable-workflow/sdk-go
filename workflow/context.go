@@ -76,7 +76,8 @@ func WithValue(ctx Context, key, value any) Context {
 	return Context(workflowcontext.WithValue(ctx.state(), key, value))
 }
 
-// Sleep waits for a durable timer. Durations must be positive whole seconds.
+// Sleep waits for a durable timer. The duration is a whole number of seconds,
+// and a timer of 0 seconds fires at once.
 // It returns an error only when the run or its cancellation scope is cancelled.
 func Sleep(ctx Context, duration time.Duration) error {
 	defer workflowcontext.Pause(ctx.state())()
