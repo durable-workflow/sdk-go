@@ -481,8 +481,8 @@ func TestCheckpointsOutlastABusyServer(t *testing.T) {
 			_, err := r.checkpointScopePrefix(t.Context(), "/task", claim, workflowHistoryPage{}, &scopeIntent{route: "open", checkpoint: commands, start: 1})
 			return err
 		},
-		"/task/local-activities/checkpoint": func(r *Registration, claim *workflowClaim, commands []workflowCommand) error {
-			_, err := r.checkpointLocal(t.Context(), "/task", claim, workflowHistoryPage{}, "/local-activities/checkpoint", 1, commands, 0)
+		"/task/local-activities/checkpoint-group": func(r *Registration, claim *workflowClaim, commands []workflowCommand) error {
+			_, err := r.admitLocalGroup(t.Context(), "/task", claim, workflowHistoryPage{}, 1, commands)
 			return err
 		},
 	} {

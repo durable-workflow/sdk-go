@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 	"time"
 
@@ -125,14 +124,10 @@ func (r *Registration) runPrepared(ctx context.Context, path string, claim *work
 		return workflowHistoryPage{}, errors.New("a local activity needs a claimed workflow task")
 	}
 	switch {
-	case slices.ContainsFunc(intent.checkpoint, func(command workflowCommand) bool { return command.Type == localActivityCommand }):
-		// Only the scope checkpoint takes the outcome of a local activity.
-		return r.checkpointScopePrefix(ctx, path, claim, history, &scopeIntent{start: intent.start, checkpoint: intent.checkpoint})
 	case len(intent.checkpoint) != 0:
-		return r.checkpointLocal(ctx, path, claim, history, "/local-activities/checkpoint", intent.start, intent.checkpoint, 0)
+		return r.checkpointScopePrefix(ctx, path, claim, history, &scopeIntent{start: intent.start, checkpoint: intent.checkpoint})
 	case len(intent.group) != 0:
-		return r.checkpointLocal(ctx, path, claim, history, "/local-activities/checkpoint-group", intent.groupStart, intent.group,
-			countLocalMembers(intent.group))
+		return r.admitLocalGroup(ctx, path, claim, history, intent.groupStart, intent.group)
 	}
 	for _, call := range intent.calls {
 		if call.recover {
@@ -152,10 +147,9 @@ func countLocalMembers(commands []workflowCommand) int {
 	return count
 }
 
-// checkpointLocal commits a turn's commands, or admits a Parallel group,
-// under the claim.
-func (r *Registration) checkpointLocal(ctx context.Context, path string, claim *workflowClaim, history workflowHistoryPage,
-	route string, start int, commands []workflowCommand, members int,
+// admitLocalGroup admits a Parallel group under the claim.
+func (r *Registration) admitLocalGroup(ctx context.Context, path string, claim *workflowClaim, history workflowHistoryPage,
+	start int, commands []workflowCommand,
 ) (workflowHistoryPage, error) {
 	commands = append([]workflowCommand{}, commands...)
 	if err := r.prepareWorkflowCommands(commands); err != nil {
@@ -175,14 +169,11 @@ func (r *Registration) checkpointLocal(ctx context.Context, path string, claim *
 		Commands []workflowCommand `json:"commands"`
 	}{claim.workflowFence, id, start, commands}
 	var receipt preparedCheckpointReceipt
-	operation := "checkpoint local activity prefix"
-	if members != 0 {
-		operation = "admit local activity group"
-	}
-	if err := r.checkpoint(ctx, claim, operation, path+route, body, &receipt); err != nil {
+	const operation = "admit local activity group"
+	if err := r.checkpoint(ctx, claim, operation, path+"/local-activities/checkpoint-group", body, &receipt); err != nil {
 		return workflowHistoryPage{}, err
 	}
-	if !receipt.Checkpointed || receipt.TaskID != claim.TaskID || receipt.Start != start || len(receipt.Members) != members {
+	if !receipt.Checkpointed || receipt.TaskID != claim.TaskID || receipt.Start != start || len(receipt.Members) != countLocalMembers(commands) {
 		return workflowHistoryPage{}, fmt.Errorf("%s receipt does not match the request", operation)
 	}
 	return r.refreshPrepared(ctx, path, claim, history, receipt.Refresh)

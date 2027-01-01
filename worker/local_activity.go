@@ -559,13 +559,10 @@ func (r *workflowReplay) callLocalActivity(name, arguments string, options workf
 			// The Server admits a scoped local activity before it runs.
 			return r.prepareLocal(name, arguments, options, scope)
 		}
-		if r.settleConditions() {
-			return r.yield(nil)
-		}
-		if large, err := r.unrecordedIsLarge(); err != nil {
+		if first, err := r.recordsFirst(); err != nil {
 			r.fault = err
 			return r.fault
-		} else if large {
+		} else if first {
 			return r.recordPrefix()
 		}
 		defer r.watch.pause()()

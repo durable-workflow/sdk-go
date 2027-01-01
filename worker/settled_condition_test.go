@@ -2,6 +2,7 @@ package worker
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -60,6 +61,55 @@ func TestAConditionsEndIsRecordedBeforeCodeRuns(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// The Server can't record the outcome of a local activity behind a step that it
+// refuses, and then the activity would run again on every try.
+func TestNoLocalActivityRunsBehindAStepThatTheServerCanRefuse(t *testing.T) {
+	local := func(ctx workflow.Context) error {
+		_, err := workflow.CallLocalActivity(ctx, localRef, localInput{Order: "42"})
+		return err
+	}
+	for name, test := range map[string]struct {
+		step      func(workflow.Context) error
+		refusable bool
+	}{
+		"nothing":          {func(workflow.Context) error { return nil }, false},
+		"a local activity": {local, false},
+		"a side effect": {func(ctx workflow.Context) error {
+			_, err := workflow.SideEffect(ctx, func() (string, error) { return "", nil })
+			return err
+		}, false},
+		"a patch": {func(ctx workflow.Context) error { workflow.Patched(ctx, "later"); return nil }, false},
+		"a search attribute": {func(ctx workflow.Context) error {
+			return workflow.UpsertSearchAttributes(ctx, workflow.SearchAttributeInt("a.b", 1))
+		}, true},
+		"a memo": {func(ctx workflow.Context) error {
+			return workflow.UpsertMemo(ctx, map[string]any{"stage": "open"})
+		}, true},
+		"a stream": {func(ctx workflow.Context) error {
+			return workflow.AppendStream(ctx, "progress", workflow.StreamItem{Payload: 1})
+		}, true},
+		"a new condition": {func(ctx workflow.Context) error {
+			_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "ready", Revision: "v1"}, func() bool { return true })
+			return err
+		}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ string) (string, error) {
+				return "", errors.Join(test.step(ctx), local(ctx))
+			})
+			input, err := avro.Marshal("in")
+			if err != nil {
+				t.Fatal(err)
+			}
+			runner := &unusedLocalRunner{t: t}
+			result, _ := runWorkflowReplay(t.Context(), scopeTestStart(), time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC), input, handler, replayOptions{runID: "run-1", streamIdentity: "task-1", local: runner})
+			if intent := result.scopeIntent; (intent != nil) != test.refusable || (runner.runs == 0) != test.refusable {
+				t.Fatalf("the activity ran %d times: %+v", runner.runs, result)
+			}
+		})
 	}
 }
 
