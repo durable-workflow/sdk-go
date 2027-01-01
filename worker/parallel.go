@@ -568,8 +568,7 @@ func (r *workflowReplay) parallelBarrier(waits []parallelBranchEvent, policy str
 				r.fault = errors.New("a recorded Parallel local activity has no outcome, and this worker does not run local activities")
 				return nil, r.fault
 			}
-			r.preparedIntent = &preparedIntent{calls: pending}
-			return nil, r.yield(nil)
+			return nil, r.askClaim(preparedIntent{calls: pending})
 		}
 	}
 	if outcome.sequence == 0 {

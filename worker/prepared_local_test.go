@@ -174,6 +174,50 @@ func TestLocalReportKeepsTheFailureTypeAndRetryDecision(t *testing.T) {
 	}
 }
 
+// The answers to updates commit before the next attempt. Once the history has
+// them, the handlers run for their effect, and the claim goes on to the attempt.
+func TestUpdatesAreAnsweredBeforeTheNextLocalAttempt(t *testing.T) {
+	start := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	history := localHistory(t, start, "ActivityRetryScheduled")
+	update := func(id, name string) []historyEvent {
+		names := strings.NewReplacer("update-1", id, "command-1", "command-"+id, `"record"`, `"`+name+`"`)
+		accepted := updateAdmissionFixture(t, "in")
+		accepted.Sequence, accepted.Payload = len(history)+1, json.RawMessage(names.Replace(string(accepted.Payload)))
+		return []historyEvent{accepted, {Sequence: len(history) + 2, Kind: "UpdateApplied", Payload: json.RawMessage(`{"update_id":"` + id + `"}`)}}
+	}
+	history = append(history, update("update-1", "record")...)
+	history = append(history, update("update-2", "fail")...)
+	handled := 0
+	options := preparedReplayOptions(t)
+	options.runID = "run-1"
+	options.updateHandlers = map[string]registeredHandler[workflow.Context]{
+		"record": bindHandler(RegistrationSite{}, func(workflow.Context, string) (string, error) { handled++; return "noted", nil }),
+		"fail":   bindHandler(RegistrationSite{}, func(workflow.Context, string) (string, error) { handled++; return "", errors.New("no") }),
+	}
+	handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ dw.Unit) (string, error) {
+		return workflow.CallLocalActivity(ctx, localRef, localInput{Order: "42"})
+	})
+	input := mustAvro(t, dw.Unit{})
+	result, _ := runWorkflowReplay(t.Context(), history, start, input, handler, options)
+	intent := result.preparedIntent
+	if result.err != nil || intent == nil || handled != 2 || intent.start != 2 || len(intent.checkpoint) != 2 ||
+		intent.checkpoint[0].Type != "complete_update" || intent.checkpoint[1].Type != "fail_update" {
+		t.Fatalf("replay = %+v, %+v, %v", result, intent, result.err)
+	}
+	for index, failure := range []string{"", "failure-2"} {
+		names := strings.NewReplacer("update-1", intent.checkpoint[index].UpdateID, `"record"`, []string{`"record"`, `"fail"`}[index])
+		outcome := updateOutcomeFixture(t, len(history)+1, failure, encodeHistoryValue(t, "noted"))
+		outcome.Payload = json.RawMessage(names.Replace(string(outcome.Payload)))
+		history = append(history, outcome)
+	}
+	handled = 0
+	result, _ = runWorkflowReplay(t.Context(), history, start, input, handler, options)
+	intent = result.preparedIntent
+	if result.err != nil || intent == nil || handled != 2 || len(intent.checkpoint) != 0 || len(intent.calls) != 1 || intent.calls[0].attempt != 2 {
+		t.Fatalf("replay with the answers = %+v, %+v, %v", result, intent, result.err)
+	}
+}
+
 // preparedServer fakes Native's prepared attempt routes for one claim.
 type preparedServer struct {
 	t  *testing.T

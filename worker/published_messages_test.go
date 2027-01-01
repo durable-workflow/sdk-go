@@ -62,6 +62,7 @@ var (
 	messageOther = dw.Update[messageMisread, string]("ask")
 	messageStep  = dw.Activity[messageInput, string]("step")
 	messageNever = dw.Activity[messageInput, string]("never")
+	messageRetry = dw.Activity[messageInput, string]("retry")
 )
 
 func newMessageRun(t *testing.T, code func(workflow.Context) (string, error)) *messageRun {
@@ -70,7 +71,7 @@ func newMessageRun(t *testing.T, code func(workflow.Context) (string, error)) *m
 	if run.endpoint == "" {
 		t.Skip("set DW_TEST_SERVER_URL and DW_TEST_SERVER_TOKEN to run against a published Server image")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	t.Cleanup(cancel)
 	run.ctx = ctx
 	flow := dw.Workflow[messageInput, string](run.queue)
@@ -94,6 +95,13 @@ func newMessageRun(t *testing.T, code func(workflow.Context) (string, error)) *m
 			return tell(ctx, in), messagesOf(ctx).scope.Cancel(ctx, workflow.ScopeCancelOptions{Reason: in.Text})
 		}),
 		worker.RegisterActivity(&run.registry, messageStep, func(_ context.Context, in messageInput) (string, error) { return in.Text, nil }),
+		worker.RegisterActivity(&run.registry, messageRetry, func(ctx context.Context, in messageInput) (string, error) {
+			time.Sleep(2 * time.Second)
+			if info, _ := worker.ActivityInfoFromContext(ctx); info.AttemptNumber == 1 {
+				return "", errors.New("not yet")
+			}
+			return in.Text, nil
+		}),
 		worker.RegisterActivity(&run.registry, messageNever, func(ctx context.Context, _ messageInput) (string, error) {
 			<-ctx.Done()
 			return "", ctx.Err()
