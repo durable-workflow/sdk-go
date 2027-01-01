@@ -6,6 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [workflowtest 1.20.0] - 2027-01-01
+
+These entries ship in `go.durable-workflow.com/sdk/workflowtest` v1.20.0,
+tagged `workflowtest/v1.20.0`.
+
+### Changed
+
+- `StartDevServer` runs CLI 2.50.0 with Server 3.84.0 (was CLI 2.49.0 with Server 3.83.0).
+- It requires Go SDK v1.35.0.
+
 ## [1.35.0] - 2027-01-01
 
 ### Removed
