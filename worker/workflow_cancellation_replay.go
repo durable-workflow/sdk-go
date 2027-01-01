@@ -190,15 +190,6 @@ func (closed cancelledByServer) before(history []historyEvent) []historyEvent {
 	return history[:end]
 }
 
-// withoutUndeliveredCancellation leaves out the request for a cancellation that
-// the workflow never got, because it ended by itself first.
-func withoutUndeliveredCancellation(history []historyEvent) []historyEvent {
-	if slices.ContainsFunc(history, func(event historyEvent) bool { return event.Kind == cancellationDeliveredEvent }) {
-		return history
-	}
-	return slices.DeleteFunc(slices.Clone(history), func(event historyEvent) bool { return event.Kind == cancellationRequestedEvent })
-}
-
 func readCancellationHistory(history []historyEvent, runID string) (*cancellationReplay, error) {
 	var cancel *cancellationReplay
 	var requestContext any

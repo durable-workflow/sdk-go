@@ -33,8 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   two kinds of it:
   - An update arrived just before the run's end or later. The Server records its answer or refusal after the end, and the
     replay took that for the end: `workflow history export has an unsupported run outcome`.
-  - A cancellation was requested just before the run ended by itself: `workflow history event
-    "CooperativeCancellationRequested" is unsupported by sequential replay`.
+  - A cancellation was requested that the workflow never got, for example because it ended first or was in a shielded
+    scope, and the run ended by itself or was terminated: `workflow history event "CooperativeCancellationRequested" is
+    unsupported by sequential replay`.
 
 ## [1.37.0] - 2027-01-01
 

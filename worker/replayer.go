@@ -8,7 +8,6 @@ import (
 	"io"
 	"io/fs"
 	"math"
-	"slices"
 	"strings"
 	"time"
 
@@ -291,6 +290,9 @@ func replayDecodedExport(ctx context.Context, registry *Registry, options []Repl
 		full := append(history[:len(history):len(history)], closed)
 		if kept := withoutServerClose(full); len(kept) < len(full) {
 			history, serverClosed = kept, true
+			if recordedCancellation, err = readCancellationHistory(history, bundle.Workflow.RunID); err != nil {
+				return err
+			}
 		}
 	}
 	if continuation == nil && bundle.Workflow.Status == "failed" && bundle.Workflow.ClosedReason == "timed_out" &&
@@ -305,9 +307,6 @@ func replayDecodedExport(ctx context.Context, registry *Registry, options []Repl
 		if err != nil {
 			return err
 		}
-	}
-	if slices.Contains([]string{"WorkflowCompleted", "WorkflowFailed", "WorkflowContinuedAsNew"}, terminal.Type) {
-		history = withoutUndeliveredCancellation(history)
 	}
 	switch {
 	case continuation != nil:

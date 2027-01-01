@@ -13,7 +13,7 @@ import (
 
 // TestRecordHistories records two runs that end by themselves. One has an update
 // without an answer, and gets another one after its end. For the other, a
-// cancellation is requested that the workflow never gets.
+// cancellation is requested in a shielded scope, and the workflow never gets it.
 var (
 	lateUpdateFlow = dw.Workflow[aroundStep, string]("late-update")
 	lateUpdateNote = dw.Update[aroundStep, string]("note")
@@ -23,8 +23,16 @@ func lateUpdateRegistry(t *testing.T) *Registry {
 	t.Helper()
 	var registry Registry
 	if err := errors.Join(
-		RegisterWorkflow(&registry, lateUpdateFlow, func(ctx workflow.Context, _ aroundStep) (string, error) {
-			return "done", workflow.Sleep(ctx, 2*time.Second)
+		RegisterWorkflow(&registry, lateUpdateFlow, func(ctx workflow.Context, in aroundStep) (string, error) {
+			if in.What != "shielded" {
+				return "done", workflow.Sleep(ctx, 2*time.Second)
+			}
+			return "done", workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{Shielded: true}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
+				if err := workflow.Sleep(ctx, 2*time.Second); err != nil {
+					return err
+				}
+				return workflow.Sleep(ctx, time.Second)
+			})
 		}),
 		RegisterUpdate(&registry, lateUpdateFlow, lateUpdateNote, func(_ workflow.Context, in aroundStep) (string, error) { return in.What, nil }),
 	); err != nil {
@@ -48,12 +56,9 @@ func lateUpdates(r *recording) {
 
 func lateCancellation(r *recording) {
 	r.until("TimerScheduled")
-	r.gate.close("/complete")
-	r.until("TimerFired")
 	if _, err := r.handle.Cancel(r.ctx, client.CancelOptions{Reason: "stop"}); err != nil {
 		r.t.Fatal(err)
 	}
-	r.gate.release()
 }
 
 func TestReplayEndsBeforeTheAnswersOfLateUpdates(t *testing.T) {
@@ -71,7 +76,7 @@ func TestARunThatEndedBeforeItsCancellationReplays(t *testing.T) {
 	export := recordedExport(t, "late-cancellation")
 	kinds := exportKinds(t, export)
 	if request := slices.Index(kinds, "CooperativeCancellationRequested"); request < 0 || slices.Contains(kinds, "CooperativeCancellationDelivered") ||
-		slices.Index(kinds, "WorkflowCompleted") < request {
+		!slices.Contains(kinds[request:], "TimerScheduled") || kinds[len(kinds)-1] != "WorkflowCompleted" {
 		t.Fatalf("history = %v", kinds)
 	}
 	if err := ReplayExport(t.Context(), lateUpdateRegistry(t), export); err != nil {
