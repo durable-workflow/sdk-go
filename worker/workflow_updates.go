@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"go.durable-workflow.com/sdk/internal/framelimit"
@@ -65,7 +66,8 @@ func (r *workflowReplay) answerUpdate(update *workflowUpdate, live bool) (comman
 		},
 	}
 	defer func() {
-		if recover() != nil {
+		if value := recover(); value != nil {
+			r.logFailedUpdate(update, live, fmt.Errorf("it panicked: %v", value))
 			failed.Message = "Go update handler panicked"
 			command, requests = failed, nil
 		}
@@ -90,6 +92,7 @@ func (r *workflowReplay) answerUpdate(update *workflowUpdate, live bool) (comman
 	if err != nil {
 		var inputError *handlerInputError
 		var outputError *handlerOutputError
+		r.logFailedUpdate(update, live, err)
 		switch {
 		case errors.As(err, &inputError):
 			return failedUpdateArguments(failed, update, err)
@@ -103,6 +106,9 @@ func (r *workflowReplay) answerUpdate(update *workflowUpdate, live bool) (comman
 				if !failure.Blank(class) {
 					failed.ExceptionClass, failed.Message = class, failure.Message(message, class)
 					failed.NonRetryable = &nonRetryable
+					if r.reader.codec.Protector != nil {
+						failed.Message = withoutProtectedText(err, "The update handler failed")
+					}
 				}
 			}
 		}
@@ -120,6 +126,14 @@ func (r *workflowReplay) answerUpdate(update *workflowUpdate, live bool) (comman
 		Type: "complete_update", updateCommand: updateCommand{UpdateID: update.ID},
 		Result: &avroEnvelope{Codec: "avro", Blob: base64.StdEncoding.EncodeToString(output)},
 	}, authored, nil
+}
+
+// logFailedUpdate keeps the text that the update's answer leaves out.
+func (r *workflowReplay) logFailedUpdate(update *workflowUpdate, live bool, err error) {
+	if live && r.logHandler != nil {
+		slog.New(r.logHandler).Warn("An update's handler failed",
+			append([]any{"update_name", update.Name, "update_id", update.ID}, failureAttrs(err)...)...)
+	}
 }
 
 func failedUpdateArguments(command *workflowCommand, update *workflowUpdate, cause error) (*workflowCommand, []workflowCommand, *workflowHistoryDecodeError) {

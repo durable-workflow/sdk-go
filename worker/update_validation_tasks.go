@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"time"
@@ -135,7 +136,7 @@ func (r *Registration) runOneUpdateValidation(pollContext, taskParent context.Co
 	if fault != nil {
 		failure := failedProtectedUpdate()
 		if task.Protected == nil {
-			failure.Message = boundedHandlerText("Go could not validate the update: "+validationFaultText(fault), 4096)
+			failure.Message = boundedHandlerText("Go could not validate the update: "+validationFaultText(fault, r.payloadCodec.Protector != nil), 4096)
 		}
 		return true, errors.Join(fault, r.reportUpdateValidation(ctx, task, failure, "failed"))
 	}
@@ -193,8 +194,12 @@ func (r *Registration) executeUpdateValidator(ctx context.Context, task *updateV
 	go func() {
 		result := callbackResult{fault: errors.New("Go update validator ended without returning")}
 		defer func() {
-			if recover() != nil {
+			if value := recover(); value != nil {
 				result.fault = errors.New("Go update validator panicked")
+				if r.logger != nil {
+					r.logger.Warn("An update's validator panicked", append((&claimedTask{validation: task}).attrs(),
+						"update_name", task.Name, "error", boundedHandlerText(fmt.Sprint(value), 2048))...)
+				}
 			}
 			done <- result
 		}()
@@ -210,6 +215,10 @@ func (r *Registration) executeUpdateValidator(ctx context.Context, task *updateV
 			return nil, result.fault, false
 		}
 		var inputError *handlerInputError
+		if r.payloadCodec.Protector != nil && r.logger != nil {
+			r.logger.Warn("An update's validator rejected the request, and the Server isn't told the text", append((&claimedTask{validation: task}).attrs(),
+				append([]any{"update_name", task.Name}, failureAttrs(result.rejection)...)...)...)
+		}
 		if errors.As(result.rejection, &inputError) {
 			if task.Protected != nil {
 				return invalidProtectedUpdateArguments(), nil, false
@@ -220,6 +229,9 @@ func (r *Registration) executeUpdateValidator(ctx context.Context, task *updateV
 			return &updateValidationFailure{Reason: "update_validator_rejected", Message: "The protected update validator rejected the request."}, nil, false
 		}
 		message := boundedHandlerText(result.rejection.Error(), 4096)
+		if r.payloadCodec.Protector != nil {
+			message = withoutProtectedText(result.rejection, "The update validator rejected the request")
+		}
 		if message == "" {
 			message = "Go update validator rejected the request"
 		}
@@ -231,10 +243,13 @@ func (r *Registration) executeUpdateValidator(ctx context.Context, task *updateV
 
 // validationFaultText tells the caller what the worker's log says when the
 // workflow's code no longer fits the history, as for a query.
-func validationFaultText(fault error) string {
+func validationFaultText(fault error, protected bool) string {
 	var shape *ShapeMismatch
 	if errors.As(fault, &shape) {
-		return failureText(fault)
+		if protected {
+			shape = shape.withoutKeys()
+		}
+		return failureText(shape)
 	}
 	return "the worker could not replay the workflow's history or run the validator"
 }

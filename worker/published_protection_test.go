@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"log/slog"
@@ -519,10 +520,10 @@ func TestPublishedServerLeavesOutProtectedDetails(t *testing.T) {
 	step := dw.Activity[input, string]("step")
 	codec := payload.Codec{Protector: frameProtector{}}
 	for name, want := range map[string]string{
-		"activity":  "refused",
-		"panic":     "out of paper",
+		"activity":  "The workflow failed. Payload protection",
+		"panic":     "The workflow failed. Payload protection",
 		"heartbeat": "",
-		"workflow":  "refused",
+		"workflow":  "The workflow failed. Payload protection",
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
@@ -583,9 +584,198 @@ func TestPublishedServerLeavesOutProtectedDetails(t *testing.T) {
 				}
 				readable = append(readable, frame...)
 			}
-			if bytes.Contains(readable, []byte(secret)) || bytes.Contains(readable, []byte("goroutine")) {
+			if bytes.Contains(readable, []byte(secret)) || bytes.Contains(history, []byte("out of paper")) || bytes.Contains(readable, []byte("goroutine")) {
 				t.Fatalf("the history has the details: %q", readable)
 			}
 		})
+	}
+}
+
+// TestPublishedServerNeverGetsAProtectedValueInAFailure quotes a value in the error and in the panic of everything that
+// a worker runs, and reads what the worker sends. Without a Protector, the same failures have the value.
+func TestPublishedServerNeverGetsAProtectedValueInAFailure(t *testing.T) {
+	endpoint, token := os.Getenv("DW_TEST_SERVER_URL"), os.Getenv("DW_TEST_SERVER_TOKEN")
+	if endpoint == "" {
+		t.Skip("set DW_TEST_SERVER_URL and DW_TEST_SERVER_TOKEN to run against a published Server image")
+	}
+	target, err := url.Parse(endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type input struct {
+		Fails string `json:"fails"`
+		Card  string `json:"card"`
+	}
+	type number struct {
+		Fails string `json:"fails"`
+		Card  int8   `json:"card"`
+	}
+	type cards struct {
+		Cards map[string]int `json:"cards"`
+	}
+	const secret = "card 4111"
+	fail := func(in input) error {
+		switch in.Fails {
+		case "panic":
+			panic(in.Card)
+		case "error":
+			return errors.New("declined: " + in.Card)
+		case "application error":
+			return &dw.ApplicationError{Type: "Declined", Message: "declined: " + in.Card, NonRetryable: true, Cause: errors.New(in.Card)}
+		}
+		return nil
+	}
+	type row struct {
+		place, fails string
+		protected    bool
+	}
+	rows := []row{{"workflow", "difference", true}, {"workflow", "difference", false}}
+	for _, place := range []string{"workflow", "activity", "signal", "query", "update", "validator"} {
+		for _, fails := range []string{"panic", "error", "application error", "input"} {
+			rows = append(rows, row{place, fails, true}, row{place, fails, false})
+		}
+	}
+	// What the Server isn't told without a Protector either.
+	untold := map[string]bool{
+		"query/panic": true, "validator/panic": true, "update/panic": true, "update/error": true,
+		"workflow/input": true, "activity/input": true, "signal/input": true, "query/input": true, "update/input": true, "validator/input": true,
+	}
+	for _, row := range rows {
+		place, fails, name := row.place, row.fails, row.place+"/"+row.fails
+		codec := payload.Codec{}
+		if row.protected {
+			codec.Protector = frameProtector{}
+		}
+		sdk, err := client.New(client.Config{Endpoint: endpoint, Token: token, Namespace: "default", PayloadCodec: codec})
+		if err != nil {
+			t.Fatal(err)
+		}
+		{
+			t.Run(fmt.Sprintf("%s/protected=%v", name, row.protected), func(t *testing.T) {
+				t.Parallel()
+				ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+				defer cancel()
+				var sent, logged lockedBuffer
+				waits, reported := make(chan struct{}), make(chan struct{})
+				var timer, failure sync.Once
+				proxy := httputil.NewSingleHostReverseProxy(target)
+				proxy.ErrorLog = log.New(io.Discard, "", 0)
+				wire := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+					body, _ := io.ReadAll(request.Body)
+					_, _ = sent.Write(append([]byte(request.URL.Path+" "), append(body, '\n')...))
+					request.Body = io.NopCloser(bytes.NewReader(body))
+					proxy.ServeHTTP(w, request)
+					if bytes.Contains(body, []byte("start_timer")) {
+						timer.Do(func() { close(waits) })
+					}
+					if bytes.Contains(body, []byte(`"failure":{`)) || bytes.Contains(body, []byte(`"fail_`)) {
+						failure.Do(func() { close(reported) })
+					}
+				}))
+				defer wire.Close()
+				queue := "text-" + strings.ToLower(rand.Text())
+				flow, step := dw.Workflow[input, string](queue), dw.Activity[input, string]("step")
+				note, keys := dw.Signal[input]("note"), dw.Activity[cards, string]("keys")
+				look, change := dw.Query[input, string]("look"), dw.Update[input, string]("change")
+				at := func(here string, in input) error {
+					if here != place {
+						return nil
+					}
+					return fail(in)
+				}
+				var registry worker.Registry
+				var replays atomic.Int32
+				body := func(ctx workflow.Context, in input) (string, error) {
+					if fails == "difference" {
+						_, err := workflow.CallActivity(ctx, keys, cards{Cards: map[string]int{fmt.Sprint(in.Card, " ", replays.Add(1)): 1}})
+						return "", err
+					}
+					if err := at("workflow", in); err != nil {
+						return "", err
+					}
+					if place == "activity" {
+						return workflow.CallActivityWithOptions(ctx, step, in, workflow.ActivityOptions{RetryPolicy: &workflow.ActivityRetryPolicy{MaxAttempts: 1}})
+					}
+					return "", workflow.Sleep(ctx, time.Hour)
+				}
+				var register []error
+				if place == "workflow" && fails == "input" {
+					register = append(register, worker.RegisterWorkflow(&registry, dw.Workflow[number, string](queue), func(ctx workflow.Context, in number) (string, error) { return "", nil }))
+				} else {
+					register = append(register, worker.RegisterWorkflow(&registry, flow, body))
+				}
+				register = append(register, worker.RegisterActivity(&registry, keys, func(context.Context, cards) (string, error) { return "", nil }))
+				if fails == "input" {
+					register = append(register,
+						worker.RegisterSignal(&registry, flow, dw.Signal[number]("note"), func(workflow.Context, number) error { return nil }),
+						worker.RegisterActivity(&registry, dw.Activity[number, string]("step"), func(context.Context, number) (string, error) { return "", nil }),
+						worker.RegisterQuery(&registry, flow, dw.Query[number, string]("look"), func(workflow.ReadOnlyContext, number) (string, error) { return "", nil }),
+						worker.RegisterUpdate(&registry, flow, dw.Update[number, string]("change"), func(workflow.Context, number) (string, error) { return "", nil }))
+				} else {
+					register = append(register,
+						worker.RegisterSignal(&registry, flow, note, func(_ workflow.Context, in input) error { return at("signal", in) }),
+						worker.RegisterActivity(&registry, step, func(_ context.Context, in input) (string, error) { return "", at("activity", in) }),
+						worker.RegisterQuery(&registry, flow, look, func(_ workflow.ReadOnlyContext, in input) (string, error) { return "", at("query", in) }),
+						worker.RegisterUpdate(&registry, flow, change, func(_ workflow.Context, in input) (string, error) { return "", at("update", in) }))
+				}
+				register = append(register, worker.RegisterUpdateValidator(&registry, flow, change, func(_ workflow.ReadOnlyContext, in input) error { return at("validator", in) }))
+				if err := errors.Join(register...); err != nil {
+					t.Fatal(err)
+				}
+				in := input{Fails: fails, Card: secret}
+				run, err := client.Start(ctx, sdk, flow, client.StartOptions{WorkflowID: queue, TaskQueue: queue}, in)
+				if err != nil {
+					t.Fatal(err)
+				}
+				running := worker.New(&registry, worker.Config{Endpoint: wire.URL, Token: token, Namespace: "default", TaskQueue: queue, WorkerID: queue,
+					PayloadCodec: codec, Logger: slog.New(slog.NewTextHandler(&logged, nil))})
+				workerCtx, stop := context.WithCancel(context.Background())
+				stopped := make(chan struct{})
+				go func() { defer close(stopped); _ = running.Run(workerCtx) }()
+				defer func() { stop(); <-stopped }()
+				if place != "workflow" && place != "activity" {
+					select {
+					case <-waits:
+					case <-ctx.Done():
+						t.Fatalf("the run doesn't wait\n%s", logged.String())
+					}
+				}
+				switch place {
+				case "signal":
+					if err := client.Signal(ctx, run, note, in); err != nil {
+						t.Fatal(err)
+					}
+				case "query":
+					_, err = client.Query(ctx, run, look, in)
+				case "update", "validator":
+					var prepared client.PreparedUpdate[string]
+					if prepared, err = client.PrepareUpdate(run, change, in, client.UpdateOptions{}); err != nil {
+						t.Fatal(err)
+					}
+					var handle *client.UpdateHandle[string]
+					if handle, err = prepared.Submit(ctx, sdk); err == nil {
+						_, err = handle.Result(ctx)
+					}
+				}
+				if err == nil && (place == "query" || place == "update" || place == "validator") || row.protected && err != nil && strings.Contains(err.Error(), secret) {
+					t.Errorf("the caller got %v", err)
+				}
+				select {
+				case <-reported:
+				case <-ctx.Done():
+					t.Fatalf("the worker reported no failure, and the caller got %v\n%s\n%s", err, sent.String(), logged.String())
+				}
+				text := sent.String()
+				if told := strings.Contains(text, "4111"); told == (row.protected || untold[name]) || row.protected && strings.Contains(text, "goroutine") {
+					t.Errorf("told = %v, and the worker sent %s", told, text)
+				}
+				for deadline := time.Now().Add(5 * time.Second); !strings.Contains(logged.String(), "4111") && fails != "input" && time.Now().Before(deadline); {
+					time.Sleep(20 * time.Millisecond)
+				}
+				if row.protected && fails != "input" && !strings.Contains(logged.String(), "4111") {
+					t.Errorf("the worker's log doesn't say why: %s", logged.String())
+				}
+			})
+		}
 	}
 }

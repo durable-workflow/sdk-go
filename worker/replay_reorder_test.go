@@ -98,7 +98,7 @@ func TestReorderedActivityResultFailsAtSameRecordedCommand(t *testing.T) {
 			}
 			if err := json.NewDecoder(r.Body).Decode(&report); err != nil || report.workflowFence != claim.workflowFence ||
 				report.Failure.Reason != "recorded_command_mismatch" || report.Failure.Sequence != decisionSequence ||
-				report.Failure.Message != "Go workflow command does not match history" {
+				report.Failure.Message != "Go workflow command does not match history: "+report.Failure.StackTrace+". Run the code that this run started with, or keep the old path for it with workflow.GetVersion." {
 				t.Errorf("unexpected fenced mismatch report: %+v, %v", report, err)
 			}
 			_, _ = io.WriteString(w, `{"recorded":true}`)

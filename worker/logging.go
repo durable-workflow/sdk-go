@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"go.durable-workflow.com/sdk"
 	"go.durable-workflow.com/sdk/avro"
@@ -124,13 +125,14 @@ func failureText(err error) string {
 		output  *handlerOutputError
 		codec   *avro.Error
 		shape   *ShapeMismatch
+		query   *queryFailure
 	)
 	switch {
 	case err == nil:
 		return ""
 	case errors.As(err, &shape):
-		return boundedHandlerText(shape.Error(), limit) +
-			" Run the code that this run started with, or keep the old path for it with workflow.GetVersion."
+		return strings.TrimSuffix(boundedHandlerText(shape.Error(), limit), ".") +
+			". Run the code that this run started with, or keep the old path for it with workflow.GetVersion."
 	case errors.As(err, &history):
 		return history.place()
 	case errors.As(err, &input):
@@ -139,6 +141,8 @@ func failureText(err error) string {
 		return "the handler's output can't be encoded"
 	case errors.As(err, &codec):
 		return ""
+	case errors.As(err, &query) && query.cause != nil && query.cause.Error() != query.Message:
+		return boundedHandlerText(query.Message+": "+query.cause.Error(), limit)
 	}
 	return boundedHandlerText(err.Error(), limit)
 }

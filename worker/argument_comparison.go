@@ -273,7 +273,9 @@ func (r *workflowReplay) checkArguments(activity *activityStep, kind string, seq
 		}
 		return nil
 	}
-	r.fault = shapeMismatch(sequence, kind, kind, "activity_identity_mismatch", check.changed(step, activity.name, found), source)
+	mismatch := shapeMismatch(sequence, kind, kind, "activity_identity_mismatch", check.changed(step, activity.name, found), source)
+	mismatch.plain = "The arguments of " + step + " differ from the recorded ones. Deploy workflow code that passes the recorded arguments, and then repair the run"
+	r.fault = mismatch
 	return r.fault
 }
 

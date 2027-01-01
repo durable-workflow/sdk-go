@@ -451,9 +451,12 @@ func classifyActivityFailure(logger *slog.Logger, limits avro.DecodeOptions, fai
 func (r *Registration) failActivity(ctx context.Context, claim *activityClaim, failed error, interrupted bool) error {
 	protected := r.payloadCodec.Protector != nil
 	report, classified, applicationReport := classifyActivityFailure(r.logger, r.payloadCodec.DecodeOptions, failed)
-	if protected && report.Details != nil {
-		report.Details = nil
-		r.leaveOutDetails()
+	if protected {
+		report.Message, applicationReport = withoutProtectedText(failed, "The activity failed"), false
+		if report.Details != nil {
+			report.Details = nil
+			r.leaveOutDetails()
+		}
 	}
 	if interrupted && !classified {
 		lost := &durableworkflow.ApplicationError{

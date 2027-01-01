@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -36,6 +37,15 @@ type ShapeMismatch struct {
 	// side_effect_result_missing.
 	Reason string
 	detail string
+	// plain replaces a detail that names keys of an argument, which can be values of the application.
+	plain string
+}
+
+// withoutKeys is what a worker with a Protector tells the Server.
+func (err *ShapeMismatch) withoutKeys() *ShapeMismatch {
+	shown := *err
+	shown.detail = cmp.Or(err.plain, err.detail)
+	return &shown
 }
 
 // Error identifies the command and Go call site. Only an offline replay shows
