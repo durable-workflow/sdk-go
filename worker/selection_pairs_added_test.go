@@ -139,9 +139,8 @@ func TestNative367SelectionPairReplayRefusesChangedHistory(t *testing.T) {
 }
 
 // The Server records a scoped abandon activity (#424). Its delivery
-// writes nothing for it. In before its result is recorded before the
-// delivery and the await returns it; in after it is recorded later and the
-// await returns the scope's cancellation; in open the run closes first and
+// writes nothing for it, and the await returns the scope's cancellation. In
+// before its result is recorded before the delivery, in after later; in open the run closes first and
 // Native settles the activity with a run_closed ActivityCancelled.
 func TestScopedAbandonExportsReplay(t *testing.T) {
 	for _, name := range abandonCases {
@@ -173,7 +172,7 @@ func TestScopedAbandonExportsReplay(t *testing.T) {
 
 // The workflow tasks of the abandon exports, replayed as live claims. In
 // before the claim delivers at the activity after its result is recorded,
-// and then continues with that result. In after the result recorded after
+// and then continues outside the scope. In after the result recorded after
 // the delivery wakes the run, and its task finds nothing new to do.
 func TestScopedAbandonClaims(t *testing.T) {
 	claim := func(name string) (recordedRun, []map[string]any) {
@@ -240,13 +239,6 @@ func TestScopedAbandonReplayRefusesChangedHistory(t *testing.T) {
 		export string
 		edit   func(map[string]any)
 	}{
-		// The await would return the scope's cancellation, not the result.
-		"an outcome moved after the delivery": {"before", swapEvents("ActivityCompleted", "CancellationScopeDelivered")},
-		// The await would return the result, not the scope's cancellation.
-		"an outcome moved before the delivery": {"after", func(body map[string]any) {
-			swapEvents("SignalWaitOpened", "ActivityCompleted")(body)
-			swapEvents("CancellationScopeDelivered", "ActivityCompleted")(body)
-		}},
 		"a scope fence on the abandoned activity": {"open", func(body map[string]any) {
 			var scope any
 			editEvent(body, "CancellationScopeDelivered", func(payload map[string]any) { scope = payload["scope_id"] })

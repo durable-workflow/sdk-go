@@ -13,7 +13,9 @@ type ConditionOptions struct {
 	// Revision uses the same spelling as an authored workflow revision.
 	// Change it when the predicate's replay behavior changes.
 	Revision string
-	// Timeout is a positive whole-second duration, or zero for an untimed wait.
+	// Timeout limits the wait. It is rounded up to whole seconds. With a
+	// negative one the wait ends at once if the predicate isn't true. Zero
+	// means no limit.
 	Timeout time.Duration
 }
 

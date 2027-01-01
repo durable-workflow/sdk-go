@@ -19,16 +19,6 @@ func (step replayStep) scopedAbandon() bool {
 		step.activity.schedule.CancellationPolicy == "abandon"
 }
 
-// abandonedOutcomeFirst reports a scoped abandon activity whose outcome
-// history records before the scope's delivery at it. Awaiting it returns
-// that outcome, not the scope's cancellation.
-func (step replayStep) abandonedOutcomeFirst() bool {
-	delivered := step.scopeDelivery
-	return step.scopedAbandon() && delivered != nil && delivered.delivered != nil && step.activity.stop == nil &&
-		step.resolvedAt != 0 && step.resolvedAt < delivered.delivered.event &&
-		(step.activity.failure != nil || step.activity.resultSequence != 0)
-}
-
 // abandonedAfterDelivery reports an abandon activity whose wait a delivery of
 // its scope's or the run's cancellation already settled for the workflow.
 func (step replayStep) abandonedAfterDelivery() bool {

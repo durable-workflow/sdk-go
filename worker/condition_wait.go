@@ -38,16 +38,13 @@ func newConditionWait(options workflowcontext.Condition, predicate func() bool, 
 	if !workflowRevisionPattern.MatchString(options.Revision) {
 		return nil, fmt.Errorf("condition revision %q must be 1 to 128 letters, digits, dots, underscores and hyphens, and begin with a letter or digit", options.Revision)
 	}
-	if options.Timeout < 0 || options.Timeout%time.Second != 0 {
-		return nil, fmt.Errorf("condition timeout must be whole seconds, or 0 for no limit, not %s", options.Timeout)
-	}
 	if predicate == nil {
 		return nil, errors.New("condition requires a predicate")
 	}
 	wait := &conditionWait{predicate: predicate, source: source,
 		fields: conditionFields{Key: options.Key, Revision: "revision:v1:" + options.Revision}}
-	if options.Timeout > 0 {
-		seconds := int64(options.Timeout / time.Second)
+	if options.Timeout != 0 {
+		seconds := wholeSeconds(options.Timeout)
 		wait.fields.Timeout = &seconds
 	}
 	return wait, nil

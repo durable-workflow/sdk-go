@@ -140,11 +140,9 @@ func (scope *CancellationScope) Cancel(ctx Context, options ScopeCancelOptions) 
 //
 // An activity in a scope can use ActivityCancellationAbandon. The scope's
 // cancellation does not stop such an activity: it keeps running until its
-// schedule-to-close timeout, and its outcome is recorded. Awaiting it
-// returns its outcome when the activity finished before the cancellation
-// was delivered at that wait, and the scope's *CancellationError
-// otherwise. An outcome recorded later doesn't change what the wait
-// returned. If the run completes while the activity still runs, the Server
+// schedule-to-close timeout, and its outcome is recorded. The wait at which
+// the cancellation arrives returns the scope's *CancellationError, even if the
+// activity had just finished. If the run completes while the activity still runs, the Server
 // cancels it with the run's other open work.
 //
 // Signal and condition waits join the scope. This covers AwaitSignal, AwaitCondition, and the Get of a

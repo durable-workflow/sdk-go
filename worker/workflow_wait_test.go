@@ -167,15 +167,17 @@ func TestCodeEndsWhereItsTaskFails(t *testing.T) {
 		says string
 		step func(workflow.Context) error
 	}{
-		"duration": {"whole seconds", func(ctx workflow.Context) error { return workflow.Sleep(ctx, -time.Second) }},
 		"input": {"encode the input of activity", func(ctx workflow.Context) error {
 			_, err := workflow.CallActivity(ctx, unencodable, struct{ F any }{func() {}})
 			return err
 		}},
 		"patch": {"nonempty change ID", func(ctx workflow.Context) error { workflow.Patched(ctx, " "); return errors.New("again") }},
-		"branch's duration": {"whole seconds", func(ctx workflow.Context) error {
+		"branch's input": {"encode the input of activity", func(ctx workflow.Context) error {
 			_, err := workflow.Parallel(ctx, func(ctx workflow.Context) (string, error) {
-				again(func() error { return workflow.Sleep(ctx, -time.Second) })
+				again(func() error {
+					_, err := workflow.CallActivity(ctx, unencodable, struct{ F any }{func() {}})
+					return err
+				})
 				return "", nil
 			})
 			return err

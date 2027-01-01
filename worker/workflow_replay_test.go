@@ -149,11 +149,11 @@ func TestWorkflowYieldPreservesItsCommandDuringUnwinding(t *testing.T) {
 	}
 
 	handler := bindHandler(RegistrationSite{}, func(ctx workflow.Context, _ durableworkflow.Unit) (string, error) {
-		_ = workflow.Sleep(ctx, -time.Second)
+		_, _ = workflow.AwaitCondition(ctx, workflow.ConditionOptions{Revision: "v1"}, func() bool { return true })
 		panic("after a replay fault")
 	})
 	result, abandoned := replayWorkflow(t.Context(), history, time.Now(), input, handler, nil)
-	if abandoned || result.command != nil || result.err == nil || !strings.Contains(result.err.Error(), "whole seconds from 0s, not -1s") {
+	if abandoned || result.command != nil || result.err == nil || !strings.Contains(result.err.Error(), "condition key must be 1 to 191 characters") {
 		t.Fatalf("recorded fault was replaced by the panic: %+v, abandoned=%t", result, abandoned)
 	}
 }
