@@ -41,6 +41,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An activity no longer stands still if the answer to its start is lost.** The worker asks the Server to start an activity
+  that it has reserved. If the answer hadn't arrived when the reservation ended, for example because the worker stood still for
+  a while, the worker gave the activity up. But the Server had started the attempt, so nobody ran the activity until its lease
+  of 300 seconds ended. **An activity with `MaxAttempts: 1` then failed without ever having run.** Now the worker asks again
+  until the Server answers.
 - **A NUL character in a workflow's own texts is a mistake in the call, too.** The Server refuses a command with such a text, and
   with it the whole workflow task, each time, without the place in the code. That covers the reason of a scope's cancellation,
   names and types, task queues, non-retryable error types, search attributes, the types of stream items, and the metadata,
