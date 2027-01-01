@@ -375,7 +375,8 @@ func (r *Registration) startPreparedCallback(parent context.Context, claim *work
 	ctx = withActivityLogger(ctx, r.logger, activity)
 	ctx = context.WithValue(ctx, activityInfoKey{}, info.ActivityInfo)
 	beats := &preparedHeartbeats{
-		r: r, route: attempt.route, fence: claim.workflowFence, attempt: attempt, signals: signals, maxBytes: r.payloadLimits.payload(),
+		r: r, route: attempt.route, fence: claim.workflowFence, attempt: attempt, closed: ctx.Done(), signals: signals,
+		maxBytes: r.payloadLimits.payload(),
 	}
 	ctx = context.WithValue(ctx, activityHeartbeatKey{}, activityHeartbeats{activity: ctx, prepared: beats, maxBytes: r.payloadLimits.payload()})
 	go func() {
@@ -391,6 +392,7 @@ type preparedHeartbeats struct {
 	route    string
 	fence    workflowFence
 	attempt  *preparedAttempt
+	closed   <-chan struct{}
 	signals  chan<- preparedSignal
 	maxBytes int
 }
@@ -415,6 +417,7 @@ func (beats *preparedHeartbeats) record(ctx context.Context, progress ActivityPr
 	}
 	select {
 	case beats.signals <- preparedSignal{attempt: beats.attempt, reply: reply, err: err}:
+	case <-beats.closed: // Nobody listens any more, also if ctx isn't the attempt's own.
 	case <-ctx.Done():
 	}
 	if err != nil {

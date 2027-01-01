@@ -47,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   limit by itself. If it came before the worker's next question, which is usual, the worker took the whole workflow task as lost
   and stopped the other local activities of the `Parallel` call halfway. They ran a second time when the task's lease had ended,
   and one with `MaxAttempts: 1` counted as failed, although nothing was wrong with it. Now they run to their end.
+  - A function that goes on after its attempt has ended, and sends heartbeats with a context of its own, no longer hangs in one.
 - **An update is answered before the next attempt of a local activity.** An update could arrive while a local activity in a group
   or a scope waited for its next attempt. Its handler ran, but the worker asked for the attempt without sending the answer. The
   caller got it after the attempt at the earliest. If the attempt wasn't due yet, the Server refused the workflow task, and the

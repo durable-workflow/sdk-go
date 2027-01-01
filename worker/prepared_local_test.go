@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -508,6 +509,47 @@ func TestPreparedLocalAttemptEndedByTheServerLeavesTheOthers(t *testing.T) {
 			})
 		}
 	}
+	t.Run("and its function goes on", func(t *testing.T) {
+		server := &preparedServer{ended: "attempt-1"}
+		var refused atomic.Int32
+		beside, after, returned := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		err := runPreparedAttempts(t, server, func(ctx context.Context, in localInput) (string, error) {
+			if in.Order == "other" {
+				<-beside
+				time.Sleep(60 * time.Millisecond)
+				return "done", ctx.Err()
+			}
+			defer close(returned)
+			<-ctx.Done()
+			beat := func() {
+				for range 20 {
+					if RecordActivityHeartbeat(context.WithoutCancel(ctx), ActivityProgress{Message: "still here"}) != nil {
+						refused.Add(1)
+					}
+				}
+			}
+			beat()
+			close(beside)
+			<-after
+			beat()
+			return "too late", nil
+		}, preparedTestCall(t, 1, "limited", ""), preparedTestCall(t, 2, "other", ""))
+		close(after)
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-returned:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the function hangs in a heartbeat after the group has ended")
+		}
+		if refused.Load() != 40 || server.calls("/attempt-1/heartbeat") != 40 {
+			t.Fatalf("%d of %d heartbeats were refused", refused.Load(), server.calls("/attempt-1/heartbeat"))
+		}
+		if server.reports["attempt-2"]["outcome"] != "completed" || server.calls("/attempt-1/outcome") != 0 {
+			t.Fatalf("reports = %v, requests = %v", server.reports, server.requests)
+		}
+	})
 	t.Run("alone, task taken", func(t *testing.T) {
 		server := &preparedServer{ended: "attempt-1", taken: true}
 		err := runPreparedAttempts(t, server, func(ctx context.Context, _ localInput) (string, error) {
