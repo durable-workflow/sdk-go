@@ -77,14 +77,14 @@ func (saga *Saga) AddCompensation(name string, compensation func(Context) error)
 // that scope, as in the example of WithCancellationScope. A cancelled scope
 // starts no compensation.
 func (saga *Saga) Compensate(ctx Context, cause error) error {
+	// A deferred Compensate also runs when the workflow only waits.
+	workflowcontext.End(ctx.state())
 	if saga.compensating {
 		panic("workflow: Saga.Compensate called from a compensation")
 	}
 	if saga.compensated {
 		return saga.result
 	}
-	// A deferred Compensate also runs when the workflow only waits.
-	workflowcontext.End(ctx.state())
 	saga.compensating = true
 	var failures []SagaCompensationFailure
 	for index := len(saga.compensations) - 1; index >= 0; index-- {

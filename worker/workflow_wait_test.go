@@ -252,6 +252,24 @@ func TestDeferredFunctionsAtAWait(t *testing.T) {
 	}
 }
 
+// A compensation waits, and a deferred Compensate runs then. It isn't called from a compensation.
+func TestDeferredCompensateWhileACompensationWaits(t *testing.T) {
+	var found any
+	result, abandoned := runNewWorkflow(t, func(ctx workflow.Context) (string, error) {
+		saga := workflow.NewSaga(workflow.SagaOptions{})
+		saga.AddCompensation("undo", func(ctx workflow.Context) error {
+			_, err := workflow.CallActivity(ctx, waitStep, waitInput{"undo"})
+			return err
+		})
+		defer func() { found = recover() }()
+		defer func() { _ = saga.Compensate(ctx, nil) }()
+		return "", saga.Compensate(ctx, errors.New("declined"))
+	})
+	if abandoned || result.err != nil || result.command == nil || result.command.Type != "schedule_activity" || found != nil {
+		t.Fatalf("got %+v and the panic %v, abandoned=%t", result, found, abandoned)
+	}
+}
+
 // Only the SDK can say that a workflow waits. A test's FailNow ends the goroutine too.
 func TestCodeThatEndsItsGoroutineFailsTheTask(t *testing.T) {
 	for name, body := range map[string]func(workflow.Context) (string, error){
