@@ -213,9 +213,9 @@ func (s *scan) checkCall(call *ast.CallExpr, mode executionMode) {
 			if len(call.Args) > 1 {
 				s.enqueueCallback(call.Args[1], recordedObservation)
 			}
-		case "AwaitCondition":
-			if len(call.Args) > 2 {
-				s.enqueueCallback(call.Args[2], readOnlyBody)
+		case "AwaitCondition", "AwaitConditionFor":
+			if last := len(call.Args) - 1; last > 1 {
+				s.enqueueCallback(call.Args[last], readOnlyBody)
 			}
 		}
 	}

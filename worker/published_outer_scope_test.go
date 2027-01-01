@@ -75,10 +75,11 @@ func TestPublishedServerCancelsAnOuterScope(t *testing.T) {
 							body := func(ctx workflow.Context, _ *workflow.CancellationScope) error {
 								if strings.HasPrefix(inside, "true condition") {
 									options := workflow.ConditionOptions{Key: "already", Revision: "v1"}
-									if inside != "true condition" {
-										options.Timeout = time.Hour
-									}
-									if _, err := workflow.AwaitCondition(ctx, options, func() bool { return true }); err != nil {
+									if inside == "true condition" {
+										if err := workflow.AwaitCondition(ctx, options, func() bool { return true }); err != nil {
+											return err
+										}
+									} else if _, err := workflow.AwaitConditionFor(ctx, time.Hour, options, func() bool { return true }); err != nil {
 										return err
 									}
 								}

@@ -46,8 +46,8 @@ func handlerCancelRegistry() (*Registry, error) {
 				return "", err
 			}
 			state.race = &race
-			options := workflow.ConditionOptions{Key: "open", Revision: "v1", Timeout: time.Minute}
-			if _, err := workflow.AwaitCondition(ctx, options, func() bool { return state.open }); err != nil {
+			options := workflow.ConditionOptions{Key: "open", Revision: "v1"}
+			if _, err := workflow.AwaitConditionFor(ctx, time.Minute, options, func() bool { return state.open }); err != nil {
 				return "", err
 			}
 			return "cancelled", race.CancelLosers()

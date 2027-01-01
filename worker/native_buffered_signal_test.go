@@ -71,7 +71,7 @@ func bufferedSignalRegistry(t *testing.T) *Registry {
 				return "", err
 			}
 		}
-		_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "stopped", Revision: "v1"}, func() bool { return state.stop })
+		err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "stopped", Revision: "v1"}, func() bool { return state.stop })
 		return fmt.Sprintf("count:%d", state.n), err
 	}))
 	must(RegisterSignal(&registry, bufferedSignalCount, bufferedSignalNote, func(ctx workflow.Context, order bufferedSignalOrder) error {

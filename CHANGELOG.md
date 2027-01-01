@@ -10,6 +10,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The time limit of a condition has its own function.** `ConditionOptions.Timeout` is gone. Use `workflow.AwaitConditionFor`
+  and `workflow.PrepareConditionFor`, which take the limit as an argument:
+
+  ```go
+  ok, err := workflow.AwaitConditionFor(ctx, left, workflow.ConditionOptions{Key: "paid", Revision: "v1"}, paid)
+  ```
+
+  - A limit of 0 was the same as none, so a workflow that waited for the time left until a deadline waited for ever if that
+    was exactly 0. Now the wait ends at once.
+  - `workflow.AwaitCondition` has no limit, so it returns only an error. The future of `workflow.PrepareCondition` has no
+    value.
+  - Open runs replay as before: what's sent and recorded stays the same.
+
+### Changed
+
 - **The cancellation of a scope also arrives at an abandoned activity that had just finished.** If an activity with
   `ActivityCancellationAbandon` finished right before the scope's cancellation was delivered at it, the wait returned its
   result. Now it returns the scope's `*CancellationError`, as for every other operation. What the workflow gets no longer

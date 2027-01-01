@@ -182,7 +182,7 @@ func TestInProcessSignalHandlerAndCondition(t *testing.T) {
 			run, registry, err := runStepsWith(t, func(ctx workflow.Context, _ number) (string, error) {
 				current := &state{}
 				ctx = workflow.WithValue(ctx, "state", current)
-				met, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "two", Revision: "1", Timeout: time.Hour}, func() bool { return len(current.got) == 2 })
+				met, err := workflow.AwaitConditionFor(ctx, time.Hour, workflow.ConditionOptions{Key: "two", Revision: "1"}, func() bool { return len(current.got) == 2 })
 				if err != nil {
 					return "", err
 				}
@@ -358,7 +358,7 @@ func TestInProcessCancellation(t *testing.T) {
 			return err
 		},
 		"condition": func(ctx workflow.Context) error {
-			_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "never", Revision: "1", Timeout: 24 * time.Hour}, func() bool { return false })
+			_, err := workflow.AwaitConditionFor(ctx, 24*time.Hour, workflow.ConditionOptions{Key: "never", Revision: "1"}, func() bool { return false })
 			return err
 		},
 		"wait for the child to stop": func(ctx workflow.Context) error {
@@ -432,10 +432,11 @@ func TestInProcessCancellation(t *testing.T) {
 // TestInProcessShapes runs combinations of steps, and replays each history.
 func TestInProcessShapes(t *testing.T) {
 	type inbox struct{ got []string }
+	const arriveLimit = 5 * time.Hour
 	arrived := func(count int) func(ctx workflow.Context) (workflow.ConditionOptions, func() bool) {
 		return func(ctx workflow.Context) (workflow.ConditionOptions, func() bool) {
 			box := ctx.Value("inbox").(*inbox)
-			return workflow.ConditionOptions{Key: fmt.Sprint("arrived-", count), Revision: "1", Timeout: 5 * time.Hour}, func() bool { return len(box.got) >= count }
+			return workflow.ConditionOptions{Key: fmt.Sprint("arrived-", count), Revision: "1"}, func() bool { return len(box.got) >= count }
 		}
 	}
 	add := func(value int) func(workflow.Context) (int, error) {
@@ -492,7 +493,7 @@ func TestInProcessShapes(t *testing.T) {
 			}
 			at := passed(ctx)
 			options, met := arrived(1)(ctx)
-			if _, err := workflow.AwaitCondition(ctx, options, met); err != nil {
+			if _, err := workflow.AwaitConditionFor(ctx, arriveLimit, options, met); err != nil {
 				return "", err
 			}
 			return fmt.Sprint(calls, " ", at, " ", ctx.Value("inbox").(*inbox).got), nil
@@ -501,7 +502,7 @@ func TestInProcessShapes(t *testing.T) {
 			branch := func(count int) func(workflow.Context) (bool, error) {
 				return func(ctx workflow.Context) (bool, error) {
 					options, met := arrived(count)(ctx)
-					return workflow.AwaitCondition(ctx, options, met)
+					return workflow.AwaitConditionFor(ctx, arriveLimit, options, met)
 				}
 			}
 			met, err := workflow.Parallel(ctx, branch(1), branch(3))
@@ -511,7 +512,7 @@ func TestInProcessShapes(t *testing.T) {
 		}, "[true false] 5h0m0s"},
 		{"a condition wins against a timer", func(ctx workflow.Context, _ number) (string, error) {
 			options, met := arrived(2)(ctx)
-			condition, err := workflow.PrepareCondition(options, met)
+			condition, err := workflow.PrepareConditionFor(arriveLimit, options, met)
 			if err != nil {
 				return "", err
 			}
@@ -521,7 +522,7 @@ func TestInProcessShapes(t *testing.T) {
 		}, "0 2m0s 2"},
 		{"a timer wins against a condition", func(ctx workflow.Context, _ number) (string, error) {
 			options, met := arrived(2)(ctx)
-			condition, err := workflow.PrepareCondition(options, met)
+			condition, err := workflow.PrepareConditionFor(arriveLimit, options, met)
 			if err != nil {
 				return "", err
 			}
@@ -529,7 +530,7 @@ func TestInProcessShapes(t *testing.T) {
 		}, []worker.InProcessOption{worker.InProcessSignal(stepDecision, word{"a"}, time.Minute)}, "1 1h0m0s 2"},
 		{"a condition's timeout ends a race", func(ctx workflow.Context, _ number) (string, error) {
 			options, met := arrived(2)(ctx)
-			condition, err := workflow.PrepareCondition(options, met)
+			condition, err := workflow.PrepareConditionFor(arriveLimit, options, met)
 			if err != nil {
 				return "", err
 			}
@@ -541,7 +542,7 @@ func TestInProcessShapes(t *testing.T) {
 		}, nil, "0 5h0m0s 2"},
 		{"a condition that lost stays open", func(ctx workflow.Context, _ number) (string, error) {
 			options, met := arrived(4)(ctx)
-			condition, err := workflow.PrepareCondition(options, met)
+			condition, err := workflow.PrepareConditionFor(arriveLimit, options, met)
 			if err != nil {
 				return "", err
 			}
@@ -550,7 +551,7 @@ func TestInProcessShapes(t *testing.T) {
 				return "", err
 			}
 			options, met = arrived(3)(ctx)
-			reached, err := workflow.AwaitCondition(ctx, options, met)
+			reached, err := workflow.AwaitConditionFor(ctx, arriveLimit, options, met)
 			if err != nil {
 				return "", err
 			}

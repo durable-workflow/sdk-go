@@ -247,7 +247,7 @@ func TestParallelPolicyCommands(t *testing.T) {
 		"conditions": {
 			run: func(ctx workflow.Context) error {
 				wait := func(ctx workflow.Context) (bool, error) {
-					return workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "ready", Revision: "fixture", Timeout: time.Minute}, func() bool { return false })
+					return workflow.AwaitConditionFor(ctx, time.Minute, workflow.ConditionOptions{Key: "ready", Revision: "fixture"}, func() bool { return false })
 				}
 				_, err := workflow.ParallelSettled(ctx, wait, wait)
 				return err

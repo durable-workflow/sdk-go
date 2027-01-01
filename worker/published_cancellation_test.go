@@ -40,13 +40,11 @@ func TestPublishedServerCancelsAroundRaces(t *testing.T) {
 	}
 	cases := map[string]func(workflow.Context, input) error{
 		"condition": func(ctx workflow.Context, _ input) error {
-			_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "one", Revision: "v1"}, told(ctx))
-			return err
+			return workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "one", Revision: "v1"}, told(ctx))
 		},
 		"condition in a scope": func(ctx workflow.Context, _ input) error {
 			return workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
-				_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "one", Revision: "v1"}, told(ctx))
-				return err
+				return workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "one", Revision: "v1"}, told(ctx))
 			})
 		},
 		"race with a condition, then a scope": func(ctx workflow.Context, _ input) error {
@@ -96,7 +94,7 @@ func TestPublishedServerCancelsAroundRaces(t *testing.T) {
 		"group of conditions": func(ctx workflow.Context, _ input) error {
 			wait := func(key string) func(workflow.Context) (bool, error) {
 				return func(ctx workflow.Context) (bool, error) {
-					return workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: key, Revision: "v1"}, told(ctx))
+					return true, workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: key, Revision: "v1"}, told(ctx))
 				}
 			}
 			_, err := workflow.Parallel(ctx, wait("left"), wait("right"))

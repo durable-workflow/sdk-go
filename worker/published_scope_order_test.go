@@ -65,11 +65,15 @@ func TestPublishedServerReplaysAScopeBehindAMessage(t *testing.T) {
 							condition, _ := workflow.PrepareCondition(options("told"), told)
 							_, err = workflow.Select(ctx, workflow.PrepareTimer(time.Hour), condition)
 						case "group of conditions":
-							one := func(ctx workflow.Context) (bool, error) { return workflow.AwaitCondition(ctx, options("one"), told) }
-							two := func(ctx workflow.Context) (bool, error) { return workflow.AwaitCondition(ctx, options("two"), told) }
+							one := func(ctx workflow.Context) (bool, error) {
+								return true, workflow.AwaitCondition(ctx, options("one"), told)
+							}
+							two := func(ctx workflow.Context) (bool, error) {
+								return true, workflow.AwaitCondition(ctx, options("two"), told)
+							}
 							_, err = workflow.Parallel(ctx, one, two)
 						default:
-							_, err = workflow.AwaitCondition(ctx, options("told"), told)
+							err = workflow.AwaitCondition(ctx, options("told"), told)
 						}
 						if err != nil {
 							return "", err

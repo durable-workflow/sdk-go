@@ -441,7 +441,7 @@ func TestPublishedServerReturnsProtectedAnswers(t *testing.T) {
 		worker.RegisterWorkflow(&registry, flow, func(ctx workflow.Context, in input) (string, error) {
 			state := in.Text
 			ctx = workflow.WithValue(ctx, stateKey{}, &state)
-			_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "done", Revision: "v1"}, func() bool { return strings.HasSuffix(state, "c") })
+			err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "done", Revision: "v1"}, func() bool { return strings.HasSuffix(state, "c") })
 			return state, err
 		}),
 		worker.RegisterQuery(&registry, flow, look, func(ctx workflow.ReadOnlyContext, in input) (string, error) {

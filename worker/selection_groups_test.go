@@ -50,9 +50,9 @@ func selectGroupsRegistry(t *testing.T, swap bool) *Registry {
 		}
 		return future
 	}
-	approved := func(ctx workflow.Context, timeout time.Duration) workflow.Awaitable {
+	approved := func(ctx workflow.Context, limit time.Duration) workflow.Awaitable {
 		state := ctx.Value(selectGroupsStateKey{}).(*selectGroupsState)
-		future, err := workflow.PrepareCondition(workflow.ConditionOptions{Key: "approved", Revision: "v1", Timeout: timeout},
+		future, err := workflow.PrepareConditionFor(limit, workflow.ConditionOptions{Key: "approved", Revision: "v1"},
 			func() bool { return state.approved })
 		if err != nil {
 			panic(err)
@@ -104,7 +104,7 @@ func selectGroupsRegistry(t *testing.T, swap bool) *Registry {
 	}
 	bodies := map[string]func(workflow.Context) (string, error){
 		"condition-loses-to-child": func(ctx workflow.Context) (string, error) {
-			picked, err := pick(ctx, approved(ctx, 0), child("fast"))
+			picked, err := pick(ctx, approved(ctx, time.Hour), child("fast"))
 			if err != nil {
 				return "", err
 			}
@@ -210,7 +210,7 @@ func TestSelectionGroupsRefuseUnsupportedMembers(t *testing.T) {
 		}
 		return workflow.PrepareChildGroup(left, right)
 	}
-	condition := func() (*workflow.Future[bool], error) {
+	condition := func() (*workflow.Future[dw.Unit], error) {
 		return workflow.PrepareCondition(workflow.ConditionOptions{Key: "ready", Revision: "v1"}, func() bool { return false })
 	}
 	for name, futures := range map[string]func() ([]workflow.Awaitable, error){

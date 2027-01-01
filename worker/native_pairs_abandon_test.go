@@ -51,7 +51,7 @@ func pairsSelect(swap bool) func(workflow.Context, pairsInput) (string, error) {
 			return future
 		}
 		approved := func() *workflow.Future[bool] {
-			future, err := workflow.PrepareCondition(workflow.ConditionOptions{Key: "approved", Revision: "v1"},
+			future, err := workflow.PrepareConditionFor(time.Hour, workflow.ConditionOptions{Key: "approved", Revision: "v1"},
 				func() bool { return state.approved })
 			if err != nil {
 				panic(err)

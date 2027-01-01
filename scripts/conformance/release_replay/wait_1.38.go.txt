@@ -1,0 +1,12 @@
+package main
+
+import (
+	"time"
+
+	"go.durable-workflow.com/sdk/workflow"
+)
+
+// The form of 1.38.0. It goes when 1.39.0 is the predecessor.
+func awaitWithin(ctx workflow.Context, limit time.Duration, key string, predicate func() bool) (bool, error) {
+	return workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: key, Revision: "v1", Timeout: limit}, predicate)
+}

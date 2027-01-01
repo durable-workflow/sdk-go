@@ -81,8 +81,7 @@ var fixtures = []fixture{
 		}},
 	{name: "condition-timeout", tasks: "w", checkpoint: "ConditionWaitOpened", result: "timed out",
 		handler: func(ctx workflow.Context, _ input) (string, error) {
-			ready, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "fixture.ready", Revision: "v1", Timeout: time.Second},
-				func() bool { return false })
+			ready, err := awaitWithin(ctx, time.Second, "fixture.ready", func() bool { return false })
 			if ready {
 				return "", errors.New("the condition became true")
 			}
@@ -150,7 +149,7 @@ var fixtures = []fixture{
 		handler: func(ctx workflow.Context, _ input) (string, error) {
 			wait := func(key string) func(workflow.Context) (bool, error) {
 				return func(ctx workflow.Context) (bool, error) {
-					return workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: key, Revision: "v1", Timeout: time.Minute}, answered(ctx))
+					return awaitWithin(ctx, time.Minute, key, answered(ctx))
 				}
 			}
 			values, err := workflow.Parallel(ctx, wait("left"), wait("right"))

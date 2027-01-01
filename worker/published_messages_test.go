@@ -216,10 +216,19 @@ func (run *messageRun) ends(want string) []messageEvent {
 	return run.events()
 }
 
-func awaitMessages(ctx workflow.Context, count int, limit time.Duration) (bool, error) {
+func awaitMessages(ctx workflow.Context, count int) (bool, error) {
+	options, arrived := messagesArrived(ctx, count)
+	return true, workflow.AwaitCondition(ctx, options, arrived)
+}
+
+func awaitMessagesFor(ctx workflow.Context, limit time.Duration, count int) (bool, error) {
+	options, arrived := messagesArrived(ctx, count)
+	return workflow.AwaitConditionFor(ctx, limit, options, arrived)
+}
+
+func messagesArrived(ctx workflow.Context, count int) (workflow.ConditionOptions, func() bool) {
 	state := messagesOf(ctx)
-	return workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: fmt.Sprint("messages-", count), Revision: "v1", Timeout: limit},
-		func() bool { return len(state.got) >= count })
+	return workflow.ConditionOptions{Key: fmt.Sprint("messages-", count), Revision: "v1"}, func() bool { return len(state.got) >= count }
 }
 
 func messageStepIn(ctx workflow.Context, text string) (string, error) {
@@ -248,11 +257,11 @@ func TestPublishedServerConditionGoesOnInTheSameTask(t *testing.T) {
 		last string
 	}{
 		"alone": {func(ctx workflow.Context) (string, error) {
-			met, err := awaitMessages(ctx, 2, 0)
+			met, err := awaitMessages(ctx, 2)
 			return fmt.Sprint(met), err
 		}, "true a,b"},
 		"with a time limit": {func(ctx workflow.Context) (string, error) {
-			met, err := awaitMessages(ctx, 2, time.Hour)
+			met, err := awaitMessagesFor(ctx, time.Hour, 2)
 			return fmt.Sprint(met), err
 		}, "true a,b"},
 		"in a race": {func(ctx workflow.Context) (string, error) {
@@ -261,8 +270,8 @@ func TestPublishedServerConditionGoesOnInTheSameTask(t *testing.T) {
 		}, "1 a,b"},
 		"in a group": {func(ctx workflow.Context) (string, error) {
 			met, err := workflow.Parallel(ctx,
-				func(ctx workflow.Context) (bool, error) { return awaitMessages(ctx, 1, 0) },
-				func(ctx workflow.Context) (bool, error) { return awaitMessages(ctx, 2, 0) })
+				func(ctx workflow.Context) (bool, error) { return awaitMessages(ctx, 1) },
+				func(ctx workflow.Context) (bool, error) { return awaitMessages(ctx, 2) })
 			return fmt.Sprint(met), err
 		}, "[true true] a,b"},
 	} {
@@ -304,7 +313,7 @@ func TestPublishedServerConditionGoesOnInTheSameTask(t *testing.T) {
 func TestPublishedServerRaceThatIsDecidedStartsNothing(t *testing.T) {
 	t.Parallel()
 	run := newMessageRun(t, func(ctx workflow.Context) (string, error) {
-		if _, err := awaitMessages(ctx, 1, 0); err != nil {
+		if _, err := awaitMessages(ctx, 1); err != nil {
 			return "", err
 		}
 		won, err := messageRace(ctx, 1)
@@ -364,7 +373,7 @@ func TestPublishedServerMessagesSurviveAWorker(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			run := newMessageRun(t, func(ctx workflow.Context) (string, error) {
-				if _, err := awaitMessages(ctx, 2, 0); err != nil {
+				if _, err := awaitMessages(ctx, 2); err != nil {
 					return "", err
 				}
 				return messageStepIn(ctx, strings.Join(messagesOf(ctx).got, ","))
@@ -414,7 +423,7 @@ func TestPublishedServerUpdateCancelsAScope(t *testing.T) {
 	run := newMessageRun(t, func(ctx workflow.Context) (string, error) {
 		err := workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, scope *workflow.CancellationScope) error {
 			messagesOf(ctx).scope = scope
-			_, err := awaitMessages(ctx, 9, time.Hour)
+			_, err := awaitMessagesFor(ctx, time.Hour, 9)
 			return err
 		})
 		var cancelled *workflow.CancellationError
@@ -443,7 +452,7 @@ func TestPublishedServerCancellationBehindATrueCondition(t *testing.T) {
 		if err := workflow.Sleep(ctx, 2*time.Second); err != nil {
 			return "the timer", err
 		}
-		if _, err := awaitMessages(ctx, 1, 0); err != nil {
+		if _, err := awaitMessages(ctx, 1); err != nil {
 			return "", err
 		}
 		if err := workflow.Sleep(ctx, time.Hour); err != nil {
@@ -493,7 +502,7 @@ func TestPublishedServerKeepsSignalsForAwaitSignal(t *testing.T) {
 		if err := workflow.Sleep(ctx, 2*time.Second); err != nil {
 			return "", err
 		}
-		if _, err := awaitMessages(ctx, 3, 0); err != nil {
+		if _, err := awaitMessages(ctx, 3); err != nil {
 			return "", err
 		}
 		last, err := workflow.AwaitSignal(ctx, messageTell)

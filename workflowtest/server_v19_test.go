@@ -176,7 +176,7 @@ func TestPublishedDevServerAppliesTheStartOptions(t *testing.T) {
 	if err := worker.RegisterWorkflow(&registry, inbox, func(ctx workflow.Context, _ dw.Unit) (int, error) {
 		notes := new(int)
 		ctx = workflow.WithValue(ctx, notesKey{}, notes)
-		_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "notes", Revision: "v1"}, func() bool { return *notes >= 3 })
+		err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "notes", Revision: "v1"}, func() bool { return *notes >= 3 })
 		return *notes, err
 	}); err != nil {
 		t.Fatal(err)

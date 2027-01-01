@@ -71,7 +71,7 @@ func windowScoped(ctx workflow.Context, in windowInput) (string, error) {
 			got = "fired"
 			return nil
 		case "condition-timeout":
-			satisfied, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "never", Revision: "v1", Timeout: 3 * time.Second},
+			satisfied, err := workflow.AwaitConditionFor(ctx, 3*time.Second, workflow.ConditionOptions{Key: "never", Revision: "v1"},
 				func() bool { return false })
 			got = fmt.Sprintf("satisfied=%t", satisfied)
 			return err
@@ -80,9 +80,9 @@ func windowScoped(ctx workflow.Context, in windowInput) (string, error) {
 			got = "signal " + signal.Case
 			return err
 		case "condition-signal":
-			satisfied, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "ready", Revision: "v1"},
+			err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "ready", Revision: "v1"},
 				func() bool { return state.ready })
-			got = fmt.Sprintf("satisfied=%t", satisfied)
+			got = fmt.Sprintf("satisfied=%t", err == nil)
 			return err
 		}
 		policy, ok := windowChildPolicies[in.Case]

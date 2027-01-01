@@ -26,7 +26,7 @@ func TestReplayExportComparesHowARunEnded(t *testing.T) {
 	continues := func(ctx workflow.Context) (string, error) { return "", workflow.ContinueAsNew(ctx, struct{}{}) }
 	waits := func(ctx workflow.Context) (string, error) { return "done", workflow.Sleep(ctx, time.Second) }
 	holds := func(ctx workflow.Context) (string, error) {
-		_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "true", Revision: "v1"}, func() bool { return true })
+		err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "true", Revision: "v1"}, func() bool { return true })
 		return "done", err
 	}
 	records := func(ctx workflow.Context) (string, error) {

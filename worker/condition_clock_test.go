@@ -23,16 +23,16 @@ func TestConditionMovesTheClock(t *testing.T) {
 	reached := func(ctx workflow.Context, count int) func() bool {
 		return func() bool { return ctx.Value(key).(*state).got >= count }
 	}
-	options := workflow.ConditionOptions{Key: "ready", Revision: "1", Timeout: 24 * time.Hour}
+	options := workflow.ConditionOptions{Key: "ready", Revision: "1"}
 	wait := func(count int) func(workflow.Context) error {
 		return func(ctx workflow.Context) error {
-			_, err := workflow.AwaitCondition(ctx, options, reached(ctx, count))
+			_, err := workflow.AwaitConditionFor(ctx, 24*time.Hour, options, reached(ctx, count))
 			return err
 		}
 	}
 	race := func(count int) func(workflow.Context) error {
 		return func(ctx workflow.Context) error {
-			ready, err := workflow.PrepareCondition(options, reached(ctx, count))
+			ready, err := workflow.PrepareConditionFor(24*time.Hour, options, reached(ctx, count))
 			if err != nil {
 				return err
 			}
@@ -52,7 +52,7 @@ func TestConditionMovesTheClock(t *testing.T) {
 			var branches []func(workflow.Context) (bool, error)
 			for index, count := range counts {
 				branches = append(branches, func(branch workflow.Context) (bool, error) {
-					return workflow.AwaitCondition(branch, workflow.ConditionOptions{Key: fmt.Sprint("ready-", index), Revision: "1"}, reached(ctx, count))
+					return true, workflow.AwaitCondition(branch, workflow.ConditionOptions{Key: fmt.Sprint("ready-", index), Revision: "1"}, reached(ctx, count))
 				})
 			}
 			_, err := workflow.Parallel(ctx, branches...)

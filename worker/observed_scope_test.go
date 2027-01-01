@@ -55,8 +55,7 @@ func TestObservationStopsAtScopeStepsThatAreNotRecordedYet(t *testing.T) {
 			return err
 		}), true, "in the scope"},
 		"condition": {scoped(func(ctx workflow.Context, _ *workflow.CancellationScope) error {
-			_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "never", Revision: "1"}, func() bool { return false })
-			return err
+			return workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "never", Revision: "1"}, func() bool { return false })
 		}), true, "in the scope"},
 		"cancel": {scoped(func(ctx workflow.Context, scope *workflow.CancellationScope) error {
 			return scope.Cancel(ctx, workflow.ScopeCancelOptions{Reason: "stop"})

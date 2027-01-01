@@ -58,8 +58,8 @@ func TestReplayReportsAMismatchThatTheWorkflowIgnores(t *testing.T) {
 		"timer":          func(ctx workflow.Context) { _ = workflow.Sleep(ctx, time.Hour) },
 		"activity":       func(ctx workflow.Context) { _, _ = workflow.CallActivity(ctx, other, struct{}{}) },
 		"side effect":    func(ctx workflow.Context) { _, _ = workflow.SideEffect(ctx, func() (int, error) { return 1, nil }) },
-		"condition":      func(ctx workflow.Context) { _, _ = workflow.AwaitCondition(ctx, options, func() bool { return false }) },
-		"true condition": func(ctx workflow.Context) { _, _ = workflow.AwaitCondition(ctx, options, func() bool { return true }) },
+		"condition":      func(ctx workflow.Context) { _ = workflow.AwaitCondition(ctx, options, func() bool { return false }) },
+		"true condition": func(ctx workflow.Context) { _ = workflow.AwaitCondition(ctx, options, func() bool { return true }) },
 		"signal":         func(ctx workflow.Context) { _, _ = workflow.AwaitSignal(ctx, dw.Signal[struct{}]("go")) },
 		"child": func(ctx workflow.Context) {
 			_, _ = workflow.CallChildWorkflow(ctx, dw.Workflow[struct{}, string]("child"), struct{}{})

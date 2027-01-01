@@ -99,7 +99,7 @@ func TestASignalWithoutAHandlerWaitsForAwaitSignal(t *testing.T) {
 		if err := workflow.Sleep(ctx, time.Hour); err != nil {
 			return "", err
 		}
-		if _, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "a", Revision: "1", Timeout: time.Hour}, func() bool { return false }); err != nil {
+		if _, err := workflow.AwaitConditionFor(ctx, time.Hour, workflow.ConditionOptions{Key: "a", Revision: "1"}, func() bool { return false }); err != nil {
 			return "", err
 		}
 		early, err := workflow.AwaitSignal(ctx, stepDecision)

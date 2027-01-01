@@ -43,8 +43,8 @@ func newConditionWait(options workflowcontext.Condition, predicate func() bool, 
 	}
 	wait := &conditionWait{predicate: predicate, source: source,
 		fields: conditionFields{Key: options.Key, Revision: "revision:v1:" + options.Revision}}
-	if options.Timeout != 0 {
-		seconds := wholeSeconds(options.Timeout)
+	if options.Limit != nil {
+		seconds := wholeSeconds(*options.Limit)
 		wait.fields.Timeout = &seconds
 	}
 	return wait, nil

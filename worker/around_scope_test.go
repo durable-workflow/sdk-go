@@ -104,8 +104,7 @@ func aroundBody(ctx workflow.Context, form string, see func(string)) error {
 			_, err := workflow.CallChildWorkflowWithOptions(ctx, aroundChild, aroundStep{}, workflow.ChildWorkflowOptions{TaskQueue: "nobody"})
 			return err
 		case "condition":
-			_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "never", Revision: "v1"}, func() bool { return false })
-			return err
+			return workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "never", Revision: "v1"}, func() bool { return false })
 		case "signal":
 			_, err := workflow.AwaitSignal(ctx, aroundGo)
 			return err

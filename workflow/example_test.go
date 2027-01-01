@@ -103,8 +103,8 @@ func ExampleAwaitCondition() {
 	registry := register(func(ctx workflow.Context, input order) (string, error) {
 		state := &approvals{}
 		ctx = workflow.WithValue(ctx, "approvals", state)
-		approved, err := workflow.AwaitCondition(ctx,
-			workflow.ConditionOptions{Key: "approved", Revision: "1", Timeout: 24 * time.Hour},
+		approved, err := workflow.AwaitConditionFor(ctx, 24*time.Hour,
+			workflow.ConditionOptions{Key: "approved", Revision: "1"},
 			func() bool { return state.count == 2 })
 		if err != nil {
 			return "", err

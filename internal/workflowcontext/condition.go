@@ -9,7 +9,8 @@ import (
 type Condition struct {
 	Key      string
 	Revision string
-	Timeout  time.Duration
+	// Limit is nil for a wait without one.
+	Limit *time.Duration
 }
 
 // WithConditionRuntime supplies the replay-owned condition operation.

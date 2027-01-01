@@ -37,9 +37,7 @@ func TestPublishedServerKeepsRecordedOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	never := func() bool { return false }
-	limit := func(key string, timeout time.Duration) workflow.ConditionOptions {
-		return workflow.ConditionOptions{Key: key, Revision: "v1", Timeout: timeout}
-	}
+	named := func(key string) workflow.ConditionOptions { return workflow.ConditionOptions{Key: key, Revision: "v1"} }
 	// Each step runs with changed false in the first worker and true in the
 	// second. An open timer or time limit ends after wait.
 	steps := map[string]func(ctx workflow.Context, in input, queue string, wait time.Duration, changed bool) error{
@@ -72,16 +70,16 @@ func TestPublishedServerKeepsRecordedOptions(t *testing.T) {
 		},
 		"condition": func(ctx workflow.Context, _ input, _ string, wait time.Duration, changed bool) error {
 			if changed {
-				wait = 0
+				return workflow.AwaitCondition(ctx, named("never"), never)
 			}
-			_, err := workflow.AwaitCondition(ctx, limit("never", wait), never)
+			_, err := workflow.AwaitConditionFor(ctx, wait, named("never"), never)
 			return err
 		},
 		"race": func(ctx workflow.Context, _ input, _ string, wait time.Duration, changed bool) error {
 			if changed {
 				wait = time.Hour
 			}
-			condition, err := workflow.PrepareCondition(limit("never", 0), never)
+			condition, err := workflow.PrepareCondition(named("never"), never)
 			if err == nil {
 				_, err = workflow.Select(ctx, workflow.PrepareTimer(wait), condition)
 			}
@@ -104,10 +102,10 @@ func TestPublishedServerKeepsRecordedOptions(t *testing.T) {
 				wait = time.Hour
 			}
 			one := func(ctx workflow.Context) (bool, error) {
-				return workflow.AwaitCondition(ctx, limit("one", wait), never)
+				return workflow.AwaitConditionFor(ctx, wait, named("one"), never)
 			}
 			two := func(ctx workflow.Context) (bool, error) {
-				return workflow.AwaitCondition(ctx, limit("two", wait), never)
+				return workflow.AwaitConditionFor(ctx, wait, named("two"), never)
 			}
 			_, err := workflow.Parallel(ctx, one, two)
 			return err

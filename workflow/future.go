@@ -13,8 +13,8 @@ import (
 
 // Future is a durable operation prepared in the current workflow execution.
 // PrepareActivity, PrepareChildWorkflow, PrepareTimer, PrepareSignal,
-// PrepareCondition, PrepareChildGroup and PrepareServiceOperation create
-// futures. Get, All and Select start the operation at that point in workflow
+// PrepareCondition, PrepareConditionFor, PrepareChildGroup and
+// PrepareServiceOperation create futures. Get, All and Select start the operation at that point in workflow
 // history. Keep a future within the workflow execution that prepared it.
 //
 // More operation kinds may return a *Future in later releases. Their Get,
@@ -167,17 +167,31 @@ func PrepareSignal[In any](ref durableworkflow.SignalRef[In]) (*Future[In], erro
 }
 
 // PrepareCondition prepares a durable condition wait, for Select. Get waits
-// for the predicate as AwaitCondition does: it returns true when the
-// predicate holds and false when the timeout expires first. Like
-// AwaitCondition, Get in a cancellation scope joins the scope. All does not
-// take condition futures.
-func PrepareCondition(options ConditionOptions, predicate func() bool) (*Future[bool], error) {
+// for the predicate as AwaitCondition does, and in a cancellation scope it
+// joins the scope, too. All does not take condition futures.
+func PrepareCondition(options ConditionOptions, predicate func() bool) (*Future[durableworkflow.Unit], error) {
+	return prepareCondition[durableworkflow.Unit](options.condition(nil), predicate)
+}
+
+// PrepareConditionFor is PrepareCondition with the limit of AwaitConditionFor.
+// Get returns false if the predicate isn't true by then.
+func PrepareConditionFor(limit time.Duration, options ConditionOptions, predicate func() bool) (*Future[bool], error) {
+	return prepareCondition[bool](options.condition(&limit), predicate)
+}
+
+func prepareCondition[T any](condition workflowcontext.Condition, predicate func() bool) (*Future[T], error) {
 	if predicate == nil {
 		return nil, errors.New("condition future requires a predicate")
 	}
-	return &Future[bool]{operation: preparedOperation{
-		kind: conditionOperation, condition: workflowcontext.Condition(options), predicate: predicate,
-	}}, nil
+	return &Future[T]{operation: preparedOperation{kind: conditionOperation, condition: condition, predicate: predicate}}, nil
+}
+
+// tellCondition says whether the predicate was true in time. Without a limit
+// the wait has no other end, and the result no value.
+func tellCondition(result any, satisfied bool) {
+	if met, limited := result.(*bool); limited {
+		*met = satisfied
+	}
 }
 
 // PrepareChildGroup prepares child workflow futures as one durable group,
@@ -391,7 +405,7 @@ func (future *Future[T]) call(ctx Context, source workflowcontext.Source) (T, er
 	case conditionOperation:
 		var satisfied bool
 		satisfied, err = workflowcontext.AwaitCondition(ctx.state(), operation.condition, operation.predicate, source)
-		*any(&out).(*bool) = satisfied
+		tellCondition(&out, satisfied)
 	case groupOperation, serviceOperationKind:
 		return future.run(ctx, source)
 	default:

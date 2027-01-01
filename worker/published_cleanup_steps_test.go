@@ -105,7 +105,7 @@ func TestPublishedServerCleanupUsesEveryStep(t *testing.T) {
 			return err
 		},
 		"condition with a limit": func(ctx workflow.Context, _ dw.WorkflowRef[input, string]) error {
-			_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "never", Revision: "v1", Timeout: time.Second}, never)
+			_, err := workflow.AwaitConditionFor(ctx, time.Second, workflow.ConditionOptions{Key: "never", Revision: "v1"}, never)
 			return err
 		},
 		"signal": func(ctx workflow.Context, _ dw.WorkflowRef[input, string]) error {

@@ -109,6 +109,7 @@ def build(work, version, source):
     directory.mkdir()
     for name in ("main.go", "go.mod", "go.sum"):
         shutil.copyfile(HERE / name, directory / name)
+    shutil.copyfile(HERE / ("wait_1.38.go.txt" if version.startswith("v1.38.") else "wait.go"), directory / "wait.go")
     cache = work / "cache"
     cache.mkdir(exist_ok=True)
     proxy = "https://proxy.golang.org"

@@ -52,7 +52,7 @@ func TestScopedWaitReplayRefusesAChangedWorkflow(t *testing.T) {
 		// The inner scope's condition wait moved to the outer scope.
 		"moved wait": {"nested", func(ctx workflow.Context, in scopeWaitInput) (string, error) {
 			err := inScope(ctx, func(ctx workflow.Context) error {
-				_, err := workflow.AwaitCondition(ctx, scopeWaitOptions, func() bool { return false })
+				_, err := workflow.AwaitConditionFor(ctx, time.Hour, scopeWaitOptions, func() bool { return false })
 				return err
 			})
 			return scopeWaitAfter(ctx, in.Case, err)
@@ -113,7 +113,7 @@ func TestCancellationScopeWaitsJoinTheScope(t *testing.T) {
 			return err
 		}, "open_signal_wait"},
 		"condition wait": {func(ctx workflow.Context) error {
-			_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "ready", Revision: "v1", Timeout: time.Minute},
+			_, err := workflow.AwaitConditionFor(ctx, time.Minute, workflow.ConditionOptions{Key: "ready", Revision: "v1"},
 				func() bool { return false })
 			return err
 		}, "open_condition_wait"},
@@ -153,9 +153,9 @@ func TestCancellationScopeConditionThatHoldsNeedsNoMember(t *testing.T) {
 	history := append(scopeTestStart(), scopeOpened(t, 3, 1, "scope-1", rootScope, false))
 	result := runScopeWorkflow(t, history, replayOptions{},
 		func(ctx workflow.Context, _ *workflow.CancellationScope) error {
-			ready, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "ready", Revision: "v1"}, func() bool { return true })
-			if err != nil || !ready {
-				t.Errorf("condition = %t, %v", ready, err)
+			err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "ready", Revision: "v1"}, func() bool { return true })
+			if err != nil {
+				t.Errorf("condition: %v", err)
 			}
 			return nil
 		})

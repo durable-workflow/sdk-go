@@ -84,8 +84,7 @@ func TestStepAfterScopeCancellationReturnsTheCancellation(t *testing.T) {
 			return err
 		},
 		"condition": func(ctx workflow.Context) error {
-			_, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "ready", Revision: "v1"}, func() bool { return false })
-			return err
+			return workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "ready", Revision: "v1"}, func() bool { return false })
 		},
 		"group": func(ctx workflow.Context) error {
 			_, err := workflow.All(ctx, workflow.PrepareTimer(time.Second))

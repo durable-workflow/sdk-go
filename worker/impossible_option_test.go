@@ -13,7 +13,7 @@ import (
 // workflow can't catch the error, and the error names the value.
 func TestAnImpossibleOptionLetsTheRunWait(t *testing.T) {
 	condition := func(options workflow.ConditionOptions) func(workflow.Context) {
-		return func(ctx workflow.Context) { _, _ = workflow.AwaitCondition(ctx, options, func() bool { return true }) }
+		return func(ctx workflow.Context) { _ = workflow.AwaitCondition(ctx, options, func() bool { return true }) }
 	}
 	for want, step := range map[string]func(workflow.Context){
 		"condition key must be 1 to 191 characters":      condition(workflow.ConditionOptions{Key: "ready ", Revision: "v1"}),

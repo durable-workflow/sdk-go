@@ -96,12 +96,12 @@ func (forms *retryForms) registry() (*worker.Registry, error) {
 					})
 				case "signal":
 					var met bool
-					met, err = workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "arrived", Revision: "v1", Timeout: time.Second}, func() bool { return *arrived })
+					met, err = workflow.AwaitConditionFor(ctx, time.Second, workflow.ConditionOptions{Key: "arrived", Revision: "v1"}, func() bool { return *arrived })
 					if out = "done"; err == nil && !met {
 						err = errors.New("not yet")
 					}
 				case "condition":
-					_, err = workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "arrived", Revision: "v1"}, func() bool { return *arrived })
+					err = workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "arrived", Revision: "v1"}, func() bool { return *arrived })
 					out = "done"
 				}
 				if err == nil {

@@ -34,7 +34,7 @@ func TestPublishedServerCancelsBeforeATrueCondition(t *testing.T) {
 	proceed, echo := dw.Signal[input]("proceed"), dw.Activity[input, string]("echo")
 	already := func(key string) func(workflow.Context) (bool, error) {
 		return func(ctx workflow.Context) (bool, error) {
-			return workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: key, Revision: "v1"}, func() bool { return true })
+			return true, workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: key, Revision: "v1"}, func() bool { return true })
 		}
 	}
 	call := func(ctx workflow.Context, text string) error {

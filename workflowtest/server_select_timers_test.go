@@ -152,8 +152,8 @@ func TestPublishedDevServerSelectsTimersWithChildrenGroupsAndConditions(t *testi
 			// The losing condition is not evaluated again. A later
 			// approve still runs its handler.
 			state := ctx.Value(selectTimersStateKey{}).(*selectTimersState)
-			ok, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "after", Revision: "v1"}, func() bool { return state.approved })
-			return fmt.Sprintf("%s; then %t", picked, ok), err
+			err = workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "after", Revision: "v1"}, func() bool { return state.approved })
+			return fmt.Sprintf("%s; then %t", picked, err == nil), err
 		}, signals{send(noise), pause, pause, send(approve)}, "1:timer; then true", false},
 	}
 	flows := make([]dw.WorkflowRef[dw.Unit, string], len(scenarios))

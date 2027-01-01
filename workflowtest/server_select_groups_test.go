@@ -68,9 +68,9 @@ func TestPublishedDevServerSelectsConditionsAndChildGroups(t *testing.T) {
 		}
 		return future
 	}
-	approved := func(ctx workflow.Context, timeout time.Duration) workflow.Awaitable {
+	approved := func(ctx workflow.Context, limit time.Duration) workflow.Awaitable {
 		state := ctx.Value(selectGroupsStateKey{}).(*selectGroupsState)
-		future, err := workflow.PrepareCondition(workflow.ConditionOptions{Key: "approved", Revision: "v1", Timeout: timeout},
+		future, err := workflow.PrepareConditionFor(limit, workflow.ConditionOptions{Key: "approved", Revision: "v1"},
 			func() bool { return state.approved })
 		if err != nil {
 			panic(err)
@@ -133,13 +133,13 @@ func TestPublishedDevServerSelectsConditionsAndChildGroups(t *testing.T) {
 	pause := func(context.Context, *client.Handle[string]) error { return nil }
 	scenarios := []scenario{
 		{"child-condition-reopen", func(ctx workflow.Context) (string, error) {
-			return pick(ctx, child("slow"), approved(ctx, 0))
+			return pick(ctx, child("slow"), approved(ctx, time.Hour))
 		}, signals{send(noise, "n"), send(approve, "a")}, "1:condition true"},
 		{"condition-group-reopen", func(ctx workflow.Context) (string, error) {
 			return pick(ctx, approved(ctx, time.Minute), group("slow", "slow"))
 		}, signals{send(noise, "n"), send(approve, "a")}, "0:condition true"},
 		{"condition-loses-to-child", func(ctx workflow.Context) (string, error) {
-			picked, err := pick(ctx, approved(ctx, 0), child("fast"))
+			picked, err := pick(ctx, approved(ctx, time.Hour), child("fast"))
 			if err != nil {
 				return "", err
 			}
@@ -147,8 +147,8 @@ func TestPublishedDevServerSelectsConditionsAndChildGroups(t *testing.T) {
 				return "", err
 			}
 			state := ctx.Value(selectGroupsStateKey{}).(*selectGroupsState)
-			ok, err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "after", Revision: "v1"}, func() bool { return state.approved })
-			return fmt.Sprintf("%s; then %t", picked, ok), err
+			err = workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "after", Revision: "v1"}, func() bool { return state.approved })
+			return fmt.Sprintf("%s; then %t", picked, err == nil), err
 		}, signals{send(approve, "a")}, "1:child fast; then true"},
 		{"condition-timeout", func(ctx workflow.Context) (string, error) {
 			return pick(ctx, group("slow", "slow"), approved(ctx, 3*time.Second))

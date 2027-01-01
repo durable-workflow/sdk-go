@@ -44,6 +44,10 @@ func RandomUUID(Context) (string, error) { return "", nil }
 func SideEffect[T any](_ Context, callback func() (T, error)) (T, error) {
 	return callback()
 }
-func AwaitCondition(_ Context, _ ConditionOptions, predicate func() bool) (bool, error) {
+func AwaitCondition(_ Context, _ ConditionOptions, predicate func() bool) error {
+	predicate()
+	return nil
+}
+func AwaitConditionFor(_ Context, _ time.Duration, _ ConditionOptions, predicate func() bool) (bool, error) {
 	return predicate(), nil
 }
