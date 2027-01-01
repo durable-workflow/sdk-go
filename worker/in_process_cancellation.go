@@ -89,17 +89,8 @@ func (run *inProcessRun) stop(step *inProcessStep) error {
 			return nil
 		}
 		step.record["status"], step.record["closed_at"] = "cancelled", run.now
-		if err := run.recordUnderRequest("ActivityCancelled", with(step.fields, map[string]any{"cancelled_at": run.now})); err != nil {
-			return err
-		}
-		stopped := run.events[len(run.events)-1].ID
-		if step.attempt == 0 {
-			return nil
-		}
-		return run.recordUnderRequest("ActivityCancellationAcknowledged", with(step.fields, map[string]any{
-			"cancellation_history_event_id": stopped, "request_id": run.requestID(), "root_request_id": run.requestID(),
-			"cleanup_deadline_at": run.cleanupEnd, "callback_state": "stopped", "acknowledged_at": run.now,
-		}))
+		// No attempt is running: each one ends as soon as it has begun.
+		return run.recordUnderRequest("ActivityCancelled", with(step.fields, map[string]any{"cancelled_at": run.now}))
 	case "start_child_workflow":
 		return run.stopChild(step, run.requestID(), run.cleanupEnd, run.recordUnderRequest)
 	}
