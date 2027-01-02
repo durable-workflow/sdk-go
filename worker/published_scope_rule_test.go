@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -62,6 +63,17 @@ func TestPublishedServerStepsAroundACancellation(t *testing.T) {
 			_, err := workflow.AwaitSignal(ctx, proceed)
 			return err
 		},
+		// It comes while an activity runs that the workflow calls before it waits.
+		"early signal": func(ctx workflow.Context, name string, signal func(string)) error {
+			if name != "never" && name != "open" {
+				signal(name)
+				if err := do(ctx, "told "+name); err != nil {
+					return err
+				}
+			}
+			_, err := workflow.AwaitSignal(ctx, proceed)
+			return err
+		},
 		"condition": func(ctx workflow.Context, name string, _ func(string)) error {
 			_, err := workflow.AwaitConditionFor(ctx, wait(name), workflow.ConditionOptions{Key: "ready", Revision: "v1"}, func() bool { return false })
 			return err
@@ -103,7 +115,7 @@ func TestPublishedServerStepsAroundACancellation(t *testing.T) {
 	}
 	for kind, call := range kinds {
 		for _, place := range []string{"before", "open", "after", "shield"} {
-			if place != "after" && !slices.Contains([]string{"activity", "local activity", "child", "timer", "signal", "condition", "scope"}, kind) {
+			if place != "after" && !slices.Contains([]string{"activity", "local activity", "child", "timer", "signal", "early signal", "condition", "scope"}, kind) {
 				continue // A group or a race doesn't run in a scope.
 			}
 			for _, sticky := range []bool{false, true} {
@@ -176,6 +188,9 @@ func TestPublishedServerStepsAroundACancellation(t *testing.T) {
 							lock.Lock()
 							ran[in.Name]++
 							lock.Unlock()
+							if strings.HasPrefix(in.Name, "told") {
+								time.Sleep(time.Second)
+							}
 							if in.Name == "open" {
 								select {
 								case <-time.After(3 * time.Second):
