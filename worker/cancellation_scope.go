@@ -597,9 +597,12 @@ func (r *workflowReplay) openScope(parent string, authored *bool, source workflo
 	if err := r.canRun(); err != nil {
 		return "", err
 	}
-	opening := r.cursor < len(r.steps) && r.steps[r.cursor].scopeStep != nil && !r.steps[r.cursor].scopeStep.request
-	if opening && r.steps[r.cursor].scopeStep.scope != nil {
-		*authored = r.steps[r.cursor].scopeStep.scope.shielded
+	// The recorded shielding applies. But in a cancelled scope only a shielded
+	// one opens, so for another the next recorded scope isn't this one.
+	if r.cursor < len(r.steps) && (*authored || r.scopes.delivered(parent, r.cursor) == nil) {
+		if step := r.steps[r.cursor].scopeStep; step != nil && !step.request && step.scope != nil {
+			*authored = step.scope.shielded
+		}
 	}
 	shielded := *authored
 	if shielded {
@@ -650,17 +653,21 @@ func (r *workflowReplay) requestScope(scopeID string, request workflowcontext.Sc
 		return err
 	}
 	scope := r.scopes.scope(scopeID)
-	recorded := r.cursor < len(r.steps) && r.steps[r.cursor].scopeStep != nil && r.steps[r.cursor].scopeStep.request
-	if scope != nil && scope.request != nil && !recorded {
-		// The scope is being cancelled already, so this call had nothing to ask for.
+	var recorded *scopeStep
+	if r.cursor < len(r.steps) && r.steps[r.cursor].scopeStep != nil && r.steps[r.cursor].scopeStep.request {
+		recorded = r.steps[r.cursor].scopeStep
+	}
+	own := recorded != nil && recorded.scope != nil && recorded.scope.id == scopeID
+	if scope != nil && scope.request != nil && !own {
+		// The scope is being cancelled already, so this call had nothing to ask for
+		// and left nothing in history. The next step belongs to a later call.
 		return nil
 	}
 	if r.cursor < len(r.steps) {
-		step := r.steps[r.cursor]
-		if !recorded {
-			return r.wrongCommand("scope cancellation request", step.kind(), source)
+		if recorded == nil {
+			return r.wrongCommand("scope cancellation request", r.steps[r.cursor].kind(), source)
 		}
-		if step.scopeStep.scope == nil || step.scopeStep.scope.id != scopeID {
+		if !own {
 			r.fault = shapeMismatch(r.cursor+1, "scope cancellation request", "scope cancellation request",
 				"recorded_command_detail_mismatch", "workflow cancelled a different scope", source)
 			return r.fault

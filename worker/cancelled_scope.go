@@ -16,8 +16,10 @@ const maxStepsAfterDelivery = 1000
 
 // stepAfterDelivery ends a step that joins a scope after the workflow received
 // the scope's cancellation (.github#916). The Server admits no step there, so
-// the step returns the same cancellation and nothing is sent. A step that
-// history records, for example one in a shielded scope, replays as recorded.
+// the step returns the same cancellation and nothing is sent. So a replay
+// decides this before it looks at the next recorded step: that one belongs to
+// a later call. A step recorded before the cancellation arrived replays as
+// recorded, because the cursor is before the delivery there.
 func (r *workflowReplay) stepAfterDelivery(scope string) error {
 	if scope == rootScope {
 		return nil
@@ -25,13 +27,6 @@ func (r *workflowReplay) stepAfterDelivery(scope string) error {
 	cancelled := r.scopes.delivered(scope, r.cursor)
 	if cancelled == nil {
 		return nil
-	}
-	if r.cursor < len(r.steps) {
-		step := r.steps[r.cursor]
-		if step.scopeStep == nil && step.memberScope() == scope ||
-			step.scopeStep != nil && !step.scopeStep.request && step.scopeStep.scope != nil && step.scopeStep.scope.parent == scope {
-			return nil
-		}
 	}
 	if r.cursor != r.cancelledStepsAt {
 		r.cancelledSteps, r.cancelledStepsAt = 0, r.cursor

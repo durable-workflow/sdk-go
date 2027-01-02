@@ -83,7 +83,8 @@ func (r *workflowReplay) awaitCondition(options workflowcontext.Condition, predi
 		return false, err
 	}
 	r.beginCondition()
-	if !r.recordsCondition(wait) {
+	// In a cancelled scope no wait opens, so the next recorded one isn't this one.
+	if r.scopes.delivered(scope, r.cursor) != nil || !r.recordsCondition(wait) {
 		return r.openCondition(wait, scope, source)
 	}
 	step := r.steps[r.cursor]
