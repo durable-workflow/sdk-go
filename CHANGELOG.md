@@ -43,6 +43,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An activity that fails before it has started no longer stops its run.** From Server 3.86.0 on, an activity fails at once if
+  its worker session has ended for good: you closed it, or its worker was lost and you had set `NoReacquire`. The worker
+  refused to replay that, so each workflow task failed and the run stood still. Now the workflow gets an `*ActivityError`
+  with the Server's reason `worker_session_ended`, in a scope, a group and a selection too, and can handle it. With Server
+  3.85.0, such an activity waits.
 - **A worker that is stopping keeps the tasks that it still runs.** Once it was asked to stop, it sent no worker heartbeats any
   more, although it still finished its tasks. After 30 seconds without one (`DW_WORKER_STALE_AFTER_SECONDS`), the Server took
   the worker for lost and gave its workflow task to another one. **A local activity that was running or waiting for its next
