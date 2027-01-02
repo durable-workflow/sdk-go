@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	dw "go.durable-workflow.com/sdk"
@@ -95,12 +96,20 @@ type preparedAttempt struct {
 	receipt preparedReceipt
 	route   string
 	cancel  context.CancelCauseFunc
+	beats   *preparedHeartbeats // nil before the callback runs
 	state   preparedAttemptState
 	// report is the outcome to record once the callback returned.
 	report map[string]any
 	// stopRequest is the cancellation request whose stop the worker
 	// acknowledges once the callback returns.
 	stopRequest string
+}
+
+func (attempt *preparedAttempt) missedHeartbeat() *ActivityProgress {
+	if attempt.beats == nil || attempt.state != attemptRunning {
+		return nil
+	}
+	return attempt.beats.missed.Load()
 }
 
 type preparedSignal struct {
@@ -378,6 +387,7 @@ func (r *Registration) startPreparedCallback(parent context.Context, claim *work
 		r: r, route: attempt.route, fence: claim.workflowFence, attempt: attempt, closed: ctx.Done(), signals: signals,
 		maxBytes: r.payloadLimits.payload(),
 	}
+	attempt.beats = beats
 	ctx = context.WithValue(ctx, activityHeartbeatKey{}, activityHeartbeats{activity: ctx, prepared: beats, maxBytes: r.payloadLimits.payload()})
 	go func() {
 		result, err := invokeActivity(ctx, handler, activity, r.payloadReader(), r.interceptors, info)
@@ -395,19 +405,22 @@ type preparedHeartbeats struct {
 	closed   <-chan struct{}
 	signals  chan<- preparedSignal
 	maxBytes int
+	missed   atomic.Pointer[ActivityProgress]
 }
 
 func (beats *preparedHeartbeats) record(ctx context.Context, progress ActivityProgress) error {
 	if len(progress.Details) > beats.maxBytes || len(progress.Message) > beats.maxBytes || len(progress.Unit) > beats.maxBytes {
 		return heartbeatTooLarge(ErrActivityHeartbeatTooLarge.Error(), beats.maxBytes)
 	}
-	body := struct {
-		workflowFence
-		Progress ActivityProgress `json:"progress"`
-	}{beats.fence, progress}
-	var reply preparedControl
-	err := beats.r.http.Request(ctx, "heartbeat local activity", http.MethodPost, beats.route+"/heartbeat",
-		protocolHeader, protocolVersion, body, &reply)
+	if ctx.Err() == nil && beats.missed.Load() != nil {
+		beats.missed.Store(&progress)
+		return nil
+	}
+	reply, err := beats.send(ctx, progress)
+	if ctx.Err() == nil && beats.r.unanswered(err) {
+		beats.missed.CompareAndSwap(nil, &progress)
+		return nil
+	}
 	if err == nil && reply.Active {
 		select {
 		case beats.signals <- preparedSignal{attempt: beats.attempt, reply: reply}:
@@ -424,6 +437,19 @@ func (beats *preparedHeartbeats) record(ctx context.Context, progress ActivityPr
 		return err
 	}
 	return fmt.Errorf("%w: %s", errLocalAttemptClosed, reply.Reason)
+}
+
+func (beats *preparedHeartbeats) send(ctx context.Context, progress ActivityProgress) (preparedControl, error) {
+	request, cancel := context.WithTimeout(ctx, heartbeatWait)
+	defer cancel()
+	body := struct {
+		workflowFence
+		Progress ActivityProgress `json:"progress"`
+	}{beats.fence, progress}
+	var reply preparedControl
+	err := beats.r.http.Request(request, "heartbeat local activity", http.MethodPost, beats.route+"/heartbeat",
+		protocolHeader, protocolVersion, body, &reply)
+	return reply, err
 }
 
 // preparedSupervisor tracks the admitted attempts of one claim.
@@ -452,6 +478,15 @@ func (s *preparedSupervisor) control() {
 	for _, attempt := range s.attempts {
 		if attempt.state == attemptSettled || s.err != nil {
 			continue
+		}
+		if progress := attempt.missedHeartbeat(); progress != nil {
+			if reply, err := attempt.beats.send(s.ctx, *progress); !s.r.unanswered(err) {
+				attempt.beats.missed.CompareAndSwap(progress, nil)
+				s.observe(attempt, reply, err)
+				if attempt.state != attemptRunning || s.err != nil {
+					continue
+				}
+			}
 		}
 		reply, err := s.controlAttempt(attempt)
 		s.observe(attempt, reply, err)

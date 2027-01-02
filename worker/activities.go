@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"runtime/debug"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"go.durable-workflow.com/sdk"
@@ -229,12 +230,12 @@ func (r *Registration) runOneActivity(pollContext, taskContext context.Context, 
 		if resume != nil {
 			activityContext = context.WithValue(activityContext, activityHeartbeatResumeKey{}, resume)
 		}
-		heartbeats := make(chan activityHeartbeatRequest)
+		heartbeats, missed := make(chan activityHeartbeatRequest), &atomic.Pointer[json.RawMessage]{}
 		activityContext = context.WithValue(activityContext, activityHeartbeatKey{}, activityHeartbeats{
-			activity: activityContext, fence: claim.fence(), requests: heartbeats,
+			activity: activityContext, fence: claim.fence(), requests: heartbeats, missed: missed,
 			maxBytes: r.payloadLimits.payload(), protected: r.payloadCodec.Protector != nil, detailsLeftOut: r.leaveOutHeartbeatDetails,
 		})
-		stopObservation := r.watchActivity(activityContext, claim, cancelActivity, heartbeats)
+		stopObservation := r.watchActivity(activityContext, claim, cancelActivity, heartbeats, missed)
 		var stopped bool
 		result, failed, stopped = waitForActivityCallback(activityContext, handler, claim, r.payloadReader(), abandon, r.interceptors, r.activityAttemptInfo(claim))
 		watch := stopObservation()

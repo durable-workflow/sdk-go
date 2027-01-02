@@ -43,6 +43,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An activity no longer fails because its heartbeat gets no answer.** If the Server was away for a few seconds, `RecordActivityHeartbeat`
+  returned an error. A function that passed it on failed, also with `MaxAttempts: 1`. The same happened to a local activity in
+  a scope or a `Parallel` call. Now the call waits for about a second and returns no error, and the function goes on.
+  - The worker repeats the newest heartbeat with its details until the Server answers. So one lost heartbeat doesn't end the
+    attempt either, if the next one comes after its `HeartbeatTimeout`.
+  - Until then the function waits for no other heartbeat.
+  - If the attempt is over or cancelled, the call returns the error as before. If the Server stays away for longer than the
+    activity's lease, the attempt ends.
 - **A local activity that exceeds its time limit no longer stops the others in its group.** The Server ends the attempt at the
   limit by itself. If it came before the worker's next question, which is usual, the worker took the whole workflow task as lost
   and stopped the other local activities of the `Parallel` call halfway. They ran a second time when the task's lease had ended,

@@ -53,6 +53,7 @@ type messageRun struct {
 	registry worker.Registry
 	handle   *client.Handle[string]
 	stop     func()
+	http     *http.Client // the worker's own, or nil
 }
 
 var (
@@ -124,7 +125,7 @@ func newMessageRun(t *testing.T, code func(workflow.Context) (string, error)) *m
 func (run *messageRun) work(endpoint string) {
 	running := worker.New(&run.registry, worker.Config{
 		Endpoint: endpoint, Token: run.token, TaskQueue: run.queue, WorkerID: "messages-" + rand.Text(),
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), HTTPClient: run.http,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	stopped := make(chan struct{})

@@ -2,9 +2,11 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
+	"sync/atomic"
 	"time"
 
 	"go.durable-workflow.com/sdk"
@@ -29,11 +31,13 @@ func (claim *activityClaim) executionContext(ctx context.Context) (context.Conte
 	return context.WithCancel(ctx)
 }
 
-func (r *Registration) watchActivity(ctx context.Context, claim *activityClaim, stopCallback context.CancelCauseFunc, heartbeats <-chan activityHeartbeatRequest) func() activityLifetime {
+func (r *Registration) watchActivity(ctx context.Context, claim *activityClaim, stopCallback context.CancelCauseFunc,
+	heartbeats <-chan activityHeartbeatRequest, missed *atomic.Pointer[json.RawMessage],
+) func() activityLifetime {
 	ctx, cancel := context.WithCancel(ctx)
 	result := make(chan activityLifetime, 1)
 	go func() {
-		lifetime := r.watchActivityUntilStop(ctx, claim, heartbeats)
+		lifetime := r.watchActivityUntilStop(ctx, claim, heartbeats, missed)
 		if lifetime.stop.cause != nil {
 			stopCallback(lifetime.stop.cause)
 		}
@@ -45,28 +49,52 @@ func (r *Registration) watchActivity(ctx context.Context, claim *activityClaim, 
 	}
 }
 
-func (r *Registration) watchActivityUntilStop(ctx context.Context, claim *activityClaim, heartbeats <-chan activityHeartbeatRequest) activityLifetime {
+func (r *Registration) watchActivityUntilStop(ctx context.Context, claim *activityClaim,
+	heartbeats <-chan activityHeartbeatRequest, missed *atomic.Pointer[json.RawMessage],
+) activityLifetime {
 	lifetime := activityLifetime{leaseExpires: claim.LeaseExpires}
 	observations := time.NewTicker(activityObservationInterval)
 	defer observations.Stop()
 	lifetime.stop = r.observeActivityBefore(ctx, claim, lifetime.leaseExpires)
 	renewal := time.NewTimer(time.Until(lifetime.leaseExpires) / 2)
 	defer renewal.Stop()
+	send := func(heartbeat activityHeartbeatRequest) error {
+		expires, stop, err := r.sendActivityHeartbeat(ctx, claim, lifetime.leaseExpires, heartbeat)
+		lifetime.stop = stop
+		if !expires.IsZero() {
+			lifetime.leaseExpires = expires
+			renewal.Reset(max(time.Until(expires)/2, time.Millisecond))
+		}
+		return err
+	}
 	for ctx.Err() == nil && lifetime.stop.cause == nil {
 		select {
 		case <-ctx.Done():
 			return lifetime
 		case <-observations.C:
-			lifetime.stop = r.observeActivityBefore(ctx, claim, lifetime.leaseExpires)
+			body := missed.Load()
+			if body == nil {
+				lifetime.stop = r.observeActivityBefore(ctx, claim, lifetime.leaseExpires)
+				continue
+			}
+			// The answer to a heartbeat says as much as the status does.
+			err := send(activityHeartbeatRequest{ctx: ctx, ends: time.Now().Add(heartbeatWait), body: *body})
+			if r.unanswered(err) {
+				continue
+			}
+			missed.CompareAndSwap(body, nil)
+			if err != nil && lifetime.stop.cause == nil {
+				r.logger.WarnContext(ctx, "Go activity heartbeat not recorded: the Server refused it when the worker repeated it",
+					append([]any{"worker_id", r.workerID, "task_id", claim.TaskID}, failureAttrs(err)...)...)
+			}
 		case heartbeat := <-heartbeats:
-			expires, stop, err := r.sendActivityHeartbeat(ctx, claim, lifetime.leaseExpires, heartbeat)
-			if stop.cause != nil {
-				lifetime.stop = stop
+			err := send(heartbeat)
+			if lifetime.stop.cause != nil {
 				return lifetime
 			}
-			if !expires.IsZero() {
-				lifetime.leaseExpires = expires
-				renewal.Reset(max(time.Until(expires)/2, time.Millisecond))
+			if r.unanswered(err) && heartbeat.ctx.Err() == nil {
+				missed.CompareAndSwap(nil, &heartbeat.body)
+				err = nil
 			}
 			heartbeat.result <- err
 		case <-renewal.C:
@@ -86,6 +114,18 @@ func (r *Registration) watchActivityUntilStop(ctx context.Context, claim *activi
 		}
 	}
 	return lifetime
+}
+
+// unanswered reports whether err says nothing about the attempt: the Server
+// gave no answer or can't serve the request now, or the worker tries to
+// outlast a refused token.
+func (r *Registration) unanswered(err error) bool {
+	var failed *transport.Error
+	if !errors.As(err, &failed) {
+		return false
+	}
+	return failed.StatusCode >= http.StatusInternalServerError || failed.StatusCode == http.StatusTooManyRequests ||
+		failed.Code == "response_read_failed" || failed.Code == "request_failed" && failed.StatusCode == 0 || r.ridesOut(failed)
 }
 
 func (r *Registration) observeActivityBefore(ctx context.Context, claim *activityClaim, expires time.Time) activityStop {
