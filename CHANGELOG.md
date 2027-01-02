@@ -43,6 +43,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A worker that is stopping keeps the tasks that it still runs.** Once it was asked to stop, it sent no worker heartbeats any
+  more, although it still finished its tasks. After 30 seconds without one (`DW_WORKER_STALE_AFTER_SECONDS`), the Server took
+  the worker for lost and gave its workflow task to another one. **A local activity that was running or waiting for its next
+  attempt then ran on both workers.** In a scope or a `Parallel` call, its finished result was lost, and with `MaxAttempts: 1`
+  it counted as failed. That could happen with a `ShutdownTimeout` of about 20 seconds or more. Now the heartbeats go on until
+  the last task has ended, and report no free slots.
 - **An activity no longer fails because its heartbeat gets no answer.** If the Server was away for a few seconds, `RecordActivityHeartbeat`
   returned an error. A function that passed it on failed, also with `MaxAttempts: 1`. The same happened to a local activity in
   a scope or a `Parallel` call. Now the call waits for about a second and returns no error, and the function goes on.

@@ -18,23 +18,29 @@ type workerTaskSlots struct {
 	SessionAvailable  *int `json:"session_available,omitempty"`
 }
 
+// availableTaskSlots returns how many more tasks the worker takes. Once it
+// stops, it takes none.
 func (r *Registration) availableTaskSlots() workerTaskSlots {
 	var slots workerTaskSlots
-	if len(r.workflows) > 0 {
+	stopping := r.stopping != nil && r.stopping.Err() != nil
+	if len(r.workflows) > 0 && !stopping {
 		slots.WorkflowAvailable = max(0, cap(r.workflowSlot)-int(r.workflowBusy.Load()))
 	}
-	if len(r.activities) > 0 {
+	if len(r.activities) > 0 && !stopping {
 		slots.ActivityAvailable = max(0, cap(r.activitySlot)-int(r.activityBusy.Load()))
 	}
 	if len(r.queries) > 0 {
 		available := 0
-		if !r.queryBusy.Load() {
+		if !stopping && !r.queryBusy.Load() {
 			available = cap(r.querySlot)
 		}
 		slots.QueryAvailable = &available
 	}
 	if r.sessions != nil {
-		available := r.sessions.available()
+		available := 0
+		if !stopping {
+			available = r.sessions.available()
+		}
 		slots.SessionAvailable = &available
 	}
 	return slots

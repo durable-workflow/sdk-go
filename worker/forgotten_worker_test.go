@@ -44,6 +44,10 @@ type forgetfulRuntime struct {
 	forgetAt     string
 	offered      bool
 	taskRequests []string
+
+	// slots are those that each heartbeat reported.
+	slots        []workerTaskSlots
+	deregistered bool
 }
 
 func (runtime *forgetfulRuntime) locked(change func()) {
@@ -53,7 +57,7 @@ func (runtime *forgetfulRuntime) locked(change func()) {
 }
 
 func (runtime *forgetfulRuntime) ServeHTTP(w http.ResponseWriter, request *http.Request) {
-	_, _ = io.Copy(io.Discard, request.Body)
+	body, _ := io.ReadAll(request.Body)
 	path := strings.TrimPrefix(request.URL.Path, "/api")
 	w.Header().Set("Content-Type", "application/json")
 	answer := func(status int, body string) {
@@ -66,6 +70,13 @@ func (runtime *forgetfulRuntime) ServeHTTP(w http.ResponseWriter, request *http.
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
 	_, taskRequest, _ := strings.Cut(path, "/workflow-tasks/task-1/")
+	if path == "/worker/heartbeat" {
+		var report struct {
+			Slots workerTaskSlots `json:"task_slots"`
+		}
+		_ = json.Unmarshal(body, &report)
+		runtime.slots = append(runtime.slots, report.Slots)
+	}
 	switch {
 	case taskRequest != "":
 		runtime.taskRequests = append(runtime.taskRequests, taskRequest)
@@ -86,6 +97,7 @@ func (runtime *forgetfulRuntime) ServeHTTP(w http.ResponseWriter, request *http.
 		runtime.known, runtime.superseded = !runtime.forgetAlways, false
 		answer(200, `{"registered":true,"worker_id":"owner","task_queue":"queue","namespace":"default","runtime":"go","heartbeat_interval_seconds":1,"capabilities":["query_tasks"],"registration_token":"`+fixtureFence+`"}`)
 	case strings.HasSuffix(path, "/deregister"):
+		runtime.deregistered = true
 		answer(200, `{"worker_id":"owner","outcome":"deregistered","recovered_workflow_task_count":0,"registration_token":"`+fixtureFence+`"}`)
 	case path == "/worker/heartbeat" && runtime.superseded:
 		answer(409, `{"reason":"worker_registration_superseded","error":"Worker registration was fenced after its leases were recovered."}`)
@@ -234,6 +246,57 @@ func TestASupersededWorkerRegistersAgainAfterItsActivityHasFinished(t *testing.T
 	if text := logs.String(); strings.Count(text, "registers again") != 1 {
 		t.Fatal(text)
 	}
+}
+
+// The Server gives the tasks of a worker that it doesn't hear from to another one.
+func TestAStoppingWorkerReportsUntilItsLastTaskHasEnded(t *testing.T) {
+	runtime := &forgetfulRuntime{offer: true, arguments: encodeHistoryValue(t, []any{input{}})}
+	server := httptest.NewServer(runtime)
+	t.Cleanup(server.Close)
+	running, finish := make(chan struct{}), make(chan struct{})
+	var registry Registry
+	if err := RegisterActivity(&registry, durableworkflow.Activity[input, string]("example.echo"), func(ctx context.Context, _ input) (string, error) {
+		close(running)
+		select {
+		case <-finish:
+			return "done", nil
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w := New(&registry, Config{
+		Endpoint: server.URL, Token: "token", WorkerID: "owner", TaskQueue: "queue", MaxConcurrentActivityTasks: 2,
+		ShutdownTimeout: time.Minute, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	finished := make(chan error, 1)
+	go func() { finished <- w.Run(ctx) }()
+	<-running
+	runtime.await(t, "a free slot", func() bool { return len(runtime.slots) > 0 && runtime.slots[0].ActivityAvailable == 1 })
+	var before int
+	runtime.locked(func() { stop(); before = len(runtime.slots) })
+	runtime.await(t, "heartbeats of the stopping worker", func() bool { return len(runtime.slots) > before+1 })
+	runtime.locked(func() {
+		last := runtime.slots[len(runtime.slots)-1]
+		if last.ActivityAvailable != 0 || last.SessionAvailable == nil || *last.SessionAvailable != 0 {
+			t.Errorf("a stopping worker offers %+v", last)
+		}
+		if runtime.deregistered {
+			t.Error("the worker signed off while its activity runs")
+		}
+	})
+	close(finish)
+	if err := awaitRunEnd(t, finished); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	runtime.locked(func() {
+		if runtime.completions != 1 || !runtime.deregistered {
+			t.Errorf("%d results, signed off %t", runtime.completions, runtime.deregistered)
+		}
+	})
 }
 
 func TestAnIdleSupersededWorkerRegistersAgain(t *testing.T) {

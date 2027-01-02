@@ -381,12 +381,21 @@ func serve(ctx context.Context, stop context.CancelCauseFunc, r *Registration, s
 	}()
 
 	if r.heartbeatEvery > 0 {
-		heartbeatCtx, cancelHeartbeat := context.WithCancel(polls)
+		// A stopping worker reports until its last task has ended. The Server
+		// takes a worker that it doesn't hear from for lost, and gives its
+		// workflow tasks to another one, also if it still renews them.
+		heartbeatCtx, cancelHeartbeat := context.WithCancel(context.WithoutCancel(ctx))
+		stopWithPolls := context.AfterFunc(polls, func() {
+			if ctx.Err() == nil {
+				cancelHeartbeat() // The Server no longer knows the registration.
+			}
+		})
+		defer stopWithPolls()
 		heartbeatDone := make(chan struct{})
 		go func() {
 			defer close(heartbeatDone)
 			switch err := r.runWorkerHeartbeats(heartbeatCtx); {
-			case errors.Is(err, errRegistrationSuperseded):
+			case errors.Is(err, errRegistrationSuperseded) && ctx.Err() == nil:
 				r.superseded.Store(true)
 				forgotten()
 				stopPolls(err)
