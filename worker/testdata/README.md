@@ -7,6 +7,10 @@ those of `native_child_cancellation_test.go`: a cancelled run, scope or group, w
 has those of `around_scope_test.go`: a run cancelled inside a scope, with the cleanup around it. They need a Server that
 delivers the run's cancellation where the scope's error leaves the outermost scope (.github#904).
 
+`native-3.86.0/closed-session.json` is the run of `TestPublishedServerFailsTheActivitiesOfAClosedSession`: each kind of
+step with an activity whose worker session is closed, so that it fails before any attempt. It's the unmodified answer of
+`/history/export`, from a build of Server 3.86.0 before its release.
+
 The other files are older. Runs from before Server 3.77.1 don't go on with this SDK (see `earlier_release.go`), but these
 histories still test the offline replay. If one of them no longer replays, ask whether its fault could come back in a new run: if so,
 record it with `TestRecordHistories`, otherwise delete it.

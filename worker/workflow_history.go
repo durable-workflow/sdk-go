@@ -720,15 +720,16 @@ func (step *replayStep) record(ctx context.Context, event historyEvent, payload 
 		activity.started++
 		return nil
 	}
-	// A queue or whole-activity deadline can run out before the next claim.
-	// Native can still refer to the attempt that preceded the pending retry.
-	pendingTimeout := activity.attempt == "" &&
-		(payload.AttemptID == "" || payload.AttemptID == activity.previousAttempt) &&
-		(payload.TimeoutKind == "schedule_to_start" || payload.TimeoutKind == "schedule_to_close")
-	waitedInQueue := pendingTimeout && (kind == "ActivityTimedOut" ||
+	// The Server can end an activity before its next attempt: a queue or
+	// whole-activity deadline runs out, or no worker may take the activity any
+	// more, for example because its worker session has ended. It can still refer
+	// to the attempt that preceded the pending retry.
+	waits := activity.attempt == "" && (payload.AttemptID == "" || payload.AttemptID == activity.previousAttempt)
+	endedByServer := waits && (kind == "ActivityFailed" ||
+		(kind == "ActivityTimedOut" && (payload.TimeoutKind == "schedule_to_start" || payload.TimeoutKind == "schedule_to_close")) ||
 		(kind == "ActivityRetryScheduled" && payload.TimeoutKind == "schedule_to_start"))
 	currentAttempt := payload.AttemptID != "" && payload.AttemptID == activity.attempt
-	if !currentAttempt && !waitedInQueue {
+	if !currentAttempt && !endedByServer {
 		return errors.New("activity event refers to a different attempt")
 	}
 	if kind == "ActivityTimedOut" && !validActivityTimeout(payload.TimeoutKind) {
