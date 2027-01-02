@@ -43,6 +43,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A call that leaves nothing in history no longer takes the step of a later one.** In a scope whose cancellation has arrived,
+  a call without a shield returns the cancellation and records nothing. The same goes for a second `Cancel` of a scope. When
+  the run was replayed, such a call could take the next recorded step as its own, as in 1.38.0. Now the worker decides it from
+  the cancellation alone:
+  - A scope was cancelled twice, and then another one: the run stood still ("workflow cancelled a different scope").
+  - A condition in the cancelled scope, and then the same one outside it: the run stood still ("workflow changed the
+    cancellation scope of the operation").
+  - A scope without `Shielded` in the cancelled one, and then the shielded scope of the cleanup: **the first scope's
+    activities ran**, although it was cancelled.
 - **An activity that fails before it has started no longer stops its run.** From Server 3.86.0 on, an activity fails at once if
   its worker session has ended for good: you closed it, or its worker was lost and you had set `NoReacquire`. The worker
   refused to replay that, so each workflow task failed and the run stood still. Now the workflow gets an `*ActivityError`
