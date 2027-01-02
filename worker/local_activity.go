@@ -205,7 +205,7 @@ type localOutcome struct {
 // that got no answer, or that the Server couldn't take just then, doesn't: the
 // lease still runs, and local.ctx ends with it. A cancellation request that the
 // claim did not carry is noted.
-func (local *localActivities) renew() error {
+func (local *localActivities) renew(ctx context.Context) error {
 	if err := local.ctx.Err(); err != nil {
 		return errLocalClaimLost
 	}
@@ -215,11 +215,11 @@ func (local *localActivities) renew() error {
 		Renewed      bool            `json:"renewed"`
 		Cancellation json.RawMessage `json:"cancellation_request"`
 	}
-	request, cancel := context.WithTimeout(local.ctx, stoppingRequestBudget)
+	request, cancel := context.WithTimeout(ctx, stoppingRequestBudget)
 	defer cancel()
 	err := r.http.Request(request, "heartbeat workflow task", http.MethodPost, local.path+"/heartbeat",
 		protocolHeader, protocolVersion, local.claim.workflowFence, &response)
-	if err != nil && local.ctx.Err() == nil && (transientReportFailure(err) || r.ridesOutRefusal(err)) {
+	if err != nil && local.ctx.Err() == nil && (ctx.Err() != nil || transientReportFailure(err) || r.ridesOutRefusal(err)) {
 		return nil
 	}
 	if err != nil || !response.Renewed || response.LeaseExpires.IsZero() {
@@ -238,10 +238,11 @@ func (local *localActivities) renew() error {
 	return nil
 }
 
-// renewIfDue renews the lease before and after a local activity, but at most
-// once a second: many short activities don't cost two requests each. After a
-// long one it always asks, so that no other starts on a lost claim or in a
-// cancelled run.
+// renewIfDue renews the lease before a local activity's attempt, but at most
+// once a second: many short activities don't cost a request each. After a long
+// one it always asks, so that no other starts on a lost claim or in a cancelled
+// run. Nothing asks after the last one: its outcome goes out at once, and the
+// Server refuses it if the claim is lost.
 func (local *localActivities) renewIfDue() error {
 	if local.ctx.Err() != nil {
 		return errLocalClaimLost
@@ -251,7 +252,7 @@ func (local *localActivities) renewIfDue() error {
 		return nil
 	}
 	local.asked = now
-	return local.renew()
+	return local.renew(local.ctx)
 }
 
 // localAttemptID identifies an attempt the same way across a worker's
@@ -358,7 +359,7 @@ func (local *localActivities) run(name, arguments string, options workflowcontex
 				command.Attempts = append(command.Attempts, report)
 				command.Outcome = "completed"
 				command.Result = &avroEnvelope{Codec: "avro", Blob: base64.StdEncoding.EncodeToString(result)}
-				return localOutcome{command: command, result: value}, local.renewIfDue()
+				return localOutcome{command: command, result: value}, nil
 			}
 			failed = &dw.ApplicationError{Type: "ActivityCodecError", Message: err.Error(), NonRetryable: true}
 		}
@@ -404,7 +405,7 @@ func (local *localActivities) run(name, arguments string, options workflowcontex
 			}
 			activityErr.Cause = cause
 		}
-		return localOutcome{command: command, failure: activityErr}, local.renewIfDue()
+		return localOutcome{command: command, failure: activityErr}, nil
 	}
 }
 
@@ -463,15 +464,13 @@ func (local *localActivities) attempt(handler registeredHandler[context.Context]
 		return finished.result, finished.err, "", nil
 	}
 	// A renewal runs beside the callback, because its answer can take longer than
-	// the time that is left. The attempt ends after it, and doesn't count if the
-	// Server has given the task away.
+	// the time that is left. The attempt's end drops it.
 	var renewed chan error
+	renewing, drop := context.WithCancel(local.ctx)
 	defer func() {
-		if renewed == nil {
-			return
-		}
-		if lost := <-renewed; lost != nil && err == nil {
-			result, failed, timeoutKind, err = nil, nil, "", lost
+		drop()
+		if renewed != nil {
+			<-renewed
 		}
 	}()
 	renewal := time.NewTicker(localLeaseRenewal)
@@ -503,7 +502,7 @@ func (local *localActivities) attempt(handler registeredHandler[context.Context]
 			if renewed == nil {
 				answer := make(chan error, 1)
 				renewed = answer
-				go func() { answer <- local.renew() }()
+				go func() { answer <- local.renew(renewing) }()
 			}
 		case err := <-renewed:
 			stopTimer(timer)
@@ -559,7 +558,7 @@ func (local *localActivities) wait(backoff time.Duration, total time.Time) error
 			timer.Stop()
 			return errLocalClaimLost
 		}
-		if err := local.renew(); err != nil || local.request != nil {
+		if err := local.renew(local.ctx); err != nil || local.request != nil {
 			return err
 		}
 	}

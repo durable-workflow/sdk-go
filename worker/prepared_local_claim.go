@@ -259,7 +259,7 @@ func (local *localActivities) waitRenewing(delay time.Duration) error {
 	case <-local.ctx.Done():
 		return errLocalClaimLost
 	}
-	if err := local.renew(); err != nil || local.request == nil {
+	if err := local.renew(local.ctx); err != nil || local.request == nil {
 		return err
 	}
 	return errLocalCancelled
@@ -286,55 +286,27 @@ func (r *Registration) prepareAttempt(ctx context.Context, path string, claim *w
 	}, nil
 }
 
-// runLocalAttempts admits the calls' next attempts, runs their callbacks
-// together, and records their outcomes. A final outcome is recorded at once.
-// Any other waits until no sibling runs, because Native releases the claim
-// when it schedules a retry.
+// runLocalAttempts admits the calls' next attempts one after the other, runs
+// their callbacks together, and records their outcomes. Each callback starts
+// once its own attempt is admitted, because the attempt's time limit runs from
+// then. A final outcome is recorded at once. Any other waits until no sibling
+// runs, because Native releases the claim when it schedules a retry.
 func (r *Registration) runLocalAttempts(ctx context.Context, path string, claim *workflowClaim, history workflowHistoryPage,
 	calls []preparedCall, local *localActivities,
 ) (workflowHistoryPage, error) {
-	var attempts []*preparedAttempt
-	defer func() {
-		for _, attempt := range attempts {
-			if attempt.cancel != nil {
-				attempt.cancel(errLocalAttemptClosed)
-			}
-		}
-	}()
-	waiting := false
-	for _, call := range calls {
-		attempt, err := r.prepareAttempt(ctx, path, claim, call)
-		var refusal *transport.Error
-		if errors.As(err, &refusal) && refusal.Code == "local_activity_retry_not_due" {
-			waiting = true
-			continue
-		}
-		if errors.As(err, &refusal) && refusal.Code == "cancellation_requested" {
-			// The run's cancellation reaches it through a new claim.
-			return workflowHistoryPage{}, errors.Join(errLocalClaimLost, err)
-		}
-		if err != nil {
-			return workflowHistoryPage{}, err
-		}
-		attempts = append(attempts, attempt)
-	}
-	if len(attempts) == 0 {
-		if waiting {
-			return workflowHistoryPage{}, errPreparedWaiting
-		}
-		return workflowHistoryPage{}, errors.New("prepared local intent has no attempt to run")
-	}
-	signals := make(chan preparedSignal, 4*len(attempts))
-	returns := make(chan preparedReturn, len(attempts))
-	for _, attempt := range attempts {
-		r.startPreparedCallback(ctx, claim, attempt, signals, returns)
-	}
 	asks, stop := context.WithCancel(ctx)
 	defer stop()
+	signals, returns := make(chan preparedSignal, 4*len(calls)), make(chan preparedReturn, len(calls))
 	supervisor := preparedSupervisor{
-		r: r, ctx: ctx, claim: claim, local: local, attempts: attempts,
-		asks: asks, signals: signals, answers: make(chan func()),
+		r: r, ctx: ctx, path: path, claim: claim, local: local, calls: calls,
+		asks: asks, signals: signals, returns: returns, answers: make(chan func()),
 	}
+	defer func() {
+		for _, attempt := range supervisor.attempts {
+			attempt.cancel(errLocalAttemptClosed)
+		}
+	}()
+	supervisor.admit()
 	renewal := time.NewTicker(localLeaseRenewal)
 	defer renewal.Stop()
 	for !supervisor.done() {
@@ -357,12 +329,70 @@ func (r *Registration) runLocalAttempts(ctx context.Context, path string, claim 
 			return workflowHistoryPage{}, supervisor.err
 		}
 	}
-	if waiting && !supervisor.runCancelled {
+	if len(supervisor.attempts) == 0 && supervisor.refused != nil {
+		return workflowHistoryPage{}, supervisor.refused
+	}
+	if supervisor.waiting && !supervisor.runCancelled {
 		return workflowHistoryPage{}, errPreparedWaiting
 	}
 	// When the run's cancellation stopped the attempts, the refreshed history
-	// has its request, and the claim goes on as a cancellation claim.
+	// has its request, and the claim goes on as a cancellation claim. Calls
+	// behind a refused one are asked for again if the workflow still wants them.
 	return r.refreshPrepared(ctx, path, claim, history, "")
+}
+
+// admit asks for the next call's attempt.
+func (s *preparedSupervisor) admit() {
+	if len(s.calls) == 0 || s.err != nil {
+		return
+	}
+	call := s.calls[0]
+	s.beside(func() func() {
+		attempt, err := s.r.prepareAttempt(s.asks, s.path, s.claim, call)
+		for s.asks.Err() == nil && s.r.unanswered(err) {
+			// The Server answers the same request the same way, and the
+			// callbacks that run already go on.
+			select {
+			case <-time.After(localLeaseRenewal):
+			case <-s.asks.Done():
+			}
+			attempt, err = s.r.prepareAttempt(s.asks, s.path, s.claim, call)
+		}
+		return func() {
+			s.calls = s.calls[1:]
+			s.admitted(attempt, err)
+			s.admit()
+		}
+	})
+}
+
+// admitted starts the admitted attempt's callback. After a refusal nothing else
+// starts, and the callbacks that run say with their own answers what it means
+// for them.
+func (s *preparedSupervisor) admitted(attempt *preparedAttempt, err error) {
+	var refusal *transport.Error
+	switch errors.As(err, &refusal); {
+	case s.err != nil: // The attempts end, and this one doesn't begin.
+	case err == nil:
+		s.attempts = append(s.attempts, attempt)
+		if s.runCancelled {
+			// The cancellation came after the admission. The attempt is
+			// acknowledged like a stopped one, without its callback.
+			attempt.cancel = func(error) {}
+			s.returns <- preparedReturn{attempt: attempt, err: ErrActivityCancelled}
+			return
+		}
+		s.r.startPreparedCallback(s.ctx, s.claim, attempt, s.signals, s.returns)
+	case refusal != nil && refusal.Code == "local_activity_retry_not_due":
+		s.waiting = true
+	default:
+		if refusal != nil && refusal.Code == "cancellation_requested" {
+			// The run's cancellation reaches it through a new claim.
+			err = errors.Join(errLocalClaimLost, err)
+		}
+		s.calls, s.refused = nil, err
+		s.control()
+	}
 }
 
 // startPreparedCallback runs an admitted attempt's callback.
@@ -463,16 +493,25 @@ func (beats *preparedHeartbeats) send(ctx context.Context, progress ActivityProg
 
 // preparedSupervisor tracks the admitted attempts of one claim.
 type preparedSupervisor struct {
-	r        *Registration
-	ctx      context.Context
-	claim    *workflowClaim
-	local    *localActivities
+	r     *Registration
+	ctx   context.Context
+	path  string
+	claim *workflowClaim
+	local *localActivities
+	// calls are those whose attempts aren't admitted yet. The first one's
+	// request is under way.
+	calls    []preparedCall
 	attempts []*preparedAttempt
+	// waiting records that the next attempt of a call isn't due yet, and
+	// refused why the Server admitted no more.
+	waiting bool
+	refused error
 	// asking are the attempts that a renewal still has to go through. The first
 	// one's request is under way.
 	asking  []*preparedAttempt
 	asks    context.Context
 	signals chan<- preparedSignal
+	returns chan<- preparedReturn
 	// answers are what the supervisor does with the answers of requests.
 	answers chan func()
 	// runCancelled records that the run's cancellation fenced an attempt.
@@ -481,12 +520,7 @@ type preparedSupervisor struct {
 }
 
 func (s *preparedSupervisor) done() bool {
-	for _, attempt := range s.attempts {
-		if attempt.state != attemptSettled {
-			return false
-		}
-	}
-	return true
+	return len(s.calls) == 0 && !slices.ContainsFunc(s.attempts, func(attempt *preparedAttempt) bool { return attempt.state != attemptSettled })
 }
 
 // beside runs a request beside the callbacks and the other requests, because an
@@ -683,12 +717,13 @@ func (s *preparedSupervisor) fail(err error) {
 
 // flush records the outcomes that are ready: a final one at once and beside
 // the others, because its time limit still runs. One that may schedule a retry
-// waits until every other attempt is settled, and then they go one by one: a
+// waits until every call has its attempt and every other one is settled, and
+// then they go one by one: a
 // retry releases the claim, and an outcome left unrecorded is later recovered
 // as an interrupted attempt and retried.
 func (s *preparedSupervisor) flush() {
 	var last *preparedAttempt
-	open := false
+	open := len(s.calls) != 0
 	for _, attempt := range s.attempts {
 		switch {
 		case attempt.state == attemptSettled:

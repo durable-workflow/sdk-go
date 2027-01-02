@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -30,6 +31,7 @@ type localServer struct {
 	// storage is the namespace's external payload storage, if it has one.
 	storage      *storageServer
 	refuseRenew  atomic.Bool
+	gone         atomic.Bool  // refuses the completion, because the task is somebody else's
 	busy         atomic.Bool  // answers renewals with 503
 	overdue      atomic.Bool  // answers renewals with a lease that is over
 	slow         atomic.Int64 // the nanoseconds that a renewal's answer takes while an activity runs
@@ -43,6 +45,7 @@ type localServer struct {
 	// refuseCheckpoints answers them with 409.
 	refuseCheckpoints bool
 	failure           map[string]any
+	log               bytes.Buffer // what the worker logs
 }
 
 func (server *localServer) namespace() string {
@@ -119,6 +122,11 @@ func (server *localServer) ServeHTTP(w http.ResponseWriter, request *http.Reques
 		server.mu.Lock()
 		server.completion = decode()
 		server.mu.Unlock()
+		if server.gone.Load() {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"reason":"task_not_leased"}`)
+			return
+		}
 		_, _ = io.WriteString(w, `{"task_id":"task-1","run_id":"run-1","workflow_task_attempt":2,"recorded":true,"outcome":"completed"}`)
 	case workflowFixturePath + "/fail":
 		server.mu.Lock()
@@ -155,6 +163,7 @@ func runLocalWorkflow(t *testing.T, server *localServer,
 	}
 	worker, err := Register(t.Context(), &registry, Config{
 		Endpoint: http.URL, WorkerID: "owner", TaskQueue: "queue",
+		Logger: slog.New(slog.NewTextHandler(&server.log, &slog.HandlerOptions{Level: slog.LevelWarn})),
 	})
 	if err != nil {
 		return server, err
@@ -410,23 +419,37 @@ func TestALateRenewalDoesNotDecideWhetherALocalActivityEndedInTime(t *testing.T)
 	}
 }
 
-// An activity ends in time while a renewal waits for its answer: the Server has
-// given the task away.
-func TestALocalActivityDoesNotCountOnATaskThatIsGone(t *testing.T) {
+// A local activity ends while a renewal waits for its answer. The outcome goes
+// out at once, and the Server alone decides whether it counts. That the renewal
+// is refused later changes nothing.
+func TestALocalActivityIsReportedBesideARenewal(t *testing.T) {
 	previous := localLeaseRenewal
 	localLeaseRenewal = 10 * time.Millisecond
 	t.Cleanup(func() { localLeaseRenewal = previous })
-	server := &localServer{}
-	server, err := runLocalWorkflow(t, server, func(ctx workflow.Context) (string, error) {
-		return workflow.CallLocalActivity(ctx, localRef, localInput{})
-	}, func(context.Context, localInput) (string, error) {
-		server.refuseRenew.Store(true)
-		server.slow.Store(int64(300 * time.Millisecond))
-		time.Sleep(100 * time.Millisecond)
-		return "done", nil
-	})
-	if err == nil || server.completion != nil || server.failure != nil {
-		t.Fatalf("error = %v, completion = %v, failure = %v", err, server.completion, server.failure)
+	for name, gone := range map[string]bool{"and counts": false, "on a task that is gone": true} {
+		t.Run(name, func(t *testing.T) {
+			server := &localServer{}
+			server.gone.Store(gone)
+			runs := 0
+			var ended time.Time
+			server, err := runLocalWorkflow(t, server, func(ctx workflow.Context) (string, error) {
+				return workflow.CallLocalActivity(ctx, localRef, localInput{})
+			}, func(context.Context, localInput) (string, error) {
+				runs++
+				server.refuseRenew.Store(true)
+				server.slow.Store(int64(600 * time.Millisecond))
+				time.Sleep(100 * time.Millisecond)
+				ended = time.Now()
+				return "done", nil
+			})
+			took := time.Since(ended)
+			if (err != nil) != gone || runs != 1 || server.completion == nil || server.failure != nil || took > 300*time.Millisecond {
+				t.Errorf("error = %v after %d runs and %v, completion = %v, failure = %v", err, runs, took, server.completion, server.failure)
+			}
+			if server.log.Len() != 0 {
+				t.Errorf("log = %s", &server.log)
+			}
+		})
 	}
 }
 
