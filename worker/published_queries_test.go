@@ -110,3 +110,78 @@ func TestPublishedServerAnswersQueriesOfClosedRuns(t *testing.T) {
 		})
 	}
 }
+
+// TestPublishedServerValidatesUpdates answers a query, and has a validator
+// refuse one update and take the next.
+func TestPublishedServerValidatesUpdates(t *testing.T) {
+	endpoint, token := os.Getenv("DW_TEST_SERVER_URL"), os.Getenv("DW_TEST_SERVER_TOKEN")
+	if endpoint == "" {
+		t.Skip("set DW_TEST_SERVER_URL and DW_TEST_SERVER_TOKEN to run against a published Server image")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	queue := "validates-" + rand.Text()
+	flow := durableworkflow.Workflow[messageInput, string](queue)
+	note := durableworkflow.Update[messageInput, string]("note")
+	notes := durableworkflow.Query[durableworkflow.Unit, int]("notes")
+	run := &messageRun{t: t, endpoint: endpoint, token: token, queue: queue}
+	type taken struct{ notes []string }
+	type key struct{}
+	err := errors.Join(
+		worker.RegisterWorkflow(&run.registry, flow, func(ctx workflow.Context, _ messageInput) (string, error) {
+			var state taken
+			ctx = workflow.WithValue(ctx, key{}, &state)
+			err := workflow.AwaitCondition(ctx, workflow.ConditionOptions{Key: "noted", Revision: "1"}, func() bool { return len(state.notes) != 0 })
+			return strings.Join(state.notes, ","), err
+		}),
+		worker.RegisterUpdate(&run.registry, flow, note, func(ctx workflow.Context, in messageInput) (string, error) {
+			state := ctx.Value(key{}).(*taken)
+			state.notes = append(state.notes, in.Text)
+			return in.Text, nil
+		}),
+		worker.RegisterUpdateValidator(&run.registry, flow, note, func(_ workflow.ReadOnlyContext, in messageInput) error {
+			if in.Text == "no" {
+				return errors.New("the validator said no")
+			}
+			return nil
+		}),
+		worker.RegisterQuery(&run.registry, flow, notes, func(ctx workflow.ReadOnlyContext, _ durableworkflow.Unit) (int, error) {
+			return len(ctx.Value(key{}).(*taken).notes), nil
+		}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.work(endpoint)
+	sdk, err := client.New(client.Config{Endpoint: endpoint, Token: token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle, err := client.Start(ctx, sdk, flow, client.StartOptions{WorkflowID: queue, TaskQueue: queue}, messageInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	update := func(text string) (string, error) {
+		started, err := client.StartUpdate(ctx, handle, note, messageInput{text}, client.UpdateOptions{})
+		for err != nil && strings.Contains(err.Error(), "contract_pending") && ctx.Err() == nil { // before the first workflow task
+			time.Sleep(50 * time.Millisecond)
+			started, err = client.StartUpdate(ctx, handle, note, messageInput{text}, client.UpdateOptions{})
+		}
+		if err != nil {
+			return "", err
+		}
+		return started.Result(ctx)
+	}
+	if got, err := update("no"); err == nil || !strings.Contains(err.Error(), "update_validator_rejected") {
+		t.Errorf("the refused update: %q, %v", got, err)
+	}
+	if got, err := client.Query(ctx, handle, notes, durableworkflow.Unit{}); err != nil || got != 0 {
+		t.Errorf("the query: %d, %v", got, err)
+	}
+	if got, err := update("yes"); err != nil || got != "yes" {
+		t.Errorf("the update: %q, %v", got, err)
+	}
+	if got, err := handle.Result(ctx); err != nil || got != "yes" {
+		t.Errorf("the run: %q, %v", got, err)
+	}
+}
