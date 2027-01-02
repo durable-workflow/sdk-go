@@ -160,10 +160,9 @@ func (r *Registration) requestedCancellation(ctx context.Context, path string, c
 	if !response.Renewed || response.LeaseExpires.IsZero() {
 		return nil, errors.New("the Server didn't renew the workflow task's lease")
 	}
-	if claim.lease != nil {
-		claim.lease.extend(response.LeaseExpires)
+	if !claim.lease.extend(response.LeaseExpires) {
+		return nil, errLocalClaimLost
 	}
-	claim.LeaseExpires = response.LeaseExpires
 	if len(response.Cancellation) == 0 || string(response.Cancellation) == "null" {
 		return nil, errors.New("workflow history has a cancellation request that the Server doesn't report")
 	}

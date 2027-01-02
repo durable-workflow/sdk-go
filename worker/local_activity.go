@@ -152,27 +152,46 @@ func (beats *localHeartbeats) close() []localHeartbeat {
 // workflowLease cancels a workflow task's context when its lease expires.
 // A renewal moves the expiry.
 type workflowLease struct {
-	mu     sync.Mutex
-	timer  *time.Timer
-	cancel context.CancelCauseFunc
+	task context.Context
+	mu   sync.Mutex
+	// timer ends the task when the lease expires.
+	timer   *time.Timer
+	expires time.Time
 }
 
 var errWorkflowLeaseExpired = errors.New("workflow task lease expired")
 
 func newWorkflowLease(parent context.Context, expires time.Time) (context.Context, *workflowLease, context.CancelFunc) {
 	ctx, cancel := context.WithCancelCause(parent)
-	lease := &workflowLease{cancel: cancel}
-	lease.timer = time.AfterFunc(time.Until(expires), func() { cancel(errWorkflowLeaseExpired) })
+	lease := &workflowLease{task: ctx, expires: expires}
+	lease.timer = time.AfterFunc(time.Until(expires), func() {
+		lease.mu.Lock()
+		defer lease.mu.Unlock()
+		cancel(errWorkflowLeaseExpired)
+	})
 	return ctx, lease, func() {
 		lease.timer.Stop()
 		cancel(context.Canceled)
 	}
 }
 
-func (lease *workflowLease) extend(expires time.Time) {
+// extend reports whether the worker still has the task. Workflow code that goes
+// on after the worker gave the task up can't get it back with a late renewal.
+func (lease *workflowLease) extend(expires time.Time) bool {
 	lease.mu.Lock()
 	defer lease.mu.Unlock()
+	if lease.task.Err() != nil {
+		return false
+	}
+	lease.expires = expires
 	lease.timer.Reset(time.Until(expires))
+	return true
+}
+
+func (lease *workflowLease) end() time.Time {
+	lease.mu.Lock()
+	defer lease.mu.Unlock()
+	return lease.expires
 }
 
 // localActivities runs the local activities of one claimed workflow task.
@@ -229,8 +248,9 @@ func (local *localActivities) renew(ctx context.Context) error {
 		(len(local.claim.Cancellation) == 0 || string(local.claim.Cancellation) == "null") {
 		local.request = response.Cancellation
 	}
-	local.lease.extend(response.LeaseExpires)
-	local.claim.LeaseExpires = response.LeaseExpires
+	if !local.lease.extend(response.LeaseExpires) {
+		return errLocalClaimLost
+	}
 	if !time.Now().Before(response.LeaseExpires) {
 		// The worker stood still after the answer. Another one may have the task by now.
 		return errors.Join(errLocalClaimLost, errWorkflowLeaseExpired)

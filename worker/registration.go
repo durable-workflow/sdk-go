@@ -232,8 +232,6 @@ type Registration struct {
 	externalPayload transport.ExternalPayloadTransport
 	payloadStorage  transport.ExternalPayloadNamespace
 	latestStorage   atomic.Pointer[transport.ExternalPayloadNamespace]
-	// localActivities runs workflow.CallLocalActivity inline.
-	localActivities bool
 	// sessions are the worker sessions this registration holds.
 	sessions *workerSessions
 	// sticky is the sticky history cache with Config.StickyExecution, and nil
@@ -618,7 +616,6 @@ func Register(ctx context.Context, registry *Registry, config Config) (*Registra
 		namespace:            response.Namespace,
 		externalPayload:      offered.ExternalPayload,
 		payloadStorage:       discovery.Namespace,
-		localActivities:      localActivities,
 		avroJSONArguments:    argumentsFlag.confirmed(response.ServerCapabilities.Arguments, response.Capabilities),
 		failureCauses:        activityFailureCauses(activitySlots, protected, response.ServerCapabilities.FailureCauses),
 		activitySlot:         make(chan struct{}, activityCapacity), workflowSlot: make(chan struct{}, workflowCapacity),

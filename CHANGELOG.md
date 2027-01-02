@@ -66,6 +66,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     Now each function starts as soon as it's admitted.
   - With `AvroJSON: true`, a report also waited once a minute until the worker had read again what the Server supports. Now it
     goes out with what is known, and the worker reads that beside it.
+- **Many short local activities in a cancellation scope no longer fail the run.** If each one took less than a second, nothing
+  renewed the lease of the workflow task between them. After 60 seconds (`DW_WORKFLOW_TASK_TIMEOUT`), the Server took the task
+  back. The local activity that was running then counted as lost, and without another attempt it failed. Now the worker renews
+  the lease between them, at most once a second, as it does outside a scope.
+- **A workflow task whose lease has ended stays given up.** Workflow code could still be renewing the lease at that moment. Two
+  parts of the worker then used the lease's end at the same time, and a late answer could move it.
 - **An activity no longer fails because its heartbeat gets no answer.** If the Server was away for a few seconds, `RecordActivityHeartbeat`
   returned an error. A function that passed it on failed, also with `MaxAttempts: 1`. The same happened to a local activity in
   a scope or a `Parallel` call. Now the call waits for about a second and returns no error, and the function goes on.

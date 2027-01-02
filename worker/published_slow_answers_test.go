@@ -292,3 +292,35 @@ func TestPublishedServerStartsALocalActivityWithItsAdmission(t *testing.T) {
 		})
 	}
 }
+
+// Many short local activities run one after the other in a cancellation scope,
+// for longer together than the lease of their task. CI's Server gives a lease of
+// 10 seconds.
+func TestPublishedServerRunsShortLocalActivitiesForLongerThanALease(t *testing.T) {
+	const calls = 24
+	step := dw.Activity[messageInput, string]("short")
+	run := newMessageRun(t, func(ctx workflow.Context) (string, error) {
+		return "done", workflow.WithCancellationScope(ctx, workflow.CancellationScopeOptions{}, func(ctx workflow.Context, _ *workflow.CancellationScope) error {
+			for range calls {
+				if _, err := workflow.CallLocalActivity(ctx, step, messageInput{}); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	})
+	run.stop()
+	var runs atomic.Int64
+	if err := worker.RegisterActivity(&run.registry, step, func(context.Context, messageInput) (string, error) {
+		runs.Add(1)
+		time.Sleep(600 * time.Millisecond)
+		return "done", nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	run.work(run.endpoint)
+	run.ends("done")
+	if runs.Load() != calls {
+		t.Errorf("the function ran %d times; want %d", runs.Load(), calls)
+	}
+}
