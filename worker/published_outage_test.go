@@ -249,3 +249,57 @@ func TestPublishedServerOutagesKeepAnActivityResult(t *testing.T) {
 		})
 	}
 }
+
+// The run waits until a cancelled activity has stopped. The Server is away when
+// the worker confirms that, so the worker confirms it again. Without that, the
+// run would wait for a third of its cleanup time, 20 seconds.
+func TestPublishedServerOutagesKeepTheConfirmationOfAStop(t *testing.T) {
+	work, clean := dw.Activity[messageInput, string]("work"), dw.Activity[messageInput, string]("clean")
+	run := newMessageRun(t, func(ctx workflow.Context) (string, error) {
+		options := workflow.ActivityOptions{CancellationPolicy: workflow.ActivityCancellationWaitForStop}
+		_, cancelled := workflow.CallActivityWithOptions(ctx, work, messageInput{}, options)
+		if _, err := workflow.CallActivity(ctx, clean, messageInput{}); err != nil {
+			return "", err
+		}
+		return "", cancelled
+	})
+	run.stop()
+	var cleanups, refused, until atomic.Int64
+	started := make(chan struct{}, 1)
+	if err := errors.Join(
+		worker.RegisterActivity(&run.registry, work, func(ctx context.Context, _ messageInput) (string, error) {
+			started <- struct{}{}
+			<-ctx.Done()
+			return "", ctx.Err()
+		}),
+		worker.RegisterActivity(&run.registry, clean, func(context.Context, messageInput) (string, error) {
+			cleanups.Add(1)
+			return "", nil
+		}),
+	); err != nil {
+		t.Fatal(err)
+	}
+	proxy := newOutageProxy(t, run.endpoint)
+	proxy.fault = func(w http.ResponseWriter, r *http.Request) bool {
+		if !strings.HasSuffix(r.URL.Path, "/acknowledge-cancellation") {
+			return false
+		}
+		until.CompareAndSwap(0, time.Now().Add(6*time.Second).UnixMilli())
+		if time.Now().UnixMilli() >= until.Load() {
+			return false
+		}
+		refused.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return true
+	}
+	run.work(proxy.URL)
+	<-started
+	asked := time.Now()
+	if _, err := run.handle.Cancel(run.ctx, client.CancelOptions{CleanupTimeout: time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := run.handle.Result(run.ctx)
+	if took := time.Since(asked); took > 18*time.Second || cleanups.Load() != 1 || refused.Load() == 0 {
+		t.Errorf("the run ended after %s with %v; %d cleanups, %d refused\n%v", took, err, cleanups.Load(), refused.Load(), run.kinds())
+	}
+}

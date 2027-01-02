@@ -192,6 +192,23 @@ func TestActivityObservationPreservesServerHeartbeatTimeout(t *testing.T) {
 	}
 }
 
+// The Server's clock is an hour behind, and the cleanup time has 30 seconds left.
+func TestTheCleanupTimeOfAStopIsOnTheWorkersClock(t *testing.T) {
+	ends := time.Now().Add(30 * time.Second).Round(0)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"task_id":"task-1","activity_attempt_id":"attempt-1","lease_owner":"owner",
+			"can_continue":false,"cancel_requested":true,"heartbeat_recorded":false,"reason":"attempt_closed",
+			"cancellation_acknowledgement":{"request_id":"request-1","cancellation_history_event_id":"event-1",
+				"callback_state":"unknown","cleanup_deadline_at":"`+ends.Add(-time.Hour).Format(time.RFC3339Nano)+`"}}`)
+	}))
+	defer server.Close()
+	registration := activityTestRegistration(t, server, bindHandler(RegistrationSite{}, func(context.Context, input) (string, error) { return "", nil }))
+	claim := &activityClaim{TaskID: "task-1", AttemptID: "attempt-1", LeaseOwner: "owner", clockAhead: time.Hour}
+	if stop := registration.observeActivityOnce(t.Context(), claim); !stop.cleanupEnds.Equal(ends) {
+		t.Fatalf("the cleanup time ends at %s; want %s (%v)", stop.cleanupEnds, ends, stop.cause)
+	}
+}
+
 func writeObservableActivityClaim(t *testing.T, w http.ResponseWriter) {
 	t.Helper()
 	_ = json.NewEncoder(w).Encode(map[string]any{
