@@ -240,6 +240,9 @@ type preparedServer struct {
 	ended string
 	// taken refuses every request but an ended attempt's: another worker has the task.
 	taken bool
+	// slow is how long the answers to control and outcome requests take.
+	slow    time.Duration
+	arrived map[string]time.Time
 }
 
 func (server *preparedServer) ServeHTTP(w http.ResponseWriter, request *http.Request) {
@@ -252,6 +255,15 @@ func (server *preparedServer) ServeHTTP(w http.ResponseWriter, request *http.Req
 		server.t.Errorf("%s fence = %v", request.URL.Path, fields)
 	}
 	path := strings.TrimPrefix(request.URL.Path, workflowFixturePath)
+	if strings.HasSuffix(path, "/control") || strings.HasSuffix(path, "/outcome") {
+		server.mu.Lock()
+		if server.arrived == nil {
+			server.arrived = map[string]time.Time{}
+		}
+		server.arrived[path] = time.Now()
+		server.mu.Unlock()
+		time.Sleep(server.slow)
+	}
 	server.mu.Lock()
 	defer server.mu.Unlock()
 	server.requests = append(server.requests, path)
@@ -375,6 +387,42 @@ func preparedTestCall(t *testing.T, sequence int, order, policy string) prepared
 	return preparedCall{sequence: sequence, descriptor: descriptor, attempt: 1}
 }
 
+// retried lets the call's first failure schedule a retry.
+func retried(call preparedCall) preparedCall {
+	call.descriptor.RetryPolicy = &workflowcontext.ActivityRetryPolicy{MaxAttempts: 2}
+	return call
+}
+
+// The time limit of an attempt runs until the Server has its outcome. So a final
+// outcome goes out as soon as the callback has returned, whatever still runs or
+// waits for an answer.
+func TestPreparedLocalOutcomesWaitForNoOtherRequest(t *testing.T) {
+	server := &preparedServer{slow: 600 * time.Millisecond}
+	began := time.Now()
+	err := runPreparedAttempts(t, server, func(_ context.Context, in localInput) (string, error) {
+		switch in.Order {
+		case "long":
+			time.Sleep(time.Second)
+		case "fail":
+			time.Sleep(100 * time.Millisecond)
+			return "", &dw.ApplicationError{Type: "declined", Message: "declined", NonRetryable: true}
+		default:
+			time.Sleep(100 * time.Millisecond)
+		}
+		return "ok", nil
+	}, preparedTestCall(t, 1, "ok", ""), preparedTestCall(t, 2, "ok", ""), preparedTestCall(t, 3, "fail", ""),
+		retried(preparedTestCall(t, 4, "fail", "")), preparedTestCall(t, 5, "long", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for number := range 4 {
+		path := fmt.Sprintf("/local-activities/attempt-%d/outcome", number+1)
+		if after := server.arrived[path].Sub(began); after < 0 || after > 400*time.Millisecond {
+			t.Errorf("%s arrived after %v", path, after)
+		}
+	}
+}
+
 func TestPreparedLocalAttemptRecordsHeartbeatsAndItsOutcome(t *testing.T) {
 	server := &preparedServer{}
 	err := runPreparedAttempts(t, server, func(ctx context.Context, in localInput) (string, error) {
@@ -420,7 +468,7 @@ func TestPreparedLocalAttemptOutlivesABusyServer(t *testing.T) {
 	}
 }
 
-func TestPreparedLocalGroupRecordsFailuresAfterItsCompletions(t *testing.T) {
+func TestPreparedLocalGroupRecordsARetryAfterItsCompletions(t *testing.T) {
 	server := &preparedServer{released: true}
 	release := make(chan struct{})
 	err := runPreparedAttempts(t, server, func(_ context.Context, in localInput) (string, error) {
@@ -431,7 +479,7 @@ func TestPreparedLocalGroupRecordsFailuresAfterItsCompletions(t *testing.T) {
 		<-release
 		time.Sleep(50 * time.Millisecond)
 		return "ok", nil
-	}, preparedTestCall(t, 1, "fail", ""), preparedTestCall(t, 2, "ok", ""))
+	}, retried(preparedTestCall(t, 1, "fail", "")), preparedTestCall(t, 2, "ok", ""))
 	server.mu.Lock()
 	defer server.mu.Unlock()
 	if !errors.Is(err, errPreparedReleased) {
@@ -460,7 +508,7 @@ func TestPreparedLocalGroupRecordsNonRetryableFailuresBeforeRetries(t *testing.T
 			return "", &dw.ApplicationError{Type: "ledger.closed", Message: "closed", NonRetryable: true}
 		}
 		return "", &dw.ApplicationError{Type: "busy", Message: "busy"}
-	}, preparedTestCall(t, 1, "retry", ""), preparedTestCall(t, 2, "final", ""))
+	}, retried(preparedTestCall(t, 1, "retry", "")), preparedTestCall(t, 2, "final", ""))
 	server.mu.Lock()
 	defer server.mu.Unlock()
 	if !errors.Is(err, errPreparedReleased) {

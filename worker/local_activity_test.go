@@ -30,8 +30,9 @@ type localServer struct {
 	// storage is the namespace's external payload storage, if it has one.
 	storage      *storageServer
 	refuseRenew  atomic.Bool
-	busy         atomic.Bool // answers renewals with 503
-	overdue      atomic.Bool // answers renewals with a lease that is over
+	busy         atomic.Bool  // answers renewals with 503
+	overdue      atomic.Bool  // answers renewals with a lease that is over
+	slow         atomic.Int64 // the nanoseconds that a renewal's answer takes while an activity runs
 	renewals     atomic.Int32
 	mu           sync.Mutex
 	registration map[string]any
@@ -97,6 +98,7 @@ func (server *localServer) ServeHTTP(w http.ResponseWriter, request *http.Reques
 		if fence["lease_owner"] != "owner" || fence["workflow_task_attempt"] != 2.0 {
 			server.t.Errorf("heartbeat fence = %v", fence)
 		}
+		time.Sleep(time.Duration(server.slow.Load()))
 		if server.busy.Load() {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = io.WriteString(w, `{"reason":"backend_unavailable"}`)
@@ -358,6 +360,73 @@ func TestLocalActivityTimesOutItsAttempt(t *testing.T) {
 	local := localCommands(t, server.completion)[0]
 	if local["outcome"] != "timed_out" || local["timeout_kind"] != "start_to_close" || local["start_to_close_timeout"] != 1.0 {
 		t.Errorf("local command = %v", local)
+	}
+}
+
+// The answer to a renewal comes after the activity has ended and after its limit.
+// An activity that ended in time counts, and the other one timed out.
+func TestALateRenewalDoesNotDecideWhetherALocalActivityEndedInTime(t *testing.T) {
+	previous := localLeaseRenewal
+	localLeaseRenewal = 10 * time.Millisecond
+	t.Cleanup(func() { localLeaseRenewal = previous })
+	for name, form := range map[string]struct {
+		takes   time.Duration
+		outcome string
+		runs    int32
+	}{
+		"in time":  {300 * time.Millisecond, "completed", 1},
+		"too late": {1200 * time.Millisecond, "timed_out", 2},
+	} {
+		// A wrong order was a matter of chance before.
+		for range 6 {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				var runs atomic.Int32
+				server := &localServer{}
+				server, err := runLocalWorkflow(t, server, func(ctx workflow.Context) (string, error) {
+					_, err := workflow.CallLocalActivityWithOptions(ctx, localRef, localInput{}, workflow.LocalActivityOptions{
+						StartToCloseTimeout: time.Second, RetryPolicy: &workflow.ActivityRetryPolicy{MaxAttempts: 2},
+					})
+					var activity *durableworkflow.ActivityError
+					if err != nil && !errors.As(err, &activity) {
+						return "", err
+					}
+					return "done", nil
+				}, func(context.Context, localInput) (string, error) {
+					runs.Add(1)
+					server.slow.Store(int64(1500 * time.Millisecond))
+					defer server.slow.Store(0)
+					time.Sleep(form.takes)
+					return "done", nil
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if local := localCommands(t, server.completion)[0]; local["outcome"] != form.outcome || runs.Load() != form.runs {
+					t.Errorf("%d runs, command = %v", runs.Load(), local)
+				}
+			})
+		}
+	}
+}
+
+// An activity ends in time while a renewal waits for its answer: the Server has
+// given the task away.
+func TestALocalActivityDoesNotCountOnATaskThatIsGone(t *testing.T) {
+	previous := localLeaseRenewal
+	localLeaseRenewal = 10 * time.Millisecond
+	t.Cleanup(func() { localLeaseRenewal = previous })
+	server := &localServer{}
+	server, err := runLocalWorkflow(t, server, func(ctx workflow.Context) (string, error) {
+		return workflow.CallLocalActivity(ctx, localRef, localInput{})
+	}, func(context.Context, localInput) (string, error) {
+		server.refuseRenew.Store(true)
+		server.slow.Store(int64(300 * time.Millisecond))
+		time.Sleep(100 * time.Millisecond)
+		return "done", nil
+	})
+	if err == nil || server.completion != nil || server.failure != nil {
+		t.Fatalf("error = %v, completion = %v, failure = %v", err, server.completion, server.failure)
 	}
 }
 

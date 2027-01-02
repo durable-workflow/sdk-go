@@ -433,43 +433,82 @@ func (local *localActivities) attempt(handler registeredHandler[context.Context]
 	type outcome struct {
 		result []byte
 		err    error
+		at     time.Time
 	}
 	done := make(chan outcome, 1)
 	go func() {
 		result, err := invokeActivity(ctx, handler, claim, r.payloadReader(), r.interceptors, attemptInfo)
-		done <- outcome{result: result, err: err}
+		done <- outcome{result: result, err: err, at: time.Now()}
 	}()
 	var attemptDeadline time.Time
 	if options.StartToClose > 0 {
 		attemptDeadline = beats.started.Add(time.Duration(options.StartToClose) * time.Second)
 	}
-	renewal := time.NewTicker(localLeaseRenewal)
-	defer renewal.Stop()
-	for {
+	due := func() (time.Time, string) {
 		var heartbeatDeadline time.Time
 		if options.Heartbeat > 0 {
 			heartbeatDeadline = beats.lastBeat().Add(time.Duration(options.Heartbeat) * time.Second)
 		}
-		next, kind := earliestLocalDeadline(total, attemptDeadline, heartbeatDeadline)
+		return earliestLocalDeadline(total, attemptDeadline, heartbeatDeadline)
+	}
+	expire := func(kind string) ([]byte, error, string, error) {
+		cancel(errors.New("local activity exceeded its " + kind + " timeout"))
+		return nil, nil, kind, nil
+	}
+	// The time at which the callback ended decides, not when the worker sees it.
+	finish := func(finished outcome) ([]byte, error, string, error) {
+		if deadline, kind := due(); !deadline.IsZero() && finished.at.After(deadline) {
+			return expire(kind)
+		}
+		return finished.result, finished.err, "", nil
+	}
+	// A renewal runs beside the callback, because its answer can take longer than
+	// the time that is left. The attempt ends after it, and doesn't count if the
+	// Server has given the task away.
+	var renewed chan error
+	defer func() {
+		if renewed == nil {
+			return
+		}
+		if lost := <-renewed; lost != nil && err == nil {
+			result, failed, timeoutKind, err = nil, nil, "", lost
+		}
+	}()
+	renewal := time.NewTicker(localLeaseRenewal)
+	defer renewal.Stop()
+	for {
 		var expired <-chan time.Time
 		var timer *time.Timer
-		if !next.IsZero() {
-			timer = time.NewTimer(time.Until(next))
+		if deadline, _ := due(); !deadline.IsZero() {
+			timer = time.NewTimer(time.Until(deadline))
 			expired = timer.C
 		}
 		select {
 		case finished := <-done:
 			stopTimer(timer)
-			return finished.result, finished.err, "", nil
+			return finish(finished)
 		case <-expired:
-			if kind == "heartbeat" && beats.lastBeat().Add(time.Duration(options.Heartbeat)*time.Second).After(time.Now()) {
-				continue
+			select {
+			case finished := <-done:
+				return finish(finished)
+			default:
 			}
-			cancel(errors.New("local activity exceeded its " + kind + " timeout"))
-			return nil, nil, kind, nil
+			deadline, kind := due()
+			if deadline.After(time.Now()) {
+				continue // A heartbeat moved it.
+			}
+			return expire(kind)
 		case <-renewal.C:
 			stopTimer(timer)
-			if err := local.renew(); err != nil {
+			if renewed == nil {
+				answer := make(chan error, 1)
+				renewed = answer
+				go func() { answer <- local.renew() }()
+			}
+		case err := <-renewed:
+			stopTimer(timer)
+			renewed = nil
+			if err != nil {
 				cancel(err)
 				return nil, nil, "", err
 			}
