@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -243,6 +244,12 @@ type preparedServer struct {
 	// slow is how long the answers to control and outcome requests take.
 	slow    time.Duration
 	arrived map[string]time.Time
+	// admission is how long the answer to a preparation takes, and refused the
+	// reason why the second call gets no attempt. With lost, another worker has
+	// the task from then on, and with cancelled the attempts are fenced.
+	admission       time.Duration
+	refused         string
+	lost, cancelled bool
 }
 
 func (server *preparedServer) ServeHTTP(w http.ResponseWriter, request *http.Request) {
@@ -263,6 +270,8 @@ func (server *preparedServer) ServeHTTP(w http.ResponseWriter, request *http.Req
 		server.arrived[path] = time.Now()
 		server.mu.Unlock()
 		time.Sleep(server.slow)
+	} else if path == "/local-activities/prepare" {
+		time.Sleep(server.admission)
 	}
 	server.mu.Lock()
 	defer server.mu.Unlock()
@@ -305,6 +314,12 @@ func (server *preparedServer) ServeHTTP(w http.ResponseWriter, request *http.Req
 		sequence := fields["sequence"].(float64)
 		if fields["worker_attempt_id"] != localAttemptID("task-1", 2, int(sequence), 1) {
 			server.t.Errorf("worker attempt id = %v", fields["worker_attempt_id"])
+		}
+		if server.refused != "" && sequence == 2 {
+			server.taken, server.fence = server.lost, server.cancelled
+			w.WriteHeader(http.StatusConflict)
+			_, _ = fmt.Fprintf(w, `{"prepared":false,"reason":%q}`, server.refused)
+			return
 		}
 		_, _ = fmt.Fprintf(w, `{"prepared":true,"duplicate":false,"reason":null,"activity_execution_id":"exec-%v",`+
 			`"activity_attempt_id":"attempt-%v","attempt_number":1,"workflow_task_id":"task-1","lease_expires_at":%q}`, sequence, sequence, lease)
@@ -465,6 +480,80 @@ func TestPreparedLocalAttemptOutlivesABusyServer(t *testing.T) {
 	}, preparedTestCall(t, 3, "42", ""))
 	if report := server.reports["attempt-3"]; err != nil || runs != 1 || report["outcome"] != "completed" {
 		t.Fatalf("error = %v, runs = %d, report = %v, requests = %v", err, runs, report, server.requests)
+	}
+}
+
+// The time limit of an attempt runs from its admission. So its callback starts
+// then, and a final outcome goes out while others still wait for theirs.
+func TestPreparedLocalCallbacksStartWithTheirAdmission(t *testing.T) {
+	server := &preparedServer{admission: 200 * time.Millisecond, busy: map[string]int{"prepare": 1}}
+	var runs atomic.Int32
+	err := runPreparedAttempts(t, server, func(_ context.Context, in localInput) (string, error) {
+		runs.Add(1)
+		if in.Order == "fail" {
+			return "", &dw.ApplicationError{Type: "declined", Message: "declined", NonRetryable: true}
+		}
+		return "ok", nil
+	}, preparedTestCall(t, 1, "ok", ""), preparedTestCall(t, 2, "fail", ""), preparedTestCall(t, 3, "ok", ""))
+	var order []string
+	for _, path := range server.requests {
+		if !strings.HasSuffix(path, "/control") {
+			order = append(order, strings.TrimPrefix(path, "/local-activities/"))
+		}
+	}
+	want := []string{"prepare", "prepare", "attempt-1/outcome", "prepare", "attempt-2/outcome", "prepare", "attempt-3/outcome", "/history"}
+	if err != nil || runs.Load() != 3 || !slices.Equal(order, want) {
+		t.Fatalf("error = %v, runs = %d, requests = %v", err, runs.Load(), order)
+	}
+}
+
+// The second of three calls gets no attempt while the first one's callback runs.
+func TestPreparedLocalAdmissionRefusedBesideARunningCallback(t *testing.T) {
+	for name, test := range map[string]struct {
+		server   *preparedServer
+		err      error
+		prepared int
+		reports  []string
+		acks     []string
+		stopped  bool
+	}{
+		"the task is lost": {
+			server: &preparedServer{refused: "workflow_claim_mismatch", lost: true}, err: errLocalClaimLost, prepared: 2, stopped: true,
+		},
+		"its retry isn't due": {
+			server: &preparedServer{refused: "local_activity_retry_not_due"}, err: errPreparedWaiting, prepared: 3,
+			reports: []string{"attempt-1", "attempt-3"},
+		},
+		"the run or the scope is cancelled": {
+			server: &preparedServer{refused: "cancellation_requested", cancelled: true}, prepared: 2,
+			acks: []string{"scope-request"}, stopped: true,
+		},
+		"for another reason": {
+			server: &preparedServer{refused: "local_activity_deadline_expired"}, prepared: 2, reports: []string{"attempt-1"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var stopped atomic.Bool
+			err := runPreparedAttempts(t, test.server, func(ctx context.Context, _ localInput) (string, error) {
+				select {
+				case <-ctx.Done():
+					stopped.Store(true)
+					return "", ctx.Err()
+				case <-time.After(300 * time.Millisecond):
+					return "ok", nil
+				}
+			}, preparedTestCall(t, 1, "a", "wait_cancellation_completed"), preparedTestCall(t, 2, "b", "wait_cancellation_completed"),
+				preparedTestCall(t, 3, "c", "wait_cancellation_completed"))
+			time.Sleep(50 * time.Millisecond) // A lost callback ends beside the task.
+			test.server.mu.Lock()
+			defer test.server.mu.Unlock()
+			reports := slices.Sorted(maps.Keys(test.server.reports))
+			if !errors.Is(err, test.err) || test.server.prepared != test.prepared || !slices.Equal(reports, test.reports) ||
+				!slices.Equal(test.server.acks, test.acks) || stopped.Load() != test.stopped {
+				t.Fatalf("error = %v, %d admissions, reports = %v, acknowledged = %v, stopped = %v\n%v",
+					err, test.server.prepared, reports, test.server.acks, stopped.Load(), test.server.requests)
+			}
+		})
 	}
 }
 

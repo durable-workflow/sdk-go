@@ -58,6 +58,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **A failure that isn't retried waited there until no other local activity was running, also with a fast Server.** If that
     took longer than the time limit, the Server counted a timeout, and a function that had failed with `NonRetryable` ran
     again. Now that failure goes out at once, too.
+  - Outside a group or scope, the worker also asked whether it still had the task before it reported the outcome. If it died
+    while a slow Server answered, the function ran again. Now the outcome goes out at once, and the Server says whether it
+    still counts. Before each attempt, the worker asks as before.
+  - **In a `Parallel` call, no function started before the Server had admitted all of them,** but the time limit of each one
+    ran from its own admission. With a slow Server, a function that had ended in time could run again or count as a timeout.
+    Now each function starts as soon as it's admitted.
 - **An activity no longer fails because its heartbeat gets no answer.** If the Server was away for a few seconds, `RecordActivityHeartbeat`
   returned an error. A function that passed it on failed, also with `MaxAttempts: 1`. The same happened to a local activity in
   a scope or a `Parallel` call. Now the call waits for about a second and returns no error, and the function goes on.
