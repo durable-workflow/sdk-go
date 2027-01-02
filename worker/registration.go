@@ -134,9 +134,10 @@ type Config struct {
 	// envelopes, workflow-task completion commands and query results are
 	// sent as {"codec":"avro-json","value":…} while GET /api/cluster/info
 	// advertises the Server's activity-worker or workflow-worker input
-	// switch. The worker reads discovery for this at most once a minute. A
-	// 422 unsupported_payload_codec is resent once as binary under the same
-	// lease, and that route stays binary until the next discovery read.
+	// switch. The worker reads discovery for this at most once a minute, and
+	// no request waits for it. A 422 unsupported_payload_codec is resent once
+	// as binary under the same lease, and that route stays binary until the
+	// next discovery read.
 	//
 	// Reads: a worker with workflows registers
 	// avro_json_workflow_task_responses_v2 when the Server advertises it in

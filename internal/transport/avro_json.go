@@ -37,9 +37,9 @@ const (
 	AvroJSONActivityArgumentsV2 = "avro_json_activity_arguments_v2"
 )
 
-// AvroJSONDiscoveryTTL is how long the transport trusts the Avro JSON members
+// avroJSONDiscoveryTTL is how long the transport trusts the Avro JSON members
 // it read from GET /api/cluster/info.
-var AvroJSONDiscoveryTTL = time.Minute
+const avroJSONDiscoveryTTL = time.Minute
 
 // defaultPayloadLimit is the Server's default DW_MAX_PAYLOAD_BYTES, used
 // until discovery names one.
@@ -209,7 +209,24 @@ type avroJSONDiscovery struct {
 func (s *avroJSONState) stale() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.read.IsZero() || time.Since(s.read) >= AvroJSONDiscoveryTTL
+	return s.old()
+}
+
+func (s *avroJSONState) old() bool {
+	return s.read.IsZero() || time.Since(s.read) >= avroJSONDiscoveryTTL
+}
+
+// readAgain reports whether the members are known, but old. The next read
+// then counts as begun: no other request starts one, and if this one fails,
+// the next comes a minute later.
+func (s *avroJSONState) readAgain() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.read.IsZero() || !s.old() {
+		return false
+	}
+	s.read = time.Now()
+	return true
 }
 
 // remember stores a discovery read and makes every refused member available
@@ -313,15 +330,29 @@ func (c *HTTP) withAvroJSONResponseToken(method, path string, data []byte) ([]by
 }
 
 // refreshAvroJSONDiscovery reads GET /api/cluster/info when the cached
-// members are missing or older than AvroJSONDiscoveryTTL. A failed read is
-// remembered as advertising nothing until the next read, unless the request
-// context ended.
+// members are missing. Members older than avroJSONDiscoveryTTL are read again
+// beside the request, which doesn't wait for them; if that fails, they still
+// count. A failed first read is remembered as advertising nothing until the
+// next one, unless the request context ended.
 func (c *HTTP) refreshAvroJSONDiscovery(ctx context.Context) {
+	read := func(ctx context.Context) (discovery avroJSONDiscovery, err error) {
+		err = c.Request(ctx, "discover Avro JSON payloads", http.MethodGet, discoveryPath, "", "", nil, &discovery)
+		return discovery, err
+	}
+	if c.avroJSON.readAgain() {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			if discovery, err := read(ctx); err == nil {
+				c.avroJSON.remember(discovery)
+			}
+		}()
+		return
+	}
 	if !c.avroJSON.stale() {
 		return
 	}
-	var discovery avroJSONDiscovery
-	err := c.Request(ctx, "discover Avro JSON payloads", http.MethodGet, discoveryPath, "", "", nil, &discovery)
+	discovery, err := read(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
 			return

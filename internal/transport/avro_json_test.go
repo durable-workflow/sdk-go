@@ -36,6 +36,10 @@ type avroJSONServer struct {
 	// refuse answers a request instead of the default receipt.
 	refuse func(path string, body []byte) (int, string)
 	answer string
+	// hold delays the answer to a discovery read.
+	hold chan struct{}
+	// down answers each discovery read with 503.
+	down bool
 }
 
 func newAvroJSONServer(t *testing.T, members ...string) (*avroJSONServer, *HTTP) {
@@ -50,13 +54,27 @@ func newAvroJSONServer(t *testing.T, members ...string) (*avroJSONServer, *HTTP)
 	return fake, client
 }
 
+// age sets when discovery was last read; zero means never.
+func (s *avroJSONState) age(read time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.read = read
+}
+
 func (s *avroJSONServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	s.mu.Lock()
 	s.requests = append(s.requests, recorded{method: r.Method, path: r.URL.Path, body: body})
-	members, limits, refuse, answer := s.members, s.limits, s.refuse, s.answer
+	members, limits, refuse, answer, hold, down := s.members, s.limits, s.refuse, s.answer, s.hold, s.down
 	s.mu.Unlock()
 	if r.URL.Path == discoveryPath {
+		if hold != nil {
+			<-hold
+		}
+		if down {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
 		capabilities := map[string]any{"command_request_keys": true, "avro_json_other_v1": map[string]any{"supported": true, "version": 2}}
 		for _, member := range members {
 			capabilities[member] = map[string]any{"supported": true, "version": 1}
@@ -318,9 +336,6 @@ func TestAvroJSONNeedsTheOptIn(t *testing.T) {
 }
 
 func TestAvroJSONDiscoveryIsCachedAndRefreshed(t *testing.T) {
-	previous := AvroJSONDiscoveryTTL
-	t.Cleanup(func() { AvroJSONDiscoveryTTL = previous })
-	AvroJSONDiscoveryTTL = time.Hour
 	fake, client := newAvroJSONServer(t, AvroJSONSignalInput)
 	body := map[string]any{"request_id": "r", "input": binaryEnvelope(testBlob(t, avro.Array()))}
 	for range 3 {
@@ -339,17 +354,78 @@ func TestAvroJSONDiscoveryIsCachedAndRefreshed(t *testing.T) {
 	if fake2.discoveryReads() != 0 {
 		t.Fatal("an unkeyed signal read discovery")
 	}
-	// After the TTL the next request reads again and sees the switch off.
-	AvroJSONDiscoveryTTL = 0
+	// Once the members are old, they are read again beside the request, which
+	// goes out with what is known.
+	hold := make(chan struct{})
 	fake.mu.Lock()
-	fake.members = nil
+	fake.members, fake.hold = nil, hold
 	fake.mu.Unlock()
+	client.avroJSON.age(time.Now().Add(-avroJSONDiscoveryTTL))
+	last := func() string {
+		if err := post(t, client, "/api/workflows/w/signal/s", body); err != nil {
+			t.Fatal(err)
+		}
+		sent := fake.sent("/api/workflows/w/signal/s")
+		return codecAt(t, sent[len(sent)-1].body, "input")
+	}
+	before := len(fake.sent("/api/workflows/w/signal/s"))
+	var requests sync.WaitGroup
+	for range 8 {
+		requests.Go(func() {
+			if err := post(t, client, "/api/workflows/w/signal/s", body); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	requests.Wait()
+	for _, request := range fake.sent("/api/workflows/w/signal/s")[before:] {
+		if codec := codecAt(t, request.body, "input"); codec != avrojson.Codec {
+			t.Fatalf("a request beside the read was sent as %s", codec)
+		}
+	}
+	close(hold)
+	for deadline := time.Now().Add(10 * time.Second); last() != "avro"; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the new members never counted")
+		}
+	}
+	if reads := fake.discoveryReads(); reads != 2 {
+		t.Fatalf("discovery read %d times; want twice", reads)
+	}
+}
+
+func TestAvroJSONDiscoveryOutageHoldsUpNoRequest(t *testing.T) {
+	fake, client := newAvroJSONServer(t, AvroJSONSignalInput)
+	body := map[string]any{"request_id": "r", "input": binaryEnvelope(testBlob(t, avro.Array()))}
 	if err := post(t, client, "/api/workflows/w/signal/s", body); err != nil {
 		t.Fatal(err)
 	}
-	sent := fake.sent("/api/workflows/w/signal/s")
-	if fake.discoveryReads() != 2 || codecAt(t, sent[len(sent)-1].body, "input") != "avro" {
-		t.Fatalf("refresh: %d reads, last body %s", fake.discoveryReads(), sent[len(sent)-1].body)
+	fake.mu.Lock()
+	fake.down = true
+	fake.mu.Unlock()
+	client.avroJSON.age(time.Now().Add(-avroJSONDiscoveryTTL))
+	for deadline := time.Now().Add(10 * time.Second); fake.discoveryReads() < 2; time.Sleep(time.Millisecond) {
+		if err := post(t, client, "/api/workflows/w/signal/s", body); err != nil {
+			t.Fatal(err)
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the members were never read again")
+		}
+	}
+	// What is known still counts, and the next read waits for a minute.
+	for range 20 {
+		time.Sleep(5 * time.Millisecond)
+		if err := post(t, client, "/api/workflows/w/signal/s", body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, request := range fake.sent("/api/workflows/w/signal/s") {
+		if codec := codecAt(t, request.body, "input"); codec != avrojson.Codec {
+			t.Fatalf("a request in the outage was sent as %s", codec)
+		}
+	}
+	if reads := fake.discoveryReads(); reads != 2 {
+		t.Fatalf("discovery read %d times; want twice", reads)
 	}
 }
 
@@ -419,9 +495,7 @@ func TestAvroJSONKeepsBinaryOverThePayloadLimit(t *testing.T) {
 	fake.mu.Lock()
 	fake.limits = map[string]any{"max_payload_bytes": 400, "max_workflow_task_completion_bytes": 10000}
 	fake.mu.Unlock()
-	previous := AvroJSONDiscoveryTTL
-	AvroJSONDiscoveryTTL = 0
-	defer func() { AvroJSONDiscoveryTTL = previous }()
+	client.avroJSON.age(time.Time{})
 	mixed := []any{
 		map[string]any{"type": "complete_update", "result": binaryEnvelope(large)},
 		map[string]any{"type": "complete_update", "result": binaryEnvelope(small)},
@@ -484,10 +558,8 @@ func TestAvroJSONRefusalIsResentOnceAsBinary(t *testing.T) {
 				t.Fatalf("after the refusal sent %q", sent)
 			}
 			var discovery json.RawMessage
-			previous := AvroJSONDiscoveryTTL
-			AvroJSONDiscoveryTTL = 0
+			client.avroJSON.age(time.Now().Add(-avroJSONDiscoveryTTL))
 			err = client.Request(t.Context(), "discover", http.MethodGet, discoveryPath, "", "", nil, &discovery)
-			AvroJSONDiscoveryTTL = previous
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -64,6 +64,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **In a `Parallel` call, no function started before the Server had admitted all of them,** but the time limit of each one
     ran from its own admission. With a slow Server, a function that had ended in time could run again or count as a timeout.
     Now each function starts as soon as it's admitted.
+  - With `AvroJSON: true`, a report also waited once a minute until the worker had read again what the Server supports. Now it
+    goes out with what is known, and the worker reads that beside it.
 - **An activity no longer fails because its heartbeat gets no answer.** If the Server was away for a few seconds, `RecordActivityHeartbeat`
   returned an error. A function that passed it on failed, also with `MaxAttempts: 1`. The same happened to a local activity in
   a scope or a `Parallel` call. Now the call waits for about a second and returns no error, and the function goes on.
