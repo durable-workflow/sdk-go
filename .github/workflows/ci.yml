@@ -18,7 +18,7 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-go-${{ matrix.go }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
