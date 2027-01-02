@@ -389,7 +389,7 @@ func runPreparedAttempts(t *testing.T, server *preparedServer, activity func(con
 		activities: map[string]registeredHandler[context.Context]{"fixture.local": bindHandler(RegistrationSite{}, activity)},
 	}
 	claim := newWorkflowClaimFixture(t)
-	ctx, lease, cancel := newWorkflowLease(t.Context(), claim.LeaseExpires)
+	ctx, lease, cancel := newWorkflowLease(t.Context(), claim.LeaseExpires, time.Now())
 	defer cancel()
 	local := &localActivities{registration: r, ctx: ctx, lease: lease, claim: &claim, path: workflowFixturePath}
 	history := workflowHistoryPage{Events: claim.Events}
@@ -429,17 +429,25 @@ func TestShortPreparedLocalActivitiesInARowRenewTheLease(t *testing.T) {
 	}
 }
 
-// Workflow code can still renew the lease after the worker gave the task up.
+// Workflow code can still renew the lease after the worker gave the task up. The
+// Server's clock can be any time away from the worker's.
 func TestALateRenewalDoesNotBringATaskBack(t *testing.T) {
-	ends := time.Now().Add(10 * time.Millisecond)
-	task, lease, cancel := newWorkflowLease(t.Context(), ends)
-	defer cancel()
-	if !lease.extend(ends.Add(10 * time.Millisecond)) {
-		t.Fatal("a renewal in time didn't count")
-	}
-	<-task.Done()
-	if end := lease.end(); lease.extend(time.Now().Add(time.Minute)) || !lease.end().Equal(end) {
-		t.Errorf("the lease went on until %v", lease.end())
+	for _, ahead := range []time.Duration{0, time.Hour, -time.Hour} {
+		began := time.Now()
+		server := began.Add(ahead)
+		ends := server.Add(200 * time.Millisecond)
+		task, lease, cancel := newWorkflowLease(t.Context(), ends, server)
+		defer cancel()
+		if !lease.extend(ends.Add(200 * time.Millisecond)) {
+			t.Fatalf("%s: a renewal in time didn't count", ahead)
+		}
+		<-task.Done()
+		if held := time.Since(began); held < 350*time.Millisecond || held > 5*time.Second {
+			t.Errorf("%s: the worker held the task for %s", ahead, held)
+		}
+		if end := lease.end(); lease.extend(ends.Add(time.Minute)) || !lease.end().Equal(end) {
+			t.Errorf("%s: the lease went on until %v", ahead, lease.end())
+		}
 	}
 }
 

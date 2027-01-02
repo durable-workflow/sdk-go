@@ -137,8 +137,9 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 		headers = append(headers, transport.Header{Name: tracewire.PollHeader, Value: tracewire.PollValue})
 	}
 	var response struct {
-		Task   *workflowClaim `json:"task"`
-		Status string         `json:"poll_status"`
+		Task       *workflowClaim `json:"task"`
+		Status     string         `json:"poll_status"`
+		ServerTime time.Time      `json:"server_time"`
 	}
 	// Each family keeps one poll open. A claimed task frees the poll for
 	// the next free slot while it runs.
@@ -166,7 +167,7 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 		task.workflow = claim
 	}
 	if claim.TaskID == "" || claim.Kind != "workflow" || claim.RunID == "" || claim.Attempt < 1 ||
-		claim.LeaseOwner != r.workerID || claim.LeaseExpires.IsZero() {
+		claim.LeaseOwner != r.workerID || claim.LeaseExpires.IsZero() || response.ServerTime.IsZero() {
 		return true, &transport.Error{Operation: "poll workflow", Endpoint: r.http.Endpoint(), Code: "invalid_workflow_claim"}
 	}
 	if err := r.mayStart(pollContext, taskParent); err != nil {
@@ -186,7 +187,7 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 	defer r.settleStickyClaim(claim)
 
 	// A local activity renews the lease, so the deadline moves with it.
-	taskContext, lease, cancel := newWorkflowLease(taskParent, claim.LeaseExpires)
+	taskContext, lease, cancel := newWorkflowLease(taskParent, claim.LeaseExpires, response.ServerTime)
 	claim.lease = lease
 	defer cancel()
 	taskContext, finishTrace := r.traceClaim(taskContext, claim)

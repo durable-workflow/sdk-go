@@ -45,6 +45,7 @@ type queryClaim struct {
 	QueryArguments json.RawMessage `json:"query_arguments"`
 	Deadline       time.Time       `json:"query_deadline_at"`
 	Lease          time.Time       `json:"lease_expires_at"`
+	ServerTime     time.Time       `json:"server_time"`
 	Namespace      string          `json:"namespace"`
 	Queue          string          `json:"task_queue"`
 	Protected      *protectedQuery `json:"protected_query"`
@@ -112,7 +113,7 @@ func (r *Registration) runOneQuery(pollContext, taskParent context.Context, clai
 	if claimed != nil {
 		claimed.query = task
 	}
-	if task.ID == "" || task.Run == "" || task.Attempt < 1 || task.LeaseOwner != r.workerID || task.Deadline.IsZero() || task.Lease.IsZero() {
+	if task.ID == "" || task.Run == "" || task.Attempt < 1 || task.LeaseOwner != r.workerID || task.Deadline.IsZero() || task.Lease.IsZero() || task.ServerTime.IsZero() {
 		return true, &transport.Error{Operation: "poll query", Endpoint: r.http.Endpoint(), Code: "invalid_query_claim"}
 	}
 	if task.Protected != nil && (!r.protectedQueries || r.payloadCodec.Protector == nil ||
@@ -122,11 +123,9 @@ func (r *Registration) runOneQuery(pollContext, taskParent context.Context, clai
 	if err := r.mayStart(pollContext, taskParent); err != nil {
 		return true, err
 	}
-	deadline := task.Deadline
-	if task.Lease.Before(deadline) {
-		deadline = task.Lease
-	}
-	ctx, cancel := context.WithDeadline(taskParent, deadline)
+	// The Server's clock can be any time away from this machine's.
+	left := min(task.Deadline.Sub(task.ServerTime), task.Lease.Sub(task.ServerTime))
+	ctx, cancel := context.WithTimeout(taskParent, left)
 	defer cancel()
 	if r.metrics != nil && ctx.Err() == nil {
 		taskStart := time.Now()

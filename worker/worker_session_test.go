@@ -328,13 +328,18 @@ func TestSessionViewsTheWorkerDoesNotHold(t *testing.T) {
 	for _, view := range []*claimedWorkerSession{
 		nil, {}, {ID: "s", Status: "expired", LeaseOwner: "owner"}, {ID: "s", Status: "active", LeaseOwner: "other"},
 	} {
-		if held := sessions.begin(view, "owner"); held != nil {
+		if held := sessions.begin(&activityClaim{WorkerSession: view}, "owner"); held != nil {
 			t.Fatalf("held %+v", view)
 		}
 	}
-	held := sessions.begin(&claimedWorkerSession{ID: "s", Status: "active", LeaseOwner: "owner", TTLExpires: "not a time"}, "owner")
+	held := sessions.begin(&activityClaim{WorkerSession: &claimedWorkerSession{ID: "s", Status: "active", LeaseOwner: "owner", TTLExpires: "not a time"}}, "owner")
 	if held == nil || held.lease != 120*time.Second || !held.ttl.IsZero() || sessions.available() != 0 {
 		t.Fatalf("default lease and unknown TTL: %+v", held)
+	}
+	// The TTL is by the Server's clock.
+	behind := &activityClaim{clockAhead: time.Hour, WorkerSession: &claimedWorkerSession{ID: "behind", Status: "active", LeaseOwner: "owner", TTLExpires: time.Now().Add(-30 * time.Minute).Format(time.RFC3339Nano)}}
+	if other := newWorkerSessions(1); other.begin(behind, "owner") == nil || len(other.due(time.Now())) != 0 || other.available() != 0 {
+		t.Error("a session ended early because the Server's clock is behind")
 	}
 	// A session past its TTL is no longer renewed.
 	held.ttl = time.Now().Add(-time.Second)

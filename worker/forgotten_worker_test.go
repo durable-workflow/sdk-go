@@ -127,7 +127,7 @@ func (runtime *forgetfulRuntime) ServeHTTP(w http.ResponseWriter, request *http.
 		if runtime.forgetAt == "history" {
 			token, last = "more", 3
 		}
-		claim, _ := json.Marshal(map[string]any{"task": map[string]any{
+		claim, _ := json.Marshal(map[string]any{"server_time": time.Now(), "task": map[string]any{
 			"task_id": "task-1", "task_kind": "workflow", "workflow_task_attempt": 1, "workflow_type": "order",
 			"workflow_id": "order-1", "run_id": "run-1", "lease_owner": "owner", "lease_expires_at": time.Now().Add(time.Minute).UTC().Format(time.RFC3339Nano),
 			"payload_codec": "avro", "arguments": runtime.arguments, "next_history_page_token": token,

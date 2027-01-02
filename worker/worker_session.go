@@ -102,7 +102,8 @@ func newWorkerSessions(limit int) *workerSessions {
 
 // begin records that an admitted activity runs in its session. The Server
 // renewed the session's lease when it admitted the activity.
-func (sessions *workerSessions) begin(view *claimedWorkerSession, workerID string) *heldWorkerSession {
+func (sessions *workerSessions) begin(claim *activityClaim, workerID string) *heldWorkerSession {
+	view := claim.WorkerSession
 	if sessions == nil || view == nil || view.ID == "" || view.Status != "active" || view.LeaseOwner != workerID {
 		return nil
 	}
@@ -118,7 +119,7 @@ func (sessions *workerSessions) begin(view *claimedWorkerSession, workerID strin
 		sessions.held[view.ID] = held
 	}
 	ttl, _ := time.Parse(time.RFC3339Nano, view.TTLExpires)
-	held.lease, held.renewed, held.ttl = lease, time.Now(), ttl
+	held.lease, held.renewed, held.ttl = lease, time.Now(), claim.local(ttl)
 	held.running++
 	return held
 }
@@ -232,7 +233,7 @@ func CloseWorkerSession(ctx context.Context) error {
 // closes the session when an activity asked for it and no other activity
 // runs in it. Later calls do nothing.
 func (r *Registration) beginSessionActivity(ctx context.Context, claim *activityClaim) (context.Context, func()) {
-	held := r.sessions.begin(claim.WorkerSession, r.workerID)
+	held := r.sessions.begin(claim, r.workerID)
 	if held == nil {
 		return ctx, func() {}
 	}

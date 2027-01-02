@@ -87,8 +87,9 @@ func (r *Registration) runOneUpdateValidation(pollContext, taskParent context.Co
 		RegistrationToken string `json:"registration_token,omitempty"`
 	}{WorkerID: r.workerID, TaskQueue: r.taskQueue, TimeoutSeconds: r.pollTimeoutSeconds(), PollRequestID: r.validationPollRequest.current(), RegistrationToken: r.token}
 	var response struct {
-		Task   *updateValidationClaim `json:"task"`
-		Status string                 `json:"poll_status"`
+		Task       *updateValidationClaim `json:"task"`
+		Status     string                 `json:"poll_status"`
+		ServerTime time.Time              `json:"server_time"`
 	}
 	start := time.Now()
 	poll, answered := r.pollRequest(pollContext)
@@ -112,7 +113,13 @@ func (r *Registration) runOneUpdateValidation(pollContext, taskParent context.Co
 	if err := r.mayStart(pollContext, taskParent); err != nil {
 		return true, err
 	}
-	ctx, cancel := context.WithDeadline(taskParent, task.Lease)
+	// The Server's clock can be any time away from this machine's. 3.85.0
+	// doesn't name its time here. It refuses a verdict that comes too late.
+	left := time.Minute
+	if !response.ServerTime.IsZero() {
+		left = task.Lease.Sub(response.ServerTime)
+	}
+	ctx, cancel := context.WithTimeout(taskParent, left)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return true, err

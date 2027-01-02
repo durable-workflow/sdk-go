@@ -155,16 +155,21 @@ type workflowLease struct {
 	task context.Context
 	mu   sync.Mutex
 	// timer ends the task when the lease expires.
-	timer   *time.Timer
-	expires time.Time
+	timer *time.Timer
+	// until is the lease's end by this machine's clock, server by the
+	// Server's. The two clocks can differ by any amount.
+	until, server time.Time
 }
 
 var errWorkflowLeaseExpired = errors.New("workflow task lease expired")
 
-func newWorkflowLease(parent context.Context, expires time.Time) (context.Context, *workflowLease, context.CancelFunc) {
+// newWorkflowLease starts the lease that ends at expires and arrived just now in
+// an answer from serverTime, both by the Server's clock.
+func newWorkflowLease(parent context.Context, expires, serverTime time.Time) (context.Context, *workflowLease, context.CancelFunc) {
 	ctx, cancel := context.WithCancelCause(parent)
-	lease := &workflowLease{task: ctx, expires: expires}
-	lease.timer = time.AfterFunc(time.Until(expires), func() {
+	left := expires.Sub(serverTime)
+	lease := &workflowLease{task: ctx, until: time.Now().Add(left), server: expires}
+	lease.timer = time.AfterFunc(left, func() {
 		lease.mu.Lock()
 		defer lease.mu.Unlock()
 		cancel(errWorkflowLeaseExpired)
@@ -177,21 +182,24 @@ func newWorkflowLease(parent context.Context, expires time.Time) (context.Contex
 
 // extend reports whether the worker still has the task. Workflow code that goes
 // on after the worker gave the task up can't get it back with a late renewal.
+// expires is by the Server's clock.
 func (lease *workflowLease) extend(expires time.Time) bool {
 	lease.mu.Lock()
 	defer lease.mu.Unlock()
 	if lease.task.Err() != nil {
 		return false
 	}
-	lease.expires = expires
-	lease.timer.Reset(time.Until(expires))
+	// The answer to a renewal doesn't name the Server's time.
+	lease.until, lease.server = lease.until.Add(expires.Sub(lease.server)), expires
+	lease.timer.Reset(time.Until(lease.until))
 	return true
 }
 
+// end is when the lease expires, by this machine's clock.
 func (lease *workflowLease) end() time.Time {
 	lease.mu.Lock()
 	defer lease.mu.Unlock()
-	return lease.expires
+	return lease.until
 }
 
 // localActivities runs the local activities of one claimed workflow task.
@@ -251,7 +259,7 @@ func (local *localActivities) renew(ctx context.Context) error {
 	if !local.lease.extend(response.LeaseExpires) {
 		return errLocalClaimLost
 	}
-	if !time.Now().Before(response.LeaseExpires) {
+	if !time.Now().Before(local.lease.end()) {
 		// The worker stood still after the answer. Another one may have the task by now.
 		return errors.Join(errLocalClaimLost, errWorkflowLeaseExpired)
 	}
