@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -82,6 +83,9 @@ const (
 	attemptRunning preparedAttemptState = iota
 	// attemptReturned: the callback returned and its outcome waits.
 	attemptReturned
+	// attemptReporting: its outcome or its stop is on the way to the Server,
+	// and that request's answer decides.
+	attemptReporting
 	// attemptStopping: a cancellation fenced the attempt, and the worker
 	// waits for the callback to return before it acknowledges the stop.
 	attemptStopping
@@ -283,9 +287,9 @@ func (r *Registration) prepareAttempt(ctx context.Context, path string, claim *w
 }
 
 // runLocalAttempts admits the calls' next attempts, runs their callbacks
-// together, and records their outcomes. A completion is recorded at once.
-// A failure or timeout waits until no sibling runs, because Native releases
-// the claim when it schedules a retry.
+// together, and records their outcomes. A final outcome is recorded at once.
+// Any other waits until no sibling runs, because Native releases the claim
+// when it schedules a retry.
 func (r *Registration) runLocalAttempts(ctx context.Context, path string, claim *workflowClaim, history workflowHistoryPage,
 	calls []preparedCall, local *localActivities,
 ) (workflowHistoryPage, error) {
@@ -325,8 +329,11 @@ func (r *Registration) runLocalAttempts(ctx context.Context, path string, claim 
 	for _, attempt := range attempts {
 		r.startPreparedCallback(ctx, claim, attempt, signals, returns)
 	}
+	asks, stop := context.WithCancel(ctx)
+	defer stop()
 	supervisor := preparedSupervisor{
 		r: r, ctx: ctx, claim: claim, local: local, attempts: attempts,
+		asks: asks, signals: signals, answers: make(chan func()),
 	}
 	renewal := time.NewTicker(localLeaseRenewal)
 	defer renewal.Stop()
@@ -338,13 +345,15 @@ func (r *Registration) runLocalAttempts(ctx context.Context, path string, claim 
 			supervisor.observe(signal.attempt, signal.reply, signal.err)
 		case <-renewal.C:
 			supervisor.control()
+		case answered := <-supervisor.answers:
+			answered()
 		case <-ctx.Done():
 			return workflowHistoryPage{}, errLocalClaimLost
 		}
 		if supervisor.err == nil {
 			supervisor.flush()
 		}
-		if supervisor.err != nil {
+		if supervisor.err != nil && !supervisor.reporting() {
 			return workflowHistoryPage{}, supervisor.err
 		}
 	}
@@ -459,6 +468,13 @@ type preparedSupervisor struct {
 	claim    *workflowClaim
 	local    *localActivities
 	attempts []*preparedAttempt
+	// asking are the attempts that a renewal still has to go through. The first
+	// one's request is under way.
+	asking  []*preparedAttempt
+	asks    context.Context
+	signals chan<- preparedSignal
+	// answers are what the supervisor does with the answers of requests.
+	answers chan func()
 	// runCancelled records that the run's cancellation fenced an attempt.
 	runCancelled bool
 	err          error
@@ -473,33 +489,73 @@ func (s *preparedSupervisor) done() bool {
 	return true
 }
 
-// control renews the claim through each attempt that is still open.
+// beside runs a request beside the callbacks and the other requests, because an
+// answer can take longer than the time that an attempt has left. The supervisor
+// then does what request returns.
+func (s *preparedSupervisor) beside(request func() func()) {
+	go func() {
+		answered := request()
+		select {
+		case s.answers <- answered:
+		case <-s.asks.Done():
+		}
+	}()
+}
+
+// control renews the claim through each attempt that is still open, with one
+// request at a time.
 func (s *preparedSupervisor) control() {
-	for _, attempt := range s.attempts {
-		if attempt.state == attemptSettled || s.err != nil {
-			continue
-		}
-		if progress := attempt.missedHeartbeat(); progress != nil {
-			if reply, err := attempt.beats.send(s.ctx, *progress); !s.r.unanswered(err) {
-				attempt.beats.missed.CompareAndSwap(progress, nil)
-				s.observe(attempt, reply, err)
-				if attempt.state != attemptRunning || s.err != nil {
-					continue
-				}
-			}
-		}
-		reply, err := s.controlAttempt(attempt)
-		s.observe(attempt, reply, err)
+	if len(s.asking) == 0 {
+		s.asking = s.attempts
+		s.ask()
 	}
 }
 
-func (s *preparedSupervisor) controlAttempt(attempt *preparedAttempt) (preparedControl, error) {
+// ask sends the renewal's next request.
+func (s *preparedSupervisor) ask() {
+	for len(s.asking) > 0 && (s.asking[0].state == attemptSettled || s.asking[0].state == attemptReporting) {
+		s.asking = s.asking[1:]
+	}
+	if len(s.asking) == 0 || s.err != nil {
+		return
+	}
+	attempt := s.asking[0]
+	progress := attempt.missedHeartbeat()
+	s.beside(func() func() {
+		reply, err := s.renew(attempt, progress)
+		return func() {
+			s.asking = s.asking[1:]
+			s.observe(attempt, reply, err)
+			s.ask()
+		}
+	})
+}
+
+// renew renews the claim through attempt, and first repeats its heartbeat that
+// got no answer, if any.
+func (s *preparedSupervisor) renew(attempt *preparedAttempt, progress *ActivityProgress) (preparedControl, error) {
+	if progress != nil {
+		if reply, err := attempt.beats.send(s.asks, *progress); !s.r.unanswered(err) {
+			attempt.beats.missed.CompareAndSwap(progress, nil)
+			if err != nil || !reply.Active {
+				return reply, err
+			}
+			select {
+			case s.signals <- preparedSignal{attempt: attempt, reply: reply}:
+			case <-s.asks.Done():
+			}
+		}
+	}
+	return s.controlAttempt(s.asks, attempt)
+}
+
+func (s *preparedSupervisor) controlAttempt(ctx context.Context, attempt *preparedAttempt) (preparedControl, error) {
 	body := struct {
 		workflowFence
 		Renew bool `json:"renew_lease"`
 	}{s.claim.workflowFence, true}
 	var reply preparedControl
-	err := s.r.http.Request(s.ctx, "control local activity", http.MethodPost, attempt.route+"/control",
+	err := s.r.http.Request(ctx, "control local activity", http.MethodPost, attempt.route+"/control",
 		protocolHeader, protocolVersion, body, &reply)
 	return reply, err
 }
@@ -525,6 +581,9 @@ func (s *preparedSupervisor) observe(attempt *preparedAttempt, reply preparedCon
 			s.claim.LeaseExpires = reply.WorkflowLease
 		}
 		return
+	}
+	if attempt.state == attemptReporting {
+		return // The report's own answer says the same.
 	}
 	switch {
 	case reply.Fenced && reply.Scope != nil && reply.Scope.RequestID != "":
@@ -556,7 +615,7 @@ func (s *preparedSupervisor) observe(attempt *preparedAttempt, reply preparedCon
 	case reply.Reason == attemptAlreadyEnded:
 		s.endedByTheServer(attempt)
 	default:
-		s.err = errors.Join(errLocalClaimLost, fmt.Errorf("local activity attempt stopped: %s", reply.Reason))
+		s.fail(errors.Join(errLocalClaimLost, fmt.Errorf("local activity attempt stopped: %s", reply.Reason)))
 	}
 }
 
@@ -594,110 +653,129 @@ func (s *preparedSupervisor) returned(returned preparedReturn) {
 
 // acknowledge records that a fenced callback returned.
 func (s *preparedSupervisor) acknowledge(attempt *preparedAttempt) {
+	attempt.state = attemptReporting
 	body := struct {
 		workflowFence
 		RequestID string `json:"request_id"`
 	}{s.claim.workflowFence, attempt.stopRequest}
-	var receipt struct {
-		Acknowledged bool `json:"acknowledged"`
-	}
-	err := s.r.http.Request(s.ctx, "acknowledge local activity cancellation", http.MethodPost, attempt.route+"/acknowledge-cancellation",
-		protocolHeader, protocolVersion, body, &receipt)
-	if err == nil && !receipt.Acknowledged {
-		err = errors.New("local activity cancellation acknowledgement does not match the request")
-	}
-	if err != nil {
+	s.beside(func() func() {
+		var receipt struct {
+			Acknowledged bool `json:"acknowledged"`
+		}
+		err := s.r.http.Request(s.ctx, "acknowledge local activity cancellation", http.MethodPost, attempt.route+"/acknowledge-cancellation",
+			protocolHeader, protocolVersion, body, &receipt)
+		if err == nil && !receipt.Acknowledged {
+			err = errors.New("local activity cancellation acknowledgement does not match the request")
+		}
+		return func() {
+			attempt.state = attemptSettled
+			s.fail(err)
+		}
+	})
+}
+
+// fail keeps the first error.
+func (s *preparedSupervisor) fail(err error) {
+	if s.err == nil {
 		s.err = err
-		return
 	}
-	attempt.state = attemptSettled
 }
 
-// flush records the outcomes that are ready: completions at once, and
-// failures and timeouts once no attempt runs. Non-retryable failures go
-// before the outcomes that may schedule a retry, because a retry releases
-// the claim and an outcome left unrecorded is later recovered as an
-// interrupted attempt and retried.
+// flush records the outcomes that are ready: a final one at once and beside
+// the others, because its time limit still runs. One that may schedule a retry
+// waits until every other attempt is settled, and then they go one by one: a
+// retry releases the claim, and an outcome left unrecorded is later recovered
+// as an interrupted attempt and retried.
 func (s *preparedSupervisor) flush() {
-	running := false
+	var last *preparedAttempt
+	open := false
 	for _, attempt := range s.attempts {
-		running = running || attempt.state == attemptRunning || attempt.state == attemptStopping
-	}
-	for rank := range 3 {
-		if rank > 0 && running {
-			return
-		}
-		for _, attempt := range s.attempts {
-			if s.err != nil {
-				return
-			}
-			if attempt.state != attemptReturned || outcomeRank(attempt.report) != rank {
-				continue
-			}
+		switch {
+		case attempt.state == attemptSettled:
+		case attempt.state != attemptReturned:
+			open = true
+		case attempt.final():
 			s.recordOutcome(attempt)
+			open = true
+		case last == nil:
+			last = attempt
 		}
+	}
+	if last != nil && !open {
+		s.recordOutcome(last)
 	}
 }
 
-// outcomeRank orders outcome reports for flush: completions, then
-// non-retryable failures, then outcomes that may schedule a retry.
-func outcomeRank(report map[string]any) int {
-	switch {
-	case report["outcome"] == "completed":
-		return 0
-	case report["outcome"] == "failed" && report["non_retryable"] == true:
-		return 1
-	default:
-		return 2
+// reporting reports whether a request with an outcome or a stop is under way.
+func (s *preparedSupervisor) reporting() bool {
+	return slices.ContainsFunc(s.attempts, func(attempt *preparedAttempt) bool { return attempt.state == attemptReporting })
+}
+
+// final reports whether the attempt's outcome schedules no retry.
+func (attempt *preparedAttempt) final() bool {
+	if attempt.report["outcome"] != "failed" {
+		return attempt.report["outcome"] == "completed"
 	}
+	policy := attempt.call.descriptor.RetryPolicy
+	kind, _ := attempt.report["exception_type"].(string)
+	return attempt.report["non_retryable"] == true || policy == nil || attempt.receipt.AttemptNumber >= policy.MaxAttempts ||
+		slices.Contains(policy.NonRetryableErrorTypes, kind)
 }
 
 func (s *preparedSupervisor) recordOutcome(attempt *preparedAttempt) {
+	attempt.state = attemptReporting
 	body := struct {
 		workflowFence
 		Report map[string]any `json:"report"`
 	}{s.claim.workflowFence, attempt.report}
-	var receipt preparedOutcome
-	err := s.r.deliverReport(s.ctx, "record local activity outcome", (&claimedTask{workflow: s.claim}).attrs(), func(ctx context.Context, _ bool) error {
-		return s.r.http.Request(ctx, "record local activity outcome", http.MethodPost, attempt.route+"/outcome",
-			protocolHeader, protocolVersion, body, &receipt)
-	})
-	var refusal *transport.Error
-	if errors.As(err, &refusal) && (refusal.Code == "cancellation_requested" || strings.HasPrefix(refusal.Code, "cancellation_scope_")) {
-		// A cancellation fenced the attempt first. Its control answer
-		// names the request whose stop the worker acknowledges.
-		reply, err := s.controlAttempt(attempt)
-		s.observe(attempt, reply, err)
-		if attempt.state == attemptReturned && s.err == nil {
-			s.err = errors.Join(errLocalClaimLost, refusal)
+	attrs := (&claimedTask{workflow: s.claim}).attrs()
+	s.beside(func() func() {
+		var receipt preparedOutcome
+		err := s.r.deliverReport(s.ctx, "record local activity outcome", attrs, func(ctx context.Context, _ bool) error {
+			return s.r.http.Request(ctx, "record local activity outcome", http.MethodPost, attempt.route+"/outcome",
+				protocolHeader, protocolVersion, body, &receipt)
+		})
+		var refusal *transport.Error
+		if errors.As(err, &refusal) && (refusal.Code == "cancellation_requested" || strings.HasPrefix(refusal.Code, "cancellation_scope_")) {
+			// A cancellation fenced the attempt first. Its control answer
+			// names the request whose stop the worker acknowledges.
+			reply, err := s.controlAttempt(s.ctx, attempt)
+			return func() {
+				attempt.state = attemptReturned
+				s.observe(attempt, reply, err)
+				if attempt.state == attemptReturned {
+					s.fail(errors.Join(errLocalClaimLost, refusal))
+				}
+			}
 		}
-		return
-	}
-	if errors.As(err, &refusal) && refusal.StatusCode == http.StatusRequestEntityTooLarge && attempt.report["outcome"] == "completed" {
-		// flush records the failure in its turn. The Server takes no
-		// reference here, so storage wouldn't help.
+		return func() { s.recorded(attempt, receipt, err) }
+	})
+}
+
+// recorded applies the answer to an outcome.
+func (s *preparedSupervisor) recorded(attempt *preparedAttempt, receipt preparedOutcome, err error) {
+	attempt.state = attemptReturned
+	var refusal *transport.Error
+	switch {
+	case errors.As(err, &refusal) && refusal.StatusCode == http.StatusRequestEntityTooLarge && attempt.report["outcome"] == "completed":
+		// flush records the failure. The Server takes no reference here, so
+		// storage wouldn't help.
 		size := len(attempt.report["result"].(avroEnvelope).Blob)
 		attempt.report = localReport(s.r.logger, nil, activityResultTooLarge(&workflowPayloadTooLarge{
 			part: "the activity's result", bytes: size, limit: s.r.payloadLimits.payload(),
 		}), s.r.payloadCodec.DecodeOptions)
-		return
-	}
-	if errors.As(err, &refusal) && refusal.Code == attemptAlreadyEnded {
+	case errors.As(err, &refusal) && refusal.Code == attemptAlreadyEnded:
 		s.endedByTheServer(attempt)
-		return
-	}
-	if err != nil {
+	case err != nil:
 		// The outcome may be recorded. The next claim recovers the attempt.
-		s.err = errors.Join(errLocalClaimLost, err)
-		return
-	}
-	if !receipt.Recorded {
-		s.err = errors.Join(errLocalClaimLost, fmt.Errorf("local activity outcome was not recorded: %s", receipt.Reason))
-		return
-	}
-	attempt.state = attemptSettled
-	if receipt.Released {
-		s.err = errPreparedReleased
+		s.fail(errors.Join(errLocalClaimLost, err))
+	case !receipt.Recorded:
+		s.fail(errors.Join(errLocalClaimLost, fmt.Errorf("local activity outcome was not recorded: %s", receipt.Reason)))
+	default:
+		attempt.state = attemptSettled
+		if receipt.Released {
+			s.fail(errPreparedReleased)
+		}
 	}
 }
 

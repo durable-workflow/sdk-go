@@ -49,6 +49,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   attempt then ran on both workers.** In a scope or a `Parallel` call, its finished result was lost, and with `MaxAttempts: 1`
   it counted as failed. That could happen with a `ShutdownTimeout` of about 20 seconds or more. Now the heartbeats go on until
   the last task has ended, and report no free slots.
+- **A local activity that ends in time no longer runs again.** While a local activity ran, the worker waited for the answer to
+  each renewal of its task's lease, and didn't notice that the function had returned or that its time limit had passed. With a
+  slow Server, a result within the limit could count as a timeout, and the function ran again. The reverse happened, too: a
+  result after the limit counted. Now the time at which the function returned decides, and its context ends at the limit.
+  - In a `Parallel` call or a scope, a result waited for the answers to other requests as well, until the Server's own limit
+    had passed. Now it goes out as soon as the function has returned.
+  - **A failure that isn't retried waited there until no other local activity was running, also with a fast Server.** If that
+    took longer than the time limit, the Server counted a timeout, and a function that had failed with `NonRetryable` ran
+    again. Now that failure goes out at once, too.
 - **An activity no longer fails because its heartbeat gets no answer.** If the Server was away for a few seconds, `RecordActivityHeartbeat`
   returned an error. A function that passed it on failed, also with `MaxAttempts: 1`. The same happened to a local activity in
   a scope or a `Parallel` call. Now the call waits for about a second and returns no error, and the function goes on.
