@@ -24,15 +24,22 @@ import (
 const workflowFixturePath = "/api/worker/workflow-tasks/task-1"
 
 func TestRunOneWorkflowReadsLiteralNativeClaimWithNoArguments(t *testing.T) {
+	// The Server's clock can be further away than a lease is long.
+	for _, ahead := range []time.Duration{0, 90 * time.Second, -90 * time.Second} {
+		testLiteralNativeClaim(t, time.Now().Add(ahead))
+	}
+}
+
+func testLiteralNativeClaim(t *testing.T, serverTime time.Time) {
+	t.Helper()
 	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
-	leaseExpiry := time.Now().Add(time.Minute).Format(time.RFC3339Nano)
 	var completions atomic.Int32
 	worker := newWorkflowTaskHTTPWorker(t, func(ctx workflow.Context, _ durableworkflow.Unit) (string, error) {
 		return ctx.Now().Format(time.RFC3339Nano), nil
 	}, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case workflowTaskPath + "/poll":
-			_, _ = fmt.Fprintf(w, `{"poll_status":"leased","task":{
+			_, _ = fmt.Fprintf(w, `{"poll_status":"leased","server_time":%q,"task":{
 				"task_id":"task-1","task_kind":"workflow","run_id":"run-1","workflow_type":"fixture.workflow",
 				"lease_owner":"owner","workflow_task_attempt":2,"lease_expires_at":%q,
 				"payload_codec":"avro","arguments":{"codec":"avro","blob":"wwHioz3/VYAiNwwA"},
@@ -40,7 +47,7 @@ func TestRunOneWorkflowReadsLiteralNativeClaimWithNoArguments(t *testing.T) {
 					{"sequence":1,"event_type":"StartAccepted"},{"sequence":2,"event_type":"WorkflowStarted"}
 				],"next_history_page_token":null,
 				"replay_clock":{"schema":"durable-workflow.worker-replay-clock/v1","source":"run_started_at",
-				"workflow_run_id":"run-1","started_at":"2026-12-02T12:00:00Z"}}}`, leaseExpiry)
+				"workflow_run_id":"run-1","started_at":"2026-12-02T12:00:00Z"}}}`, serverTime.Format(time.RFC3339Nano), serverTime.Add(time.Minute).Format(time.RFC3339Nano))
 		case workflowFixturePath + "/complete":
 			completions.Add(1)
 			checkWorkflowCompletionFixture(t, r.Body, workflowFence{LeaseOwner: "owner", Attempt: 2}, start)
@@ -619,8 +626,9 @@ func newWorkflowClaimFixture(t *testing.T) workflowClaim {
 
 func writeWorkflowClaimFixture(w http.ResponseWriter, claim workflowClaim) {
 	_ = json.NewEncoder(w).Encode(struct {
-		Task workflowClaim `json:"task"`
-	}{Task: claim})
+		Task       workflowClaim `json:"task"`
+		ServerTime time.Time     `json:"server_time"`
+	}{claim, time.Now()})
 }
 
 func newWorkflowTaskHTTPWorker[Out any](t *testing.T, callback func(workflow.Context, durableworkflow.Unit) (Out, error), serve http.HandlerFunc) *Registration {

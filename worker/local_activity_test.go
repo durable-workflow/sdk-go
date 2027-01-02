@@ -392,7 +392,7 @@ func TestALateRenewalDoesNotDecideWhetherALocalActivityEndedInTime(t *testing.T)
 				t.Parallel()
 				var runs atomic.Int32
 				server := &localServer{}
-				server, err := runLocalWorkflow(t, server, func(ctx workflow.Context) (string, error) {
+				_, err := runLocalWorkflow(t, server, func(ctx workflow.Context) (string, error) {
 					_, err := workflow.CallLocalActivityWithOptions(ctx, localRef, localInput{}, workflow.LocalActivityOptions{
 						StartToCloseTimeout: time.Second, RetryPolicy: &workflow.ActivityRetryPolicy{MaxAttempts: 2},
 					})

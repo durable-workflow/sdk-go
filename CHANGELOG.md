@@ -64,6 +64,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **In a `Parallel` call, no function started before the Server had admitted all of them,** but the time limit of each one
     ran from its own admission. With a slow Server, a function that had ended in time could run again or count as a timeout.
     Now each function starts as soon as it's admitted.
+  - With `AvroJSON: true`, a report also waited once a minute until the worker had read again what the Server supports. Now it
+    goes out with what is known, and the worker reads that beside it.
+- **Many short local activities in a cancellation scope no longer fail the run.** If each one took less than a second, nothing
+  renewed the lease of the workflow task between them. After 60 seconds (`DW_WORKFLOW_TASK_TIMEOUT`), the Server took the task
+  back. The local activity that was running then counted as lost, and without another attempt it failed. Now the worker renews
+  the lease between them, at most once a second, as it does outside a scope.
+- **A workflow task whose lease has ended stays given up.** Workflow code could still be renewing the lease at that moment. Two
+  parts of the worker then used the lease's end at the same time, and a late answer could move it.
+- **A worker's clock can be any time away from the Server's.** If it was ahead by more than the lease of a workflow task, 60
+  seconds by default, every task counted as over when it arrived, and no run of that worker went on. If it was behind, the
+  worker held a task for longer than it had it. The same went for queries and the validation of updates, and a worker session
+  could end early. Now the worker takes how long the lease lasts from the Server's times and counts that itself. Activities
+  already worked this way.
+  - A cancelled activity's stop, too, is confirmed again for the whole cleanup time if the Server is away. With a clock ahead of
+    the Server's, that could end after 5 seconds, and the run waited longer before it cleaned up.
 - **An activity no longer fails because its heartbeat gets no answer.** If the Server was away for a few seconds, `RecordActivityHeartbeat`
   returned an error. A function that passed it on failed, also with `MaxAttempts: 1`. The same happened to a local activity in
   a scope or a `Parallel` call. Now the call waits for about a second and returns no error, and the function goes on.

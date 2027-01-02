@@ -41,12 +41,13 @@ func (claim *activityClaim) fence() activityFence {
 type activityStop struct {
 	cause     error
 	requestID string
-	// cleanupEnds is when the Server stops waiting for the acknowledgement.
+	// cleanupEnds is when the Server stops waiting for the acknowledgement, on
+	// this machine's clock.
 	cleanupEnds time.Time
 }
 
 // stopAcknowledgementGrace is how long an acknowledgement is repeated at least,
-// also when this worker's clock is ahead of the Server's.
+// also when the cleanup time is nearly over.
 const stopAcknowledgementGrace = 5 * time.Second
 
 type activityStatus struct {
@@ -95,7 +96,7 @@ func (r *Registration) observeActivityOnce(ctx context.Context, claim *activityC
 			receipt.CancellationEvent != "" && receipt.CallbackState == "unknown" {
 			stop.requestID = receipt.RequestID
 			if ends, err := time.Parse(time.RFC3339Nano, receipt.CleanupDeadline); err == nil {
-				stop.cleanupEnds = ends
+				stop.cleanupEnds = claim.local(ends)
 			}
 		}
 		return stop

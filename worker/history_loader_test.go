@@ -104,10 +104,12 @@ func TestQueriesAndValidationsReadTheirHistoryByPages(t *testing.T) {
 				if test.after != 0 {
 					observation.StickyMode, observation.HistoryAfter, observation.HistoryLast = stickyHitExpected, test.after, &last
 				}
-				lease := time.Now().Add(time.Minute)
+				// The Server's clock is further behind than a lease is long.
+				serverTime := time.Now().Add(-time.Hour)
+				lease := serverTime.Add(time.Minute)
 				path, attempt := queryTaskPath, "query_task_attempt"
 				var claim any = queryClaim{queryFence: queryFence{LeaseOwner: "worker", Attempt: 2}, workflowObservation: observation,
-					ID: "task-1", Name: count.Name(), QueryArguments: base.Arguments, Lease: lease, Deadline: lease}
+					ID: "task-1", Name: count.Name(), QueryArguments: base.Arguments, Lease: lease, Deadline: lease, ServerTime: serverTime}
 				if kind == "validation" {
 					path, attempt = updateValidationPath, "update_validation_attempt"
 					claim = updateValidationClaim{updateValidationFence: updateValidationFence{LeaseOwner: "worker", Attempt: 2}, workflowObservation: observation,
@@ -118,7 +120,7 @@ func TestQueriesAndValidationsReadTheirHistoryByPages(t *testing.T) {
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					action := strings.TrimPrefix(r.URL.Path, path)
 					if action == "/poll" {
-						_ = json.NewEncoder(w).Encode(map[string]any{"task": claim})
+						_ = json.NewEncoder(w).Encode(map[string]any{"task": claim, "server_time": serverTime})
 						return
 					}
 					var body map[string]any

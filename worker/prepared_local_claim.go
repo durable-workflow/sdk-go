@@ -294,6 +294,14 @@ func (r *Registration) prepareAttempt(ctx context.Context, path string, claim *w
 func (r *Registration) runLocalAttempts(ctx context.Context, path string, claim *workflowClaim, history workflowHistoryPage,
 	calls []preparedCall, local *localActivities,
 ) (workflowHistoryPage, error) {
+	// The renewals below begin anew with each call, so many short attempts in
+	// a row would outlast the lease.
+	if err := local.renewIfDue(); err != nil {
+		return workflowHistoryPage{}, err
+	}
+	if local.request != nil {
+		return workflowHistoryPage{}, errLocalCancelled
+	}
 	asks, stop := context.WithCancel(ctx)
 	defer stop()
 	signals, returns := make(chan preparedSignal, 4*len(calls)), make(chan preparedReturn, len(calls))
@@ -612,7 +620,6 @@ func (s *preparedSupervisor) observe(attempt *preparedAttempt, reply preparedCon
 	if reply.Active {
 		if !reply.WorkflowLease.IsZero() {
 			s.local.lease.extend(reply.WorkflowLease)
-			s.claim.LeaseExpires = reply.WorkflowLease
 		}
 		return
 	}

@@ -110,12 +110,19 @@ func TestActivityGoesOnWithoutAnAnswerToItsHeartbeat(t *testing.T) {
 					t.Errorf("%d: the heartbeat %q returned %v", status, message, err)
 				}
 			}
-			for began := time.Now(); time.Since(began) < 3*time.Second; time.Sleep(10 * time.Millisecond) {
-				if recorded, _ := seen(); len(recorded) != 0 {
-					break
+			wait := func(beats int) {
+				for began := time.Now(); time.Since(began) < 3*time.Second; time.Sleep(10 * time.Millisecond) {
+					if recorded, _ := seen(); len(recorded) >= beats {
+						break
+					}
 				}
 			}
-			return beat(ctx, "fourth")
+			wait(1)
+			err := beat(ctx, "fourth")
+			// It doesn't wait either if the worker hasn't read the answer to
+			// the third yet.
+			wait(2)
+			return err
 		})
 		if recorded, reports := seen(); !slices.Equal(recorded, []string{"third", "fourth"}) || !slices.Equal(reports, []string{"complete"}) {
 			t.Errorf("%d: recorded %q, reports %q", status, recorded, reports)

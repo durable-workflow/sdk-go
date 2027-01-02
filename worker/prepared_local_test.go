@@ -250,6 +250,8 @@ type preparedServer struct {
 	admission       time.Duration
 	refused         string
 	lost, cancelled bool
+	// again runs the calls this many more times.
+	again int
 }
 
 func (server *preparedServer) ServeHTTP(w http.ResponseWriter, request *http.Request) {
@@ -387,12 +389,16 @@ func runPreparedAttempts(t *testing.T, server *preparedServer, activity func(con
 		activities: map[string]registeredHandler[context.Context]{"fixture.local": bindHandler(RegistrationSite{}, activity)},
 	}
 	claim := newWorkflowClaimFixture(t)
-	ctx, lease, cancel := newWorkflowLease(t.Context(), claim.LeaseExpires)
+	ctx, lease, cancel := newWorkflowLease(t.Context(), claim.LeaseExpires, time.Now())
 	defer cancel()
 	local := &localActivities{registration: r, ctx: ctx, lease: lease, claim: &claim, path: workflowFixturePath}
 	history := workflowHistoryPage{Events: claim.Events}
-	_, err = r.runPrepared(ctx, workflowFixturePath, &claim, history, &preparedIntent{calls: calls}, local)
-	return err
+	for range 1 + server.again {
+		if _, err := r.runPrepared(ctx, workflowFixturePath, &claim, history, &preparedIntent{calls: calls}, local); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func preparedTestCall(t *testing.T, sequence int, order, policy string) preparedCall {
@@ -406,6 +412,43 @@ func preparedTestCall(t *testing.T, sequence int, order, policy string) prepared
 func retried(call preparedCall) preparedCall {
 	call.descriptor.RetryPolicy = &workflowcontext.ActivityRetryPolicy{MaxAttempts: 2}
 	return call
+}
+
+// Each local activity is shorter than the time between two renewals. Together
+// they can take longer than the lease.
+func TestShortPreparedLocalActivitiesInARowRenewTheLease(t *testing.T) {
+	server := &preparedServer{again: 30}
+	if err := runPreparedAttempts(t, server, func(context.Context, localInput) (string, error) {
+		time.Sleep(5 * time.Millisecond)
+		return "ok", nil
+	}, preparedTestCall(t, 1, "ok", "")); err != nil {
+		t.Fatal(err)
+	}
+	if renewals := server.calls("/heartbeat"); renewals < 5 || renewals > 20 {
+		t.Errorf("%d renewals in 31 local activities", renewals)
+	}
+}
+
+// Workflow code can still renew the lease after the worker gave the task up. The
+// Server's clock can be any time away from the worker's.
+func TestALateRenewalDoesNotBringATaskBack(t *testing.T) {
+	for _, ahead := range []time.Duration{0, time.Hour, -time.Hour} {
+		began := time.Now()
+		server := began.Add(ahead)
+		ends := server.Add(200 * time.Millisecond)
+		task, lease, cancel := newWorkflowLease(t.Context(), ends, server)
+		defer cancel()
+		if !lease.extend(ends.Add(200 * time.Millisecond)) {
+			t.Fatalf("%s: a renewal in time didn't count", ahead)
+		}
+		<-task.Done()
+		if held := time.Since(began); held < 350*time.Millisecond || held > 5*time.Second {
+			t.Errorf("%s: the worker held the task for %s", ahead, held)
+		}
+		if end := lease.end(); lease.extend(ends.Add(time.Minute)) || !lease.end().Equal(end) {
+			t.Errorf("%s: the lease went on until %v", ahead, lease.end())
+		}
+	}
 }
 
 // The time limit of an attempt runs until the Server has its outcome. So a final
@@ -455,7 +498,7 @@ func TestPreparedLocalAttemptRecordsHeartbeatsAndItsOutcome(t *testing.T) {
 		t.Fatal(err)
 	}
 	report := server.reports["attempt-3"]
-	if report["outcome"] != "completed" || server.calls("/heartbeat") != 1 || server.calls("/control") == 0 || server.calls("/history") != 1 {
+	if report["outcome"] != "completed" || server.calls("/attempt-3/heartbeat") != 1 || server.calls("/control") == 0 || server.calls("/history") != 1 {
 		t.Fatalf("report = %v, requests = %v", report, server.requests)
 	}
 	result, _ := report["result"].(map[string]any)
@@ -497,7 +540,7 @@ func TestPreparedLocalCallbacksStartWithTheirAdmission(t *testing.T) {
 	}, preparedTestCall(t, 1, "ok", ""), preparedTestCall(t, 2, "fail", ""), preparedTestCall(t, 3, "ok", ""))
 	var order []string
 	for _, path := range server.requests {
-		if !strings.HasSuffix(path, "/control") {
+		if !strings.HasSuffix(path, "/control") && path != "/heartbeat" {
 			order = append(order, strings.TrimPrefix(path, "/local-activities/"))
 		}
 	}

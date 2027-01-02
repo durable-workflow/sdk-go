@@ -84,7 +84,8 @@ func TestRunOneUpdateValidationUsesFrozenStateAndFencesVerdict(t *testing.T) {
 				workflowObservation: workflowObservation{Run: base.RunID, Workflow: base.Type, Codec: base.PayloadCodec,
 					WorkflowArguments: base.Arguments, History: base.Events, LastSequence: base.LastSequence, Clock: base.Clock},
 				ID: "validation-1", UpdateID: "validation-1", Kind: "update_validation", Name: update.Name(),
-				Queue: "queue", Lease: base.LeaseExpires,
+				// As Server 3.85.0 answers: without its time, here an hour ago.
+				Queue: "queue", Lease: base.LeaseExpires.Add(-time.Hour),
 				Arguments: json.RawMessage(`"` + blob + `"`),
 			}
 			var codec payload.Codec

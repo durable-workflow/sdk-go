@@ -366,7 +366,7 @@ func TestRunOneQueryReportsFencedResultsAndFailures(t *testing.T) {
 			base := newWorkflowClaimFixture(t)
 			claim := queryClaim{
 				queryFence: queryFence{LeaseOwner: "owner", Attempt: 2}, ID: "query-1", Name: queryName,
-				Deadline: base.LeaseExpires, Lease: base.LeaseExpires,
+				Deadline: base.LeaseExpires, Lease: base.LeaseExpires, ServerTime: time.Now(),
 				workflowObservation: workflowObservation{
 					Run: base.RunID, Workflow: base.Type, Codec: base.PayloadCodec,
 					WorkflowArguments: base.Arguments, History: base.Events, LastSequence: base.LastSequence, Clock: base.Clock,

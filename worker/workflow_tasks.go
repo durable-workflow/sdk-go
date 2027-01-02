@@ -71,7 +71,7 @@ type workflowClaim struct {
 	Arguments    json.RawMessage `json:"arguments"`
 	ReadyAgeMS   json.RawMessage `json:"ready_age_ms"`
 	Cancellation json.RawMessage `json:"cancellation_request"`
-	lease        *workflowLease  // set if the worker renews it
+	lease        *workflowLease  // until when the task is held, also after a renewal
 	LastSequence int             `json:"last_history_sequence"`
 	Clock        replayClock     `json:"replay_clock"`
 	Turn         json.RawMessage `json:"workflow_task_turn,omitempty"`
@@ -137,8 +137,9 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 		headers = append(headers, transport.Header{Name: tracewire.PollHeader, Value: tracewire.PollValue})
 	}
 	var response struct {
-		Task   *workflowClaim `json:"task"`
-		Status string         `json:"poll_status"`
+		Task       *workflowClaim `json:"task"`
+		Status     string         `json:"poll_status"`
+		ServerTime time.Time      `json:"server_time"`
 	}
 	// Each family keeps one poll open. A claimed task frees the poll for
 	// the next free slot while it runs.
@@ -166,7 +167,7 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 		task.workflow = claim
 	}
 	if claim.TaskID == "" || claim.Kind != "workflow" || claim.RunID == "" || claim.Attempt < 1 ||
-		claim.LeaseOwner != r.workerID || claim.LeaseExpires.IsZero() {
+		claim.LeaseOwner != r.workerID || claim.LeaseExpires.IsZero() || response.ServerTime.IsZero() {
 		return true, &transport.Error{Operation: "poll workflow", Endpoint: r.http.Endpoint(), Code: "invalid_workflow_claim"}
 	}
 	if err := r.mayStart(pollContext, taskParent); err != nil {
@@ -185,16 +186,9 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 	// closed run all drop it.
 	defer r.settleStickyClaim(claim)
 
-	var taskContext context.Context
-	var cancel context.CancelFunc
-	var lease *workflowLease
-	if r.localActivities {
-		// A local activity renews the lease, so the deadline moves with it.
-		taskContext, lease, cancel = newWorkflowLease(taskParent, claim.LeaseExpires)
-		claim.lease = lease
-	} else {
-		taskContext, cancel = context.WithDeadline(taskParent, claim.LeaseExpires)
-	}
+	// A local activity renews the lease, so the deadline moves with it.
+	taskContext, lease, cancel := newWorkflowLease(taskParent, claim.LeaseExpires, response.ServerTime)
+	claim.lease = lease
 	defer cancel()
 	taskContext, finishTrace := r.traceClaim(taskContext, claim)
 	if finishTrace != nil {
@@ -239,7 +233,7 @@ func (r *Registration) runOneWorkflow(pollContext, taskParent context.Context, t
 	if replay.skipReport {
 		return true, replay.err
 	}
-	report, stop := reportContext(taskParent, claim.LeaseExpires)
+	report, stop := reportContext(taskParent, lease.end())
 	defer stop()
 	if err := report.Err(); err != nil {
 		return true, errors.Join(replay.err, err)
@@ -329,10 +323,7 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 	if err != nil {
 		return replayResult{err: err, skipReport: hasCancellation}, false
 	}
-	var local *localActivities
-	if lease != nil {
-		local = &localActivities{registration: r, ctx: ctx, lease: lease, claim: claim, path: path}
-	}
+	local := &localActivities{registration: r, ctx: ctx, lease: lease, claim: claim, path: path}
 	replay := func(history workflowHistoryPage, cancel *cancellationReplay) (replayResult, bool) {
 		if !clock.matchesHistory(history.Events) {
 			return replayResult{err: errors.New("workflow history does not match its canonical replay clock"), skipReport: hasCancellation}, false
@@ -349,9 +340,7 @@ func (r *Registration) replayClaim(ctx context.Context, path string, claim *work
 		if options.streamIdentity == "" {
 			options.streamIdentity = claim.TaskID
 		}
-		if local != nil {
-			options.local = local
-		}
+		options.local = local
 		result, abandoned := runWorkflowReplay(ctx, history.Events, clock.Start, input, handler, options)
 		if errors.Is(result.err, errLocalClaimLost) {
 			// The Server's repair reclaims the task; report nothing.

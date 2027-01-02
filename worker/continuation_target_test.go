@@ -110,7 +110,7 @@ func targetBuildWorker(t *testing.T, target workflow.ContinueAsNewTargetBuild, c
 		*protocols = append(*protocols, r.URL.Path+" "+r.Header.Get(protocolHeader))
 		switch r.URL.Path {
 		case workflowTaskPath + "/poll":
-			_, _ = fmt.Fprintf(w, `{"poll_status":"leased","task":{
+			_, _ = fmt.Fprintf(w, `{"poll_status":"leased","server_time":%q,"task":{
 				"task_id":"task-1","task_kind":"workflow","run_id":"run-1","workflow_type":"fixture.workflow",
 				"lease_owner":"owner","workflow_task_attempt":2,"lease_expires_at":%q,
 				"payload_codec":"avro","arguments":{"codec":"avro","blob":"wwHioz3/VYAiNwwA"},
@@ -118,7 +118,7 @@ func targetBuildWorker(t *testing.T, target workflow.ContinueAsNewTargetBuild, c
 					{"sequence":1,"event_type":"StartAccepted"},{"sequence":2,"event_type":"WorkflowStarted"}
 				],"next_history_page_token":null,
 				"replay_clock":{"schema":"durable-workflow.worker-replay-clock/v1","source":"run_started_at",
-				"workflow_run_id":"run-1","started_at":"2026-12-02T12:00:00Z"}}}`, time.Now().Add(time.Minute).Format(time.RFC3339Nano))
+				"workflow_run_id":"run-1","started_at":"2026-12-02T12:00:00Z"}}}`, time.Now().Format(time.RFC3339Nano), time.Now().Add(time.Minute).Format(time.RFC3339Nano))
 		case workflowFixturePath + "/complete", workflowFixturePath + "/fail":
 			complete(w, r)
 		default:

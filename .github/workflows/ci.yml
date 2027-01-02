@@ -173,12 +173,14 @@ jobs:
         GOFLAGS: -mod=readonly
     services:
       native:
-        # Native 3.84.0 with its default settings. The CLI's development
-        # server, which the other live tests use, advertises less.
+        # Native 3.84.0. The CLI's development server, which the other live
+        # tests use, advertises less. A workflow task's lease is 10 seconds
+        # instead of 60, so that the tests see whether the worker renews it.
         image: ghcr.io/durable-workflow/server@sha256:6f57029626360f48dca98889061546c93b708ffc876591e73514463ef6046573
         env:
           DB_CONNECTION: sqlite
           DW_AUTH_TOKEN: ci-${{ github.run_id }}-${{ github.run_attempt }}
+          DW_WORKFLOW_TASK_TIMEOUT: "10"
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
         with:
