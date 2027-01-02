@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -57,6 +58,7 @@ type activityHeartbeats struct {
 	activity  context.Context
 	fence     activityFence
 	requests  chan<- activityHeartbeatRequest
+	missed    *atomic.Pointer[json.RawMessage]
 	maxBytes  int
 	protected bool
 	// detailsLeftOut logs that a protected heartbeat leaves without its details.
@@ -69,8 +71,15 @@ type activityHeartbeats struct {
 	prepared *preparedHeartbeats
 }
 
+// heartbeatWait is how long an activity waits for the answer to a heartbeat.
+// If none comes, the activity goes on, and the worker repeats the newest
+// heartbeat while the lease lasts. The activity waits for no other one until
+// the Server has answered.
+const heartbeatWait = time.Second
+
 type activityHeartbeatRequest struct {
 	ctx    context.Context
+	ends   time.Time
 	body   json.RawMessage
 	result chan error
 }
@@ -80,7 +89,11 @@ type activityHeartbeatRequest struct {
 // Progress that can't be encoded, such as invalid JSON or a Current of NaN, is
 // returned as an ActivityCodecError before anything is sent. An activity that
 // returns that error fails without another attempt.
-// It waits for the Server's response. A heartbeat can refresh the task lease
+// It waits for the Server's response, for about a second at most. If the
+// Server can't be reached, the call returns no error: the activity goes on
+// while its lease lasts, and the worker repeats the newest heartbeat until the
+// Server answers. If the attempt is over, the activity's context ends.
+// A heartbeat can refresh the task lease
 // and heartbeat timeout while the attempt's execution deadline stays fixed.
 // The encoded request is limited to the Server's payload size, or 2 MiB
 // if the Server doesn't name one.
@@ -106,9 +119,18 @@ func RecordActivityHeartbeat(ctx context.Context, progress ActivityProgress) err
 	if err != nil {
 		return err
 	}
-	heartbeat := activityHeartbeatRequest{ctx: ctx, body: body, result: make(chan error, 1)}
+	if ctx.Err() == nil && heartbeats.activity.Err() == nil && heartbeats.missed.Load() != nil {
+		heartbeats.missed.Store((*json.RawMessage)(&body))
+		return nil
+	}
+	heartbeat := activityHeartbeatRequest{ctx: ctx, ends: time.Now().Add(heartbeatWait), body: body, result: make(chan error, 1)}
+	wait := time.NewTimer(heartbeatWait)
+	defer wait.Stop()
 	select {
 	case heartbeats.requests <- heartbeat:
+	case <-wait.C: // The worker itself waits for the Server.
+		heartbeats.missed.Store(&heartbeat.body)
+		return nil
 	case <-heartbeats.activity.Done():
 		return context.Cause(heartbeats.activity)
 	case <-ctx.Done():
@@ -189,7 +211,7 @@ func (r *Registration) sendActivityHeartbeat(ctx context.Context, claim *activit
 	if err := heartbeat.ctx.Err(); err != nil {
 		return unchanged, activityStop{}, context.Cause(heartbeat.ctx)
 	}
-	budget := time.Now().Add(time.Second)
+	budget := heartbeat.ends
 	if prior.Before(budget) {
 		budget = prior
 	}
